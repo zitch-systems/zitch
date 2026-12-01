@@ -3088,14 +3088,79 @@ _TOKEN_FIELDS = ("token", "meterToken", "rechargePin", "rechargeToken",
                  "purchaseToken", "creditToken", "stdToken")
 
 
+#: Text fields a bill's token can be written into ("Token: 1234-5678-...").
+_TOKEN_TEXT_FIELDS = ("message", "narration", "title", "description")
+#: A meter token has 16 to 24 digits (20 for the STS tokens Nigerian discos issue),
+#: written plain or in groups separated by one space or dash. Nothing else a bill
+#: response carries has that many digits and no more: account numbers have 10,
+#: phone and meter numbers 11 to 13, and NIP session ids 30.
+_METER_TOKEN_DIGITS = (16, 24)
+_GROUPED_DIGITS = re.compile(r"\d+(?:([ -])\d+(?:\1\d+)*)?")
+_TOKEN_WORD = re.compile(r"\btoken\b", re.I)
+
+
+def _meter_token_shape(text: str) -> str:
+    """``text`` itself when the whole of it is shaped like a meter token, else ""."""
+    text = str(text or "").strip()
+    match = _GROUPED_DIGITS.fullmatch(text)
+    digits = len(re.sub(r"\D", "", text)) if match else 0
+    low, high = _METER_TOKEN_DIGITS
+    return text if low <= digits <= high else ""
+
+
+def _token_in_text(text) -> str:
+    """The token written after the word "token" in a message, or ""."""
+    text = str(text or "")
+    for word in _TOKEN_WORD.finditer(text):
+        tail = text[word.end():word.end() + 80]
+        start = re.search(r"\d", tail)
+        if start is None or start.start() > 15:
+            continue
+        run = _GROUPED_DIGITS.match(tail, start.start())
+        groups, separator = re.split(r"[ -]", run.group()), run.group(1) or ""
+        # Stop at the token's 20 digits: a separator also separates the token
+        # from whatever number follows it ("... 7890 23.4kWh").
+        kept, count = [], 0
+        for group in groups:
+            if count >= 20:
+                break
+            kept.append(group)
+            count += len(group)
+        token = _meter_token_shape(separator.join(kept))
+        if token:
+            return token
+    return ""
+
+
 def _vas_token(data: dict) -> str:
-    """The prepaid-meter token in a bills response, or "" when there isn't one."""
-    r = data.get("result") if isinstance(data, dict) else None
-    for source in (r if isinstance(r, dict) else {}, data if isinstance(data, dict) else {}):
+    """The prepaid-meter token in a bills response or callback, or "" when there isn't one.
+
+    Looked for in the purchase ``result``, the callback's ``data`` envelope and the
+    top level: first under a field named for it, then in ``value`` (live results
+    carry one the published schema does not list), then written into a message.
+    ``value`` and messages are read only when what they hold is shaped like a
+    token, so an amount, an account number or a reference is never taken for one.
+    """
+    if not isinstance(data, dict):
+        return ""
+    sources = [source for source in (data.get("result"), data.get("data"), data)
+               if isinstance(source, dict)]
+    for source in sources:
         for field in _TOKEN_FIELDS:
             value = str(source.get(field) or "").strip()
             if value:
                 return value
+    for source in sources:
+        value = source.get("value")
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            token = _meter_token_shape(str(value))
+            if token:
+                return token
+    for source in sources:
+        for field in _TOKEN_TEXT_FIELDS:
+            token = _token_in_text(source.get(field))
+            if token:
+                return token
     return ""
 
 
