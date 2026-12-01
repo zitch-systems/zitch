@@ -565,6 +565,15 @@ WEMA_REVERSAL_LOOKBACK_DAYS = int(
 # that stays under the existing face gate. Set to 0 to disable.
 RISK_NEW_DEVICE_FACE_THRESHOLD = Decimal(
     os.environ.get("RISK_NEW_DEVICE_FACE_THRESHOLD", "50000") or "0")
+# The face check at sign-in on a device the account has never used
+# (accounts.views._new_device_challenge). SUSPENDED on 1 Dec 2026 at the owner's
+# request, as a temporary measure: with it off, a correct password signs in on
+# any device, as it did before November 2026. Set NEW_DEVICE_SIGNIN_FACE_CHECK=1
+# to bring it back; no deploy of new code is needed. The face check on a large
+# spend from a new device (RISK_NEW_DEVICE_FACE_THRESHOLD above) is separate and
+# stays on.
+NEW_DEVICE_SIGNIN_FACE_CHECK = os.environ.get(
+    "NEW_DEVICE_SIGNIN_FACE_CHECK", "0").strip().lower() in ("1", "true", "yes", "on")
 # Operator second factor (TOTP). OFF by default: switching it on before operators have
 # enrolled locks every one of them out of the portal at once, including whoever would
 # have to fix it. With it on, only money-/settings-capable roles are required — see

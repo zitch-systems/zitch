@@ -21,7 +21,7 @@ PASSWORD = "Test-only-password1!"
 OLD, NEW = "device-old-0001", "device-new-0002"
 
 
-@override_settings(PREMBLY=CONFIG, RATELIMIT_ENABLE=False)
+@override_settings(PREMBLY=CONFIG, RATELIMIT_ENABLE=False, NEW_DEVICE_SIGNIN_FACE_CHECK=True)
 class NewDeviceSigninTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -139,6 +139,20 @@ class NewDeviceSigninTests(TestCase):
     @override_settings(PREMBLY={**CONFIG, "FACE_SDK_ENABLED": False})
     def test_face_provider_off_signs_in_as_before(self):
         self.assertTrue(self.signin().json()["access_token"])
+
+    @override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False)
+    def test_suspended_check_signs_in_on_a_new_device_and_remembers_it(self):
+        with self.assertLogs("zitch.security", level="WARNING") as logs:
+            self.assertTrue(self.signin().json()["access_token"])
+        self.assertIn("reason=check_suspended", "\n".join(logs.output))
+        self.assertFalse(LoginChallenge.objects.exists())
+        self.assertTrue(KnownDevice.objects.filter(user=self.user, device_id=NEW).exists())
+
+    @override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False)
+    def test_suspended_check_lets_a_password_reset_sign_in_on_a_new_device(self):
+        body = self.reset().json()
+        self.assertNotEqual(body.get("code"), "new_device_face_required")
+        self.assertFalse(LoginChallenge.objects.exists())
 
     def reset(self, device=NEW):
         from accounts.models import OTP
