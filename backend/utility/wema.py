@@ -848,6 +848,21 @@ def _kyc_ok(data, *, allow_pending: bool = False) -> bool:
     containers = [data]
     while containers:
         item = containers.pop()
+        code = _ci_get(item, "code", default=None)
+        if isinstance(code, str) and code.casefold() in {
+            "invalidbvn", "facialvlidationfailed", "facialvalidationfailed",
+            "error", "foreignnumber", "livenesscheckfailed",
+        }:
+            return False
+        status_code = _ci_get(item, "statusCode", default=None)
+        if str(status_code).isdigit() and int(status_code) >= 400:
+            return False
+        if isinstance(status_code, str) and status_code.casefold() in {
+            "badrequest", "unauthorized", "forbidden", "notfound", "conflict",
+            "unprocessableentity", "internalservererror", "badgateway",
+            "serviceunavailable", "gatewaytimeout", "toomanyrequests",
+        }:
+            return False
         values = []
         for key in ("status", "success", "successful"):
             value = _ci_get(item, key, default=None)
@@ -2737,8 +2752,8 @@ def confirm_credit_status(reference: str) -> dict:
 #
 # The Client (single-account) variants debit the user's own NUBAN
 # (accountNumber / customerAccount) — matching the per-user-balance model — so
-# `source_account` is the sender's wallet.account_number (falls back to the pool
-# WEMA_SOURCE_ACCOUNT). Money-movement calls carry securityInfo (nullable in
+# `source_account` is the sender's wallet.account_number (never a pool fallback).
+# Money-movement calls carry securityInfo (nullable in
 # sandbox). Purchases mirror the VTU contract: success => delivered; a network
 # error returns pending=True so the caller never refunds a maybe-delivered buy.
 # Data/bills need Wema's own packageCode/packageId catalog, which differs from our
@@ -2939,17 +2954,35 @@ def purchase_data(amount_naira, reference: str, phone: str, network: str, packag
         return _vas_unanswered("data", reference, exc)
 
 
+def _bill_package_id(value) -> int | None:
+    """ALAT's packageId is a positive int32, never a biller id or legacy code."""
+    code = str(value).strip()
+    if not code.isascii() or not code.isdecimal() or len(code) > 10:
+        return None
+    number = int(code)
+    return number if 0 < number <= 2_147_483_647 else None
+
+
+def _valid_bill_package(package, biller) -> bool:
+    """Check the nested package ID and explicit parent ID when ALAT supplies one."""
+    return (isinstance(package, dict)
+            and _bill_package_id(package.get("id")) is not None
+            and (package.get("billerId") is None
+                 or str(package["billerId"]) == str(biller.get("id"))))
+
+
 def _flatten_bills(result) -> list:
     """Flatten ALAT's GetAllBills envelope (result[] categories -> billers[] ->
     packages[]) into purchasable rows keyed by the PackageViewModel ``id`` — the
-    integer packageId ValidateCustomer / PayBill expect. A biller with no packages
-    is emitted as its own row (code = biller id) so nothing is dropped."""
+    integer packageId ValidateCustomer / PayBill expect. A biller without a valid
+    package is not a purchasable row; its id is not a package id."""
     rows = []
     for cat in result if isinstance(result, list) else []:
         if not isinstance(cat, dict):
             continue
         cat_name = cat.get("name") or ""
-        for biller in cat.get("billers") or []:
+        billers = cat.get("billers")
+        for biller in billers if isinstance(billers, list) else []:
             if not isinstance(biller, dict):
                 continue
             base = {"biller": biller.get("name") or "", "biller_id": biller.get("id"),
@@ -2957,15 +2990,16 @@ def _flatten_bills(result) -> list:
                     "requires_validation": bool(biller.get("requiredValidation")),
                     "charge": biller.get("charge")}
             pkgs = biller.get("packages") or []
-            if isinstance(pkgs, list) and pkgs:
+            if isinstance(pkgs, list):
                 for pkg in pkgs:
-                    if isinstance(pkg, dict):
-                        rows.append({**base, "code": str(pkg.get("id") or ""),
-                                     "name": pkg.get("name") or biller.get("name") or "",
-                                     "amount": pkg.get("amount")})
-            else:
-                rows.append({**base, "code": str(biller.get("id") or ""),
-                             "name": biller.get("name") or "", "amount": None})
+                    if not _valid_bill_package(pkg, biller):
+                        continue
+                    rows.append({**base, "code": str(pkg["id"]),
+                                 "name": pkg.get("name") or biller.get("name") or "",
+                                 "amount": pkg.get("amount"),
+                                 "is_amount_editable": pkg.get("isAmountEditable"),
+                                 "min_amount": pkg.get("minAmount"),
+                                 "max_amount": pkg.get("maxAmount")})
     return rows
 
 
@@ -2979,11 +3013,17 @@ def get_bills() -> dict:
             return {"success": False, "message": "Bills are not configured"}
         return {"success": True, "mock": True, "bills": []}
     try:
-        data = _get("bills", "/api/BillsPayment/GetAllBills").json()
-        ok = _ok(data)
-        return {"success": ok, "bills": _flatten_bills(data.get("result", []) or []), "raw": data}
+        response = _get("bills", "/api/BillsPayment/GetAllBills")
+        data = response.json()
+        result = data.get("result") if isinstance(data, dict) else None
+        ok = 200 <= response.status_code < 300 and _ok(data) and isinstance(result, list)
+        if not ok:
+            return {"success": False, "bills": [], "message": "Bank bill catalogue unavailable", "raw": data}
+        return {"success": True, "bills": _flatten_bills(result), "raw": data}
     except requests.RequestException as exc:
         return _unreachable(exc)
+    except ValueError:
+        return {"success": False, "bills": [], "message": "Unreadable bank bill catalogue"}
 
 
 def _bill_customer_address(result: dict) -> str:
@@ -3034,9 +3074,12 @@ def validate_bill_customer(identifier: str, package_id: str) -> dict:
             return {"success": False, "message": "Bills are not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM",
                 "address": "12 Marina Road, Lagos"}
+    code = _bill_package_id(package_id)
+    if code is None:
+        return {"success": False, "message": "This biller package is not configured correctly."}
     try:
         body = {"channelId": settings.WEMA.get("CHANNEL_ID", ""), "identifier": identifier,
-                "packageId": _as_int(package_id)}
+                "packageId": code}
         response = _post("bills", "/api/BillsPayment/ValidateCustomer", body)
         data = response.json()
         result = data.get("result") if isinstance(data, dict) else None
@@ -3117,10 +3160,13 @@ def pay_bill(amount_naira, reference: str, *, package_id: str, identifier: str, 
     src = source_account or _vas_source()
     if not src:
         return {"success": False, "message": "Bill payment is temporarily unavailable"}
+    code = _bill_package_id(package_id)
+    if code is None:
+        return {"success": False, "message": "This biller package is not configured correctly."}
     try:
         body = {"clientId": settings.WEMA.get("CHANNEL_ID", ""), "customerAccount": src,
                 "amount": float(amount_naira), "charge": float(charge),
-                "transactionReference": reference, "packageId": _as_int(package_id),
+                "transactionReference": reference, "packageId": code,
                 "customerIdentifier": identifier, "customerEmail": email,
                 "customerPhoneNumber": _local_phone(phone), "customerName": name,
                 "securityInfo": _security_info(op="bill", reference=reference, amount=amount_naira)}

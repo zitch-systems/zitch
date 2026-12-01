@@ -414,6 +414,9 @@ WEMA = {
     # paths such as /account-upgrade are appended by utility.wema._url.
     "BASE_URLS": {
         "acct_mgt": os.environ.get("WEMA_ACCT_MGT_BASE_URL", ""),
+        "bills": os.environ.get("WEMA_BILLS_BASE_URL", ""),
+        "wallet_bvn": os.environ.get("WEMA_ACCOUNT_CREATION_BASE_URL", ""),
+        "wallet_nin": os.environ.get("WEMA_WALLET_CREATION_BASE_URL", ""),
         "upgrade": os.environ.get("WEMA_UPGRADE_BASE_URL", ""),
         "face_account": os.environ.get("WEMA_FACE_ACCOUNT_BASE_URL", ""),
     },
