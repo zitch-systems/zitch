@@ -28,7 +28,7 @@ from utility.test_wema_billers import WEMA_ON
 from wallet.models import BankHistoryCheckpoint, Transaction
 from wallet.services import debit, get_or_create_wallet, prepaid_meters_without_token
 from wallet.test_wema_callbacks import TOKEN, WEMA_CB
-from wallet.tests import make_user
+from wallet.tests import make_transaction_at, make_user
 
 METER_TOKEN = "1234-5678-9012-3456-7890"
 
@@ -197,12 +197,14 @@ class PrepaidMeterWithoutTokenTests(TestCase):
     def setUp(self):
         self.user, _ = _verified_user("08033330103", "notoken@example.com")
 
-    def _paid(self, service="Electricity - Ikeja", minutes_ago=30, **meta):
-        txn = debit(self.user, Decimal("1000"), service, meta={"meter_type": "prepaid", **meta})
-        Transaction.objects.filter(pk=txn.pk).update(
-            transaction_status=Transaction.SUCCESS,
-            created=timezone.now() - timedelta(minutes=minutes_ago))
-        return txn
+    def _paid(self, service="Electricity - Ikeja", minutes_ago=30, meter_type="prepaid", **meta):
+        # Inserted at its final time and state: on PostgreSQL the ledger's
+        # append-only trigger refuses to backdate a row that already exists.
+        if meter_type is not None:
+            meta["meter_type"] = meter_type
+        return make_transaction_at(
+            self.user, created=timezone.now() - timedelta(minutes=minutes_ago),
+            amount="1000", service=service, status=Transaction.SUCCESS, meta=meta)
 
     def _found(self):
         now = timezone.now()
@@ -211,6 +213,12 @@ class PrepaidMeterWithoutTokenTests(TestCase):
 
     def test_a_paid_prepaid_meter_without_a_token_is_found(self):
         txn = self._paid()
+        self.assertEqual(self._found(), {txn.reference})
+
+    def test_a_purchase_that_never_named_its_meter_type_counts_as_prepaid(self):
+        # The app and the receipt treat a missing meter type as prepaid. On
+        # PostgreSQL, excluding "postpaid" must not also drop rows without the key.
+        txn = self._paid(meter_type=None, meter="45012345678")
         self.assertEqual(self._found(), {txn.reference})
 
     def test_rows_that_need_nothing_are_left_out(self):
