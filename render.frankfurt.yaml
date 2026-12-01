@@ -219,6 +219,12 @@ services:
         sync: false
       - key: WEMA_BILLS_KEY
         sync: false
+      - key: WEMA_BILLS_BASE_URL
+        sync: false
+      - key: WEMA_ACCOUNT_CREATION_BASE_URL
+        sync: false
+      - key: WEMA_WALLET_CREATION_BASE_URL
+        sync: false
       - key: WEMA_UPGRADE_KEY
         sync: false
       - key: WEMA_UPGRADE_BASE_URL
@@ -457,6 +463,12 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_AIRTIME_KEY}
       - key: WEMA_BILLS_KEY
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLS_KEY}
+      - key: WEMA_BILLS_BASE_URL
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLS_BASE_URL}
+      - key: WEMA_ACCOUNT_CREATION_BASE_URL
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_ACCOUNT_CREATION_BASE_URL}
+      - key: WEMA_WALLET_CREATION_BASE_URL
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_WALLET_CREATION_BASE_URL}
       - key: WEMA_UPGRADE_KEY
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_UPGRADE_KEY}
       - key: WEMA_UPGRADE_BASE_URL
@@ -685,6 +697,12 @@ services:
       - key: WEMA_BILLS_KEY
         # Optional override; Wallet Services covers bills here.
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLS_KEY}
+      - key: WEMA_BILLS_BASE_URL
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLS_BASE_URL}
+      - key: WEMA_ACCOUNT_CREATION_BASE_URL
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_ACCOUNT_CREATION_BASE_URL}
+      - key: WEMA_WALLET_CREATION_BASE_URL
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_WALLET_CREATION_BASE_URL}
       # Partnership airtime/data status decoding; this is not virtual-account configuration.
       - key: WEMA_VAS_STATUS_LEGEND
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_VAS_STATUS_LEGEND}
