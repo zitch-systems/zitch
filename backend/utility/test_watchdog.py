@@ -164,6 +164,19 @@ class WemaNotificationWatchTests(TestCase):
             self.assertFalse(watchdog.check_wema_notifications())
         self.assertIn("rejected_ip", alert.call_args.kwargs["last_notification"])
 
+    def test_a_link_preview_fetching_the_url_is_not_the_banks_last_notification(self):
+        # 27 November 2026: the callback URLs were pasted into a chat, its link
+        # preview fetched each one with GET, and the alert named that refused GET
+        # as the bank's last notification. The bank's last one was hours earlier.
+        self.deposit()
+        self.notice(minutes_ago=60 * 7)
+        self.notice(minutes_ago=5, outcome="rejected_method")
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertFalse(watchdog.check_wema_notifications())
+        last = alert.call_args.kwargs["last_notification"]
+        self.assertIn("(accepted)", last)
+        self.assertNotIn("rejected_method", last)
+
     def test_no_deposits_means_nothing_to_judge(self):
         with mock.patch("utility.alerts.alert") as alert:
             self.assertTrue(watchdog.check_wema_notifications())

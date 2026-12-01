@@ -390,6 +390,21 @@ def _bill_contact_email() -> str:
     return str(links.get("SUPPORT_EMAIL") or "").strip() or "support@zitch.ng"
 
 
+def _bill_payer(reference) -> dict:
+    """Email, phone and name of the customer whose ledger row ``reference`` pays."""
+    from wallet.models import Transaction
+
+    txn = (Transaction.objects.select_related("user").filter(reference=reference).first()
+           if reference else None)
+    user = getattr(txn, "user", None)
+    if user is None:
+        return {"email": "", "phone": "", "name": ""}
+    name = " ".join(filter(None, [(user.first_name or "").strip(),
+                                  (user.last_name or "").strip()]))
+    return {"email": (user.email or "").strip(), "phone": (user.phone or "").strip(),
+            "name": name}
+
+
 def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -> dict:
     """Submit every VAS purchase through the partner-bank biller.
 
@@ -441,13 +456,19 @@ def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -
         res = wema.purchase_data(route["amount"], reference or "", phone, network,
                                  route["code"], source_account=src)
     else:
-        # The bank's PayBill rejects a blank customerEmail ("'Customer Email' must
-        # not be empty"), and WhatsApp customers often have no email on file, so
-        # fall back to Zitch's support mailbox rather than failing the bill.
-        email = str(payload.get("email") or "").strip() or _bill_contact_email()
+        # PayBill takes the paying customer's email, phone and name. WhatsApp sends
+        # them; the app's electricity and cable sent neither phone nor name, so
+        # anything the caller left out is taken from the customer whose ledger row
+        # is being paid. The bank rejects a blank customerEmail ("'Customer Email'
+        # must not be empty"), and many customers have no email on file, so the
+        # last resort is Zitch's support mailbox rather than failing the bill.
+        payer = _bill_payer(reference)
+        email = (str(payload.get("email") or "").strip() or payer["email"]
+                 or _bill_contact_email())
         res = wema.pay_bill(route["amount"], reference or "", package_id=route["code"],
                             identifier=payload.get("billersCode", ""), source_account=src,
-                            phone=phone, email=email, name=str(payload.get("name") or ""),
+                            phone=str(phone or "").strip() or payer["phone"], email=email,
+                            name=str(payload.get("name") or "").strip() or payer["name"],
                             charge=route.get("charge") or 0)
     res.setdefault("vas_rail", "wema")
     res.setdefault("vas_type", route["type"])

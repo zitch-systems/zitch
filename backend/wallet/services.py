@@ -995,6 +995,28 @@ def pending_vas_purchases(cutoff):
     return queryset.exclude(BANK_PAYOUT_META_FILTER)
 
 
+def prepaid_meters_without_token(cutoff, *, since, limit=200) -> list:
+    """Paid prepaid electricity purchases with no meter token recorded.
+
+    A prepaid purchase is worth nothing to the customer without its token: it is
+    what they type into the meter. The bank answers PayBill "pending" and reports
+    the outcome, and possibly the token, in a later callback, so rows paid after
+    ``cutoff`` are left alone while that callback can still arrive. A postpaid
+    bill has no token. Bounded to purchases created since ``since``.
+    """
+    # A purchase that never named its meter type is prepaid, as on the receipt.
+    # exclude(meta__meter_type="postpaid") would drop it too: the missing key
+    # compares as NULL in SQL, and NOT NULL is not true.
+    not_postpaid = Q(meta__meter_type__isnull=True) | ~Q(meta__meter_type="postpaid")
+    rows = (Transaction.objects
+            .filter(not_postpaid, transaction_status=Transaction.SUCCESS,
+                    direction=Transaction.OUT, service__istartswith="electricity",
+                    created__gte=since, created__lte=cutoff)
+            .only("reference", "meta", "created").order_by("created")[:limit])
+    return [txn for txn in rows
+            if not str((txn.meta if isinstance(txn.meta, dict) else {}).get("token") or "").strip()]
+
+
 def pending_card_fundings(cutoff):
     """Ambiguous card-load POSTs awaiting issuer/operator confirmation."""
     return Transaction.objects.filter(

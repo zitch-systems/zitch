@@ -44,7 +44,8 @@ from wallet.reconciliation import reconcile_account_history
 from wallet.services import (
     attach_existing_bank_account, pending_bank_payouts,
     pending_card_fundings,
-    pending_vas_purchases, quarantined_bank_payouts, reverse_transfer,
+    pending_vas_purchases, prepaid_meters_without_token, quarantined_bank_payouts,
+    reverse_transfer,
     settle_or_refund, settle_payout,
     unmatched_reversal_evidence, wema_provisioned_wallets,
 )
@@ -633,6 +634,19 @@ class Command(BaseCommand):
                   f"unconfirmed; reconciliation needs review",
                   level="error", purchases=len(vas_stuck),
                   references=[t.reference for t in vas_stuck[:10]])
+
+        # A paid prepaid meter with no token is money spent on nothing the customer
+        # can use: the token is what they type into the meter. The bank sends the
+        # outcome, and possibly the token, in a callback after PayBill answers
+        # "pending", so a purchase is given ten minutes before it is reported.
+        # Reported for a day; nothing about the payment is changed.
+        meters = prepaid_meters_without_token(timezone.now() - timedelta(minutes=10),
+                                              since=timezone.now() - timedelta(hours=24))
+        if meters and alert_due("meter-token", [t.reference for t in meters]):
+            alert(f"reconcile_wema: {len(meters)} prepaid electricity purchase(s) paid with "
+                  "no meter token recorded - get each token from Wema and send it to the "
+                  "customer", level="error", purchases=len(meters),
+                  references=[t.reference for t in meters[:10]])
 
         # Never infer failure from age. Wema may have completed a payout even
         # when its status endpoint is unavailable or returns an unfamiliar value.
