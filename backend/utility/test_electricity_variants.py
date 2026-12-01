@@ -49,6 +49,19 @@ class CableCatalogueSyncTests(TestCase):
         self.assertEqual(response.json()["cable_plans_price"], "5800.00")
         self.assertEqual(response.json()["bank_fee"], "100.00")
 
+    def test_sync_never_assigns_a_package_from_a_different_biller(self):
+        plan = CablePlan.objects.create(provider="1", name="GOtv Jolli",
+                                        cable_plan_code="test-jolli", price=5800)
+        response = {"success": True, "raw": {"result": [{"name": "Cable Tv", "billers": [
+            {"id": 1, "name": "GoTV", "packages": [
+                {"id": 12, "billerId": 2, "name": "GoTV Jolli Bouquet", "amount": 5800},
+            ]},
+        ]}]}}
+        with mock.patch("utility.wema.get_bills", return_value=response):
+            call_command("seed_wema_plans", only="cable", stdout=StringIO())
+        plan.refresh_from_db()
+        self.assertEqual(plan.wema_code, "")
+
     def test_sync_updates_only_the_exact_monthly_package_and_preserves_the_price(self):
         call_command("seed_plans", stdout=StringIO())
         with mock.patch("utility.wema.get_bills", return_value={
@@ -278,6 +291,15 @@ class ElectricityVariantCatalogueTests(TestCase):
             "id": 1043, "name": "Ikeja Electric Prepaid / Postpaid",
         }]))
         self.assertFalse(WemaBiller.objects.exists())
+
+    def test_invalid_and_mismatched_package_ids_are_never_synced(self):
+        self.sync(catalogue(packages=[
+            {"id": "invalid", "name": "Ikeja Electric Prepaid"},
+            {"id": 2147483648, "name": "Ikeja Electric Prepaid"},
+            {"id": 1043, "billerId": 999, "name": "Ikeja Electric Prepaid"},
+            {"id": 1411, "billerId": 49, "name": "Ikeja Electric Postpaid"},
+        ]))
+        self.assertEqual(self.mappings(), {("ikeja-electric", "postpaid", "1411")})
 
     def test_missing_package_id_cannot_use_the_biller_id(self):
         self.sync(catalogue(packages=[{"name": "Ikeja Electric Prepaid"}]))
