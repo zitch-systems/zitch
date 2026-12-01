@@ -563,15 +563,17 @@ WEMA_REVERSAL_LOOKBACK_DAYS = int(
 # and moving as much as the tier allows — which the tier cap alone cannot see.
 # Deliberately BELOW LARGE_TXN_THRESHOLD (₦100,000): the point is to catch a drain
 # that stays under the existing face gate. Set to 0 to disable.
+# SUSPENDED on 1 Dec 2026 at the owner's request, with the sign-in check below:
+# the default is 0 (off). Set RISK_NEW_DEVICE_FACE_THRESHOLD=50000 to bring it back.
 RISK_NEW_DEVICE_FACE_THRESHOLD = Decimal(
-    os.environ.get("RISK_NEW_DEVICE_FACE_THRESHOLD", "50000") or "0")
+    os.environ.get("RISK_NEW_DEVICE_FACE_THRESHOLD", "0") or "0")
 # The face check at sign-in on a device the account has never used
 # (accounts.views._new_device_challenge). SUSPENDED on 1 Dec 2026 at the owner's
 # request, as a temporary measure: with it off, a correct password signs in on
 # any device, as it did before November 2026. Set NEW_DEVICE_SIGNIN_FACE_CHECK=1
 # to bring it back; no deploy of new code is needed. The face check on a large
-# spend from a new device (RISK_NEW_DEVICE_FACE_THRESHOLD above) is separate and
-# stays on.
+# spend from a new device (RISK_NEW_DEVICE_FACE_THRESHOLD above) is a separate
+# switch, suspended on the same day.
 NEW_DEVICE_SIGNIN_FACE_CHECK = os.environ.get(
     "NEW_DEVICE_SIGNIN_FACE_CHECK", "0").strip().lower() in ("1", "true", "yes", "on")
 # Operator second factor (TOTP). OFF by default: switching it on before operators have
