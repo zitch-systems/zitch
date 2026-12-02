@@ -241,10 +241,12 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
         res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
         if res.get("unreachable"):
-            _touch(pa, state="account")
+            # Nothing is left waiting: an open transfer would only expire later
+            # into "That request timed out", after we already said nothing was
+            # sent (2 Dec 2026). The whole request is sent again instead.
+            _clear_actions(msisdn)
             return reply(msisdn, f"{bank.name} isn't answering the name check right now, so "
-                                 "nothing was sent. Send the account number again in a minute, "
-                                 "or \"cancel\".")
+                                 "nothing was sent. Send the transfer again in a few minutes.")
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
