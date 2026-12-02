@@ -503,8 +503,23 @@ class WemaAsyncAccountRecoveryTests(TestCase):
             expires_at=timezone.now() + timedelta(minutes=10))
         self._run({"success": True, "account_number": "0123456701",
                    "account_name": "ADA EZE", "bank_name": "Wema Bank"})
-        # The sweep no longer recovers by lookup even when the rail would answer:
-        # the verified session waits on Wema's wallet-details callback instead.
+        # 2 Dec 2026: a verified customer whose callback never came is read back
+        # from the bank and attached on a holder-name match, with an opening review
+        # because the account may predate this wallet.
+        wallet = Wallet.objects.get(user=user)
+        self.assertEqual(wallet.account_number, "0123456701")
+        from wallet.models import BankHistoryCheckpoint
+        self.assertTrue(BankHistoryCheckpoint.objects.get(wallet=wallet).opening_review_required)
+
+    def test_a_verified_customer_is_not_given_an_account_in_another_name(self):
+        user, _ = make_user("08030000883", "face-mismatch@zitch.app")
+        WemaFaceSession.objects.create(
+            user=user, state="face-recovery-3", identity_type=WemaFaceSession.BVN,
+            identity_hash=hash_identifier("22222222223"),
+            correlation_id="COR-RECOVER-3", status=WemaFaceSession.VERIFIED,
+            expires_at=timezone.now() + timedelta(minutes=10))
+        self._run({"success": True, "account_number": "0123456703",
+                   "account_name": "BOLA ADE", "bank_name": "Wema Bank"})
         self.assertEqual(Wallet.objects.get(user=user).account_number, "")
 
     def test_recovers_account_after_accepted_otp_returned_pending(self):
@@ -1161,44 +1176,35 @@ class ReconnectBankAccountAdminTests(TestCase):
         wallet.refresh_from_db()
         return wallet
 
-    def test_the_operator_action_no_longer_reaches_the_rail(self):
-        """The admin action can no longer attach anything; it reports and stops.
+    def test_the_operator_action_attaches_the_verified_customers_account(self):
+        """The admin action is the operator's way out again for a verified customer.
 
-        This used to be the operator's way out for a wallet with no account number —
-        every payout from such a wallet is refused for having no source to debit, so
-        the capability mattered. It now returns the pending-callback message whatever
-        the rail holds.
+        2 Dec 2026: four verified customers had accounts at the bank that were never
+        attached, and this action reported "waiting for a callback" for each. The
+        bank's account-details read by phone does find them (in the 080... spelling),
+        so the action reads it and attaches on a holder-name match.
         """
         found = {"success": True, "account_number": "0123456789",
                  "account_name": "ADA EZE", "bank_name": "Wema Bank"}
-        with patch("utility.wema.get_account_details", return_value=found) as fetch, \
-             patch("utility.wema.lift_debit_restriction") as pnd:
+        with patch("utility.wema.get_account_details", return_value=found) as fetch:
+            wallet = self._run()
+        self.assertEqual(wallet.account_number, "0123456789")
+        fetch.assert_called_once()
+
+    def test_the_operator_action_refuses_an_account_in_another_name(self):
+        found = {"success": True, "account_number": "0123456789",
+                 "account_name": "BOLA ADE", "bank_name": "Wema Bank"}
+        with patch("utility.wema.get_account_details", return_value=found):
             wallet = self._run()
         self.assertEqual(wallet.account_number, "")
-        fetch.assert_not_called()
-        pnd.assert_not_called()
-        self.assertIn("no funding account is available", " ".join(self.messages).lower())
+        self.assertIn("does not match", " ".join(self.messages).lower())
 
-    def test_no_wallet_product_is_consulted_at_all(self):
-        """Neither the BVN nor the NIN wallet product is asked any more.
-
-        This test previously pinned the search ORDER across both products and every
-        phone normalisation the bank might hold the customer under. That whole search
-        is gone, so the surviving assertion is the deliberate absence: nothing reaches
-        the rail. Kept rather than deleted, because a silent return of the phone
-        lookup should fail a test, not slip back in unnoticed.
-        """
-        calls = []
-
-        def by_product(phone, *, bvn=False):
-            calls.append(bvn)
-            return {"success": True, "account_number": "0123456789",
-                    "account_name": "ADA EZE", "bank_name": "Wema Bank"}
-
-        with patch("utility.wema.get_account_details", side_effect=by_product), \
-             patch("utility.wema.lift_debit_restriction", return_value={"success": True}):
+    def test_an_unverified_customer_is_not_looked_up(self):
+        self.user.bvn_verified = self.user.nin_verified = False
+        self.user.save(update_fields=["bvn_verified", "nin_verified"])
+        with patch("utility.wema.get_account_details") as fetch:
             wallet = self._run()
-        self.assertEqual(calls, [])
+        fetch.assert_not_called()
         self.assertEqual(wallet.account_number, "")
 
     def test_never_replaces_an_account_it_already_has(self):
