@@ -182,6 +182,16 @@ class FaceLinkTests(TestCase):
         flow.assert_called_once_with(self.pa, "nin", fallback_state=router.FACE_ID_STATE)
         self.assertIn("secure form", str(rep.call_args.args[1]))
 
+    def test_a_menu_number_leaves_the_upgrade_card(self):
+        # 2 Dec 2026: "8" then "7" (My account details) was answered with
+        # "Choose the upgrade you want" instead of the account details.
+        self.pa.state = router.KYC_UPGRADE_STATE
+        self.pa.save(update_fields=["state"])
+        with patch.object(router, "handle_inbound") as inbound:
+            router._advance_kyc(self.pa, self.user, MSISDN, "7")
+        inbound.assert_called_once_with(MSISDN, "7")
+        self.assertFalse(PendingAction.objects.filter(pk=self.pa.pk).exists())
+
     def test_tier2_does_not_present_hosted_identity_as_liveness(self):
         self.pa.state = router.KYC_UPGRADE_STATE
         self.pa.save(update_fields=["state"])
