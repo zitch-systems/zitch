@@ -338,6 +338,9 @@ class AcceptedCodeRecoveryTests(TestCase):
         read.assert_called_once_with("2348012340009", bvn=True)  # the attempt's identity
         pnd.assert_called_once()
         self.assertTrue(AuditLog.objects.filter(action="wema_account_recovered_after_code").exists())
+        # A brand-new account, like the code path's: no opening-balance spend hold.
+        from wallet.models import BankHistoryCheckpoint
+        self.assertFalse(BankHistoryCheckpoint.objects.get(wallet=wallet).opening_review_required)
 
     def test_no_accepted_code_means_no_bank_read(self):
         (wallet, _), read, _ = self.attach({"success": True, "account_number": "0123456789"})
