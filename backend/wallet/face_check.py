@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 PROOF_SALT = "wallet.tier2-face-proof.v1"
 PROOF_TTL_SECONDS = 15 * 60
 MAX_FRONTAL_FRAMES = 3
-MAX_TURN_FRAMES = 8
+MAX_TURN_FRAMES = 12  # the page's timed capture sends 12 over about 6 seconds
 UNAVAILABLE = ("Face checks are temporarily unavailable. Your details are saved; "
                "please try again shortly.")
 EXPIRED = "Your face check has expired. Please take it again."

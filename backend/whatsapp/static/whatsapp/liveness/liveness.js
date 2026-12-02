@@ -94,7 +94,17 @@
     });
   }
 
+  /** MediaPipe takes the WASM loader's global `ModuleFactory` and clears it on
+   * every start, successful or not. So the loader is added again before each
+   * one: without that, a second start (the CPU fallback after a GPU failure,
+   * or a retry after a slow download) always failed with "ModuleFactory not
+   * set". The loader only declares `var ModuleFactory`, so it can run twice. */
   function create(vision, assets, delegate) {
+    if (window.ModuleFactory) return start(vision, assets, delegate);
+    return addScript(assets.loader, assets.nonce).then(function () { return start(vision, assets, delegate); });
+  }
+
+  function start(vision, assets, delegate) {
     return vision.FaceLandmarker.createFromOptions(
       // An empty loader path tells MediaPipe the ModuleFactory is already
       // present (we loaded it with the page's nonce).
@@ -124,33 +134,46 @@
     });
   }
 
-  var loading = null;
+  var loading = null, scripts = null;
+
+  /** The MediaPipe bundle, added to the page once. A bundle that ran is never
+   * added again (its top-level names would clash); one that failed to download
+   * is tried again on the next call. */
+  function loadScripts(assets) {
+    if (scripts) return scripts;
+    // The CommonJS bundle writes its API onto a global `exports`.
+    window.exports = {};
+    var attempt = scripts = addScript(assets.bundle, assets.nonce).then(function () {
+      var vision = window.exports;
+      try { delete window.exports; } catch (e) { window.exports = undefined; }
+      if (!vision || !vision.FaceLandmarker || !vision.FilesetResolver) throw new Error('bundle');
+      return vision.FilesetResolver.isSimdSupported().then(function (simd) {
+        // Only the SIMD build is shipped (every current mobile browser has
+        // it); older engines take the timed capture instead.
+        if (!simd) throw new Error('simd');
+        return vision;
+      });
+    });
+    attempt.catch(function () { if (scripts === attempt) scripts = null; });
+    return scripts;
+  }
 
   /** Load the self-hosted model once. Rejects on an old browser, a blocked
    * network, no WASM SIMD, or after `timeoutMs`; the page then falls back to
-   * a manual photo. */
+   * a timed capture. A failed load is forgotten, so the next call tries again
+   * (the files it already fetched come from the browser cache): on 2 Dec 2026
+   * a 30-second limit failed a load that needed two minutes on a slow
+   * connection, and every retry on that page then had no model either. */
   function load(assets) {
     if (loading) return loading;
-    loading = new Promise(function (resolve, reject) {
+    var attempt = loading = new Promise(function (resolve, reject) {
       if (typeof WebAssembly !== 'object' || !window.Promise || !window.requestAnimationFrame) {
         reject(new Error('unsupported'));
         return;
       }
-      var timer = setTimeout(function () { reject(new Error('timeout')); }, assets.timeoutMs || 30000);
-      // The CommonJS bundle writes its API onto a global `exports`.
-      window.exports = {};
-      addScript(assets.bundle, assets.nonce).then(function () {
-        var vision = window.exports;
-        try { delete window.exports; } catch (e) { window.exports = undefined; }
-        if (!vision || !vision.FaceLandmarker || !vision.FilesetResolver) throw new Error('bundle');
-        return vision.FilesetResolver.isSimdSupported().then(function (simd) {
-          // Only the SIMD build is shipped (every current mobile browser has
-          // it); older engines take the manual photo instead.
-          if (!simd) throw new Error('simd');
-          return addScript(assets.loader, assets.nonce);
-        }).then(function () {
-          return create(vision, assets, 'GPU').catch(function () { return create(vision, assets, 'CPU'); });
-        });
+      var timer = setTimeout(function () { reject(new Error('timeout')); }, assets.timeoutMs || 180000);
+      loadScripts(assets).then(function (vision) {
+        return create(vision, assets, 'GPU').catch(function () { return create(vision, assets, 'CPU'); });
       }).then(function (lm) {
         clearTimeout(timer);
         resolve(lm);
@@ -159,6 +182,7 @@
         reject(error);
       });
     });
+    attempt.catch(function () { if (loading === attempt) loading = null; });
     return loading;
   }
 
