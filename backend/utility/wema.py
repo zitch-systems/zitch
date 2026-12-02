@@ -661,11 +661,10 @@ def _gateway_request_id(headers) -> str:
     return ""
 
 
-def _get(product: str, path: str, params: dict | None = None, *,
-         timeout: float | None = None) -> requests.Response:
+def _get(product: str, path: str, params: dict | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
         _gateway().get(_url(product, path), params=params or {},
-                       headers=_headers(product), timeout=timeout or REQUEST_TIMEOUT)))
+                       headers=_headers(product), timeout=REQUEST_TIMEOUT)))
 
 
 def _post(product: str, path: str, body: dict, params: dict | None = None) -> requests.Response:
@@ -2342,25 +2341,14 @@ def nip_fee_for(amount_naira, charges: list) -> Decimal | None:
     return None
 
 
-# 2 Dec 2026: OPay name enquiries hung for the full 30 s REQUEST_TIMEOUT. The
-# WhatsApp send-money form waits about 10 s for our answer, so the customer saw
-# "Couldn't load content" and the chat said "check the number". A name enquiry
-# is a read, so it gives up in time for the form to explain what happened.
-NAME_ENQUIRY_TIMEOUT = 8
-
-
 def resolve_account(account_number: str, bank_code: str) -> dict:
-    """Name enquiry — (account number, bank code) -> holder name.
-
-    A gateway that does not answer comes back with ``unreachable`` set, so the
-    caller can say the bank is not answering instead of blaming the number."""
+    """Name enquiry — (account number, bank code) -> holder name."""
     if not wema_live():
         if _mock_blocked():
             return {"success": False, "message": "Name enquiry is not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM"}
     try:
-        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}",
-                    timeout=NAME_ENQUIRY_TIMEOUT)
+        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}")
         data = resp.json()
         r = data.get("result") if isinstance(data, dict) else None
         r = r if isinstance(r, dict) else {}
@@ -2396,11 +2384,7 @@ def resolve_account(account_number: str, bank_code: str) -> dict:
                 _response_meta(resp, data), _trim(data),
             )
         return out
-    except requests.RequestException as exc:
-        log.warning("wema_name_enquiry_unanswered bank_code=%s account=%s error_type=%s",
-                    bank_code, _mask_account(account_number), type(exc).__name__)
-        return {**_unreachable(exc), "unreachable": True}
-    except ValueError as exc:
+    except (requests.RequestException, ValueError) as exc:
         return _unreachable(exc)
 
 
@@ -2545,38 +2529,7 @@ def _transfer_result(data: dict, reference: str, result: dict, *,
     }
 
 
-def _flagged_transfer(data, reference: str) -> dict | None:
-    """Wema's real-time screening refusal (announced 2 Dec 2026).
-
-    {"code": "403", "message": "Transaction not permitted to sender",
-     "PaymentReference": "...", "SessionId": "..."}
-
-    Wema: a flagged transaction must not be retried. It is a refusal, so the
-    money is returned. Only when the response names THIS transfer (or names none,
-    being the direct answer to our POST); a different PaymentReference is left to
-    the status lookup like any other response that does not identify us.
-    """
-    if not isinstance(data, dict):
-        return None
-    code = str(_ci_get(data, "code", default="") or "").strip()
-    message = str(_ci_get(data, "message", default="") or "")
-    if code != "403" or "not permitted" not in message.casefold():
-        return None
-    named = str(_ci_get(data, "PaymentReference", "paymentReference", default="") or "").strip()
-    if named and named != str(reference).strip():
-        return None
-    return {"success": False, "pending": False, "flagged": True, "no_retry": True,
-            "status": "FLAGGED", "reference": reference,
-            "platform_reference": str(_ci_get(data, "SessionId", "sessionId", default="") or ""),
-            "message": "Your bank declined this transfer. Nothing was sent.", "raw": data}
-
-
 def _parse_transfer(data: dict, reference: str, *, http_status: int | None = None) -> dict:
-    flagged = _flagged_transfer(data, reference)
-    if flagged is not None:
-        log.warning("wema_transfer_flagged ref=%s session=%s", reference,
-                    flagged["platform_reference"] or "-")
-        return flagged
     result = _transfer_result(data, reference, _transfer_payload(data), http_status=http_status)
     if str(result.get("reference") or "").strip() != str(reference).strip():
         result.update(success=False, pending=True, reference_mismatch=True,

@@ -2776,9 +2776,6 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
 
     res = payout_resolve_account(account, bank.bank_code)
     if not res.get("success"):
-        if res.get("unreachable"):
-            return render(error=f"{bank.name} isn't answering the name check right now. "
-                                "Nothing was sent - tap Continue to try again.")
         return render(
             error=f"Couldn't verify that account at {bank.name} - check the number.")
     name = (res.get("name") or "").strip() or "Bank recipient"

@@ -90,26 +90,3 @@ class NoPinAccountDetailsTests(TestCase):
             router._no_pin_read(user, MSISDN, "balance")
         details.assert_not_called()
         self.assertIn("set pin", "\n".join(replies))
-
-
-class NameCheckUnansweredTests(TestCase):
-    """2 Dec 2026: OPay's name check hung during Wema's NIP outage."""
-
-    def test_an_unanswered_name_check_leaves_nothing_open_and_asks_twice(self):
-        from transfers.models import Bank
-
-        user = _make_user()
-        bank = Bank.objects.create(code="opay", name="OPay", bank_code="100004", active=True)
-        pa = PendingAction.objects.create(
-            user=user, msisdn=MSISDN, action_type="transfer", state="account",
-            payload={"amount": "200", "account": "8166938327"},
-            expires_at=router._flow_deadline("idle"))
-        replies = []
-        with patch("whatsapp.router.payout_resolve_account",
-                   return_value={"success": False, "unreachable": True}) as lookup, \
-             patch("whatsapp.router.reply", side_effect=lambda m, t, **k: replies.append(t)):
-            router._resolve_and_confirm(pa, user, MSISDN, bank)
-        self.assertEqual(lookup.call_count, 2)
-        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN).exists())
-        self.assertIn("OPay isn't answering", replies[-1])
-        self.assertNotIn("check the number", replies[-1])
