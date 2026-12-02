@@ -784,6 +784,9 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
     wallet = get_or_create_wallet(user)
     if wallet.account_number:
         return wallet, "This wallet already has an account number."
+    recovered, detail = _attach_after_accepted_code(user)
+    if recovered is not None:
+        return recovered, detail
     sessions = WemaFaceSession.objects.filter(user=user)
     if using_bvn is not None:
         sessions = sessions.filter(identity_type="bvn" if using_bvn else "nin")
@@ -810,6 +813,58 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
                   failure_category=session.account_failure_category or "legacy_unknown")
         return None, "Account setup requires review; bank account creation is not confirmed."
     return None, "No funding account is available; waiting for a confirmed bank account callback."
+
+
+def _attach_after_accepted_code(user) -> tuple:
+    """Read back an account the bank created after accepting the customer's SMS code.
+
+    Accepting the code is the bank accepting account creation; the number follows
+    in the account callback and, on the bank's side, in the account-details read.
+    On 2 Dec 2026 the bank created an account and its callback was quarantined
+    (fixed since), and recovery never asked the bank again because only the
+    face-check route read accounts back. This is the same read and the same
+    attachment the code-check request makes (wallet.views), with the same later
+    holder-name check (finish_accepted_identity, run by the reconcile job).
+    It never asks the bank to create anything. Returns (None, detail) when there
+    is no accepted code or the bank has no account to give yet.
+    """
+    from utility import wema as wema_provider
+    from whatsapp.models import AuditLog
+    from .models import WemaProvisioningAttempt
+
+    # Any identity: callers pass using_bvn=user.bvn_verified, which is still False
+    # for a BVN customer until this very account lets the identity finish.
+    attempt = (WemaProvisioningAttempt.objects
+               .filter(user=user, status=WemaProvisioningAttempt.PENDING,
+                       otp_verified_at__isnull=False)
+               .order_by("-otp_verified_at", "-pk").first())
+    if attempt is None:
+        return None, "No accepted SMS code to recover from."
+    kind_bvn = attempt.identity_type == WemaProvisioningAttempt.BVN
+    lookup = wema_provider.get_account_details(user.phone or "", bvn=kind_bvn)
+    number = str(lookup.get("account_number") or "").strip()
+    if lookup.get("mock") or not lookup.get("success") or not re.fullmatch(r"[0-9]{10}", number):
+        log.info("wema_accepted_code_lookup_unresolved user=%s attempt=%s state=%s",
+                 user.pk, attempt.pk, lookup.get("account_lookup_state", "unknown"))
+        return None, "The bank has not returned the new account yet."
+    wallet, outcome = provision_wema_account(
+        user, account_number=number, account_name=lookup.get("account_name", ""),
+        bank_name=lookup.get("bank_name", ""), source="otp_recovery")
+    if outcome not in ("provisioned", "already"):
+        log.warning("wema_accepted_code_attach_refused user=%s outcome=%s", user.pk, outcome)
+        return None, "The new bank account could not be attached."
+    try:
+        pnd = wema_provider.lift_debit_restriction(number, bvn=kind_bvn)
+        if not pnd.get("success"):
+            log.warning("wema_pnd_lift_failed_recovery user=%s", user.pk)
+    except Exception:  # noqa: BLE001 - the account is attached; the hold is retried later
+        log.exception("wema_pnd_lift_error_recovery user=%s", user.pk)
+    AuditLog.objects.create(
+        actor_type="system", actor_id="accepted_code_recovery",
+        action="wema_account_recovered_after_code", target=f"user:{user.pk}",
+        after={"account_suffix": number[-4:], "identity_type": attempt.identity_type,
+               "attempt_id": attempt.pk})
+    return wallet, "Your new account was found and attached."
 
 
 def _name_tokens(value) -> set:

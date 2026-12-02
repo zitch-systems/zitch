@@ -254,6 +254,10 @@ class Command(BaseCommand):
                 # Attaching an account is not evidence of OTP or identity verification.
                 self.stdout.write(
                     f"wema_account_recovered user={user.id} source={source}")
+                # Nobody is in the chat when the sweep attaches an account; without
+                # this the customer is never told their number. Never raises.
+                from wallet.services import notify_funding_account_reconnected
+                notify_funding_account_reconnected(user)
             else:
                 recovery_failures += 1
                 self.stderr.write(

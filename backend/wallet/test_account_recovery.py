@@ -301,3 +301,53 @@ class AccountLookupEvidenceTests(TestCase):
             result = wema.get_account_details("2348012340001", bvn=True)
         self.assertFalse(result["success"])
         self.assertLessEqual(get.call_count, 3)  # one per product, not per spelling
+
+
+@override_settings(WEMA=FACE, API_BASE_URL="https://api.example")
+class AcceptedCodeRecoveryTests(TestCase):
+    """2 Dec 2026: the bank accepted a customer's SMS code and created the account,
+    the callback was lost, and recovery never asked the bank for it."""
+
+    def setUp(self):
+        from wallet.models import WemaProvisioningAttempt
+        self.user = User.objects.create_user(username="code", phone="2348012340009",
+            phone_verified=True, tier=1)
+        self.attempt = WemaProvisioningAttempt.objects.create(
+            user=self.user, tracking_id="T-35", identity_type="bvn",
+            identity_hash=hash_identifier(BVN), identity_last4="2222",
+            expires_at=timezone.now() + timedelta(minutes=10))
+        blocker = mock.patch("requests.sessions.Session.request",
+                             side_effect=AssertionError("Unexpected network"))
+        blocker.start()
+        self.addCleanup(blocker.stop)
+
+    def attach(self, lookup):
+        from wallet.services import attach_existing_bank_account
+        with mock.patch("utility.wema.get_account_details", return_value=lookup) as read, \
+                mock.patch("utility.wema.lift_debit_restriction",
+                           return_value={"success": True}) as pnd:
+            result = attach_existing_bank_account(self.user, using_bvn=False)
+        return result, read, pnd
+
+    def test_accepted_code_reads_the_account_back_and_attaches_it(self):
+        self.attempt.otp_verified_at = timezone.now()
+        self.attempt.save()
+        (wallet, _), read, pnd = self.attach({"success": True, "account_number": "0123456789",
+                                              "account_name": "ADA EZE", "bank_name": "Wema Bank"})
+        self.assertEqual(wallet.account_number, "0123456789")
+        read.assert_called_once_with("2348012340009", bvn=True)  # the attempt's identity
+        pnd.assert_called_once()
+        self.assertTrue(AuditLog.objects.filter(action="wema_account_recovered_after_code").exists())
+
+    def test_no_accepted_code_means_no_bank_read(self):
+        (wallet, _), read, _ = self.attach({"success": True, "account_number": "0123456789"})
+        self.assertIsNone(wallet)
+        read.assert_not_called()
+
+    def test_bank_without_an_account_yet_attaches_nothing(self):
+        self.attempt.otp_verified_at = timezone.now()
+        self.attempt.save()
+        (wallet, _), _, pnd = self.attach(ABSENT)
+        self.assertIsNone(wallet)
+        pnd.assert_not_called()
+        self.assertEqual(get_or_create_wallet(self.user).account_number or "", "")
