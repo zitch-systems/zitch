@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Alert, Pressable } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, Alert, Keyboard, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { getToken, getSessionGeneration } from '@/lib/secureStore';
 import { apiPost, publicPost } from '@/lib/api';
@@ -10,7 +10,8 @@ import { transfersService } from '@/lib/services/transfers';
 import { isBiometricAvailable, authenticate } from '@/lib/biometrics';
 import ZIcon from '@/components/design/ZIcon';
 import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
-import { Label, Segmented, ConfirmSheet, BalanceHint, Monogram } from '@/components/design/flowkit';
+import { Label, Segmented, ConfirmSheet, BalanceHint, Monogram, BankLogo } from '@/components/design/flowkit';
+import { searchBanks, type BankOption } from '@/lib/bankSearch';
 import Receipt from '@/components/design/Receipt';
 import { notify } from '@/components/design/Notify';
 import { useTheme, font } from '@/lib/theme';
@@ -21,7 +22,7 @@ import { normalizeAmountInput, MIN_TRANSFER } from '@/lib/amounts';
 // Mirrors backend User.LARGE_TXN_THRESHOLD — drives the device biometric step-up.
 const LARGE_TXN = 100000;
 type Step = null | 'confirm' | 'pin';
-type Bank = { code: string; name: string; color: string };
+type Bank = BankOption;
 type Beneficiary = {
   id: number; name: string; account_number: string; bank_name: string; bank_code?: string; initials: string; color: string;
   display_name?: string; saved?: boolean; last_sent_at?: string | null;
@@ -64,6 +65,10 @@ const SendMoney = () => {
   const [amt, setAmt] = useState('');
   const [note, setNote] = useState('');
   const [bankSheet, setBankSheet] = useState(false);
+  // Typing in the Bank field (null = not typing: the field shows the chosen
+  // bank) and the search box at the top of the bank sheet.
+  const [bankTyping, setBankTyping] = useState<string | null>(null);
+  const [bankQuery, setBankQuery] = useState('');
   const [step, setStep] = useState<Step>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -157,12 +162,14 @@ const SendMoney = () => {
     return () => { cancelled = true; clearTimeout(t); };
   }, [acct, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const sheetBanks = useMemo(() => searchBanks(banks, bankQuery), [banks, bankQuery]);
+
   // Manual override: resolve at the specific bank the user picks from the sheet.
   const chooseBank = async (b: Bank) => {
     if (!isCurrentSession()) return;
     const requestedAccount = acct;
     const generation = ++bankResolveGeneration.current;
-    setBank(b); setBankSheet(false); setMatches([]); setBankName(''); setBankNameFor(''); setBankErr('');
+    setBank(b); setBankSheet(false); setBankTyping(null); setBankQuery(''); Keyboard.dismiss(); setMatches([]); setBankName(''); setBankNameFor(''); setBankErr('');
     if (requestedAccount.length !== 10) { setResolvingBank(false); return; }
     setResolvingBank(true);
     try {
@@ -518,17 +525,40 @@ const SendMoney = () => {
             prefix={<ZIcon name="bank" size={18} color={c.ink3} />}
           />
           <View style={{ height: 14 }} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Select bank" onPress={() => setBankSheet(true)}>
-            <Field
-              label="Bank"
-              value={bank?.name || ''}
-              editable={false}
-              placeholder={resolvingBank ? 'Detecting…' : 'Select bank'}
-              prefix={bank ? <View style={{ width: 18, height: 18, borderRadius: 5, backgroundColor: bank.color }} /> : <ZIcon name="bank" size={18} color={c.ink3} />}
-              suffix={<ZIcon name="down" size={16} color={c.ink3} />}
-              pointerEvents="none"
-            />
-          </Pressable>
+          {/* Type a bank's name here, or open the full list with the arrow. */}
+          <Field
+            label="Bank"
+            accessibilityLabel="Bank"
+            value={bankTyping ?? (bank?.name || '')}
+            onChangeText={setBankTyping}
+            onFocus={() => setBankTyping('')}
+            onBlur={() => setBankTyping(null)}
+            autoCapitalize="words"
+            autoCorrect={false}
+            returnKeyType="search"
+            placeholder={resolvingBank ? 'Detecting…' : bankTyping === null ? 'Select bank' : bank ? `${bank.name} · type to change` : 'Type a bank name'}
+            prefix={bank && bankTyping === null ? <BankLogo name={bank.name} color={bank.color} logo={bank.logo} size={26} /> : <ZIcon name={bankTyping === null ? 'bank' : 'search'} size={18} color={c.ink3} />}
+            suffix={(
+              <Pressable accessibilityRole="button" accessibilityLabel="Select bank" hitSlop={12} onPress={() => { Keyboard.dismiss(); setBankTyping(null); setBankQuery(''); setBankSheet(true); }} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
+                <ZIcon name="down" size={16} color={c.ink3} />
+              </Pressable>
+            )}
+          />
+          {bankTyping !== null && bankTyping.trim() ? (() => {
+            const found = searchBanks(banks, bankTyping).slice(0, 6);
+            return (
+              <View testID="bank-suggestions" style={{ marginTop: 8, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, paddingHorizontal: 12 }}>
+                {found.length === 0 ? (
+                  <Text style={{ paddingVertical: 14, color: c.ink3, fontFamily: font.regular, fontSize: 13.5 }}>{banksLoading ? 'Loading banks…' : `No bank matches “${bankTyping.trim()}”.`}</Text>
+                ) : found.map((b, i) => (
+                  <Pressable key={b.code} accessibilityRole="button" accessibilityLabel={b.name} onPress={() => chooseBank(b)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: c.line }}>
+                    <BankLogo name={b.name} color={b.color} logo={b.logo} size={32} />
+                    <Text style={{ flex: 1, fontFamily: font.semibold, color: c.ink1 }}>{b.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            );
+          })() : null}
           {resolvingBank ? (
             <Text style={{ color: c.ink3, fontFamily: font.medium, fontSize: 12.5, marginTop: 8 }}>Detecting bank…</Text>
           ) : matches.length > 1 ? (
@@ -656,13 +686,35 @@ const SendMoney = () => {
       )}
 
       {/* Bank picker */}
-      <Sheet open={bankSheet} onClose={() => setBankSheet(false)} title="Select bank">
+      <Sheet
+        open={bankSheet}
+        onClose={() => setBankSheet(false)}
+        title="Select bank"
+        header={banks.length > 0 ? (
+          <Field
+            accessibilityLabel="Search banks"
+            value={bankQuery}
+            onChangeText={setBankQuery}
+            placeholder="Search banks"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            prefix={<ZIcon name="search" size={18} color={c.ink3} />}
+            suffix={bankQuery ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Clear bank search" hitSlop={12} onPress={() => setBankQuery('')}>
+                <ZIcon name="x" size={16} color={c.ink3} />
+              </Pressable>
+            ) : undefined}
+          />
+        ) : undefined}
+      >
         {banksLoading ? <Text style={{ color: c.ink2, marginBottom: 12 }}>Loading banks…</Text> : banks.length === 0 ? <View><Text style={{ color: c.ink2, marginBottom: 12 }}>We could not load the bank list. Check your connection and try again.</Text><Btn label="Retry bank list" variant="outline" onPress={() => setBankRevision((value) => value + 1)} /></View> : null}
-        {banks.map((b, i) => (
+        {banks.length > 0 && sheetBanks.length === 0 ? (
+          <Text style={{ color: c.ink3, fontFamily: font.regular, paddingVertical: 18, textAlign: 'center' }}>{`No bank matches “${bankQuery.trim()}”.`}</Text>
+        ) : null}
+        {sheetBanks.map((b, i) => (
           <Pressable key={b.code} accessibilityRole="button" accessibilityLabel={b.name} onPress={() => chooseBank(b)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: c.line }}>
-            <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: b.color, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: '#fff', fontFamily: font.extrabold, fontSize: 13 }}>{(b.name || '').replace(/[^A-Za-z ]/g, '').split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase()}</Text>
-            </View>
+            <BankLogo name={b.name} color={b.color} logo={b.logo} size={36} />
             <Text style={{ flex: 1, fontFamily: font.semibold, color: c.ink1 }}>{b.name}</Text>
             {bank?.code === b.code && <ZIcon name="check" size={18} color={c.brand} />}
           </Pressable>

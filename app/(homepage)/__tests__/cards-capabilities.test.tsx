@@ -22,6 +22,7 @@ jest.mock('@/lib/services/cards', () => ({
     transactions: (...args: unknown[]) => mockTransactions(...args),
   },
 }));
+jest.mock('@/lib/features', () => ({ features: { cards: true } }));
 jest.mock('@/lib/secureStore', () => ({ getToken: jest.fn().mockResolvedValue('token') }));
 jest.mock('@/lib/pendingSpend', () => ({
   acquireSpendAttempt: jest.fn(),

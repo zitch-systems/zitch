@@ -98,21 +98,29 @@ jest.mock('@/components/design/ui', () => {
   return {
     Screen: ({ children }: { children: ReactNode }) => ReactActual.createElement(View, null, children),
     Header: () => null,
-    Field: ({ label, placeholder, value, onChangeText }: {
+    Field: ({ label, placeholder, value, onChangeText, onFocus, onBlur, suffix, accessibilityLabel }: {
       label?: string; placeholder?: string; value: string; onChangeText?: (value: string) => void;
-    }) => ReactActual.createElement(TextInput, {
-      accessibilityLabel: label || placeholder,
-      value,
-      onChangeText,
-    }),
+      onFocus?: () => void; onBlur?: () => void; suffix?: ReactNode; accessibilityLabel?: string;
+    }) => ReactActual.createElement(
+      View,
+      null,
+      ReactActual.createElement(TextInput, {
+        accessibilityLabel: accessibilityLabel || label || placeholder,
+        value,
+        onChangeText,
+        onFocus,
+        onBlur,
+      }),
+      suffix,
+    ),
     Btn: ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) =>
       ReactActual.createElement(
         Pressable,
         { accessibilityLabel: label, onPress, disabled },
         ReactActual.createElement(NativeText, null, label),
       ),
-    Sheet: ({ open, children }: { open: boolean; children: ReactNode }) => open
-      ? ReactActual.createElement(View, null, children)
+    Sheet: ({ open, children, header }: { open: boolean; children: ReactNode; header?: ReactNode }) => open
+      ? ReactActual.createElement(View, null, header, children)
       : null,
     PinPad: ({ onComplete }: { onComplete: (pin: string) => void }) =>
       ReactActual.createElement(Pressable, {
@@ -152,6 +160,7 @@ jest.mock('@/components/design/flowkit', () => {
       : null,
     BalanceHint: () => null,
     Monogram: () => null,
+    BankLogo: ({ logo }: { logo?: string }) => ReactActual.createElement(View, { testID: 'bank-logo', logo } as object),
   };
 });
 
@@ -344,14 +353,14 @@ describe('SendMoney recipient response binding', () => {
     });
 
     let firstRequest!: Promise<void>;
-    await act(async () => { pressAncestor(control(tree, 'Bank')); });
+    await act(async () => { control(tree, 'Select bank').props.onPress(); });
     await act(async () => {
       firstRequest = pressText(tree, 'Bank A');
       await Promise.resolve();
     });
     expect(control(tree, 'Continue').props.disabled).toBe(true);
 
-    await act(async () => { pressAncestor(control(tree, 'Bank')); });
+    await act(async () => { control(tree, 'Select bank').props.onPress(); });
     await act(async () => { await pressText(tree, 'Bank B'); });
     expect(control(tree, 'Continue').props.disabled).toBe(false);
     expect(tree.root.findAllByType(Text).some((node) =>
@@ -415,7 +424,7 @@ describe('SendMoney recipient response binding', () => {
       control(tree, 'Account number').props.onChangeText('0123456789');
       control(tree, 'Enter amount').props.onChangeText('1000');
     });
-    await act(async () => { pressAncestor(control(tree, 'Bank')); });
+    await act(async () => { control(tree, 'Select bank').props.onPress(); });
     await act(async () => { await pressText(tree, 'Bank A'); });
 
     expect(control(tree, 'Continue').props.disabled).toBe(true);
@@ -439,7 +448,7 @@ describe('SendMoney recipient response binding', () => {
       control(tree, 'Account number').props.onChangeText('0123456789');
       control(tree, 'Enter amount').props.onChangeText('1000');
     });
-    await act(async () => { pressAncestor(control(tree, 'Bank')); });
+    await act(async () => { control(tree, 'Select bank').props.onPress(); });
     await act(async () => { await pressText(tree, 'Bank A'); });
     await act(async () => { control(tree, 'Continue').props.onPress(); });
 
@@ -683,6 +692,62 @@ describe('SendMoney recipient response binding', () => {
     expect(JSON.stringify(tree.toJSON())).not.toContain('Transfer processing');
     expect(control(tree, 'Continue')).toBeTruthy();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Submit PIN' })).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('lets the customer type in the Bank field and pick a suggestion', async () => {
+    loadBankCatalogue();
+    mockResolveBank.mockResolvedValue({ success: true, name: 'Typed Holder' });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<SendMoney />); });
+    await act(async () => { control(tree, 'Account number').props.onChangeText('0123456789'); });
+    const bankField = () => control(tree, 'Bank');
+    await act(async () => { bankField().props.onFocus(); });
+    expect(tree.root.findAllByProps({ testID: 'bank-suggestions' })).toHaveLength(0);
+    await act(async () => { bankField().props.onChangeText('bank b'); });
+    expect(bankField().props.value).toBe('bank b');
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Bank A' })).toHaveLength(0);
+    await act(async () => { control(tree, 'Bank B').props.onPress(); });
+    expect(mockResolveBank).toHaveBeenCalledWith('0123456789', 'bank-b');
+    expect(bankField().props.value).toBe('Bank B');
+    expect(tree.root.findAllByProps({ testID: 'bank-suggestions' })).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('says so when no bank matches what was typed, and restores the chosen bank on blur', async () => {
+    loadBankCatalogue();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<SendMoney />); });
+    await act(async () => { control(tree, 'Select bank').props.onPress(); });
+    await act(async () => { control(tree, 'Bank A').props.onPress(); });
+    await act(async () => { control(tree, 'Bank').props.onFocus(); });
+    await act(async () => { control(tree, 'Bank').props.onChangeText('zzz'); });
+    expect(JSON.stringify(tree.toJSON())).toContain('No bank matches');
+    await act(async () => { control(tree, 'Bank').props.onBlur(); });
+    expect(control(tree, 'Bank').props.value).toBe('Bank A');
+    act(() => tree.unmount());
+  });
+
+  it('searches the bank list from a box at the top of the sheet and shows each bank logo', async () => {
+    mockGetToken.mockResolvedValue('session-token');
+    mockApiPost.mockResolvedValue({ json: async () => ({ beneficiaries: [] }) });
+    global.fetch = jest.fn(async () => ({
+      json: async () => ({
+        banks: [
+          { code: 'gtb', name: 'GTBank', color: '#111111', logo: 'https://logos.example/gtb.png', aliases: ['guaranty trust'] },
+          { code: 'opay', name: 'OPay', color: '#222222', logo: '' },
+        ],
+      }),
+    })) as any;
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<SendMoney />); });
+    await act(async () => { control(tree, 'Select bank').props.onPress(); });
+    expect(tree.root.findAll((n) => n.props.testID === 'bank-logo' && typeof n.type === 'string').map((n) => n.props.logo)).toEqual(['https://logos.example/gtb.png', '']);
+    await act(async () => { control(tree, 'Search banks').props.onChangeText('guaranty'); });
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'OPay' })).toHaveLength(0);
+    expect(control(tree, 'GTBank')).toBeTruthy();
+    await act(async () => { control(tree, 'Search banks').props.onChangeText('zzz'); });
+    expect(JSON.stringify(tree.toJSON())).toContain('No bank matches');
     act(() => tree.unmount());
   });
 
