@@ -1791,13 +1791,16 @@ def funding_account_get(account_reference: str) -> dict:
 
 
 # --- Payout (bank transfer) dispatch — partner bank ---
-def payout_resolve_account(account_number: str, bank_code: str) -> dict:
+def payout_resolve_account(account_number: str, bank_code: str, *,
+                           timeout: tuple[float, float] | None = None) -> dict:
     """Recipient name enquiry via partner bank.
 
     Returns {success, name, ...}. partner bank resolves by (account_number, bank_code); no
     securityInfo is needed for enquiry."""
     from . import wema
-    return wema.resolve_account(account_number, bank_code)
+    if timeout is None:
+        return wema.resolve_account(account_number, bank_code)
+    return wema.resolve_account(account_number, bank_code, timeout=timeout)
 
 
 def payout_send(amount_naira, reference: str, narration: str, bank_code: str,

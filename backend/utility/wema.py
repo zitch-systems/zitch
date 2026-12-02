@@ -661,10 +661,11 @@ def _gateway_request_id(headers) -> str:
     return ""
 
 
-def _get(product: str, path: str, params: dict | None = None) -> requests.Response:
+def _get(product: str, path: str, params: dict | None = None, *,
+         timeout: tuple[float, float] | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
         _gateway().get(_url(product, path), params=params or {},
-                       headers=_headers(product), timeout=REQUEST_TIMEOUT)))
+                       headers=_headers(product), timeout=timeout if timeout is not None else REQUEST_TIMEOUT)))
 
 
 def _post(product: str, path: str, body: dict, params: dict | None = None) -> requests.Response:
@@ -2341,14 +2342,16 @@ def nip_fee_for(amount_naira, charges: list) -> Decimal | None:
     return None
 
 
-def resolve_account(account_number: str, bank_code: str) -> dict:
+def resolve_account(account_number: str, bank_code: str, *,
+                    timeout: tuple[float, float] | None = None) -> dict:
     """Name enquiry — (account number, bank code) -> holder name."""
     if not wema_live():
         if _mock_blocked():
             return {"success": False, "message": "Name enquiry is not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM"}
     try:
-        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}")
+        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}",
+                    timeout=timeout)
         data = resp.json()
         r = data.get("result") if isinstance(data, dict) else None
         r = r if isinstance(r, dict) else {}
@@ -2385,7 +2388,9 @@ def resolve_account(account_number: str, bank_code: str) -> dict:
             )
         return out
     except (requests.RequestException, ValueError) as exc:
-        return _unreachable(exc)
+        log.warning("wema_name_enquiry_unanswered bank_code=%s account=%s error_type=%s",
+                    bank_code, _mask_account(account_number), type(exc).__name__)
+        return {**_unreachable(exc), "unreachable": True}
 
 
 TRANSFER_SETTLED_STATUSES = {

@@ -173,6 +173,13 @@ class WemaLiveTests(SimpleTestCase):
             "/create-account-face/api/partnership/tier1-nin-withoutOtp-v2"))
         self.assertEqual(mock_post.call_args.kwargs["json"]["nin"], "12345678901")
 
+    @patch("utility.wema.requests.get", side_effect=requests.ReadTimeout)
+    def test_interactive_name_enquiry_uses_supplied_timeout(self, mock_get):
+        result = wema.resolve_account("0123456789", "035", timeout=(2, 4))
+        self.assertFalse(result["success"])
+        self.assertTrue(result["unreachable"])
+        self.assertEqual(mock_get.call_args.kwargs["timeout"], (2, 4))
+
     @patch("utility.wema.requests.get")
     def test_name_enquiry_live(self, mock_get):
         mock_get.return_value = _resp({"result": {"accountName": "ADA EZE", "bankCode": "035"},

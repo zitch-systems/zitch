@@ -462,12 +462,27 @@ class SendMoneyFormTests(_SendBase):
                 self.assertIn(wanted, resp["data"]["error"])
                 self.assertEqual(resp["data"]["balance"], "Available balance ₦20,000.00")
 
+    def test_bank_timeout_keeps_form_open_and_requires_name_check_on_retry(self):
+        pa, _ = self.open()
+        data = {"account_number": "0123456789", "bank": "gtbank", "amount": "5000"}
+        with patch("utility.providers.payout_resolve_account",
+                   side_effect=[{"success": False, "unreachable": True}, RESOLVED]):
+            unavailable = self.submit(pa, **data)
+            self.assertEqual(unavailable["screen"], flows.SEND_MONEY)
+            self.assertIn("Nothing was sent", unavailable["data"]["error"])
+            pa.refresh_from_db()
+            self.assertEqual(pa.state, flows.FLOW_FORM_STATE)
+            self.assertFalse(Transaction.objects.filter(user=pa.user, direction=Transaction.OUT).exists())
+            confirmed = self.submit(pa, **data)
+        self.assertEqual(confirmed["screen"], flows.PIN_CHAIN)
+        self.assertIn("JOHN DOE", confirmed["data"]["recipient"])
+
     def test_a_typed_bank_name_check_then_pin(self):
         pa, _ = self.open()
         with patch("utility.providers.payout_resolve_account", return_value=RESOLVED) as enquiry:
             confirm = self.submit(pa, account_number="0123456789", bank="gtbank",
                                   amount="5000", narration="Rent")
-        enquiry.assert_called_once_with("0123456789", "058")
+        enquiry.assert_called_once_with("0123456789", "058", timeout=(2, 4))
         self.assertEqual(confirm["screen"], flows.PIN_CHAIN)
         self.assertEqual(confirm["data"]["recipient"], "To: JOHN DOE")
         self.assertIn("Account: GTBank · ", confirm["data"]["details"])
