@@ -334,6 +334,27 @@ def _callback_reference(body: dict) -> str:
 # ---------------------------------------------------------------------------
 # 1. Account Creation callback (requestType 2)
 # ---------------------------------------------------------------------------
+def _account_envelope(body: dict) -> dict:
+    """The account/address callback with its keys in one spelling.
+
+    Wema documents {title, message, requestType, data: {nuban, nubanName, ...}},
+    but production (2 Dec 2026) sent {Title, Message, Request: 2, Data: {NUBAN,
+    NUBANName, NUBANStatus, PhoneNumber, Email, Type, CustomerID, RequestId}}.
+    Matching the documented spelling only quarantined the first real account the
+    bank opened for us. Keys are matched case-insensitively, ``Request`` counts as
+    ``requestType`` when it is a plain value, and ``data`` keys come back lower-case.
+    """
+    top = {str(key).casefold(): value for key, value in (body or {}).items()}
+    raw = top.get("data")
+    data = ({str(key).casefold(): value for key, value in raw.items()}
+            if isinstance(raw, dict) else raw)
+    request_type = top.get("requesttype")
+    if request_type in (None, "") and isinstance(top.get("request"), (int, str)):
+        request_type = top.get("request")
+    return {"title": top.get("title"), "message": top.get("message"),
+            "requestType": request_type, "data": data}
+
+
 @wema_callback("account")
 def wema_account_callback(request):
     """The bank delivers the freshly minted NUBAN here.
@@ -345,7 +366,7 @@ def wema_account_callback(request):
     the authenticated holder-name check. The callback alone cannot lift KYC.
     Always answers 200 — a non-2xx invites a retry of an already recorded event.
     """
-    body = request.wema_body
+    body = _account_envelope(request.wema_body)
     # The address-verification result has this callback's envelope. Wema may send
     # it here; an account that is already ours is never "provisioned" again, so
     # without this it would vanish as a no-op.
@@ -362,14 +383,14 @@ def wema_account_callback(request):
     # a bad bank payload into a 500 and retry storm instead of quarantining it.
     raw_data = body.get("data")
     data = raw_data if isinstance(raw_data, dict) else {}
-    nuban = str(data.get("nuban") or data.get("accountNumber") or
-                data.get("account_number") or data.get("walletNumber") or "").strip()
-    phone = str(data.get("phoneNumber") or data.get("phone") or "").strip()
-    email = str(data.get("email") or data.get("emailAddress") or "").strip()
-    name = str(data.get("nubanName") or data.get("accountName") or
+    nuban = str(data.get("nuban") or data.get("accountnumber") or
+                data.get("account_number") or data.get("walletnumber") or "").strip()
+    phone = str(data.get("phonenumber") or data.get("phone") or "").strip()
+    email = str(data.get("email") or data.get("emailaddress") or "").strip()
+    name = str(data.get("nubanname") or data.get("accountname") or
                data.get("account_name") or "").strip()
-    status = str(data.get("nubanStatus") or data.get("status") or
-                 data.get("walletStatus") or "").strip()
+    status = str(data.get("nubanstatus") or data.get("status") or
+                 data.get("walletstatus") or "").strip()
 
     valid_schema = (
         str(body.get("requestType") or "").strip() == "2"
@@ -1376,11 +1397,13 @@ def wema_address_callback(request):
     A refusal stops the wait and is reported to the customer in WhatsApp; a
     pass is never announced. Always answers 200.
     """
-    body = request.wema_body
+    raw_body = request.wema_body
+    body = _account_envelope(raw_body)
     outcome = address_callback_outcome(body)
     data = body.get("data") if isinstance(body.get("data"), dict) else {}
-    account = re.sub(r"\D", "", str(data.get("nuban") or data.get("accountNumber")
-                                     or body.get("nuban") or body.get("accountNumber") or ""))
+    top = {str(key).casefold(): value for key, value in (raw_body or {}).items()}
+    account = re.sub(r"\D", "", str(data.get("nuban") or data.get("accountnumber")
+                                     or top.get("nuban") or top.get("accountnumber") or ""))
     log.info("wema_address_cb account=%s outcome=%s ip=%s",
              _fingerprint(account) if account else "-", outcome or "unclear", request.wema_ip)
     request.wema_action = "address:" + settle_address_verification(account, outcome)
