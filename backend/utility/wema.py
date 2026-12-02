@@ -2545,7 +2545,38 @@ def _transfer_result(data: dict, reference: str, result: dict, *,
     }
 
 
+def _flagged_transfer(data, reference: str) -> dict | None:
+    """Wema's real-time screening refusal (announced 2 Dec 2026).
+
+    {"code": "403", "message": "Transaction not permitted to sender",
+     "PaymentReference": "...", "SessionId": "..."}
+
+    Wema: a flagged transaction must not be retried. It is a refusal, so the
+    money is returned. Only when the response names THIS transfer (or names none,
+    being the direct answer to our POST); a different PaymentReference is left to
+    the status lookup like any other response that does not identify us.
+    """
+    if not isinstance(data, dict):
+        return None
+    code = str(_ci_get(data, "code", default="") or "").strip()
+    message = str(_ci_get(data, "message", default="") or "")
+    if code != "403" or "not permitted" not in message.casefold():
+        return None
+    named = str(_ci_get(data, "PaymentReference", "paymentReference", default="") or "").strip()
+    if named and named != str(reference).strip():
+        return None
+    return {"success": False, "pending": False, "flagged": True, "no_retry": True,
+            "status": "FLAGGED", "reference": reference,
+            "platform_reference": str(_ci_get(data, "SessionId", "sessionId", default="") or ""),
+            "message": "Your bank declined this transfer. Nothing was sent.", "raw": data}
+
+
 def _parse_transfer(data: dict, reference: str, *, http_status: int | None = None) -> dict:
+    flagged = _flagged_transfer(data, reference)
+    if flagged is not None:
+        log.warning("wema_transfer_flagged ref=%s session=%s", reference,
+                    flagged["platform_reference"] or "-")
+        return flagged
     result = _transfer_result(data, reference, _transfer_payload(data), http_status=http_status)
     if str(result.get("reference") or "").strip() != str(reference).strip():
         result.update(success=False, pending=True, reference_mismatch=True,
