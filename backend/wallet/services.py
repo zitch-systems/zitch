@@ -795,6 +795,21 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
         recovered, detail = _attach_existing_customer_account(user, session)
         if recovered is not None:
             return recovered, detail
+    else:
+        # 2 Dec 2026: four verified customers from Aug-Sep had accounts at the
+        # bank that were never attached. Their callbacks never arrived and every
+        # lookup used the 234... spelling the bank does not file under (#791), so
+        # this sweep waited for a callback that would never come. Ask the bank,
+        # and attach only on the existing-customer rules (verified identity,
+        # holder-name match, opening review kept).
+        for kind in ("bvn", "nin"):
+            if getattr(user, f"{kind}_verified", False):
+                recovered, detail = _attach_verified_customer_account(
+                    user, kind, session_id=session.pk if session else None)
+                if recovered is not None or "does not match" in detail:
+                    # A holder-name mismatch needs a person; say so, not "waiting".
+                    return recovered, detail
+                break
     if (session and session.account_state == "awaiting_callback"
             and session.updated >= timezone.now() - timedelta(hours=1)):
         return None, "Account creation was accepted; awaiting the bank's account callback."
@@ -883,10 +898,20 @@ def _attach_existing_customer_account(user, session) -> tuple:
     The attachment carries an opening review, because an account that existed
     before this wallet may already hold money or history.
     """
+    return _attach_verified_customer_account(user, session.identity_type, session_id=session.pk)
+
+
+def _attach_verified_customer_account(user, kind, *, session_id=None) -> tuple:
+    """Attach the account the bank holds for a verified customer, on a name match.
+
+    The rules of _attach_existing_customer_account, which this serves: the
+    identity is verified, the bank's holder name shares the customer's first and
+    last name, the number is not retired or on another wallet, and the account
+    keeps an opening-balance review because it may predate this wallet.
+    """
     from utility import wema as wema_provider
     from whatsapp.models import AuditLog
 
-    kind = session.identity_type
     if kind not in ("bvn", "nin") or not getattr(user, f"{kind}_verified", False):
         return None, "Identity is not verified for this account lookup."
     lookup = wema_provider.get_account_details(user.phone or "", bvn=kind == "bvn")
@@ -909,7 +934,7 @@ def _attach_existing_customer_account(user, session) -> tuple:
     AuditLog.objects.create(
         actor_type="system", actor_id="existing_customer_lookup",
         action="wema_existing_account_attached", target=f"user:{user.pk}",
-        after={"account_suffix": number[-4:], "identity_type": kind, "session_id": session.pk})
+        after={"account_suffix": number[-4:], "identity_type": kind, "session_id": session_id})
     return wallet, "Your existing Wema account was found and attached."
 
 
