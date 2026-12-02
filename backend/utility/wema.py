@@ -661,10 +661,11 @@ def _gateway_request_id(headers) -> str:
     return ""
 
 
-def _get(product: str, path: str, params: dict | None = None) -> requests.Response:
+def _get(product: str, path: str, params: dict | None = None, *,
+         timeout: float | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
         _gateway().get(_url(product, path), params=params or {},
-                       headers=_headers(product), timeout=REQUEST_TIMEOUT)))
+                       headers=_headers(product), timeout=timeout or REQUEST_TIMEOUT)))
 
 
 def _post(product: str, path: str, body: dict, params: dict | None = None) -> requests.Response:
@@ -2341,14 +2342,25 @@ def nip_fee_for(amount_naira, charges: list) -> Decimal | None:
     return None
 
 
+# 2 Dec 2026: OPay name enquiries hung for the full 30 s REQUEST_TIMEOUT. The
+# WhatsApp send-money form waits about 10 s for our answer, so the customer saw
+# "Couldn't load content" and the chat said "check the number". A name enquiry
+# is a read, so it gives up in time for the form to explain what happened.
+NAME_ENQUIRY_TIMEOUT = 8
+
+
 def resolve_account(account_number: str, bank_code: str) -> dict:
-    """Name enquiry — (account number, bank code) -> holder name."""
+    """Name enquiry — (account number, bank code) -> holder name.
+
+    A gateway that does not answer comes back with ``unreachable`` set, so the
+    caller can say the bank is not answering instead of blaming the number."""
     if not wema_live():
         if _mock_blocked():
             return {"success": False, "message": "Name enquiry is not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM"}
     try:
-        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}")
+        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}",
+                    timeout=NAME_ENQUIRY_TIMEOUT)
         data = resp.json()
         r = data.get("result") if isinstance(data, dict) else None
         r = r if isinstance(r, dict) else {}
@@ -2384,7 +2396,11 @@ def resolve_account(account_number: str, bank_code: str) -> dict:
                 _response_meta(resp, data), _trim(data),
             )
         return out
-    except (requests.RequestException, ValueError) as exc:
+    except requests.RequestException as exc:
+        log.warning("wema_name_enquiry_unanswered bank_code=%s account=%s error_type=%s",
+                    bank_code, _mask_account(account_number), type(exc).__name__)
+        return {**_unreachable(exc), "unreachable": True}
+    except ValueError as exc:
         return _unreachable(exc)
 
 
