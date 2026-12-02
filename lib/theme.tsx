@@ -1,21 +1,25 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  Manrope_400Regular,
-  Manrope_500Medium,
-  Manrope_600SemiBold,
-  Manrope_700Bold,
-  Manrope_800ExtraBold,
-} from '@expo-google-fonts/manrope';
+// The fonts are loaded from assets/fonts, not from @expo-google-fonts: those
+// copies are the same files with one glyph added, the naira sign (U+20A6),
+// which Manrope, Sora and DM Sans all lack. Without it every amount drew its
+// symbol in the phone's fallback font, at a different weight, height and
+// baseline from the digits. scripts/build-naira-fonts.py makes the copies.
 // Home (design A) pairs Sora for headings and figures with DM Sans for text.
-// Each weight is imported on its own so only these files are bundled.
-import { Sora_600SemiBold } from '@expo-google-fonts/sora/600SemiBold';
-import { Sora_700Bold } from '@expo-google-fonts/sora/700Bold';
-import { Sora_800ExtraBold } from '@expo-google-fonts/sora/800ExtraBold';
-import { DMSans_400Regular } from '@expo-google-fonts/dm-sans/400Regular';
-import { DMSans_500Medium } from '@expo-google-fonts/dm-sans/500Medium';
-import { DMSans_600SemiBold } from '@expo-google-fonts/dm-sans/600SemiBold';
-import { DMSans_700Bold } from '@expo-google-fonts/dm-sans/700Bold';
+/* eslint-disable @typescript-eslint/no-require-imports */
+const Manrope_400Regular = require('../assets/fonts/Manrope_400Regular.ttf');
+const Manrope_500Medium = require('../assets/fonts/Manrope_500Medium.ttf');
+const Manrope_600SemiBold = require('../assets/fonts/Manrope_600SemiBold.ttf');
+const Manrope_700Bold = require('../assets/fonts/Manrope_700Bold.ttf');
+const Manrope_800ExtraBold = require('../assets/fonts/Manrope_800ExtraBold.ttf');
+const Sora_600SemiBold = require('../assets/fonts/Sora_600SemiBold.ttf');
+const Sora_700Bold = require('../assets/fonts/Sora_700Bold.ttf');
+const Sora_800ExtraBold = require('../assets/fonts/Sora_800ExtraBold.ttf');
+const DMSans_400Regular = require('../assets/fonts/DMSans_400Regular.ttf');
+const DMSans_500Medium = require('../assets/fonts/DMSans_500Medium.ttf');
+const DMSans_600SemiBold = require('../assets/fonts/DMSans_600SemiBold.ttf');
+const DMSans_700Bold = require('../assets/fonts/DMSans_700Bold.ttf');
+/* eslint-enable @typescript-eslint/no-require-imports */
 
 // ---- App font map (Manrope; loaded in app/_layout.tsx) ----
 // The design system (tokens.css) specifies Manrope with a default body weight
