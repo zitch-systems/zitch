@@ -490,6 +490,15 @@ def _resolve_user(*, phone: str = "", email: str = ""):
             user = User.objects.filter(phone=value).first()
             if user is not None:
                 return user
+    # A customer with no email was registered with the bank as "<phone>@zitch.app"
+    # (wallet.views.start_wema_identity), and the bank echoes that address back.
+    # The account can be filed under the number on the BVN record rather than
+    # ours, so that address is then the only thing tying the callback to the user.
+    local_part, _, domain = email.strip().rpartition("@")
+    if local_part and domain.casefold() == "zitch.app":
+        user = User.objects.filter(phone=local_part).first()
+        if user is not None:
+            return user
     if email:
         matches = list(User.objects.filter(email__iexact=email)[:2])
         if len(matches) == 1:

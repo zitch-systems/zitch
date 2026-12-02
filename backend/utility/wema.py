@@ -1425,7 +1425,68 @@ def get_account_details(phone: str, *, bvn: bool = False) -> dict:
     return first
 
 
+def _safe_bank_text(text: str) -> str:
+    """The bank's refusal wording for a log line, with digits and addresses masked."""
+    text = re.sub(r"\S+@\S+", "[email]", str(text or ""))
+    return re.sub(r"\d", "#", text).strip()[:120] or "-"
+
+
+def _phone_form(phone: str) -> str:
+    """Which spelling of a number was sent ("local", "intl", "plus", "other"), for logs."""
+    text = str(phone or "").strip()
+    digits = re.sub(r"\D", "", text)
+    if text.startswith("+"):
+        return "plus"
+    if len(digits) == 11 and digits.startswith("0"):
+        return "local"
+    if len(digits) == 13 and digits.startswith("234"):
+        return "intl"
+    return "other"
+
+
+def _lookup_phone_spellings(phone: str) -> list[str]:
+    """Every spelling of a Nigerian number the bank may have filed an account under.
+
+    The account is filed under the number in the bank's own spelling, and the bank
+    writes it in the local 11-digit form ("08031234567") in its callbacks, while
+    WhatsApp customers are held as "2348031234567". On 2 Dec 2026 a customer's
+    account was created (the bank's callback said so) yet every lookup by the
+    stored number answered 400. Ask in the local form first, then as stored, then
+    in the international form; each ask is a read, so asking again is harmless."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    spellings = []
+    if len(digits) == 13 and digits.startswith("234"):
+        spellings.append("0" + digits[3:])
+    elif len(digits) == 11 and digits.startswith("0"):
+        spellings.append(digits)
+    spellings.append(str(phone or "").strip())
+    if len(digits) == 11 and digits.startswith("0"):
+        spellings.append("234" + digits[1:])
+    elif len(digits) == 13 and digits.startswith("234"):
+        spellings.append(digits)
+    seen = []
+    for value in spellings:
+        if value and value not in seen:
+            seen.append(value)
+    return seen or [str(phone or "")]
+
+
 def _get_account_details_from(product: str, phone: str) -> dict:
+    first = None
+    for spelling in _lookup_phone_spellings(phone):
+        result = _get_account_details_once(product, spelling)
+        if first is None:
+            first = result
+        if result.get("success") and result.get("account_number"):
+            if spelling != phone:
+                log.info("wema_account_details_found_by_spelling product=%s", product)
+            return result
+        if (result.get("diagnostic") or {}).get("error_type"):
+            break  # the gateway did not answer; asking again in another spelling won't help
+    return first
+
+
+def _get_account_details_once(product: str, phone: str) -> dict:
     try:
         resp = _get(product, "/api/CustomerAccount/GetPartnershipAccountDetails",
                     {"phoneNumber": phone})
@@ -1445,10 +1506,13 @@ def _get_account_details_from(product: str, phone: str) -> dict:
                 _ci_get(d, "lastName", "lastname"),
             ) if str(x or "").strip()).strip()
         envelope_ok = 200 <= resp.status_code < 300 and _kyc_ok(data)
-        log.info("wema_account_details_read product=%s status=%s envelope_keys=%s has_account=%s",
+        log.info("wema_account_details_read product=%s status=%s envelope_keys=%s has_account=%s "
+                 "phone_form=%s bank_code=%s bank_status=%s bank_message=%s",
                  product, resp.status_code,
                  sorted(str(k) for k in data.keys()) if isinstance(data, dict) else type(data).__name__,
-                 bool(num))
+                 bool(num), _phone_form(phone), _bank_enum(data, "code"),
+                 _bank_enum(data, "statusCode"),
+                 _safe_bank_text(_msg(data)) if not num else "-")
         # An empty/malformed success is not evidence that a retry is safe.
         not_found = (envelope_ok and not num and isinstance(_ci_get(data, "data"), dict)
                      and not _ci_get(data, "errors", "error")

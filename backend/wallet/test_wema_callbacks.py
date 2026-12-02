@@ -175,6 +175,16 @@ class WemaAccountCallbackTests(TestCase):
         self.assertEqual(w.account_number, "0155500099")
         self.assertEqual(w.account_name, "ADA EZE")
 
+    @patch("utility.wema.lift_debit_restriction", return_value={"success": True})
+    def test_customer_without_email_is_found_by_the_address_we_gave_the_bank(self, _pnd):
+        # No email on file: the bank was given "<phone>@zitch.app", and the account
+        # can come back filed under the number on the BVN record instead of ours.
+        user, _ = make_user("2348030000888", "")
+        r = self._post(self._payload(nuban="0155500100", phone="08099990000",
+                                     email="2348030000888@zitch.app"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Wallet.objects.get(user=user).account_number, "0155500100")
+
     def test_production_shape_still_quarantines_a_wrong_request_type(self):
         r = self._post({"Title": "t", "Message": "m", "Request": 3,
                         "Data": {"Type": 1, "NUBAN": "0155500099", "NUBANStatus": "Active",
