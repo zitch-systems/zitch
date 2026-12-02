@@ -656,6 +656,14 @@ def _authorize_payout(ref: str, security_info: str, ip: str) -> tuple:
     return True, "authorized"
 
 
+def _is_bill(txn) -> bool:
+    """An electricity, cable or other bill purchase (the PayBill rail)."""
+    from .services import biller_transaction_type
+
+    meta = txn.meta if isinstance(txn.meta, dict) else {}
+    return meta.get("vas_type") == "bill" or biller_transaction_type(txn.service) == "bill"
+
+
 def _requery_cooled(txn) -> bool:
     """True when this reference was already requeried inside REQUERY_COOLDOWN.
 
@@ -784,13 +792,24 @@ def wema_transaction_callback(request):
         return JsonResponse({"status": True}, status=200)
 
     outcome = "noop"
+    bank_source = request.wema_ip in set(_conf("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS)
+    # A bill's final status is where its prepaid-meter token can come back: PayBill
+    # itself only ever answers "pending". Read only from the bank's own addresses,
+    # so a caller holding the URL elsewhere cannot put a token on a receipt.
+    bill = _is_bill(txn)
+    # `data` is the parsed envelope that carried the reference: it covers the
+    # callbacks that arrive with `data` as a JSON string rather than an object.
+    token = ((wema_provider._vas_token(body) or wema_provider._vas_token({"data": data}))
+             if bill and bank_source else "")
+    if bill:
+        # Field names only, never values: where the bank put the token, if anywhere.
+        log.info("wema_bill_cb_shape ref=%s keys=%s data_keys=%s token_found=%s",
+                 ref, sorted(str(key) for key in body)[:20],
+                 sorted(str(key) for key in data)[:20], bool(token))
     if txn.transaction_status == Transaction.PENDING:
         callback_outcome = payload_status.casefold().strip()
         vas_purchase = is_vas_purchase(txn)
-        trusted_vas = (
-            vas_purchase
-            and request.wema_ip in set(_conf("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS)
-        )
+        trusted_vas = vas_purchase and bank_source
         terminal_success = callback_outcome in {
             "successful", "success", "completed", "complete", "200",
         }
@@ -798,11 +817,16 @@ def wema_transaction_callback(request):
             "failed", "failure", "declined", "rejected", "reversed", "400", "401",
         }
         if trusted_vas and (terminal_success or terminal_failure):
-            outcome = settle_or_refund(txn, {
+            result = {
                 "success": terminal_success, "pending": False,
                 "status": "CALLBACK_SUCCESS" if terminal_success else "CALLBACK_FAILED",
                 "reference": ref, "message": payload_status,
-            })
+            }
+            if terminal_success and token:
+                # settle_or_refund copies a successful result onto the row, where the
+                # alert, the receipt and the app's transaction screen all read it.
+                result["token"] = token
+            outcome = settle_or_refund(txn, result)
         elif _requery_cooled(txn):
             # Recorded below, just not re-asked. Duplicated and out-of-order callbacks
             # are normal here, and the poller still sweeps anything left pending.
@@ -826,6 +850,12 @@ def wema_transaction_callback(request):
             log.warning("wema_txn_cb_wrong_rail ref=%s ip=%s", ref, request.wema_ip)
     else:
         outcome = f"already_{txn.transaction_status}"
+        if (token and txn.transaction_status == Transaction.SUCCESS
+                and not str((txn.meta or {}).get("token") or "").strip()):
+            # Paid already (a synchronous answer, or an earlier callback without
+            # it): keep the token for the receipt and the app all the same.
+            merge_transaction_meta(txn, {"token": token})
+            log.info("wema_bill_cb_late_token ref=%s", ref)
 
     # Bank identifiers are stamped under a namespaced key so raw provider text never
     # merges into the ledger's own meta (and never reaches a customer unfiltered).

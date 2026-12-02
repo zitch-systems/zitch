@@ -4,6 +4,9 @@ set -o errexit
 
 pip install -r requirements.txt
 python manage.py collectstatic --no-input
+# Render resumes every service at once after a suspension, and on 1 Dec 2026 this
+# build reached PostgreSQL while it was still refusing connections and failed.
+python manage.py wait_for_database --timeout 300 --interval 5
 # Migration 0004 makes one card per user a database invariant. Detect legacy
 # duplicates first so the deploy stops with actionable, non-sensitive evidence
 # rather than failing while adding the constraint. The migration repeats the

@@ -86,6 +86,13 @@ class ReconcileBalancesTests(TestCase):
         alert_mock.assert_called_once()
         self.assertEqual(code, 1)
 
+    def test_the_over_alert_names_how_to_find_and_post_the_bank_charge(self):
+        with mock.patch("utility.wema.get_balance", return_value=_bank("4982")):
+            _out, _err, alert_mock, _code = self._run()
+        hint = alert_mock.call_args.kwargs["next"]
+        self.assertIn(f"reconciliation_evidence --user-ids {self.user.pk}", hint)
+        self.assertIn("post_statement_correction --kind bank-charges", hint)
+
     def test_bank_over_ledger_alerts_for_operator_review(self):
         # A six-hour check must surface a bank-ahead discrepancy, but may never
         # make an arithmetic correction or select a payment outcome.

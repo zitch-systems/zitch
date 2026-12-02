@@ -414,6 +414,9 @@ WEMA = {
     # paths such as /account-upgrade are appended by utility.wema._url.
     "BASE_URLS": {
         "acct_mgt": os.environ.get("WEMA_ACCT_MGT_BASE_URL", ""),
+        "bills": os.environ.get("WEMA_BILLS_BASE_URL", ""),
+        "wallet_bvn": os.environ.get("WEMA_ACCOUNT_CREATION_BASE_URL", ""),
+        "wallet_nin": os.environ.get("WEMA_WALLET_CREATION_BASE_URL", ""),
         "upgrade": os.environ.get("WEMA_UPGRADE_BASE_URL", ""),
         "face_account": os.environ.get("WEMA_FACE_ACCOUNT_BASE_URL", ""),
     },
@@ -560,8 +563,19 @@ WEMA_REVERSAL_LOOKBACK_DAYS = int(
 # and moving as much as the tier allows — which the tier cap alone cannot see.
 # Deliberately BELOW LARGE_TXN_THRESHOLD (₦100,000): the point is to catch a drain
 # that stays under the existing face gate. Set to 0 to disable.
+# SUSPENDED on 1 Dec 2026 at the owner's request, with the sign-in check below:
+# the default is 0 (off). Set RISK_NEW_DEVICE_FACE_THRESHOLD=50000 to bring it back.
 RISK_NEW_DEVICE_FACE_THRESHOLD = Decimal(
-    os.environ.get("RISK_NEW_DEVICE_FACE_THRESHOLD", "50000") or "0")
+    os.environ.get("RISK_NEW_DEVICE_FACE_THRESHOLD", "0") or "0")
+# The face check at sign-in on a device the account has never used
+# (accounts.views._new_device_challenge). SUSPENDED on 1 Dec 2026 at the owner's
+# request, as a temporary measure: with it off, a correct password signs in on
+# any device, as it did before November 2026. Set NEW_DEVICE_SIGNIN_FACE_CHECK=1
+# to bring it back; no deploy of new code is needed. The face check on a large
+# spend from a new device (RISK_NEW_DEVICE_FACE_THRESHOLD above) is a separate
+# switch, suspended on the same day.
+NEW_DEVICE_SIGNIN_FACE_CHECK = os.environ.get(
+    "NEW_DEVICE_SIGNIN_FACE_CHECK", "0").strip().lower() in ("1", "true", "yes", "on")
 # Operator second factor (TOTP). OFF by default: switching it on before operators have
 # enrolled locks every one of them out of the portal at once, including whoever would
 # have to fix it. With it on, only money-/settings-capable roles are required — see
@@ -682,6 +696,10 @@ TRANSFER_FEE_VAT_RATE = os.environ.get("TRANSFER_FEE_VAT_RATE", "") or "0.075"
 TRANSFER_FEE_FREE_BANK_CODES = tuple(
     code.strip() for code in (os.environ.get("TRANSFER_FEE_FREE_BANK_CODES", "") or "035,000017").split(",")
     if code.strip())
+# After the bank refuses a product at authentication (our access, not the
+# customer), that product takes no payments for this long: wallet.services
+# product_refusal_paused. 0 switches the pause off.
+VAS_REFUSED_PAUSE_SECONDS = max(0, int(os.environ.get("VAS_REFUSED_PAUSE_SECONDS", "900") or 0))
 # Stamp duty the bank takes from the sender of a transfer of this size or more,
 # debited with the NIP fee in the same "Transfer fee" row. ON_US charges it on
 # transfers to another Wema account too; set it only if the bank is seen to.

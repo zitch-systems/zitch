@@ -125,9 +125,15 @@ class Command(BaseCommand):
         # break. Both incidents only alert; neither branch changes money,
         # refunds, or resolves a pending transaction.
         if over:
+            users = ",".join(str(row["user"]) for row in over[:10])
             alert("reconcile_balances: ledger exceeds bank NUBAN balance (possible float leak "
                   "or double-credit)", level="error",
-                  wallets=checked, over=len(over), sample=over[:10])
+                  wallets=checked, over=len(over), sample=over[:10],
+                  # The usual cause has been a charge the bank took that Zitch never
+                  # recorded (stamp duty, SMS alerts). Name the way to find and post it.
+                  next=(f"read the bank's debits: python manage.py reconciliation_evidence "
+                        f"--user-ids {users}; post charges Zitch never recorded with "
+                        f"post_statement_correction --kind bank-charges (dry run first)"))
         if under:
             from utility.reconciliation import alert_due
             fingerprint = [

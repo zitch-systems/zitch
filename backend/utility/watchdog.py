@@ -142,13 +142,20 @@ def check_wema_notifications(now=None) -> bool:
         notices = WebhookEvent.objects.filter(source="wema.notify")
         if notices.filter(outcome=WebhookEvent.ACCEPTED, created__gte=since).exists():
             return True
-        last_any = notices.order_by("-created").values_list("created", "outcome").first()
+        # A GET is never the bank, whose notifications are POSTs. On 27 November
+        # 2026 the callback URLs were pasted into a chat whose link preview fetched
+        # each with GET, and this alert named that refused GET as the bank's last
+        # notification. A refused POST (wrong token or address) still counts.
+        last_any = (notices.exclude(outcome=WebhookEvent.REJECTED_METHOD)
+                    .order_by("-created").values_list("created", "outcome").first())
     except Exception:  # noqa: BLE001
         log.warning("watchdog_wema_notification_check_failed")
         return True
     alert("Wema deposit notifications are not arriving: deposits are credited only by polling",
           level="error", deposits_last_6h=deposits,
           last_notification=(f"{last_any[0]:%Y-%m-%d %H:%M} UTC ({last_any[1]})"
-                             if last_any else "never"))
+                             if last_any else "never"),
+          next=("ask Wema whether notifications for this channel are being sent, and "
+                "to which URL; deposits still arrive by polling meanwhile"))
     return False
 
