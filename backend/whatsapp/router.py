@@ -1738,6 +1738,8 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     # An expired setup or payment never proves who now holds the phone. A new
     # sensitive read still needs confirmation, even after its timeout notice.
     if _needs_reauth(convo) and _is_sensitive_read(low):
+        if not user.transaction_pin:
+            return _no_pin_read(user, msisdn, low)
         return _send_unlock(user, msisdn, text)
 
     # A tap on the "save this recipient" offer. Below the re-auth gate rather
@@ -2063,6 +2065,29 @@ def _reauth_window() -> timedelta:
     except (TypeError, ValueError):
         minutes = fallback
     return timedelta(minutes=max(0, minutes))
+
+
+_NO_PIN_ACCOUNT_READS = {"account", "account details", "my account", "account number",
+                         "details", "my details"}
+
+
+def _no_pin_read(user, msisdn: str, low: str) -> None:
+    """A protected read from a customer who has no PIN to prove themselves with.
+
+    2 Dec 2026: "7" (My account details) answered "You haven't set a transaction
+    PIN yet", so a customer with a new account could not see its number. The
+    account number is what Add money (6) already shows without a PIN, so it is
+    shown here too, with how to set the PIN. Balance, history and the rest still
+    wait for a PIN.
+    """
+    if menu_keyword(low.strip()) in _NO_PIN_ACCOUNT_READS:
+        wallet = get_or_create_wallet(user)
+        if wallet.account_number:
+            _send_account_details(msisdn, wallet, intro="🏦 *Your account number*")
+        else:
+            reply(msisdn, "Your account number is not ready yet. Reply *6* to check.")
+    return reply(msisdn, "🔐 Set your 6-digit transaction PIN to see your balance and "
+                         "history and to make payments. Reply *set pin* to set it now.")
 
 
 def _is_sensitive_read(low: str) -> bool:
@@ -2780,6 +2805,12 @@ _PIN_RESET_CHECKS = (("email_verified", "email address"),
                      ("phone_verified", "phone number"))
 
 
+def _has_real_email(user) -> bool:
+    """An email the customer gave us, not the placeholder sent to the bank."""
+    email = (getattr(user, "email", "") or "").strip().lower()
+    return bool(email) and not email.endswith("@zitch.app")
+
+
 def _start_pin_reset(user, msisdn: str) -> None:
     """Set or replace the transaction PIN, in the encrypted Flow.
 
@@ -2789,15 +2820,29 @@ def _start_pin_reset(user, msisdn: str) -> None:
     rather than being told to contact support, because that is the actual next
     step.
     """
-    missing = [label for field, label in _PIN_RESET_CHECKS if not getattr(user, field, False)]
-    if not (user.bvn_verified or user.nin_verified):
+    # 2 Dec 2026: a WhatsApp customer with a new account and no PIN was told to
+    # verify an email address and "reply 8". Email is no longer a verification
+    # step (_KYC_STEPS), so 8 never offered it, and a WhatsApp sign-up often has
+    # no email at all: no PIN could ever be set, so nothing could be paid. Email
+    # is now asked for only when an existing PIN is being REPLACED and the
+    # customer has a real email on file. Setting a first PIN still needs the
+    # verified phone, a verified BVN or NIN and a live SMS code to that phone.
+    checks = _PIN_RESET_CHECKS if (user.transaction_pin and _has_real_email(user)) \
+        else (("phone_verified", "phone number"),)
+    missing = [label for field, label in checks if not getattr(user, field, False)]
+    identity_missing = not (user.bvn_verified or user.nin_verified)
+    if identity_missing:
         missing.append("BVN or NIN")
     if missing:
         listed = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
         _clear_actions(msisdn)
+        # Reply 8 leads to the BVN/NIN step and nowhere else, so it is offered
+        # only when that is what is missing.
+        next_step = ("Reply *8* to verify now." if identity_missing
+                     else "Contact Zitch Support to confirm it.")
         return reply(msisdn, f"🔐 To set a new PIN we first need to verify your {listed} - "
                              "your PIN authorises payments, so we confirm it's really you.\n\n"
-                             "Reply *8* to verify now.")
+                             + next_step)
     _clear_actions(msisdn)
     # The verified flags prove who the account belongs to; they do not prove who
     # is HOLDING this chat today. A messenger session outlives a SIM swap, and a
@@ -3554,7 +3599,14 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
         # Tier 3 is the address saved at sign-up. With none saved it is
         # entered in the app; otherwise one tap, answered by where it stands.
         if not saved_address_parts(user.address):
-            return reply(msisdn, status + "\n\n*Upgrade to Tier 3*\n" + TIER3_IN_APP_TEXT)
+            # 2 Dec 2026: this sent WhatsApp customers to an app they may not
+            # have. The Tier 3 address page (the one a refused address uses)
+            # takes it here.
+            from .verification_web import send_address_page
+
+            send_address_page(user, msisdn, status + "\n\n*Upgrade to Tier 3*\n"
+                              "Enter your home address. Your bank verifies it.")
+            return None
     pa = PendingAction.objects.create(
         user=user, msisdn=msisdn, action_type="kyc", state=KYC_UPGRADE_STATE,
         payload={}, expires_at=_flow_deadline("idle"),
@@ -3626,7 +3678,11 @@ def _send_tier3_from_chat(user, msisdn: str) -> None:
     # Not sent yet (normally it goes with Tier 2): send it now.
     parts = saved_address_parts(user.address)
     if not parts:
-        return reply(msisdn, TIER3_IN_APP_TEXT)
+        from .verification_web import send_address_page
+
+        send_address_page(user, msisdn, "*Upgrade to Tier 3*\n"
+                          "Enter your home address. Your bank verifies it.")
+        return None
     house, street, lga, state = parts
     sent, state3, _address = send_tier3_address(user, house, street, state, lga)
     if state3 == "processing":

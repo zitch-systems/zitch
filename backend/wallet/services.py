@@ -960,6 +960,13 @@ def notify_funding_account_reconnected(user) -> None:
         from whatsapp.router import _send_account_details
         _send_account_details(msisdn, get_or_create_wallet(user),
                               intro="✅ *Your Zitch account number is ready*")
+        if not user.transaction_pin:
+            from whatsapp.router import reply
+
+            # Sign-up stops before the PIN when the account comes late, so the
+            # customer is told the one step left before they can pay.
+            reply(msisdn, "🔐 One step left: set your 6-digit transaction PIN to make "
+                          "payments. Reply *set pin* to set it now.")
     except Exception:  # noqa: BLE001
         log.warning("funding_account_reconnect_notify_failed user=%s", user.pk, exc_info=True)
 
