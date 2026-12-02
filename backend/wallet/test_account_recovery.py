@@ -276,3 +276,28 @@ class AccountLookupEvidenceTests(TestCase):
                 response.json.return_value = body
                 with mock.patch("utility.wema._get", return_value=response):
                     self.assertEqual(wema.get_account_details("08012340001", bvn=True)["account_lookup_state"], expected)
+
+    def test_lookup_asks_again_in_the_local_spelling_the_bank_files_under(self):
+        # 2 Dec 2026: a created account was invisible to a lookup by "234..." (400).
+        def answer(product, path, params):
+            response = mock.Mock()
+            if params["phoneNumber"] == "08012340001":
+                response.status_code = 200
+                response.json.return_value = {"status": True, "message": "ok",
+                                              "data": {"accountNumber": "0123456789"}}
+            else:
+                response.status_code = 400
+                response.json.return_value = {"status": False, "code": "Error",
+                                              "message": "Account details not found"}
+            return response
+        with mock.patch("utility.wema._get", side_effect=answer) as get:
+            result = wema.get_account_details("2348012340001", bvn=True)
+        self.assertEqual(result["account_number"], "0123456789")
+        self.assertEqual(get.call_args_list[0].args[2]["phoneNumber"], "08012340001")
+
+    def test_unreachable_gateway_is_not_asked_once_per_spelling(self):
+        import requests
+        with mock.patch("utility.wema._get", side_effect=requests.ConnectionError("down")) as get:
+            result = wema.get_account_details("2348012340001", bvn=True)
+        self.assertFalse(result["success"])
+        self.assertLessEqual(get.call_count, 3)  # one per product, not per spelling
