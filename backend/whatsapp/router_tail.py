@@ -236,7 +236,15 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     """Name-enquiry against the bank, then show the confirm card and await PIN."""
     acct = pa.payload["account"]
     res = payout_resolve_account(acct, bank.bank_code)
+    if not res.get("success") and res.get("unreachable"):
+        # A read, so asked once more before giving up (2 Dec 2026: OPay hung).
+        res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
+        if res.get("unreachable"):
+            _touch(pa, state="account")
+            return reply(msisdn, f"{bank.name} isn't answering the name check right now, so "
+                                 "nothing was sent. Send the account number again in a minute, "
+                                 "or \"cancel\".")
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
