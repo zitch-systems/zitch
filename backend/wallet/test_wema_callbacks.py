@@ -159,6 +159,29 @@ class WemaAccountCallbackTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(Wallet.objects.get(user=self.user).account_number, "0155500099")
 
+    @patch("utility.wema.lift_debit_restriction", return_value={"success": True})
+    def test_provisions_from_the_shape_wema_sends_in_production(self, _pnd):
+        # 2 Dec 2026: the live callback used capitalised keys and "Request" for
+        # requestType, and was quarantined as an invalid schema.
+        r = self._post({
+            "Title": "Account Generated Successfully",
+            "Message": "Hi, your account has been generated.",
+            "Request": 2,
+            "Data": {"Type": 1, "Email": "cb@zitch.app", "NUBAN": "0155500099",
+                     "NUBANName": "ADA EZE", "RequestId": "", "CustomerID": "123",
+                     "NUBANStatus": "Active", "PhoneNumber": "08030000777"}})
+        self.assertEqual(r.status_code, 200)
+        w = Wallet.objects.get(user=self.user)
+        self.assertEqual(w.account_number, "0155500099")
+        self.assertEqual(w.account_name, "ADA EZE")
+
+    def test_production_shape_still_quarantines_a_wrong_request_type(self):
+        r = self._post({"Title": "t", "Message": "m", "Request": 3,
+                        "Data": {"Type": 1, "NUBAN": "0155500099", "NUBANStatus": "Active",
+                                 "PhoneNumber": "08030000777"}})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Wallet.objects.filter(account_number="0155500099").exists())
+
     def test_unknown_customer_is_recorded_not_guessed(self):
         r = self._post(self._payload(nuban="0999999999", phone="08099999999",
                                      email="nobody@example.com"))
