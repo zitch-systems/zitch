@@ -3473,7 +3473,10 @@ def provision_wema_account(user, *, account_number: str, account_name: str = "",
 
         BankHistoryCheckpoint.objects.get_or_create(
             wallet=wallet, account_number=number,
-            defaults={"opening_review_required": source not in {"otp", "callback"}},
+            # "otp_recovery" is the same brand-new account as "otp", read back by
+            # the reconcile job after the bank accepted the SMS code (2 Dec 2026).
+            defaults={"opening_review_required":
+                      source not in {"otp", "otp_recovery", "callback"}},
         )
     log.info("wema_account_provisioned user=%s account=%s source=%s", user.id, number, source)
     if wallet.balance > 0:
