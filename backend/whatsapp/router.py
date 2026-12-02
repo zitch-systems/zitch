@@ -4121,8 +4121,13 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
             if user.tier < 2:
                 return reply(msisdn, "Tier 3 starts after Tier 2. Reply *tier2* to review your identity and live face checks.")
             return _send_tier3_from_chat(user, msisdn)
-        choice = ("tier3", "Upgrade to Tier 3") if user.tier >= 2 else ("tier2", "Upgrade to Tier 2")
-        return reply_buttons(msisdn, "Choose the upgrade you want:", [choice, ("later", "Later")])
+        # 2 Dec 2026: a customer replied 8 (Verify my identity), then 7 (My account
+        # details) to see their new account number, and was asked "Choose the
+        # upgrade you want" again: this card held every reply. It is an optional
+        # offer with nothing entered yet, so anything else leaves it and is read as
+        # a new message - a menu number, a request, anything.
+        _clear_actions(msisdn)
+        return handle_inbound(msisdn, text)
 
     if state == BVN_METHOD_STATE:
         if user.bvn_verified or user.nin_verified:
