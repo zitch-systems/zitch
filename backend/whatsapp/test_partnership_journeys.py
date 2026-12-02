@@ -258,19 +258,22 @@ class PartnershipJourneyTests(TestCase):
         self.assertFalse(self.user.address_verified, "the bank's answer never raises Tier 3")
         self.assertEqual(self.user.tier, 2)
 
-    def test_tier3_from_chat_without_a_usable_address_points_to_the_app(self):
+    def test_tier3_from_chat_without_a_usable_address_sends_the_address_page(self):
+        # 2 Dec 2026: this sent WhatsApp customers to the app. The Tier 3 address
+        # page is sent in the chat instead, and nothing goes to the bank yet.
         for address, review in (("", ""), ("Somewhere", "")):
             with self.subTest(address=address, review=review):
                 self._tier2_user(address)
                 type(self.user).objects.filter(pk=self.user.pk).update(tier3_review=review)
                 self.user.refresh_from_db()
-                with patch.object(router, "reply") as reply, \
+                with patch("whatsapp.verification_web.send_address_page") as page, \
                      patch.object(router, "reply_buttons") as buttons, \
                      patch("utility.wema.upgrade_tier3") as sent:
                     router._offer_tier_upgrade(self.user, MSISDN)
                 buttons.assert_not_called()
                 sent.assert_not_called()
-                self.assertIn("Account limits, then Verify Tier 3", reply.call_args.args[1])
+                page.assert_called_once()
+                self.assertNotIn("Zitch app", page.call_args.args[2])
 
     def test_a_tier_3_address_the_bank_verified_applies_on_the_chat_tap(self):
         """Zitch's own limiter: verified at the bank, applied only when the customer taps."""
