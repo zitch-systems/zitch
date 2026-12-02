@@ -52,6 +52,22 @@ class WemaCallbackAuthTests(TestCase):
                        REMOTE_ADDR="10.30.1.250")
         self.assertNotEqual(r.status_code, 403, "a listed bank IP must not be refused")
 
+    # 2 Dec 2026: Wema began sending transaction callbacks from 51.124.2.107. A
+    # configured list that predates that address (here only the first gateway) must
+    # still accept it, and an address that is not Wema's must still be refused.
+    @override_settings(DEBUG=False, TESTING=False,
+                       WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
+                       RATELIMIT_TRUSTED_PROXY_HOPS=1)
+    def test_new_wema_gateway_address_is_accepted_alongside_the_configured_list(self):
+        r = self._post(f"/webhooks/wema/account/{TOKEN}", {"data": {}},
+                       HTTP_X_FORWARDED_FOR="51.124.2.107, 10.30.28.8",
+                       REMOTE_ADDR="10.30.1.250")
+        self.assertNotEqual(r.status_code, 403, "Wema's new gateway must not be refused")
+        r = self._post(f"/webhooks/wema/account/{TOKEN}", {"data": {}},
+                       HTTP_X_FORWARDED_FOR="51.124.2.108, 10.30.28.8",
+                       REMOTE_ADDR="10.30.1.250")
+        self.assertEqual(r.status_code, 403, "an address that is not Wema's stays refused")
+
     @override_settings(DEBUG=False, TESTING=False,
                        WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
                        RATELIMIT_TRUSTED_PROXY_HOPS=1)

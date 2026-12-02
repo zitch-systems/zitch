@@ -69,11 +69,10 @@ def recorded_vas_outcome(txn):
     legend is 200=success and 400/401=failed; these values are payment evidence
     only here, never when they are merely an HTTP or status-lookup response.
     """
-    from django.conf import settings
-    from wallet.wema_callbacks import DEFAULT_CALLBACK_IPS, _transaction_callback_data
+    from wallet.wema_callbacks import _transaction_callback_data, callback_ips
     from whatsapp.models import WebhookEvent
 
-    allowed = (settings.WEMA or {}).get("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS
+    allowed = sorted(callback_ips())
     events = WebhookEvent.objects.filter(
         source="wema.txn", verified=True, outcome=WebhookEvent.ACCEPTED,
         http_status=200, reference=txn.reference, remote_ip__in=allowed,

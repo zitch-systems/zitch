@@ -653,7 +653,7 @@ def wema_callbacks_diagnose(request):
     from django.urls import Resolver404, resolve
 
     from common.ratelimit import client_ip
-    from wallet.wema_callbacks import DEFAULT_CALLBACK_IPS, _fingerprint, _token_ok
+    from wallet.wema_callbacks import _fingerprint, _token_ok, callback_ips
 
     conf = getattr(settings, "WEMA", None) or {}
     token = (conf.get("CALLBACK_TOKEN") or "").strip()
@@ -730,7 +730,7 @@ def wema_callbacks_diagnose(request):
         "secret_rotation_pending": bool((conf.get("CALLBACK_TOKEN_PREV") or "").strip()),
         "wrong_secret_is_refused": secret_required,
         "enforce_source_ips": enforce_ips,
-        "allowed_source_ips": list(conf.get("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS),
+        "allowed_source_ips": sorted(callback_ips()),
         "this_request_came_from": resolved,
         "source_ip_detection": {
             # Read this off a request you made yourself: if `resolved_is_public` is
