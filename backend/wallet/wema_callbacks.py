@@ -66,8 +66,16 @@ from .services import (is_bank_payout, is_vas_purchase, merge_transaction_meta,
 
 log = logging.getLogger("zitch.security")
 
-# Wema's published gateway egress addresses — the source of every callback.
-DEFAULT_CALLBACK_IPS = ("135.236.18.76", "74.178.162.156")
+# Wema's gateway egress addresses — the source of every callback. 51.124.2.107
+# started delivering transaction callbacks on 2 Dec 2026 (first seen 17:03 UTC).
+DEFAULT_CALLBACK_IPS = ("135.236.18.76", "74.178.162.156", "51.124.2.107")
+
+
+def callback_ips() -> set:
+    """Every address a Wema callback may come from: the configured list plus the
+    known gateway addresses. An environment list that predates a new gateway
+    address must not silently refuse the bank's callbacks."""
+    return set(_conf("CALLBACK_IPS") or ()) | set(DEFAULT_CALLBACK_IPS)
 
 _REF_MAX = 64          # Transaction.reference is max_length=64
 _SECURITY_INFO_MAX = 4096
@@ -211,7 +219,7 @@ def _ip_ok(request, kind: str = "") -> tuple:
         return (server_ip or bool(_face_browser_origin(request))), ip
     if wema_provider.wema_simulation() or not _conf("CALLBACK_ENFORCE_IPS", False):
         return True, ip
-    allowed = set(_conf("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS)
+    allowed = callback_ips()
     return (ip in allowed), ip
 
 
@@ -801,7 +809,7 @@ def wema_transaction_callback(request):
         return JsonResponse({"status": True}, status=200)
 
     outcome = "noop"
-    bank_source = request.wema_ip in set(_conf("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS)
+    bank_source = request.wema_ip in callback_ips()
     # A bill's final status is where its prepaid-meter token can come back: PayBill
     # itself only ever answers "pending". Read only from the bank's own addresses,
     # so a caller holding the URL elsewhere cannot put a token on a receipt.

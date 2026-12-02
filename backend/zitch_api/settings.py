@@ -470,7 +470,7 @@ WEMA = {
     "CALLBACK_ENFORCE_IPS": env_bool(
         "WEMA_CALLBACK_ENFORCE_IPS", not DEBUG and not TESTING),
     "CALLBACK_IPS": [ip for ip in os.environ.get(
-        "WEMA_CALLBACK_IPS", "135.236.18.76,74.178.162.156").split(",") if ip.strip()],
+        "WEMA_CALLBACK_IPS", "135.236.18.76,74.178.162.156,51.124.2.107").split(",") if ip.strip()],
     # Payout authorisation: only authorise a PENDING bank payout younger than this
     # (seconds). In production a missing/mismatched value denies the payout: Wema
     # confirmed this is a private value chosen by Zitch and echoed to the callback.
