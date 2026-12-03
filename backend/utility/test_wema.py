@@ -180,6 +180,58 @@ class WemaLiveTests(SimpleTestCase):
         self.assertTrue(result["unreachable"])
         self.assertEqual(mock_get.call_args.kwargs["timeout"], (2, 4))
 
+    @patch("utility.wema.time.sleep")
+    @patch("utility.wema.requests.get")
+    def test_name_enquiry_asks_again_after_a_gateway_502(self, mock_get, mock_sleep):
+        # 3 Dec 2026: the bank answered the name check with HTTP 502 and the
+        # transfer ended there. It is a read, so it is asked again.
+        mock_get.side_effect = [
+            _resp({}, status=502),
+            _resp({"result": {"accountName": "ADA EZE", "bankCode": "100004"},
+                   "hasError": False}),
+        ]
+        r = wema.resolve_account("0123456789", "100004")
+        self.assertTrue(r["success"])
+        self.assertEqual(r["name"], "ADA EZE")
+        self.assertEqual(mock_get.call_count, 2)
+        mock_sleep.assert_called_once()
+
+    @patch("utility.wema.time.sleep")
+    @patch("utility.wema.requests.get")
+    def test_name_enquiry_gives_up_after_three_gateway_failures(self, mock_get, mock_sleep):
+        mock_get.return_value = _resp({}, status=502)
+        with self.assertLogs("zitch", level="WARNING") as logs:
+            r = wema.resolve_account("0123456789", "100004")
+        self.assertFalse(r["success"])
+        self.assertTrue(r["unreachable"])
+        self.assertEqual(mock_get.call_count, 3)
+        self.assertTrue(any("wema_name_enquiry_unanswered" in line and "http_status=502" in line
+                            for line in logs.output))
+
+    @patch("utility.wema.time.sleep")
+    @patch("utility.wema.requests.get")
+    def test_name_enquiry_does_not_repeat_a_read_timeout_or_a_refusal(self, mock_get, mock_sleep):
+        mock_get.side_effect = requests.ReadTimeout
+        self.assertTrue(wema.resolve_account("0123456789", "035")["unreachable"])
+        self.assertEqual(mock_get.call_count, 1)
+        mock_get.reset_mock(side_effect=True)
+        mock_get.return_value = _resp({}, status=409)
+        self.assertTrue(wema.resolve_account("0123456789", "035")["unreachable"])
+        self.assertEqual(mock_get.call_count, 1)
+        mock_sleep.assert_not_called()
+
+    @patch("utility.wema.time.sleep")
+    @patch("utility.wema.time.monotonic")
+    @patch("utility.wema.requests.get")
+    def test_name_enquiry_retry_stops_at_the_callers_time_budget(self, mock_get, mock_clock,
+                                                                 mock_sleep):
+        # A WhatsApp form waits (2, 4): a 502 that took 5.8s leaves no room.
+        mock_clock.side_effect = [0.0, 5.8]
+        mock_get.return_value = _resp({}, status=502)
+        self.assertTrue(wema.resolve_account("0123456789", "035", timeout=(2, 4))["unreachable"])
+        self.assertEqual(mock_get.call_count, 1)
+        mock_sleep.assert_not_called()
+
     @patch("utility.wema.requests.get")
     def test_name_enquiry_live(self, mock_get):
         mock_get.return_value = _resp({"result": {"accountName": "ADA EZE", "bankCode": "035"},
