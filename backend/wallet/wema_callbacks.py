@@ -609,6 +609,11 @@ def _authorize_payout(ref: str, security_info: str, ip: str) -> tuple:
         from .models import BillFundingBinding, Wallet
         from .services import LimitExceeded, biller_source_for_transaction
 
+        if ref.startswith("ZVRF"):
+            from utility.vtpass_checkout import authorize_refund
+
+            return authorize_refund(ref, max_age)
+
         bound_user_id = BillFundingBinding.objects.filter(transaction__reference=ref).values_list(
             "transaction__user_id", flat=True).first()
         if bound_user_id is not None:
@@ -653,6 +658,12 @@ def _authorize_payout(ref: str, security_info: str, ip: str) -> tuple:
         age = (timezone.now() - txn.created).total_seconds()
         if age > max_age:
             return False, "stale"
+
+        if (txn.meta or {}).get("vas_rail") == "vtpass":
+            from utility.vtpass_checkout import collection_authorizable
+
+            if not collection_authorizable(txn):
+                return False, "bill_collection_unavailable"
 
         if bound_user_id is not None:
             try:
@@ -802,6 +813,12 @@ def wema_transaction_callback(request):
             direction=Transaction.OUT,
             meta__wema_transfer__platform_reference=ref,
         ).first()
+    if (txn is not None and (txn.meta or {}).get("vas_rail") == "vtpass") or ref.startswith("ZVRF"):
+        # This callback concerns a collection/refund leg. The reconciler reads
+        # authoritative transfer status before it can advance the VTpass order.
+        request.wema_action = "vtpass_bank_leg_status_received"
+        return JsonResponse({"status": True}, status=200)
+
     if txn is None:
         log.warning("wema_txn_cb_unknown ref=%s ip=%s", ref, request.wema_ip)
         alert("Wema transaction callback for an unknown reference", level="warning",

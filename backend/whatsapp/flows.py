@@ -2444,7 +2444,7 @@ def _vtu_data_screen(net: str, net_name: str, error: str = "", phone: str = "") 
 
     from .router import _money
 
-    plans = list(DataPlan.objects.filter(network=net, active=True)[:20])
+    plans = list(DataPlan.available(network=net)[:20])
     if not plans:
         log.warning("wa_vtu_data_no_plans net=%s", net)
         return _success_screen(
@@ -2582,8 +2582,8 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
         meta = {"phone": phone, "network": net}
         extra = {}
     else:
-        plan = DataPlan.objects.filter(plan_code=str(data.get("plan", "")).strip(),
-                                       network=net, active=True).first()
+        plan = DataPlan.available(plan_code=str(data.get("plan", "")).strip(),
+                                       network=net).first()
         if plan is None:
             return refuse("Pick a plan from the list.")
         amount = plan.price

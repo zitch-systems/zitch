@@ -113,7 +113,7 @@ def vtu_plan_screen(pa, error: str = "") -> dict:
 
     net = pa.payload.get("net", "")
     net_name = NETWORK_NAMES.get(net, "")
-    plans = list(DataPlan.objects.filter(network=net, active=True)[:20])
+    plans = list(DataPlan.available(network=net)[:20])
     if not plans:
         log.warning("wa_vtu_form_no_plans pa=%s", pa.pk)
         return F._success_screen(

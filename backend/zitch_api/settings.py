@@ -366,9 +366,18 @@ PAYMENT_PROVIDER = os.environ.get("PAYMENT_PROVIDER", "").strip().lower()
 # WEMA_SIMULATION=true to test the flow without live keys). See
 # utility.providers.payout_provider.
 PAYOUT_PROVIDER = os.environ.get("PAYOUT_PROVIDER", "").strip().lower()
-# The VAS (airtime/data/bills) rail is the partner bank only. Legacy
-# VAS_PROVIDER values are ignored by utility.providers.vas_provider.
-VAS_PROVIDER = "wema"
+# Bill fulfillment rail. VTpass sandbox uses a non-production checkout.
+VAS_PROVIDER = os.environ.get("VAS_PROVIDER", "wema").strip().lower()
+VTPASS = {
+    "MODE": os.environ.get("VTPASS_MODE", "sandbox").strip().lower(),
+    "SETTLEMENT_ACCOUNT": os.environ.get("VTPASS_SETTLEMENT_ACCOUNT", "").strip(),
+    "SETTLEMENT_ACCOUNT_NAME": os.environ.get("VTPASS_SETTLEMENT_ACCOUNT_NAME", "").strip(),
+    "SETTLEMENT_BANK_CODE": os.environ.get("VTPASS_SETTLEMENT_BANK_CODE", "").strip(),
+    "WEMA_APPROVAL_REFERENCE": os.environ.get("VTPASS_WEMA_APPROVAL_REFERENCE", "").strip(),
+    "API_KEY": os.environ.get("VTPASS_API_KEY", "").strip(),
+    "PUBLIC_KEY": os.environ.get("VTPASS_PUBLIC_KEY", "").strip(),
+    "SECRET_KEY": os.environ.get("VTPASS_SECRET_KEY", "").strip(),
+}
 # Tier 1 is always Wema Partnership: BVN or NIN with bank OTP/hosted face proof.
 # Tier 2 requires authenticated Prembly interactive liveness and a bank upgrade;
 # Tier 3 requires bank completion tied to the submitted address and request.

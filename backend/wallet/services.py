@@ -333,7 +333,7 @@ def debit(user, amount, service: str, meta: dict | None = None, reference: str |
     bill_source = None
     if enforce_limits:
         if is_biller_service(service):
-            bill_source = _biller_funding_context(user, amount, wallet=wallet)
+            bill_source = _biller_funding_context(user, amount, wallet=wallet, rail=(meta or {}).get("vas_rail"))
         else:
             assert_customer_spending_available(user)
     if wallet.balance < amount:
@@ -737,10 +737,17 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
         # Whether the bank must authorise it, and how long it has to ask, goes
         # with it: only this service can tell (providers.bank_auth_window_stamp).
         # A caller's meta never supplies it.
-        from utility.providers import BANK_AUTH_WINDOW_KEY, bank_auth_window_stamp
+        from utility.providers import BANK_AUTH_WINDOW_KEY, bank_auth_window_stamp, vas_provider
 
         reconcile_meta.pop(BANK_AUTH_WINDOW_KEY, None)
-        reconcile_meta.update(vas_type=vas_type, **bank_auth_window_stamp())
+        rail = "wema" if vas_type == "remita" else vas_provider()
+        reconcile_meta.update(vas_type=vas_type, vas_rail=rail)
+        if rail == "wema":
+            reconcile_meta.update(bank_auth_window_stamp())
+        else:
+            from utility import vtpass
+
+            reconcile_meta["vtpass_mode"] = vtpass.mode()
     txn = debit(user, amount, service, meta=reconcile_meta, idempotency_key=idempotency_key)
     result = provider_call(txn.reference)
     status = settle_or_refund(txn, result)
@@ -3614,13 +3621,15 @@ def is_biller_service(service) -> bool:
     return bool(biller_transaction_type(service))
 
 
-def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None):
+def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None, rail=None):
     """Reserve new bills only against the customer's own Partnership account."""
     from utility.providers import biller_enabled, partnership_new_business_allowed
-    from utility import wema
+    from utility import vtpass, wema
     from wallet.partnership import REVIEW_MESSAGE, partnership_allowed, partnership_account_number
 
-    if not user.is_active or not biller_enabled():
+    rail = rail or ("vtpass" if vtpass.selected() else "wema")
+    enabled = vtpass.ready() if rail == "vtpass" else biller_enabled()
+    if not user.is_active or not enabled:
         raise LimitExceeded("Bill payments are temporarily unavailable.")
     if not partnership_allowed(user):
         raise LimitExceeded(REVIEW_MESSAGE)
@@ -3628,6 +3637,9 @@ def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None):
         raise LimitExceeded("Bill payments are temporarily unavailable.")
     wallet = wallet or Wallet.objects.get(user=user)
     source = wallet.account_number
+    if rail == "vtpass" and vtpass.mode() == "sandbox":
+        if source and not is_demo_account(wallet):
+            raise LimitExceeded("Use a sandbox wallet for VTpass sandbox payments.")
     if partnership_account_number(source):
         return source, ""
     # A retained retired number can never become a simulation funding source.
@@ -3668,7 +3680,7 @@ def biller_source_for_transaction(reference, *, amount, source_account="") -> st
             or txn.amount != amount or BillFundingRefund.objects.filter(binding=binding).exists()
             or (source_account and source_account != binding.source_account)):
         raise LimitExceeded("Bill funding does not match this payment.")
-    current = _biller_funding_context(txn.user, wallet=wallet)
+    current = _biller_funding_context(txn.user, wallet=wallet, rail=(txn.meta or {}).get("vas_rail") or "wema")
     if (current is None or current[0] != binding.source_account
             or current[1] != binding.approval_reference):
         raise LimitExceeded("Bill funding configuration changed; retry after review.")

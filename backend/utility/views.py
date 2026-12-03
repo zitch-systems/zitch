@@ -141,8 +141,13 @@ def buyairtime(request):
 def get_data_plans(request):
     net = str(request.data.get("datanetwork", ""))
     plan_type = str(request.data.get("selectedPlanType", ""))
-    plans = DataPlan.objects.filter(network=net, plan_type=plan_type, active=True)
-    return ok(data_plans=[
+    from . import vtpass
+
+    categorized = not vtpass.selected()
+    plans = DataPlan.available(network=net)
+    if categorized:
+        plans = plans.filter(plan_type=plan_type)
+    return ok(has_plan_types=categorized, data_plans=[
         {"name": p.name, "validity": p.validity, "plan_code": p.plan_code, "price": str(p.price)}
         for p in plans
     ])
@@ -150,7 +155,7 @@ def get_data_plans(request):
 
 @api
 def get_data_plans_price(request):
-    plan = DataPlan.objects.filter(plan_code=str(request.data.get("selectedDataPlan", ""))).first()
+    plan = DataPlan.available(plan_code=str(request.data.get("selectedDataPlan", ""))).first()
     if plan is None:
         return fail("Plan not found", status=404)
     return ok(price=str(plan.price))
@@ -174,7 +179,7 @@ def buydata(request):
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
-    plan = DataPlan.objects.filter(plan_code=plan_code, network=net).first()
+    plan = DataPlan.available(plan_code=plan_code, network=net).first()
     if plan is None or not plan.active:
         return fail("Plan not found", status=404)
     price_error = check_confirmed_price(data, plan.price)
@@ -208,9 +213,9 @@ def get_cable_plans(request):
 
 @api
 def get_cable_plans_price(request):
-    plan = CablePlan.objects.filter(
-        cable_plan_code=str(request.data.get("cable_plan_code", "")), active=True,
-    ).exclude(wema_code="").first()
+    plan = CablePlan.available(
+        cable_plan_code=str(request.data.get("cable_plan_code", "")),
+    ).first()
     if plan is None:
         return fail("Plan not found", status=404)
     # The bank's charge rides on top of the package and is debited with it, so
@@ -369,8 +374,7 @@ def buyelectricity(request):
     if not isinstance(outcome, tuple):
         return outcome
     status, txn, result = outcome
-    # Prepaid purchases return a recharge token from the aggregator (success only).
-    token = (result.get("token") or result.get("provider_reference", "")) if status == "success" else ""
+    token = result.get("token", "") if status == "success" else ""
     return provider_purchase_response(status, txn, result,
                                       success_message="Electricity purchase successful", token=token,
                                       customer_name=customer_name,

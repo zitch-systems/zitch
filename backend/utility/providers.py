@@ -146,23 +146,17 @@ def mock_disabled_in_prod() -> bool:
 
 def vtu_live() -> bool:
     """Whether the VAS rail (airtime/data/bills at the partner bank) has credentials."""
-    from . import wema
+    from . import vtpass, wema
+    if vtpass.selected():
+        return vtpass.mode() == "live" and vtpass.ready()
     return bool(wema._vas_live("airtime") or wema._vas_live("bills"))
 
 
 def vas_provider() -> str:
-    """The VAS (airtime/data/bills) rail. There is exactly one: the partner bank.
+    """Report the selected bill-payment rail."""
+    from . import vtpass
 
-    Kept as a function rather than a constant because ``VAS_PROVIDER`` is still set on
-    deployed environments and pointed at the retired provider. Reading it here — and
-    ignoring anything that is not the partner bank — means a stale env var logs a
-    warning instead of selecting a rail that no longer exists.
-    """
-    choice = (getattr(settings, "VAS_PROVIDER", "") or "").strip().lower()
-    if choice and choice != "wema":
-        log.warning("legacy VAS_PROVIDER=%r ignored; the partner bank is the only VAS rail",
-                    choice)
-    return "wema"
+    return "vtpass" if vtpass.selected() else "wema"
 
 
 # The product whose status legend decides a purchase of this route type. The
@@ -183,7 +177,10 @@ def vas_can_settle(product: str = "airtime") -> tuple[bool, str]:
     Single Account airtime, data and bills use authenticated callbacks for
     purchases whose immediate response does not establish a final result.
     """
-    from . import wema
+    from . import vtpass, wema
+
+    if vtpass.selected() and product != "remita":
+        return (True, "") if vtpass.ready() else (False, "VTpass is unavailable")
 
     product = _SETTLE_PRODUCT.get(product, product)
     if not wema._vas_live(product):
@@ -378,6 +375,10 @@ def bill_charge(service_id: str, payload: dict):
     PIN and debit the bill amount plus this charge in one ledger row."""
     from decimal import Decimal
 
+    from . import vtpass
+
+    if vtpass.selected():
+        return Decimal("0")
     route = _wema_vas_route(service_id, payload)
     if not route or route.get("type") != "bill":
         return Decimal("0")
@@ -406,12 +407,22 @@ def _bill_payer(reference) -> dict:
 
 
 def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -> dict:
-    """Submit every VAS purchase through the partner-bank biller.
+    """Submit VAS purchases on the selected rail and its reserved funding context."""
+    from . import vtpass, wema
 
-    retired provider is retired. A missing partner-bank catalogue mapping is a safe
-    configuration failure, never a fallback to another money rail.
-    """
-    from . import wema
+    if vtpass.selected():
+        from wallet.models import Transaction
+
+        if not vtpass.ready() or not reference:
+            return vtpass.rejected("VTpass is unavailable.")
+        txn = Transaction.objects.select_related("user").filter(
+            reference=reference, direction=Transaction.OUT,
+            transaction_status=Transaction.PENDING, currency="NGN",
+            meta__vas_rail="vtpass", meta__vtpass_mode=vtpass.mode(),
+        ).first()
+        if txn is None:
+            return vtpass.rejected("A VTpass reservation is required.")
+        return vtpass.purchase(service_id, payload, txn)
 
     route = _wema_vas_route(service_id, payload)
     if route is None:
@@ -484,7 +495,7 @@ def vas_retired_rail(meta: dict | None) -> str:
     money-safe on a reference it does not recognise either way.
     """
     rail = str((meta or {}).get("vas_rail") or "").strip().lower()
-    return "" if rail in ("", "wema") else rail
+    return "" if rail in ("", "wema", "vtpass") else rail
 
 
 # One alert per reference per day. The reconcile cron runs every two minutes, so an
@@ -515,6 +526,11 @@ def vas_requery(reference: str, meta: dict | None = None, *, service: str = "",
     from wallet.services import biller_transaction_type
 
     from . import wema
+
+    if (meta or {}).get("vas_rail") == "vtpass":
+        from . import vtpass
+
+        return vtpass.requery(reference, created, meta)
 
     rail = vas_retired_rail(meta)
     if rail:
@@ -595,12 +611,11 @@ def _cable_validation_code(service_id: str) -> str:
 
 
 def vtu_verify_customer(service_id: str, billers_code: str, variation: str = "") -> dict:
-    """Validate a bill customer exclusively through the partner-bank biller.
+    """Validate a bill customer on the selected rail."""
+    from . import vtpass, wema
 
-    A cable smartcard with no bouquet chosen yet resolves through
-    _cable_validation_code rather than the per-plan lookup — see there for why.
-    """
-    from . import wema
+    if vtpass.selected():
+        return vtpass.verify(service_id, billers_code, variation)
 
     if not variation and service_id in _CABLE_PROVIDER_CHOICE:
         code = _cable_validation_code(service_id)
