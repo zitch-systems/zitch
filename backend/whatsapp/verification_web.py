@@ -565,6 +565,13 @@ def _chrome_handoff(request, url: str):
               "#Intent;scheme=https;package=com.android.chrome;end")
     fallback = url + "?stay=1"
     nonce = request.verification_nonce
+
+    def script_string(value):
+        # json.dumps alone leaves "</script>" and "<!--" able to end or bend
+        # the script block the value is written into.
+        return (json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e")
+                .replace("&", "\\u0026"))
+
     body = (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -573,8 +580,8 @@ def _chrome_handoff(request, url: str):
         "<p>Opening the camera…</p>"
         f"<p><a href='{escape(fallback)}'>Tap here if it does not open</a></p>"
         f"<script nonce='{nonce}'>"
-        f"location.href={json.dumps(intent)};"
-        f"setTimeout(function(){{location.replace({json.dumps(fallback)});}},1500);"
+        f"location.href={script_string(intent)};"
+        f"setTimeout(function(){{location.replace({script_string(fallback)});}},1500);"
         "</script></body></html>")
     return HttpResponse(body)
 

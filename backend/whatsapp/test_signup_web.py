@@ -228,8 +228,12 @@ class LinkTests(_LinkBase):
         self.assertNotIn("unsafe-inline", csp)
         # Nonce-only styles: one inline style attribute would be silently dropped.
         self.assertNotRegex(html, r'\sstyle="')
-        self.assertEqual(len(re.findall(r"<script(?![^>]*application/json)[^>]*>", html)),
-                         len(re.findall(rf'<script nonce="{re.escape(nonce)}"', html)))
+        # Every script block that runs carries this response's nonce.
+        blocks = [tag for tag in html.lower().split("<script")[1:]
+                  if "application/json" not in tag.split(">", 1)[0]]
+        self.assertTrue(blocks)
+        for tag in blocks:
+            self.assertIn(f'nonce="{nonce.lower()}"', tag.split(">", 1)[0])
         self.assertEqual(page["Cache-Control"], "no-store, private, max-age=0")
         self.assertEqual(page["Referrer-Policy"], "no-referrer")
         self.assertEqual(page["X-Frame-Options"], "DENY")

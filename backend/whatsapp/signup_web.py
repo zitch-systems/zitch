@@ -900,7 +900,7 @@ def _get(request, code):
     else:
         if _android_in_app(request) and request.GET.get("stay") != "1":
             # WhatsApp's in-app browser on Android often never opens the camera.
-            return _chrome_handoff(request, _origin() + request.path)
+            return _chrome_handoff(request, _url(pa))
         state = _state(pa, user, held=held)
     from accounts.views import _NIGERIAN_STATES
 
