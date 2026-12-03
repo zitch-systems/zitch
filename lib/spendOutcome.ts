@@ -58,6 +58,8 @@ export function classifySpendResponse(
     || status === 429
     || (typeof status === 'number' && status >= 500);
   if (response?.pending === true) return 'pending';
+  // An explicit name-enquiry refusal happens before a payout is submitted.
+  if (status === 503 && response?.code === 'name_enquiry_unavailable') return 'failed';
   // These conflicts are rejected before execution. Other conflicts can represent
   // an in-flight duplicate and must keep their durable retry marker.
   if (status === 409

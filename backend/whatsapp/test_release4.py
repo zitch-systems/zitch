@@ -25,6 +25,7 @@ from django.utils import timezone
 import whatsapp
 from accounts.models import User
 from utility.catalogue_fixtures import map_cable
+from utility.models import CablePlan
 from wallet.models import Transaction
 
 from . import flows, release4
@@ -302,6 +303,21 @@ class BillTypeTests(_MoneyBase):
         self.assertEqual(done["data"]["status"], "✅ Successful")
         txn = Transaction.objects.get(user=self.user, idempotency_key=f"wa-{pa.pk}")
         self.assertEqual(txn.amount, Decimal("5700"))
+
+    def test_cable_price_change_after_confirmation_does_not_reserve_funds(self):
+        pa = self.open()
+        self.to_cable(pa)
+        with patch("whatsapp.router.vtu_verify_customer",
+                   return_value={"success": True, "customer_name": "ADA OBI"}):
+            self.submit(pa, flows.CABLE_SCREEN, provider="1", smartcard="1234567890")
+            confirm = self.submit(pa, flows.CABLE_PLAN, package="gotv-max")
+        self.assertEqual(confirm["screen"], flows.PIN_CHAIN)
+        CablePlan.objects.filter(cable_plan_code="gotv-max").update(price=Decimal("5800"))
+        with patch("whatsapp.router.reply"), patch("whatsapp.router.run_provider_purchase") as purchase:
+            done = _exchange(sign_flow_token(pa), {"pin": "1234"})
+        self.assertIn("bill total changed", done["data"]["message"])
+        purchase.assert_not_called()
+        self.assertFalse(Transaction.objects.filter(user=self.user, idempotency_key=f"wa-{pa.pk}").exists())
 
     def test_a_limit_ends_the_form(self):
         pa = self.open()

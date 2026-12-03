@@ -243,7 +243,7 @@ def resolve_account(request):
             return fail("Select a bank", status=404)
         res = payout_resolve_account(acct, bank.bank_code)
         if not res.get("success"):
-            return fail(res.get("message", "Could not verify this account number"), status=400)
+            return _name_enquiry_failure(res)
         return ok(success=True, name=res.get("name", ""), bank=bank.code, bank_name=bank.name,
                   mock=bool(res.get("mock")),
                   matches=[{"bank": bank.code, "bank_name": bank.name, "name": res.get("name", "")}])
@@ -259,6 +259,13 @@ def resolve_account(request):
     # not a real detection. The app must not silently auto-fill it as verified.
     return ok(success=True, name=top["name"], bank=top["bank"], bank_name=top["bank_name"],
               mock=bool(top.get("mock")), matches=matches)
+
+
+def _name_enquiry_failure(result):
+    if result.get("unreachable"):
+        return fail("The bank could not verify the recipient right now. Try again shortly.",
+                    status=503, code="name_enquiry_unavailable")
+    return fail(result.get("message") or "Could not verify this account number", status=400)
 
 
 @api
@@ -319,6 +326,10 @@ def bank_transfer(request):
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
+    shown_name, note = data.get("name") or "", data.get("note") or ""
+    if not isinstance(shown_name, str) or not isinstance(note, str):
+        return fail("Enter a valid recipient name and note.")
+    shown_name = shown_name.strip()
 
     # Everything below authorizes or enriches a NEW payout. A lost-response
     # retry must replay before mutable PIN/limit/bank/name-enquiry state can make
@@ -339,7 +350,6 @@ def bank_transfer(request):
     if daily_err:
         return daily_err
 
-    note = data.get("note", "")
     # Resolve server-side for the authoritative account name (name enquiry at the
     # submitted bank), then ENFORCE that it matches the holder the user confirmed
     # in the app. Routing is purely by {account_number, bank_code}, so without this
@@ -347,9 +357,8 @@ def bank_transfer(request):
     # the app showed the expected name — money leaves to the wrong account.
     resolved = payout_resolve_account(acct, bank.bank_code)
     if not resolved.get("success"):
-        return fail(resolved.get("message", "Could not verify this account number"), status=400)
+        return _name_enquiry_failure(resolved)
     resolved_name = (resolved.get("name") or "").strip()
-    shown_name = (data.get("name") or "").strip()
     # Only enforce on a LIVE enquiry. In mock mode (no live name-enquiry) the
     # resolved name is a fixed stub, so comparing it would false-block.
     if (not resolved.get("mock") and shown_name and resolved_name

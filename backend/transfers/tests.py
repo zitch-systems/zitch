@@ -76,6 +76,22 @@ class BankTransferTests(TestCase):
                 resolve.assert_not_called()
         self.assertEqual(self.balance(), Decimal("50000"))
 
+    def test_unavailable_name_enquiry_is_retriable_and_cannot_create_a_payout(self):
+        with patch("transfers.views.payout_resolve_account", return_value={
+            "success": False, "unreachable": True,
+        }), patch("transfers.views.execute_payout") as payout:
+            for path in ("/api/transfers/resolve/", "/api/transfers/send/"):
+                with self.subTest(path=path):
+                    res, body = self.post(path, {
+                        "access_token": self.token, "account_number": "0123456789",
+                        "bank": "gtb", "name": "John Doe", "amount": "1000",
+                        "transaction_pin": "1234",
+                    })
+                    self.assertEqual(res.status_code, 503)
+                    self.assertEqual(body["code"], "name_enquiry_unavailable")
+            payout.assert_not_called()
+        self.assertEqual(self.balance(), Decimal("50000"))
+
     def test_transfer_charge_returns_the_nip_fee_with_vat_and_the_stamp_duty(self):
         # The bank takes its schedule charge plus 7.5% VAT (₦25 -> ₦26.88), and
         # ₦50 stamp duty from ₦10,000.
