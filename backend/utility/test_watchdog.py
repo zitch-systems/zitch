@@ -135,10 +135,11 @@ class WemaNotificationWatchTests(TestCase):
     def deposit(self, reference="WEMA-CR-1"):
         self.credit(self.user, "100", "Deposit", reference=reference)
 
-    def notice(self, minutes_ago=1, outcome="accepted"):
+    def notice(self, minutes_ago=1, outcome="accepted", action="reconciled:1"):
         from whatsapp.models import WebhookEvent
 
-        row = WebhookEvent.objects.create(source="wema.notify", outcome=outcome, verified=True)
+        row = WebhookEvent.objects.create(source="wema.notify", outcome=outcome,
+                                          verified=True, action=action)
         WebhookEvent.objects.filter(pk=row.pk).update(
             created=timezone.now() - timedelta(minutes=minutes_ago))
 
@@ -155,6 +156,14 @@ class WemaNotificationWatchTests(TestCase):
         with mock.patch("utility.alerts.alert") as alert:
             self.assertTrue(watchdog.check_wema_notifications())
         alert.assert_not_called()
+
+    def test_a_debit_notification_cannot_hide_missing_credit_notifications(self):
+        self.deposit()
+        self.notice(action="ignored:not_credit_or_missing_account")
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertFalse(watchdog.check_wema_notifications())
+        self.assertEqual(alert.call_args.kwargs["last_notification_action"],
+                         "ignored:not_credit_or_missing_account")
 
     def test_a_refused_or_old_notification_does_not_count(self):
         self.deposit()

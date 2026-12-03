@@ -122,14 +122,12 @@ def check_alert_outbox(now=None) -> bool:
 def check_wema_notifications(now=None) -> bool:
     """Alert when deposits arrive but Wema's deposit notifications do not.
 
-    Every Wema callback, accepted or refused, is recorded as a WebhookEvent
-    (source ``wema.notify`` for deposit notifications). A deposit credit is a
-    ``WEMA-CR-`` ledger row. Deposits in the window and not one accepted
-    notification means the bank is not calling, or is calling an address we do
-    not answer, and every credit is waiting for the next poll.
+    The bank also sends debit notifications to this endpoint. Only an
+    authenticated credit callback that reached reconciliation counts here.
     """
     from utility.alerts import alert
     from wallet.models import Transaction
+    from wallet.reconciliation import has_wema_credit_notification
     from whatsapp.models import WebhookEvent
 
     now = now or timezone.now()
@@ -140,22 +138,23 @@ def check_wema_notifications(now=None) -> bool:
         if not deposits:
             return True
         notices = WebhookEvent.objects.filter(source="wema.notify")
-        if notices.filter(outcome=WebhookEvent.ACCEPTED, created__gte=since).exists():
+        if has_wema_credit_notification(since):
             return True
         # A GET is never the bank, whose notifications are POSTs. On 27 November
         # 2026 the callback URLs were pasted into a chat whose link preview fetched
         # each with GET, and this alert named that refused GET as the bank's last
         # notification. A refused POST (wrong token or address) still counts.
         last_any = (notices.exclude(outcome=WebhookEvent.REJECTED_METHOD)
-                    .order_by("-created").values_list("created", "outcome").first())
+                    .order_by("-created").values_list("created", "outcome", "action").first())
     except Exception:  # noqa: BLE001
         log.warning("watchdog_wema_notification_check_failed")
         return True
-    alert("Wema deposit notifications are not arriving: deposits are credited only by polling",
+    alert("Zitch recorded deposits without a usable Wema credit notification",
           level="error", deposits_last_6h=deposits,
           last_notification=(f"{last_any[0]:%Y-%m-%d %H:%M} UTC ({last_any[1]})"
                              if last_any else "never"),
-          next=("ask Wema whether notifications for this channel are being sent, and "
-                "to which URL; deposits still arrive by polling meanwhile"))
+          last_notification_action=(last_any[2] or "unknown") if last_any else "none",
+          next=("Ask Wema to trace credit notifications for this channel and endpoint. "
+                "Statement polling continues to check for deposits."))
     return False
 
