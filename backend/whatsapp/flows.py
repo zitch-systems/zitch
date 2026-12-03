@@ -1578,6 +1578,14 @@ def signup_bvn_live() -> bool:
     return _release2_flag("SIGNUP_BVN_FORM")
 
 
+def signup_link_live() -> bool:
+    """The sign-up link (whatsapp/signup_web.py): after the password, the chat
+    sends one web page for BVN, NIN, face check, address and PIN, in place of
+    the form's own BVN and address pages. Needs the Release 4 sign-up, which
+    opens the account at the password."""
+    return _release2_flag("SIGNUP_LINK") and signup_bvn_live()
+
+
 def design_v5_live() -> bool:
     """Release 5. The approved design on the published pages: the PIN page's own
     title and button (`title`, `cta`), the "How much?" electricity page without

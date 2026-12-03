@@ -19,6 +19,7 @@ from whatsapp.views import approve_short as whatsapp_approve_short
 from whatsapp.views import flow_endpoint as whatsapp_flow_endpoint
 from whatsapp.views import webhook as whatsapp_webhook
 from whatsapp.verification_web import face_page as whatsapp_face_page
+from whatsapp.signup_web import signup_page as whatsapp_signup_page
 from whatsapp.liveness import app_liveness_page
 from whatsapp.verification_web import verification_page as whatsapp_verification_page
 
@@ -789,6 +790,8 @@ urlpatterns = [
     path("wa/approve/<str:token>", whatsapp_approve_handoff),
     # The short form of the same link (zitch.ng/a/<code> is forwarded here).
     path("a/<str:code>", whatsapp_approve_short),
+    # The sign-up link: BVN, NIN, face check, address and PIN on one page.
+    path("s/<str:code>", whatsapp_signup_page, name="whatsapp_signup"),
     path("kyc/face/complete/", prembly_face_complete),
     path("wa/verify/<str:token>", whatsapp_verification_page, name="whatsapp_verification"),
     path("wa/face/<str:token>", whatsapp_face_page, name="whatsapp_face"),

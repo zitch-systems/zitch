@@ -1,0 +1,1196 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#DDF3EF">
+  <title>{% if screen == "closed" %}{{ closed_title }}{% else %}Verify your identity{% endif %} · Zitch</title>
+  {% if screen == "page" %}<link rel="stylesheet" href="{{ liveness_style }}" nonce="{{ nonce }}">{% endif %}
+  <style nonce="{{ nonce }}">
+    /* Manrope, the app's font (SIL Open Font License 1.1), served from this origin. */
+    @font-face { font-family: "Manrope"; font-weight: 400; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-400.woff2' %}") format("woff2"); }
+    @font-face { font-family: "Manrope"; font-weight: 600; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-600.woff2' %}") format("woff2"); }
+    @font-face { font-family: "Manrope"; font-weight: 700; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-700.woff2' %}") format("woff2"); }
+    @font-face { font-family: "Manrope"; font-weight: 800; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-800.woff2' %}") format("woff2"); }
+    :root {
+      --bg1: #DDF3EF; --bg2: #EFF7F5; --bg3: #F5FAF9; --top: rgba(226,244,240,.93);
+      --surface: #FFFFFF; --surface2: #F4F9F8; --surface3: #EAF3F1; --line: #E2EEEB; --seg: #cfe3de;
+      --ink1: #000000; --ink2: #3C4F4C; --ink3: #526863;
+      --brand: #066E66; --brand-soft: rgba(6,110,102,.06); --brand-tint: rgba(6,110,102,.10);
+      --amber: #9B5B00; --red: #C62828; --green: #15803D; --done: #00A01A; --lime: #147D45;
+      --mask: #F8FAF7; --scrim: rgba(2,16,14,.5);
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--bg2); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--ink1); font: 500 14px/1.45 "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    /* The app's screen: a soft gradient with a brand glow top-right and a cyan glow bottom-left. */
+    body::before { content: ""; position: fixed; inset: 0; z-index: -1;
+      background: radial-gradient(60% 34% at 88% 2%, rgba(6,110,102,.10), transparent 70%), radial-gradient(64% 36% at 2% 100%, rgba(92,245,235,.12), transparent 70%), linear-gradient(180deg, var(--bg1), var(--bg2) 45%, var(--bg3)); }
+    .hidden { display: none !important; }
+    button, input { font-family: inherit; }
+    .ic { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .c-ink3 { color: var(--ink3); } .c-ink2 { color: var(--ink2); } .c-brand { color: var(--brand); }
+    .c-green { color: var(--green); } .c-amber { color: var(--amber); } .c-white { color: #fff; }
+
+    .app { max-width: 480px; margin: 0 auto; padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+    .app.fill { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding-top: 18px; }
+    .app.plain { padding-top: 22px; }
+    .a-top { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: calc(14px + env(safe-area-inset-top)) 16px 10px; background: var(--top); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+    .a-top-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .a-h1 { font-size: 17px; font-weight: 800; line-height: 1.2; margin: 0; letter-spacing: -.2px; }
+    .a-count { font-size: 11px; font-weight: 600; color: var(--ink3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .a-segs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; margin-top: 9px; }
+    .a-segs i { height: 4px; border-radius: 4px; background: var(--seg); }
+    .a-segs i.on { background: var(--brand); }
+    .a-sub { font-size: 12px; font-weight: 400; color: var(--ink3); margin: 8px 0 2px; line-height: 19px; }
+    .a-card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 14px; margin-top: 10px; }
+    .a-step { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+    .a-num { width: 22px; height: 22px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 11.5px; font-weight: 800; display: grid; place-items: center; flex: none; }
+    .a-num.done { background: var(--done); }
+    .a-num .tick { display: none; } .a-num.done .tick { display: block; } .a-num.done .n { display: none; }
+    .a-step b { font-size: 13.5px; font-weight: 800; flex: 1; min-width: 0; }
+    .a-step .st { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--green); }
+    .a-gap { margin-top: 12px; }
+    .a-lab { display: block; font-size: 11px; font-weight: 600; color: var(--ink2); letter-spacing: .2px; margin-bottom: 6px; }
+    .a-box { display: flex; align-items: center; gap: 9px; background: var(--surface2); border: 1px solid var(--line); border-radius: 14px; padding: 9px 13px; min-height: 48px; }
+    .a-box:focus-within { border-color: var(--brand); background: var(--surface); }
+    .a-box.bad { border-color: var(--red); }
+    .a-box input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: none; padding: 0; font: 500 14px "Manrope", system-ui, sans-serif; color: var(--ink1); }
+    .a-box input::placeholder { color: var(--ink3); opacity: 1; font-size: 13px; }
+    .a-box input:disabled { color: var(--ink2); -webkit-text-fill-color: var(--ink2); opacity: 1; }
+    /* iOS zooms the page when a focused field's text is under 16px. */
+    @supports (-webkit-touch-callout: none) { .a-box input, .a-code input { font-size: 16px; } }
+    .a-hint { display: flex; align-items: center; gap: 7px; margin-top: 7px; font-size: 10px; font-weight: 400; color: var(--ink3); }
+    .a-via-row { display: flex; gap: 8px; }
+    .a-via { flex: 1; min-width: 0; display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; column-gap: 7px; row-gap: 4px; padding: 9px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--line); text-align: center; cursor: pointer; font: inherit; color: inherit; }
+    .a-via.on { background: var(--brand-soft); border: 2px solid var(--brand); padding: 8px; }
+    .a-via .ico { width: 24px; height: 24px; border-radius: 50%; background: var(--brand-tint); color: var(--brand); display: grid; place-items: center; flex: none; }
+    .a-via.on .ico { background: var(--brand); color: #fff; }
+    .a-via b { display: block; font-size: 12px; font-weight: 800; }
+    .a-via small { display: block; grid-column: 1 / -1; font-size: 10px; font-weight: 400; color: var(--ink3); line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .a-btn { width: 100%; min-height: 50px; border: 0; border-radius: 999px; background: var(--brand); color: #fff; font: 700 14px "Manrope", system-ui, sans-serif; padding: 12px 20px; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; text-decoration: none; }
+    .a-btn[disabled] { opacity: .5; cursor: default; }
+    .a-btn.ghost { background: var(--surface3); color: var(--ink1); }
+    .a-btn:focus-visible, .a-via:focus-visible, .a-key:focus-visible, .a-pill:focus-visible, .a-text:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+    .a-code-head { display: flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 600; color: var(--ink2); }
+    .a-code-head span { flex: 1; }
+    .a-text { border: 0; background: none; color: var(--brand); font: 700 11.5px "Manrope", system-ui, sans-serif; cursor: pointer; padding: 0; min-height: 32px; }
+    .a-text.dim, .a-text[disabled] { color: var(--ink3); font-weight: 600; cursor: default; }
+    .a-text.gap { margin-left: 10px; }
+    .a-code { position: relative; display: flex; gap: 8px; margin: 6px 0; }
+    .a-code i { flex: 1; min-width: 0; height: 50px; border-radius: 12px; background: var(--surface2); border: 2px solid var(--line); display: grid; place-items: center; font-size: 18px; font-weight: 800; font-style: normal; font-variant-numeric: tabular-nums; }
+    .a-code.focus i.cur { border-color: var(--brand); background: var(--surface); }
+    /* One real field over the six boxes: the keyboard, paste and the SMS autofill all work on it. */
+    .a-code input { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; margin: 0; background: none; color: transparent; caret-color: transparent; outline: 0; font-size: 16px; letter-spacing: 2em; opacity: .01; }
+    .a-code-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; font-weight: 400; color: var(--ink3); }
+    .a-pill { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border-radius: 999px; border: 1.5px solid var(--brand); background: none; color: var(--brand); font: 700 12px "Manrope", system-ui, sans-serif; cursor: pointer; flex: none; }
+    .a-pill[disabled] { opacity: .45; cursor: default; }
+    .a-line { font-size: 11px; font-weight: 400; color: var(--ink3); margin: 6px 0 0 32px; line-height: 18px; }
+    .a-addr { display: flex; flex-direction: column; gap: 12px; }
+    .a-addr .two { display: flex; gap: 10px; }
+    .a-addr .two > :first-child { width: 96px; flex: none; }
+    .a-addr .two > :last-child { flex: 1; min-width: 0; }
+    .a-addr .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .a-box .suf { display: grid; flex: none; }
+    .a-addr .pair .a-box { padding-right: 10px; gap: 6px; }
+    .a-addr .pair .a-box input::placeholder { font-size: 12px; }
+    .a-suggest { display: flex; flex-direction: column; max-height: 232px; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 5px; box-shadow: 0 8px 20px rgba(6, 55, 49, .10); }
+    .a-opt { text-align: left; border: 0; background: none; font: 500 13px "Manrope", system-ui, sans-serif; color: var(--ink1); padding: 10px 12px; border-radius: 10px; cursor: pointer; }
+    .a-opt:hover, .a-opt:focus-visible { background: var(--surface2); outline: none; }
+    .a-opt-none { margin: 0; padding: 10px 12px; font-size: 11.5px; font-weight: 400; color: var(--ink3); }
+    .a-cont { margin-top: 16px; }
+    .a-note { font-size: 11px; font-weight: 400; color: var(--ink3); text-align: center; margin: 8px 0 0; }
+    .a-bank { border: 1.5px dashed var(--seg); border-radius: 16px; background: var(--surface2); padding: 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; }
+    .a-bank-head { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; }
+    .a-bank p { margin: 0; font-size: 10.5px; font-weight: 400; line-height: 17px; color: var(--ink3); }
+    .a-bank .wait { font-size: 11.5px; font-weight: 600; color: var(--ink2); }
+
+    /* PIN and welcome */
+    .a-back { align-self: flex-start; display: flex; align-items: center; gap: 4px; }
+    .a-coil { width: 37.5px; height: 57px; margin-top: 4px; flex: none; background: url("{% static 'whatsapp/signup/coil.webp' %}") 0 0 / 3150px 57px no-repeat; animation: coil 2.8s steps(84) infinite; }
+    @keyframes coil { to { background-position: -3150px 0; } }
+    .a-pin-title { font-size: 17px; font-weight: 800; margin: 16px 0 0; text-align: center; }
+    .a-pin-sub { font-size: 12px; font-weight: 400; color: var(--ink3); margin: 6px 0 0; text-align: center; min-height: 18px; }
+    .a-pin-sub.err { color: var(--red); font-weight: 700; }
+    .a-dots { display: flex; gap: 14px; margin: 26px 0 22px; }
+    .a-dots i { width: 15px; height: 15px; border-radius: 8px; border: 2px solid var(--line); background: var(--surface); }
+    .a-dots i.on { background: var(--brand); border-color: var(--brand); }
+    .a-dots.err i.on { background: var(--red); border-color: var(--red); }
+    .a-keys { width: 100%; max-width: 380px; display: grid; grid-template-columns: repeat(3, 1fr); margin-top: auto; }
+    .a-key { margin: 4px; height: 52px; border: 0; border-radius: 14px; background: var(--surface); font: 600 20px "Manrope", system-ui, sans-serif; color: var(--ink1); cursor: pointer; display: grid; place-items: center; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+    .a-key:active { background: var(--surface3); }
+    .a-key.none { background: none; cursor: default; }
+    .a-pin-other { max-width: 380px; }
+    .a-ok-ring { width: 92px; height: 92px; border-radius: 50%; background: rgba(0,181,29,.14); display: grid; place-items: center; margin-top: 40px; }
+    .a-ok-ring > div { width: 64px; height: 64px; border-radius: 50%; background: var(--lime); display: grid; place-items: center; color: #fff; }
+    .a-welcome { font-size: 19px; font-weight: 800; margin: 20px 0 0; text-align: center; text-wrap: balance; }
+    .a-welcome-sub { font-size: 12.5px; font-weight: 400; color: var(--ink3); margin: 8px 0 0; text-align: center; max-width: 290px; line-height: 20px; }
+    .a-end { margin-top: auto; width: 100%; padding-top: 24px; }
+
+    /* the app's notice sheet and the face-check screen, drawn over the page */
+    .over { position: fixed; inset: 0; z-index: 5; }
+    .scrim { background: var(--scrim); display: flex; align-items: flex-end; justify-content: center; }
+    .sheet { width: 100%; max-width: 480px; background: var(--surface); border-radius: 28px 28px 0 0; padding: 12px 22px calc(26px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; }
+    .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin-bottom: 22px; }
+    .sheet .ring { width: 64px; height: 64px; border-radius: 50%; background: rgba(198,40,40,.12); display: grid; place-items: center; margin-bottom: 18px; }
+    .sheet .ring > div { width: 46px; height: 46px; border-radius: 50%; background: var(--red); color: #fff; display: grid; place-items: center; }
+    .sheet h3 { font-size: 16px; font-weight: 800; margin: 0; text-align: center; }
+    .sheet p { font-size: 12.5px; font-weight: 400; color: var(--ink3); margin: 7px 0 0; text-align: center; line-height: 20px; }
+    .sheet .a-btn { border-radius: 16px; margin-top: 22px; }
+    .cam { background: var(--mask); color: #142621; overflow-y: auto; }
+    body.lv-flash .cam { background: #fff; }
+    .cam-in { max-width: 480px; min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; }
+    .cam-top { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; position: relative; z-index: 1; }
+    .cam-top b { display: block; font-size: 13.5px; font-weight: 700; }
+    .cam-top small { display: block; font-size: 11px; font-weight: 400; color: #40524A; margin-top: 2px; }
+    .cam-x { border: 0; background: none; padding: 6px; margin: -6px; cursor: pointer; display: grid; color: #142621; }
+    .cam-mid { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 0 24px; min-height: 0; }
+    .oval { width: 210px; height: 278px; border-radius: 50%; background: #E3ECE7; border: 4px solid var(--brand); display: grid; place-items: center; overflow: hidden; }
+    .oval .head { width: 112px; height: 144px; border-radius: 48% 48% 46% 46%; background: #C5D3CB; animation: turn 3.4s ease-in-out infinite; }
+    @keyframes turn { 0%, 30%, 100% { transform: translateX(0); } 55%, 80% { transform: translateX(-16px) scaleX(.88); } }
+    .cam-guide { font-size: 13.5px; font-weight: 700; line-height: 21px; text-align: center; margin: 0; }
+    .cam-foot { padding: 10px 24px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; position: relative; z-index: 1; }
+    .cam-foot p { margin: 0; text-align: center; font-weight: 400; }
+    .cam-foot .tips { font-size: 11px; line-height: 17px; color: #40524A; }
+    .cam-foot .fine { font-size: 10px; color: #5D6F66; }
+    .cam-msg { font-size: 12.5px; font-weight: 600; line-height: 19px; color: #142621; background: #FFF5DE; border-radius: 12px; padding: 10px 12px; text-align: center; }
+    .pick { position: relative; }
+    .pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .pick:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
+    #check { flex: 1; padding: 0 20px; }
+    /* The shared check's ring in this page's colours. */
+    .cam .lv-frame { border-color: var(--brand); }
+    .cam .lv-prompt { font-size: 15px; }
+    .cam .lv-chips li.done { background: var(--brand); }
+    @media (prefers-reduced-motion: reduce) { .oval .head, .a-coil { animation: none; } }
+  </style>
+</head>
+<body>
+{% if screen == "closed" %}
+<main class="app plain">
+  <h1 class="a-h1">{{ closed_title }}</h1>
+  <p class="a-sub">{{ closed_text }}</p>
+  <div class="a-gap"></div>
+  <a class="a-btn" href="{{ return_to }}" rel="noreferrer">Open WhatsApp</a>
+</main>
+{% else %}
+<form id="f" autocomplete="off" novalidate>{% csrf_token %}
+
+<!-- Verify your identity: the app's four steps, each in its own card -->
+<main class="app hidden" id="page">
+  <div class="a-top">
+    <div class="a-top-row"><h1 class="a-h1">Verify your identity</h1><span class="a-count" id="count" aria-live="polite"></span></div>
+    <div class="a-segs" id="segs" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </div>
+  <p class="a-sub" id="sub"></p>
+
+  <section class="a-card" id="card-bvn" aria-labelledby="t-bvn">
+    <div class="a-step"><span class="a-num" id="num-bvn"><span class="n">1</span><svg class="ic tick" width="12" height="12" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><b id="t-bvn">Your BVN</b>
+      <span class="st hidden" id="bvn-ok"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Verified</span></div>
+    <div class="a-gap" id="bvn-body">
+      <label><span class="a-lab">Bank Verification Number (BVN)</span>
+        <span class="a-box" id="box-bvn"><svg class="ic c-ink3" width="17" height="17" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+          <input id="bvn" inputmode="numeric" pattern="[0-9]*" maxlength="11" autocomplete="off" placeholder="11 digits" aria-describedby="bvn-hint"></span></label>
+      <div class="a-hint" id="bvn-hint"><svg class="ic c-amber" width="14" height="14" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15.5a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2Z"/><path d="M3 15.5a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2Z"/></svg><span>Dial *565*0# on your registered line to get your BVN.</span></div>
+      <div class="a-gap" id="via-wrap"><span class="a-lab" id="via-lab">Verify with</span>
+        <div class="a-via-row" role="radiogroup" aria-labelledby="via-lab">
+          <button type="button" class="a-via on" id="via-sms" role="radio" aria-checked="true"><span class="ico"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><b>SMS code</b><small>To your BVN line</small></button>
+          <button type="button" class="a-via" id="via-face" role="radio" aria-checked="false"><span class="ico"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M3 12h18"/></svg></span><b>Face check</b><small>A quick selfie</small></button>
+        </div></div>
+      <div class="a-gap" id="bvn-send"><button type="button" class="a-btn" id="bvn-go">Send code</button></div>
+      <div class="a-gap hidden" id="bvn-code">
+        <div class="a-code-head"><span id="code-to">Enter the code sent to your BVN line</span><button class="a-text hidden" type="button" id="code-paste">Paste</button></div>
+        <div class="a-code" id="code-boxes"><i></i><i></i><i></i><i></i><i></i><i></i>
+          <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" aria-label="The 6-digit code from the SMS"></div>
+        <div class="a-code-foot"><span>It can take a minute to arrive.</span><button class="a-text dim" type="button" id="code-resend" disabled>Resend in 0:30</button></div>
+        <div class="a-gap"><button type="button" class="a-btn" id="code-go" disabled>Continue</button></div>
+      </div>
+      <div class="a-gap hidden" id="bvn-bank">
+        <div class="a-bank">
+          <div class="a-bank-head"><svg class="ic c-brand" width="18" height="18" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 7.5 8 9 4.5-1.5 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>Face verification</div>
+          <a class="a-btn" id="bank-open" href="#" target="_blank" rel="noopener noreferrer">Open the secure verification page</a>
+          <p class="wait" id="bank-wait" role="status">When your bank confirms it, this page continues by itself.</p>
+          <p>Your photo is used only to match your BVN and is never stored by Zitch. When it's done, come back to this page to finish sign-up.</p>
+          <button class="a-text" type="button" id="bank-sms">Use the SMS code instead</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="a-card" id="card-nin" aria-labelledby="t-nin">
+    <div class="a-step"><span class="a-num" id="num-nin"><span class="n">2</span><svg class="ic tick" width="12" height="12" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><b id="t-nin">Your NIN</b>
+      <span class="st hidden" id="nin-ok"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Sent</span></div>
+    <div class="a-gap" id="nin-body">
+      <label><span class="a-lab">National Identification Number (NIN)</span>
+        <span class="a-box" id="box-nin"><svg class="ic c-ink3" width="17" height="17" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+          <input id="nin" inputmode="numeric" pattern="[0-9]*" maxlength="11" autocomplete="off" placeholder="11 digits" aria-describedby="nin-hint"></span></label>
+      <div class="a-hint" id="nin-hint"><svg class="ic c-amber" width="14" height="14" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15.5a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2Z"/><path d="M3 15.5a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2Z"/></svg><span>Dial *346# on the phone linked to your NIN to get it.</span></div>
+      <div class="a-gap hidden" id="bvn2-wrap"><label><span class="a-lab">Your BVN again, for the face check</span>
+        <span class="a-box" id="box-bvn2"><svg class="ic c-ink3" width="17" height="17" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+          <input id="bvn2" inputmode="numeric" pattern="[0-9]*" maxlength="11" autocomplete="off" placeholder="11 digits"></span></label></div>
+    </div>
+    <p class="a-line hidden" id="nin-later">You can finish this later in WhatsApp.</p>
+  </section>
+
+  <section class="a-card" id="card-face" aria-labelledby="t-face">
+    <div class="a-step"><span class="a-num" id="num-face"><span class="n">3</span><svg class="ic tick" width="12" height="12" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><b id="t-face">Face check</b>
+      <span class="st hidden" id="face-ok"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Done</span>
+      <button class="a-pill" type="button" id="face-go"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>Start</button></div>
+    <p class="a-line" id="face-line">Takes about 20 seconds.</p>
+    <p class="a-line hidden" id="face-later-row"><button class="a-text" type="button" id="face-later">Finish this later in WhatsApp</button></p>
+  </section>
+
+  <section class="a-card" id="card-addr" aria-labelledby="t-addr">
+    <div class="a-step"><span class="a-num" id="num-addr"><span class="n" id="n-addr">4</span><svg class="ic tick" width="12" height="12" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><b id="t-addr">Your address</b></div>
+    <div class="a-gap a-addr">
+      <div class="two">
+        <label><span class="a-lab">House no.</span><span class="a-box" id="box-house"><input id="house" inputmode="numeric" pattern="[0-9]*" maxlength="20" autocomplete="off" placeholder="e.g. 12"></span></label>
+        <label><span class="a-lab">Street address</span><span class="a-box" id="box-street"><input id="street" maxlength="120" autocomplete="off" autocapitalize="words" placeholder="Street name and area"></span></label>
+      </div>
+      <div class="pair">
+        <label><span class="a-lab">State</span><span class="a-box" id="box-state"><input id="state" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Type or pick" role="combobox" aria-controls="suggest" aria-expanded="false" aria-autocomplete="list">
+          <span class="suf"><svg class="ic c-ink3 down" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="ic c-green ok hidden" width="16" height="16" viewBox="0 0 24 24" stroke-width="2.6" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></span></label>
+        <label><span class="a-lab">Local govt. area</span><span class="a-box" id="box-lga"><input id="lga" maxlength="60" autocomplete="off" autocapitalize="words" placeholder="Type or pick" role="combobox" aria-controls="suggest" aria-expanded="false" aria-autocomplete="list">
+          <span class="suf"><svg class="ic c-ink3 down" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><svg class="ic c-green ok hidden" width="16" height="16" viewBox="0 0 24 24" stroke-width="2.6" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></span></label>
+      </div>
+      <div class="a-suggest hidden" id="suggest" role="listbox"></div>
+    </div>
+  </section>
+
+  <div class="a-cont"><button type="button" class="a-btn" id="cont" disabled>Continue</button></div>
+  <p class="a-note" id="cont-note">Finish all four steps to continue.</p>
+</main>
+
+<!-- Create a 6-digit PIN -->
+<main class="app fill hidden" id="pin">
+  <button class="a-text a-back" type="button" id="pin-back"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" stroke-width="2.4" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Back</button>
+  <div class="a-coil" role="img" aria-label="Zitch"></div>
+  <h1 class="a-pin-title" id="pin-title">Create a 6-digit PIN</h1>
+  <p class="a-pin-sub" id="pin-sub" aria-live="polite">You'll use this to authorize payments</p>
+  <div class="a-dots" id="pin-dots" role="img" aria-label="0 of 6 digits entered"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <button type="button" class="a-btn ghost a-pin-other hidden" id="pin-other">Choose a different PIN</button>
+  <div class="a-keys" id="pin-keys">
+    <button class="a-key" type="button" data-k="1" aria-label="Digit 1">1</button><button class="a-key" type="button" data-k="2" aria-label="Digit 2">2</button><button class="a-key" type="button" data-k="3" aria-label="Digit 3">3</button>
+    <button class="a-key" type="button" data-k="4" aria-label="Digit 4">4</button><button class="a-key" type="button" data-k="5" aria-label="Digit 5">5</button><button class="a-key" type="button" data-k="6" aria-label="Digit 6">6</button>
+    <button class="a-key" type="button" data-k="7" aria-label="Digit 7">7</button><button class="a-key" type="button" data-k="8" aria-label="Digit 8">8</button><button class="a-key" type="button" data-k="9" aria-label="Digit 9">9</button>
+    <span class="a-key none"></span><button class="a-key" type="button" data-k="0" aria-label="Digit 0">0</button>
+    <button class="a-key" type="button" data-k="del" aria-label="Delete digit"><svg class="ic c-ink2" width="22" height="22" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
+  </div>
+</main>
+
+<!-- Welcome -->
+<main class="app fill hidden" id="done">
+  <div class="a-ok-ring"><div><svg class="ic" width="40" height="40" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div></div>
+  <h1 class="a-welcome" id="welcome">Welcome to Zitch{% if first_name %}, {{ first_name }}{% endif %}!</h1>
+  <p class="a-welcome-sub">Your sign-up is complete. Your account is ready to use, and you can raise your limits at any time.</p>
+  <div class="a-end"><a class="a-btn" href="{{ return_to }}" rel="noreferrer">Back to WhatsApp</a></div>
+</main>
+
+<!-- This link is closed (decided after the page loaded) -->
+<main class="app plain hidden" id="closed">
+  <h1 class="a-h1">This link is closed</h1>
+  <p class="a-sub" id="closed-text">Links work for 30 minutes. Nothing you entered was lost. To get a new link, go back to your chat with Zitch and send Continue.</p>
+  <div class="a-gap"></div>
+  <a class="a-btn" href="{{ return_to }}" rel="noreferrer">Open WhatsApp</a>
+</main>
+
+<!-- Live face check: the app's screen, with the shared on-device check inside -->
+<div class="over cam hidden" id="cam" role="dialog" aria-modal="true" aria-labelledby="cam-title">
+  <div class="cam-in">
+    <div class="cam-top"><button class="cam-x" type="button" id="cam-x" aria-label="Close face check"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" stroke-width="2.2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      <div><b id="cam-title">Live face check</b><small>Look straight at the camera, then turn your head</small></div></div>
+    <div class="cam-mid" id="cam-intro">
+      <div class="oval"><div class="head"></div></div>
+      <p class="cam-guide">Fit your face inside the oval, in good light.</p>
+    </div>
+    <div id="check" class="hidden">
+      {% include "whatsapp/_liveness_stage.html" %}
+    </div>
+    <div class="cam-foot">
+      <p class="cam-msg hidden" id="cam-status" role="status" aria-live="polite"></p>
+      <p class="tips" id="cam-tips">Face a window or a lamp · No glasses, cap or face covering · Phone at eye level</p>
+      <button type="button" class="a-btn" id="cam-start">Start face check</button>
+      <!-- Fallbacks only: no model, a blocked camera, or an in-app browser. -->
+      <label class="a-btn pick hidden" id="pick"><span id="pick-label">Open camera</span><input type="file" id="file" accept="image/*" capture="user"></label>
+      <button type="button" class="a-btn hidden" id="send">Use this photo</button>
+      <button type="button" class="a-btn ghost hidden" id="retake">Retake</button>
+      <button type="button" class="a-text hidden" id="manual">Having trouble? Take a photo instead</button>
+      <button type="button" class="a-text hidden" id="cam-later">Finish this later in WhatsApp</button>
+      <p class="fine">Your photos are used only for this check and are not stored by Zitch.</p>
+    </div>
+  </div>
+</div>
+
+<!-- The app's notice sheet -->
+<div class="over scrim hidden" id="sheet" role="alertdialog" aria-modal="true" aria-labelledby="sheet-title" aria-describedby="sheet-text">
+  <div class="sheet"><div class="grab"></div>
+    <div class="ring"><div><svg class="ic" width="26" height="26" viewBox="0 0 24 24" stroke-width="2.8" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
+    <h3 id="sheet-title"></h3><p id="sheet-text"></p>
+    <button type="button" class="a-btn" id="sheet-ok">OK</button></div>
+</div>
+</form>
+<noscript><main class="app plain"><h1 class="a-h1">Turn on JavaScript</h1><p class="a-sub">This page needs JavaScript to verify your identity. Turn it on in your browser, then open the link again.</p></main></noscript>
+
+{{ state|json_script:"st" }}
+{{ places|json_script:"places" }}
+{{ liveness_assets|json_script:"lv-assets" }}
+{% if not picker_only %}<script nonce="{{ nonce }}" src="{{ liveness_script }}"></script>{% endif %}
+<script nonce="{{ nonce }}">
+(function () {
+  'use strict';
+  var pickerOnly = {{ picker_only|yesno:"true,false" }};
+  var nonce = (document.currentScript && document.currentScript.nonce) || '';
+  var $ = function (id) { return document.getElementById(id); };
+  var st = JSON.parse($('st').textContent);
+  var places = JSON.parse($('places').textContent);
+  var form = $('f');
+  var csrf = form.elements.csrfmiddlewaretoken.value;
+  var LV = window.ZitchLiveness || null;
+  var CLOSED_TEXT = $('closed-text').textContent;
+  var isClosed = false, busy = false, via = 'sms';
+
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function digitsOf(id) { return $(id).value.replace(/\D/g, ''); }
+  function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+  function mark(id, bad) { var box = $('box-' + id); if (box) box.classList.toggle('bad', !!bad); }
+
+  // --- the server ---------------------------------------------------------------
+  // Every step posts to this same address. The first post makes this browser
+  // the one that holds the link.
+  async function post(action, fields) {
+    var body = new URLSearchParams();
+    body.set('csrfmiddlewaretoken', csrf);
+    body.set('action', action);
+    Object.keys(fields || {}).forEach(function (key) { body.set(key, fields[key]); });
+    var data;
+    try {
+      // CORS-mode fetch keeps the Origin header without sending this link as Referer.
+      var response = await fetch(window.location.pathname, {
+        method: 'POST', body: body, mode: 'cors', credentials: 'same-origin',
+        referrerPolicy: 'no-referrer', cache: 'no-store', headers: { 'X-CSRFToken': csrf }
+      });
+      data = await response.json();
+    } catch (error) {
+      return { ok: false, offline: true, message: 'No connection. Check your network and try again.' };
+    }
+    if (!data || typeof data !== 'object') data = {};
+    if (data.status === 'closed') { closeLink(data.message); return data; }
+    if (data.state) st = data.state;
+    if (data.ok !== true) data.ok = false;
+    return data;
+  }
+
+  function closeLink(message) {
+    isClosed = true;
+    stopCamera();
+    ['page', 'pin', 'done', 'cam', 'sheet'].forEach(function (id) { show($(id), false); });
+    $('closed-text').textContent = message || CLOSED_TEXT;
+    show($('closed'), true);
+    window.scrollTo(0, 0);
+  }
+
+  // --- the notice sheet ------------------------------------------------------------
+  var sheetAfter = null;
+  function notice(title, message, after) {
+    $('sheet-title').textContent = title || 'Something went wrong';
+    $('sheet-text').textContent = message || 'Please try again.';
+    sheetAfter = after || null;
+    show($('sheet'), true);
+    $('sheet-ok').focus();
+  }
+  $('sheet-ok').addEventListener('click', function () {
+    show($('sheet'), false);
+    var after = sheetAfter; sheetAfter = null;
+    if (after) after();
+  });
+  function refused(data, fallbackTitle, after) {
+    if (isClosed) return;
+    notice(data.title || fallbackTitle, data.message, after);
+  }
+
+  // --- the identity page -------------------------------------------------------------
+  var STATES = places.states, LGAS = places.lgas;
+  function same(list, typed) {
+    var want = String(typed || '').trim().toLowerCase();
+    for (var i = 0; i < list.length; i++) if (list[i].toLowerCase() === want) return list[i];
+    return '';
+  }
+  function addressDone() {
+    return !!($('house').value.trim() && $('street').value.trim() && same(STATES, $('state').value) && $('lga').value.trim());
+  }
+  function setNum(id, done) { $('num-' + id).classList.toggle('done', !!done); }
+
+  function render() {
+    if (isClosed) return;
+    show($('page'), st.stage === 'identity'); show($('pin'), st.stage === 'pin'); show($('done'), st.stage === 'done');
+    if (st.stage === 'identity') renderIdentity();
+    if (st.stage === 'pin') renderPin();
+  }
+
+  function renderIdentity() {
+    var bankOff = st.bvn === 'off', bvnDone = st.bvn === 'done';
+    var t2 = st.t2, t2Done = t2 === 'done', t2Skipped = t2 === 'later' || t2 === 'off';
+    ['card-bvn', 'card-nin', 'card-face'].forEach(function (id) { show($(id), !bankOff); });
+    $('n-addr').textContent = bankOff ? '1' : '4';
+
+    // 1. BVN
+    setNum('bvn', bvnDone);
+    show($('bvn-ok'), bvnDone); show($('bvn-body'), !bvnDone && !bankOff);
+    if (!bvnDone && !bankOff) {
+      if (st.bvn === 'face') via = 'face';
+      if (st.bvn === 'code') via = 'sms';
+      if (!st.face_offered) via = 'sms';
+      show($('via-wrap'), !!st.face_offered);
+      $('via-sms').classList.toggle('on', via === 'sms'); $('via-sms').setAttribute('aria-checked', via === 'sms');
+      $('via-face').classList.toggle('on', via === 'face'); $('via-face').setAttribute('aria-checked', via === 'face');
+      show($('bvn-hint'), st.bvn === 'form');
+      show($('bvn-send'), st.bvn === 'form');
+      $('bvn-go').textContent = via === 'face' ? 'Start face check' : 'Send code';
+      show($('bvn-code'), st.bvn === 'code');
+      show($('bvn-bank'), st.bvn === 'face');
+      if (st.bvn === 'code') $('code-to').textContent = 'Enter the code sent to ' + (st.sent_to || 'your BVN line');
+      if (st.bvn === 'face') { if (st.face_url) $('bank-open').href = st.face_url; watchBank(); }
+    }
+
+    // 2 and 3. NIN and the face check
+    setNum('nin', t2Done); setNum('face', t2Done);
+    show($('nin-ok'), t2Done); show($('face-ok'), t2Done);
+    show($('nin-body'), t2 === 'form' || t2 === 'locked');
+    show($('bvn2-wrap'), !!st.need_bvn);
+    show($('nin-later'), t2Skipped);
+    show($('face-go'), t2 === 'form' || t2 === 'locked');
+    $('face-go').disabled = t2 !== 'form';
+    show($('face-line'), !t2Done);
+    $('face-line').textContent = t2Skipped ? 'You can finish this later in WhatsApp.'
+      : t2 === 'locked' ? 'Verify your BVN first.' : 'Takes about 20 seconds.';
+    show($('face-later-row'), t2 === 'form' && !!st.can_later);
+
+    // 4. the address, kept if this browser already holds the link
+    if (st.address && !$('house').value && !$('street').value && !$('state').value && !$('lga').value) {
+      $('house').value = st.address.house; $('street').value = st.address.street;
+      $('state').value = st.address.state; $('lga').value = st.address.lga;
+    }
+    ['house', 'street', 'state', 'lga'].forEach(function (id) { $(id).disabled = !!st.address_locked; });
+    progress();
+  }
+
+  // What is counted, the line under the title, and whether Continue is live.
+  function progress() {
+    var bankOff = st.bvn === 'off', bvnDone = st.bvn === 'done', t2Done = st.t2 === 'done';
+    var addr = addressDone();
+    var steps = bankOff ? [addr] : [bvnDone, t2Done, t2Done, addr];
+    var count = steps.filter(Boolean).length;
+    $('count').textContent = count + ' of ' + steps.length + ' done';
+    var segs = $('segs').children;
+    for (var i = 0; i < segs.length; i++) {
+      show(segs[i], i < steps.length);
+      segs[i].classList.toggle('on', i < count);
+    }
+    setNum('addr', addr);
+    ['state', 'lga'].forEach(function (id) {
+      var el = $(id), suf = el.parentElement.querySelector('.suf');
+      var known = id === 'state' ? !!same(STATES, el.value) : !!same(LGAS[same(STATES, $('state').value)] || [], el.value);
+      show(suf.querySelector('.ok'), known); show(suf.querySelector('.down'), !known);
+    });
+    $('sub').textContent = bankOff ? 'Add the address where you live, then create your PIN.'
+      : !bvnDone ? 'Verify your BVN and NIN, take a quick face check, then add the address where you live.'
+      : t2Done ? 'Your BVN is verified, and your NIN and face check are in. Now add your address.'
+      : (st.t2 === 'later' || st.t2 === 'off') ? 'Your BVN is verified. Now add the address where you live.'
+      : 'Your BVN is verified. Add your NIN, take a quick face check, then your address.';
+    var ready = (bvnDone || bankOff) && (t2Done || st.t2 === 'later' || st.t2 === 'off') && addr;
+    $('cont').disabled = !ready || busy;
+    show($('cont-note'), !ready);
+    $('cont-note').textContent = bankOff ? 'Add your address to continue.' : 'Finish all four steps to continue.';
+  }
+
+  // --- step 1: the BVN ---------------------------------------------------------------
+  function pickVia(next) {
+    if (busy || via === next) return;
+    via = next;
+    if (st.bvn === 'code' || st.bvn === 'face') return changeBvn();
+    renderIdentity();
+  }
+  $('via-sms').addEventListener('click', function () { pickVia('sms'); });
+  $('via-face').addEventListener('click', function () { pickVia('face'); });
+  $('bank-sms').addEventListener('click', function () { pickVia('sms'); });
+
+  async function changeBvn() {
+    if (busy) return;
+    busy = true;
+    await post('bvn_change');
+    busy = false;
+    resetCode();
+    render();
+  }
+  $('bvn').addEventListener('input', function () {
+    mark('bvn', false);
+    // A different number needs a new code (or a new face check).
+    if (st.bvn === 'code' || st.bvn === 'face') changeBvn();
+  });
+
+  $('bvn-go').addEventListener('click', async function () {
+    if (busy) return;
+    var bvn = digitsOf('bvn');
+    if (bvn.length !== 11) { mark('bvn', true); $('bvn').focus(); return notice('Check your BVN', 'Your BVN is 11 digits. Check it and try again.'); }
+    busy = true;
+    var button = $('bvn-go'), label = button.textContent;
+    button.disabled = true; button.textContent = via === 'face' ? 'Opening…' : 'Sending…';
+    var data = await post('bvn_start', { bvn: bvn, via: via });
+    busy = false; button.disabled = false; button.textContent = label;
+    if (data.via === 'face') via = 'face';
+    render();
+    if (!data.ok) { mark('bvn', data.field === 'bvn'); return refused(data, 'Could not send code'); }
+    if (st.bvn === 'code') { resetCode(); startCountdown(); $('code').focus(); }
+  });
+
+  // The six boxes are drawn from one real field.
+  var codeEl = $('code'), codeBoxes = $('code-boxes');
+  function drawCode() {
+    var value = codeEl.value.replace(/\D/g, '').slice(0, 6);
+    if (codeEl.value !== value) codeEl.value = value;
+    var cells = codeBoxes.querySelectorAll('i');
+    for (var i = 0; i < cells.length; i++) {
+      cells[i].textContent = value.charAt(i);
+      cells[i].classList.toggle('cur', i === Math.min(value.length, 5));
+    }
+    $('code-go').disabled = value.length !== 6 || busy;
+  }
+  function resetCode() { codeEl.value = ''; drawCode(); }
+  codeEl.addEventListener('input', drawCode);
+  codeEl.addEventListener('focus', function () { codeBoxes.classList.add('focus'); });
+  codeEl.addEventListener('blur', function () { codeBoxes.classList.remove('focus'); });
+  codeEl.addEventListener('keydown', function (event) { if (event.key === 'Enter') { event.preventDefault(); $('code-go').click(); } });
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    show($('code-paste'), true);
+    $('code-paste').addEventListener('click', function () {
+      navigator.clipboard.readText().then(function (text) {
+        var found = String(text || '').replace(/\D/g, '').slice(0, 6);
+        if (found) { codeEl.value = found; drawCode(); }
+        codeEl.focus();
+      }, function () { codeEl.focus(); });
+    });
+  }
+
+  var countdown = null;
+  function startCountdown() {
+    var left = 30, button = $('code-resend');
+    if (countdown) clearInterval(countdown);
+    button.disabled = true; button.classList.add('dim');
+    var tick = function () {
+      if (left <= 0) {
+        clearInterval(countdown); countdown = null;
+        button.disabled = false; button.classList.remove('dim'); button.textContent = 'Resend code';
+        return;
+      }
+      button.textContent = 'Resend in 0:' + (left < 10 ? '0' : '') + left;
+      left -= 1;
+    };
+    tick();
+    countdown = setInterval(tick, 1000);
+  }
+  $('code-resend').addEventListener('click', async function () {
+    if (busy || $('code-resend').disabled) return;
+    busy = true;
+    $('code-resend').disabled = true; $('code-resend').textContent = 'Sending…';
+    var data = await post('bvn_resend');
+    busy = false;
+    render();
+    startCountdown();
+    if (!data.ok) refused(data, 'Could not resend');
+  });
+
+  $('code-go').addEventListener('click', async function () {
+    var code = codeEl.value.replace(/\D/g, '');
+    if (busy || code.length !== 6) return;
+    busy = true;
+    var button = $('code-go');
+    button.disabled = true; button.textContent = 'Checking…';
+    var data = await post('bvn_code', { code: code });
+    busy = false; button.textContent = 'Continue';
+    resetCode();
+    render();
+    if (!data.ok) return refused(data, 'Verification failed', function () { if (st.bvn === 'code') codeEl.focus(); });
+    if (st.t2 === 'form') $('nin').focus();
+  });
+
+  // The bank's own face page is open in another tab: ask how it went, quietly,
+  // every few seconds while this tab is in front, and when the customer returns.
+  var bankTimer = null;
+  function watchBank() {
+    if (bankTimer || !st.held) return;
+    bankTimer = setInterval(async function () {
+      if (isClosed || st.bvn !== 'face') { clearInterval(bankTimer); bankTimer = null; return; }
+      if (document.hidden || busy) return;
+      await refresh();
+    }, 5000);
+  }
+  async function refresh() {
+    if (isClosed || busy || !st.held) return;
+    var before = st.bvn;
+    var data = await post('status');
+    if (data.offline || isClosed) return;
+    render();
+    if (st.notice) notice('Face check not confirmed', st.notice);
+    else if (before !== 'done' && st.bvn === 'done' && st.t2 === 'form') $('nin').focus();
+  }
+
+  // --- steps 2 and 3: NIN and the live face check ---------------------------------------
+  // The capture below is the WhatsApp face page's: the guided on-device check,
+  // then a timed capture, then the camera app, each still taking a straight
+  // photo and a head turn. Straight photos go to the bank (never mirrored); the
+  // head-turn frames are only measured by our server.
+  var FRONT_SIDE = 1280, TURN_SIDE = 640, TURN_MIN_SHORT = 360, TURN_MAX_SIDE = 960;
+  function turnSide(width, height) {
+    var long = Math.max(width, height), short = Math.min(width, height) || 1;
+    return Math.min(TURN_MAX_SIDE, Math.max(TURN_SIDE, Math.round(TURN_MIN_SHORT * long / short)));
+  }
+  var STRAIGHT_FRAMES = 3, STRAIGHT_GAP = 250, STRAIGHT_LEAD = 1500;
+  var TURN_FRAMES = 12, TURN_GAP = 450, TURN_LEAD = 1200;
+  var MODEL_WAIT_MS = 20000, VIDEO_WAIT_MS = 8000, STALE_PHOTO_MS = 10 * 60 * 1000;
+  var MANUAL_TEXT = 'Look straight at the camera, then slowly turn your head to the left when asked. The photos are taken for you.';
+  var cam = $('cam'), check = $('check'), intro = $('cam-intro');
+  var video = $('video'), shot = $('shot'), hint = $('hint'), moves = $('lv-moves');
+  var chips = document.querySelector('.lv-chips');
+  var pick = $('pick'), pickLabel = $('pick-label'), file = $('file');
+  var send = $('send'), retake = $('retake'), manualBtn = $('manual'), camStatus = $('cam-status');
+  var stream = null, run = null, lock = null, sending = false, faceDone = false, waiting = 0;
+  var frames = [], turns = [], mirrored = false, pickStep = 'straight';
+  var capturing = 0, manualRunning = false, resumeManual = false;
+
+  // Start fetching the self-hosted model while the customer does steps 1 and 2.
+  var engine = null, engineFailed = false, assets = null;
+  function loadEngine() {
+    engineFailed = false;
+    engine = LV.load(assets);
+    engine.catch(function () { engineFailed = true; });
+  }
+  if (!pickerOnly && LV && st.stage === 'identity' && (st.t2 === 'form' || st.t2 === 'locked')) {
+    assets = JSON.parse($('lv-assets').textContent);
+    assets.nonce = nonce;
+    loadEngine();
+  }
+  var ui = LV ? LV.stage(document) : {};
+
+  function say(text) { camStatus.textContent = text || ''; show(camStatus, !!text); }
+  function flash(on) { document.body.classList.toggle('lv-flash', on); }
+  function stopCamera() {
+    capturing += 1;
+    manualRunning = false;
+    if (run) { run.stop(); run = null; }
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    if (lock) { lock.release(); lock = null; }
+    flash(false);
+  }
+  function setHint(text) { hint.textContent = text; show(hint, !!text); }
+  function grab(source, width, height, side) {
+    var scale = Math.min(1, side / Math.max(width, height));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+  function jpeg(canvas, quality) { return canvas.toDataURL('image/jpeg', quality); }
+  function videoFrame(side, quality) { return jpeg(grab(video, video.videoWidth, video.videoHeight, side), quality); }
+  function b64(dataUrl) { return dataUrl.split(',')[1] || ''; }
+  function preview(dataUrl, fromCamera) {
+    mirrored = !!fromCamera;
+    shot.src = dataUrl;
+    shot.classList.toggle('lv-mirror', mirrored);
+    show(shot, true); show(video, false); setHint('');
+    show(pick, false); show(moves, false); show(manualBtn, false);
+    clearPrompt();
+  }
+  var PROMPTS = {
+    frontal: ['Look straight at the camera and hold still', '•'],
+    left: ['Now slowly turn your head to the left', '←'],
+    back: ['Keep turning slowly, then come back', '←']
+  };
+  function showPrompt(name) {
+    show(moves, true); show(chips, false);
+    $('lv-prompt').textContent = PROMPTS[name][0];
+    var arrow = $('lv-arrow');
+    arrow.textContent = PROMPTS[name][1];
+    arrow.className = 'lv-arrow lv-' + name;
+  }
+  function clearPrompt() {
+    $('lv-prompt').textContent = '';
+    $('lv-arrow').textContent = '';
+    $('lv-arrow').className = 'lv-arrow';
+  }
+
+  // The camera app, when the page's own camera cannot run: two photos.
+  function usePicker(reason) {
+    stopCamera();
+    frames = []; turns = []; pickStep = 'straight';
+    show(video, false); show(shot, false); show(moves, false); show(manualBtn, false);
+    clearPrompt();
+    pickLabel.textContent = 'Take a photo looking straight at the camera';
+    setHint(reason || 'Your camera opens twice: once looking straight, then with your head turned to the left.');
+    show(pick, true);
+  }
+
+  // The on-device model could not run here: a timed capture, nothing to press.
+  function manual(reason) {
+    if (run) { run.stop(); run = null; }
+    capturing += 1;
+    manualRunning = false;
+    frames = []; turns = [];
+    show(manualBtn, false);
+    say(reason || '');
+    if (!stream) return usePicker();
+    manualCapture();
+  }
+  async function manualCapture() {
+    if (!stream || sending || faceDone || manualRunning) return;
+    var mine = ++capturing;
+    var stale = function () { return mine !== capturing || !stream; };
+    manualRunning = true;
+    frames = []; turns = [];
+    show(manualBtn, false);
+    showPrompt('frontal');
+    for (var waited = 0; !video.videoWidth && waited < VIDEO_WAIT_MS; waited += 200) {
+      await sleep(200);
+      if (stale()) return;
+    }
+    if (!video.videoWidth) { manualRunning = false; return usePicker(); }
+    await sleep(STRAIGHT_LEAD);
+    for (var i = 0; i < STRAIGHT_FRAMES; i++) {
+      if (stale()) return;
+      frames.push(videoFrame(FRONT_SIDE, 0.85));
+      await sleep(STRAIGHT_GAP);
+    }
+    if (stale()) return;
+    showPrompt('left');
+    if (navigator.vibrate) { try { navigator.vibrate(25); } catch (e) { /* optional */ } }
+    await sleep(TURN_LEAD);
+    for (var k = 0; k < TURN_FRAMES; k++) {
+      if (stale()) return;
+      if (k === Math.floor(TURN_FRAMES * 2 / 3)) showPrompt('back');
+      turns.push(videoFrame(turnSide(video.videoWidth, video.videoHeight), 0.8));
+      await sleep(TURN_GAP);
+    }
+    if (stale()) return;
+    manualRunning = false;
+    stopCamera();
+    preview(frames[0], true);
+    submitFace();
+  }
+
+  var liveUi = {
+    step: ui.step, prompt: ui.prompt, hint: ui.hint, dark: ui.dark,
+    done: function (result) {
+      run = null;
+      stopCamera();
+      frames = (result && result.frames) || [];
+      turns = (result && result.turns) || [];
+      if (!frames.length || !turns.length) return begin('Turn your head only part of the way, about a quarter turn, and try again.');
+      preview(frames[0], true);
+      submitFace();
+    },
+    error: function () { manual(MANUAL_TEXT); },
+    slow: function () { show(manualBtn, true); }
+  };
+  function withTimeout(promise, ms) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error('timeout')); }, ms);
+      promise.then(function (v) { clearTimeout(timer); resolve(v); },
+                   function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+
+  function begin(message) {
+    stopCamera();
+    frames = []; turns = [];
+    say(message || '');
+    show(intro, false); show($('cam-start'), false); show($('cam-tips'), false); show(check, true);
+    show(shot, false); show(send, false); show(retake, false);
+    show(moves, false); show(manualBtn, false); show($('cam-later'), false);
+    retake.textContent = 'Retake';
+    clearPrompt();
+    if (pickerOnly || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return usePicker();
+    show(pick, false);
+    setHint('Starting your front camera…');
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+      .then(function (s) {
+        if (faceDone || cam.classList.contains('hidden')) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        stream = s;
+        video.srcObject = s;
+        if (video.play) { var p = video.play(); if (p && p.catch) p.catch(function () {}); }
+        show(video, true);
+        flash(true);
+        lock = LV ? LV.wakeLock() : null;
+        if (!engine && LV && !pickerOnly) {
+          assets = JSON.parse($('lv-assets').textContent);
+          assets.nonce = nonce;
+          loadEngine();
+        }
+        if (!engine) return manual(MANUAL_TEXT);
+        if (engineFailed) loadEngine();
+        setHint('Getting the face check ready…');
+        withTimeout(engine, MODEL_WAIT_MS).then(function (lm) {
+          if (!stream || faceDone || stream !== s) return;
+          setHint('');
+          show(moves, true); show(chips, true);
+          run = LV.session(lm, video, liveUi);
+        }, function () {
+          if (stream === s) { setHint(''); manual(MANUAL_TEXT); }
+        });
+      })
+      .catch(function () {
+        usePicker('Camera access was blocked. Tap “Take a photo looking straight at the camera” to use your camera app instead.');
+      });
+  }
+
+  function idsReady() {
+    var nin = digitsOf('nin').length === 11;
+    mark('nin', !nin);
+    if (!nin) { $('nin').focus(); notice('Add your NIN', 'Enter your 11-digit NIN first. The face check is sent to your bank together with it.'); return false; }
+    if (st.need_bvn) {
+      var bvn = digitsOf('bvn2').length === 11;
+      mark('bvn2', !bvn);
+      if (!bvn) { $('bvn2').focus(); notice('Enter your BVN again', 'Enter your 11-digit BVN again. It is sent to your bank with your NIN and the face check.'); return false; }
+    }
+    return true;
+  }
+
+  function openCamera() {
+    show(cam, true);
+    show(intro, true); show(check, false);
+    show($('cam-start'), true); show($('cam-tips'), true);
+    [pick, send, retake, manualBtn, $('cam-later')].forEach(function (el) { show(el, false); });
+    say('');
+    $('cam-start').focus();
+  }
+  function closeCamera() {
+    waiting += 1;
+    stopCamera();
+    show(cam, false);
+  }
+  $('face-go').addEventListener('click', function () {
+    if (busy || sending || st.t2 !== 'form' || !idsReady()) return;
+    openCamera();
+    // A corrected number keeps the photos already taken.
+    if (frames.length && turns.length) {
+      show(intro, false); show($('cam-start'), false); show($('cam-tips'), false); show(check, true);
+      preview(frames[0], mirrored);
+      submitFace();
+    }
+  });
+  $('cam-start').addEventListener('click', function () { begin(); });
+  $('cam-x').addEventListener('click', function () { if (!sending) { frames = []; turns = []; closeCamera(); } });
+  manualBtn.addEventListener('click', function () { manual(MANUAL_TEXT); });
+  retake.addEventListener('click', function () { if (!faceDone && !sending) begin(); });
+  send.addEventListener('click', function () { submitFace(); });
+  $('nin').addEventListener('input', function () { mark('nin', false); });
+  $('bvn2').addEventListener('input', function () { mark('bvn2', false); });
+
+  file.addEventListener('change', function () {
+    var chosen = file.files && file.files[0];
+    file.value = '';
+    if (!chosen || !/^image\//.test(chosen.type)) return;
+    // The camera app's new photo, not one saved earlier.
+    if (chosen.lastModified && Date.now() - chosen.lastModified > STALE_PHOTO_MS) {
+      say('Use your camera to take a new photo now. Saved photos cannot be used.');
+      return;
+    }
+    var url = URL.createObjectURL(chosen);
+    var img = new Image();
+    img.onload = function () {
+      var straight = pickStep === 'straight';
+      var canvas = grab(img, img.naturalWidth, img.naturalHeight, straight ? FRONT_SIDE : turnSide(img.naturalWidth, img.naturalHeight));
+      URL.revokeObjectURL(url);
+      if (straight) {
+        frames = [jpeg(canvas, 0.85)];
+        turns = [];
+        preview(frames[0], false);
+        pickStep = 'turn';
+        pickLabel.textContent = 'Now take one with your head turned to the left';
+        show(pick, true);
+        say('Step 2 of 2: turn your head to the left, then take the photo.');
+      } else {
+        turns = [jpeg(canvas, 0.8)];
+        show(pick, false);
+        send.textContent = 'Use these photos';
+        show(send, true); show(retake, true);
+        say('Check the first photo shows your whole face clearly, then tap “Use these photos”.');
+      }
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); say('We could not read that photo. Please take it again.'); };
+    img.src = url;
+  });
+
+  // The bank issues the account number a little after it verifies the BVN, and
+  // the face check can only be sent once it exists. The photos are kept here
+  // and sent as soon as it does.
+  async function waitForAccount() {
+    var mine = ++waiting, started = Date.now();
+    say('Your bank is still creating your account number. Keep this page open; your face check is sent as soon as it is ready.');
+    while (mine === waiting && !isClosed) {
+      await sleep(5000);
+      if (mine !== waiting || isClosed) return false;
+      if (Date.now() - started > 45000) show($('cam-later'), true);
+      if (document.hidden) continue;
+      var data = await post('status');
+      if (mine !== waiting || isClosed) return false;
+      if (!data.offline && (st.account_ready || st.t2 !== 'form')) return true;
+      if (Date.now() - started > 240000) {
+        say('Your bank is taking longer than usual. You can finish NIN and the face check later in WhatsApp.');
+        show($('cam-later'), true);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  async function submitFace() {
+    if (!frames.length || !turns.length || sending || faceDone || isClosed) return;
+    sending = true;
+    show(send, false); show(retake, false); show(pick, false);
+    if (st.held && st.account_ready === false) {
+      var ready = await waitForAccount();
+      if (!ready) { sending = false; return; }
+      show($('cam-later'), false);
+    }
+    say('Checking your face, then sending it to your bank. Please keep this page open…');
+    // Base64 never contains a comma.
+    var fields = { nin: digitsOf('nin'), image: frames.map(b64).join(','), turns: turns.map(b64).join(',') };
+    if (st.need_bvn) fields.bvn = digitsOf('bvn2');
+    var data = await post('face', fields);
+    sending = false;
+    if (isClosed) return;
+    if (data.offline) {
+      // It may have reached the bank: ask before anything is sent again.
+      var after = await post('status');
+      if (!after.offline && st.t2 === 'done') return faceFinished();
+      say('We could not confirm the result here. Check your connection, then tap Try again.');
+      retake.textContent = 'Try again';
+      show(retake, true);
+      return;
+    }
+    if (data.ok || st.t2 === 'done') return faceFinished();
+    if (data.status === 'wait') {
+      st.account_ready = false;
+      return submitFace();
+    }
+    if (data.field === 'nin' || data.field === 'bvn2' || data.field === 'bvn') {
+      // The face check passed; keep the photos and correct the number.
+      closeCamera();
+      render();
+      mark(data.field, true);
+      return refused(data, 'Check your details', function () { var el = $(data.field); if (el) el.focus(); });
+    }
+    frames = []; turns = [];
+    render();
+    if (data.status === 'off' || st.t2 !== 'form') {
+      closeCamera();
+      render();
+      return refused(data, 'Face check not available');
+    }
+    say(data.message || 'Please take the face check again.');
+    retake.textContent = 'Try again';
+    show(retake, true);
+    show($('cam-later'), !!st.can_later);
+  }
+  function faceFinished() {
+    frames = []; turns = [];
+    faceDone = st.t2 === 'done';
+    closeCamera();
+    render();
+    if (!addressDone()) $(st.address_locked ? 'cont' : 'house').focus();
+  }
+  async function later() {
+    if (busy) return;
+    busy = true;
+    waiting += 1;
+    sending = false;
+    var data = await post('face_later');
+    busy = false;
+    frames = []; turns = [];
+    closeCamera();
+    render();
+    if (!data.ok) refused(data, 'Face check needed');
+  }
+  $('face-later').addEventListener('click', later);
+  $('cam-later').addEventListener('click', later);
+
+  // --- step 4: the address ---------------------------------------------------------------
+  var suggestBox = $('suggest'), suggestFor = null;
+  function suggest(input, open) {
+    var isState = input.id === 'state';
+    var state = same(STATES, $('state').value);
+    var pool = isState ? STATES : (LGAS[state] || []);
+    var typed = input.value.trim().toLowerCase();
+    var exact = same(pool, input.value);
+    var items = exact ? [] : pool.filter(function (x) { return !typed || x.toLowerCase().indexOf(typed) !== -1; }).slice(0, 60);
+    var note = isState ? (typed ? 'No state matches. Check the spelling.' : '')
+      : !state ? 'Choose your state first.' : !pool.length ? 'Type your local government area.'
+      : typed ? 'Not on the list. You can still type it in.' : '';
+    var visible = !!(open && !exact && (items.length || note));
+    show(suggestBox, visible);
+    input.setAttribute('aria-expanded', visible ? 'true' : 'false');
+    suggestBox.textContent = '';
+    suggestFor = visible ? input : null;
+    if (!visible) return;
+    if (items.length) {
+      items.forEach(function (name) {
+        var option = document.createElement('button');
+        option.type = 'button'; option.className = 'a-opt'; option.setAttribute('role', 'option');
+        option.textContent = name;
+        suggestBox.appendChild(option);
+      });
+    } else {
+      var none = document.createElement('p');
+      none.className = 'a-opt-none'; none.textContent = note;
+      suggestBox.appendChild(none);
+    }
+    suggestBox.scrollTop = 0;
+    var bottom = suggestBox.getBoundingClientRect().bottom + 16 - window.innerHeight;
+    if (bottom > 0) window.scrollBy(0, bottom);
+  }
+  ['state', 'lga'].forEach(function (id) {
+    var el = $(id);
+    el.addEventListener('focus', function () { suggest(el, true); });
+    el.addEventListener('input', function () { if (id === 'state') $('lga').value = ''; suggest(el, true); });
+    el.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== el && suggestFor === el) suggest(el, false); }, 180); });
+  });
+  suggestBox.addEventListener('pointerdown', function (event) {
+    var option = event.target.closest('.a-opt');
+    if (!option || !suggestFor) return;
+    event.preventDefault();
+    var el = suggestFor;
+    el.value = option.textContent;
+    suggest(el, false);
+    mark(el.id, false);
+    progress();
+    if (el.id === 'state') { $('lga').value = ''; $('lga').focus(); } else el.blur();
+  });
+  ['house', 'street', 'state', 'lga'].forEach(function (id) {
+    $(id).addEventListener('input', function () { mark(id, false); progress(); });
+  });
+
+  $('cont').addEventListener('click', async function () {
+    if (busy || $('cont').disabled) return;
+    busy = true;
+    var button = $('cont');
+    button.disabled = true; button.textContent = 'Saving…';
+    var data = await post('address', {
+      house: $('house').value, street: $('street').value,
+      state: same(STATES, $('state').value) || $('state').value, lga: $('lga').value
+    });
+    busy = false; button.textContent = 'Continue';
+    render();
+    if (!data.ok) {
+      mark(data.field, true);
+      return refused(data, 'Check your details', function () { var el = $(data.field); if (el && !el.disabled) el.focus(); });
+    }
+    window.scrollTo(0, 0);
+  });
+
+  // --- the PIN ---------------------------------------------------------------------------
+  // Held only in this script's memory, never in the page.
+  var pin = '', first = '', pinBusy = false, pinError = '';
+  function renderPin() {
+    var confirming = !!first;
+    $('pin-title').textContent = confirming ? 'Confirm your PIN' : 'Create a 6-digit PIN';
+    var sub = $('pin-sub');
+    sub.textContent = pinError || (confirming ? 'Enter the same 6 digits again' : "You'll use this to authorize payments");
+    sub.classList.toggle('err', !!pinError);
+    var dots = $('pin-dots'), cells = dots.children;
+    dots.classList.toggle('err', !!pinError);
+    dots.setAttribute('aria-label', pin.length + ' of 6 digits entered');
+    for (var i = 0; i < cells.length; i++) cells[i].classList.toggle('on', i < pin.length);
+    show($('pin-other'), confirming);
+    show($('pin-back'), !confirming);
+  }
+  async function pinKey(key) {
+    if (pinBusy || isClosed || st.stage !== 'pin') return;
+    if (pinError && pin.length < 6) pinError = '';
+    if (key === 'del') { pin = pin.slice(0, -1); return renderPin(); }
+    if (pin.length >= 6) return;
+    pin += key;
+    renderPin();
+    if (pin.length < 6) return;
+    pinBusy = true;
+    if (!first) {
+      // Is this PIN acceptable? Asked now, before it is typed twice.
+      var checked = await post('pin_check', { pin: pin });
+      pinBusy = false;
+      if (isClosed) return;
+      if (st.stage !== 'pin') { pin = ''; return render(); }
+      if (checked.ok) { first = pin; pin = ''; pinError = ''; return renderPin(); }
+      pinError = checked.message || 'Choose a different PIN.';
+      renderPin();
+      await sleep(500);
+      pin = '';
+      return renderPin();
+    }
+    if (pin !== first) {
+      pinError = "PINs don't match, try again";
+      renderPin();
+      await sleep(700);
+      pin = ''; pinBusy = false;
+      return renderPin();
+    }
+    var data = await post('pin', { pin: first, confirm: pin });
+    pinBusy = false;
+    pin = ''; first = '';
+    if (isClosed) return;
+    if (data.ok && st.stage === 'done') {
+      if (data.first_name) $('welcome').textContent = 'Welcome to Zitch, ' + data.first_name + '!';
+      render();
+      return window.scrollTo(0, 0);
+    }
+    pinError = data.message || 'We could not save your PIN. Please try again.';
+    render();
+  }
+  $('pin-keys').addEventListener('click', function (event) {
+    var key = event.target.closest('[data-k]');
+    if (key) pinKey(key.getAttribute('data-k'));
+  });
+  document.addEventListener('keydown', function (event) {
+    if (st.stage !== 'pin' || isClosed || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (/^[0-9]$/.test(event.key)) pinKey(event.key);
+    else if (event.key === 'Backspace') pinKey('del');
+  });
+  $('pin-other').addEventListener('click', function () {
+    if (pinBusy) return;
+    pin = ''; first = ''; pinError = '';
+    renderPin();
+  });
+  $('pin-back').addEventListener('click', async function () {
+    if (pinBusy) return;
+    pinBusy = true;
+    await post('back');
+    pinBusy = false;
+    pin = ''; first = ''; pinError = '';
+    render();
+  });
+
+  // --- leaving and coming back -----------------------------------------------------------
+  document.addEventListener('visibilitychange', function () {
+    // Leaving mid-capture would record the wrong thing: that part starts again.
+    if (document.hidden && manualRunning) {
+      capturing += 1; manualRunning = false; resumeManual = true;
+      frames = []; turns = [];
+    } else if (!document.hidden && resumeManual) {
+      resumeManual = false;
+      if (stream && !sending && !faceDone && !run) manual('Keep this page open while the photos are taken.');
+    }
+    // Back from the bank's page, or from reading the SMS.
+    if (!document.hidden && st.stage === 'identity' && st.bvn === 'face') refresh();
+  });
+  window.addEventListener('pagehide', stopCamera);
+  form.addEventListener('submit', function (event) { event.preventDefault(); });
+  if (st.stage !== 'done' && st.expires_in) {
+    setTimeout(function () { if (!isClosed && st.stage !== 'done') closeLink(); }, Math.min(st.expires_in, 86400) * 1000 + 500);
+  }
+  if (st.notice) notice('Face check not confirmed', st.notice);
+  render();
+})();
+</script>
+{% endif %}
+</body>
+</html>

@@ -910,6 +910,12 @@ WHATSAPP_FLOW = {
                        in ("1", "true", "yes", "on"),
     "SIGNUP_BVN_FORM": os.environ.get("WHATSAPP_FLOW_SIGNUP_BVN_FORM", "").strip().lower()
                        in ("1", "true", "yes", "on"),
+    # The sign-up link (whatsapp/signup_web.py). After the password the chat
+    # sends one web page (/s/<code>) for BVN, NIN, face check, address and PIN,
+    # in place of the form's BVN and address pages. Needs SIGNUP_BVN_FORM. No
+    # Flow republish: the password page answers with the form's result page.
+    "SIGNUP_LINK": os.environ.get("WHATSAPP_FLOW_SIGNUP_LINK", "").strip().lower()
+                   in ("1", "true", "yes", "on"),
     # Release 5 (the approved design on existing pages). Changes the data of
     # PIN_SCREEN / PIN_CHAIN / PIN_RETRY (title, cta) and BILL_AMOUNT, and sends
     # sign-up to SIGNUP_PIN after the address. Flip it in the same change as
