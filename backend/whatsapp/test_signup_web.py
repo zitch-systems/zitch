@@ -189,6 +189,15 @@ class LinkTests(_LinkBase):
         self.assertEqual(self.tap(path=second).status_code, 200)
         self.assertEqual(self.action(state=OPEN).payload["t2"], "pending")
 
+    def test_a_new_link_does_not_carry_a_request_still_on_its_way_or_the_banks_face_page(self):
+        first = self.action()
+        first.payload.update({"t2": "sending", "face_session": "s" * 40})
+        first.save(update_fields=["payload"])
+        signup_web.start(self.user, MSISDN)
+        payload = self.action(state=OPEN).payload
+        self.assertNotIn("t2", payload)
+        self.assertNotIn("face_session", payload)
+
     def test_an_account_with_a_pin_gets_no_link(self):
         self.user.set_transaction_pin(GOOD_PIN)
         self.user.save()
@@ -266,12 +275,16 @@ class LinkTests(_LinkBase):
         self.assertEqual(self.post("status", extra="1").status_code, 400)
 
     def test_the_first_browser_to_act_holds_the_link(self):
+        # Opening the page hands out the cookie and keeps nothing; the first
+        # step is what gives the link to that browser.
+        cookie = self.tap().cookies[f"__Secure-zs_{self.action().pk}"]
+        self.assertTrue(cookie["httponly"] and cookie["secure"])
+        self.assertEqual(cookie["samesite"], "Lax")
+        self.assertNotIn("browser", self.action().payload)
+        self.assertNotIn(cookie.key, self.tap().cookies)          # one cookie per browser
         first = self.post("status")
         self.assertEqual(first.status_code, 200)
         self.assertTrue(first.json()["state"]["held"])
-        cookie = first.cookies[f"__Secure-zs_{self.action().pk}"]
-        self.assertTrue(cookie["httponly"] and cookie["secure"])
-        self.assertEqual(cookie["samesite"], "Lax")
         self.assertNotIn(cookie.value, json.dumps(self.action().payload))   # only its hash
         other = Client(enforce_csrf_checks=True)
         page = self.tap(client=other)
@@ -280,6 +293,61 @@ class LinkTests(_LinkBase):
         refused = self.post("status", client=other)
         self.assertEqual((refused.status_code, refused.json()["status"]), (403, "closed"))
         self.assertEqual(self.tap().status_code, 200)             # the holder still has it
+
+    def test_a_first_step_whose_answer_was_lost_leaves_the_browser_its_link(self):
+        name = f"__Secure-zs_{self.action().pk}"
+        proof = self.tap().cookies[name].value
+        # The step reaches the server; its answer never reaches the phone.
+        lost = Client(enforce_csrf_checks=True)
+        lost.cookies[name] = proof
+        self.assertEqual(self.post("status", client=lost).status_code, 200)
+        self.assertIn("browser", self.action().payload)
+        self.assertEqual(self.tap().status_code, 200)
+        self.assertTrue(self.post("status").json()["state"]["held"])
+
+    def test_a_browser_that_keeps_no_cookie_from_the_page_is_given_one_at_its_first_step(self):
+        bare = Client(enforce_csrf_checks=True)
+        self.tap(client=bare)
+        del bare.cookies[f"__Secure-zs_{self.action().pk}"]
+        first = self.post("status", client=bare)
+        self.assertIn(f"__Secure-zs_{self.action().pk}", first.cookies)
+        self.assertTrue(self.post("status", client=bare).json()["state"]["held"])
+
+    def test_switching_the_feature_off_closes_links_already_sent(self):
+        self.assertEqual(self.tap().status_code, 200)
+        with override_settings(WHATSAPP_FLOW=SIGNUP_ON):
+            self.assertEqual(self.tap().status_code, 410)
+            self.assertEqual(self.post("status").status_code, 410)
+
+    def test_one_request_never_undoes_what_another_did_meanwhile(self):
+        mine = signup_web._track(self.action())
+        other = signup_web._track(self.action())
+        self.assertTrue(signup_web._spend(other, "codes"))
+        other.payload["t2"] = "sending"
+        signup_web._save(other)
+        mine.payload["sent_to"] = "0803***4471"
+        signup_web._save(mine)
+        payload = self.action().payload
+        self.assertEqual((payload["codes"], payload["t2"], payload["sent_to"]),
+                         (1, "sending", "0803***4471"))
+        self.assertEqual(mine.payload, payload)
+
+    def test_the_one_time_notice_waits_for_the_browser_that_holds_the_link(self):
+        pa = self.action()
+        pa.payload["face_ended"] = True
+        pa.save(update_fields=["payload"])
+        self.assertNotIn("notice", self.state(self.tap()))
+        self.assertIn("notice", self.post("status").json()["state"])
+
+    def test_an_encrypted_bvn_does_not_outlive_a_link_nobody_came_back_to(self):
+        old = self.action()
+        old.payload["bvn_sealed"] = signup_web._sealed(BVN)
+        old.state, old.expires_at = RETIRED, timezone.now() - timedelta(days=2)
+        old.created = timezone.now() - timedelta(days=2)
+        old.save()
+        signup_web.start(self.user, MSISDN)
+        old.refresh_from_db()
+        self.assertNotIn("bvn_sealed", old.payload)
 
 
 class BvnTests(_LinkBase):
@@ -382,6 +450,30 @@ class BvnTests(_LinkBase):
             self.post("bvn_change")
         self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 429)
         self.assertEqual(self.start_bvn.call_count, signup_web.LIMITS["bvn_starts"])
+        # A new link from the chat does not start the count again...
+        self.path = urlsplit(signup_web.start(self.user, MSISDN)).path
+        self.browser = Client(enforce_csrf_checks=True)
+        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 429)
+        self.assertEqual(self.start_bvn.call_count, signup_web.LIMITS["bvn_starts"])
+        # ...a day does.
+        pa = self.action(state=OPEN)
+        pa.payload["spent_from"] -= signup_web.LIMIT_SECONDS + 1
+        pa.save(update_fields=["payload"])
+        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
+
+    def test_each_sms_code_gets_a_few_guesses_then_a_new_one_is_needed(self):
+        self.post("bvn_start", bvn=BVN, via="sms")
+        for _ in range(signup_web.LIMITS["codes"]):
+            self.assertEqual(self.post("bvn_code", code="000000").status_code, 422)
+        spent = self.post("bvn_code", code="123456")
+        self.assertEqual((spent.status_code, spent.json()["field"]), (429, "bvn"))
+        self.assertEqual(spent.json()["state"]["bvn"], "form")
+        self.assertEqual(self.code.call_count, signup_web.LIMITS["codes"])
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.bvn_verified)
+        # A new code from the bank has its own guesses.
+        self.post("bvn_start", bvn=BVN, via="sms")
+        self.assertTrue(self.post("bvn_code", code="123456").json()["ok"])
 
 
 class FaceTests(_LinkBase):
@@ -509,6 +601,14 @@ class AddressAndPinTests(_LinkBase):
         self.assertEqual(self.state(self.tap())["stage"], "pin")
         self.assertEqual(self.post("back").json()["state"]["stage"], "identity")
 
+    def test_an_address_the_bank_keeps_refusing_is_sent_only_a_few_times(self):
+        self.ready()
+        self.tier3.return_value = (False, "", "Not accepted")
+        for _ in range(signup_web.LIMITS["tier3"] + 2):
+            self.assertEqual(self.post("address", **ADDRESS).json()["state"]["stage"], "pin")
+            self.post("back")
+        self.assertEqual(self.tier3.call_count, signup_web.LIMITS["tier3"])
+
     def test_with_nin_left_for_later_the_address_is_only_saved(self):
         self.verified(account=False)
         self.post("face_later")
@@ -618,10 +718,15 @@ class ChatTests(_LinkBase):
         menu.assert_called_once()
 
     def test_a_link_that_cannot_be_sent_says_so(self):
+        pa = self.action()
+        pa.payload["bvn_sealed"] = signup_web._sealed(BVN)
+        pa.save(update_fields=["payload"])
         self.cta.return_value = {"success": False}
         self.inbound("continue")
         self.assertIn("continue", self.reply.call_args[0][1])
-        self.assertFalse(PendingAction.objects.filter(action_type=ACTION_TYPE, state=OPEN).exists())
+        rows = PendingAction.objects.filter(action_type=ACTION_TYPE)
+        self.assertFalse(rows.filter(state=OPEN).exists())
+        self.assertFalse(any("bvn_sealed" in row.payload for row in rows))
 
     @override_settings(WHATSAPP_FLOW=SIGNUP_ON)
     def test_with_the_flag_off_the_chat_never_sends_one(self):

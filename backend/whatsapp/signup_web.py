@@ -22,6 +22,7 @@ reach the page.
 No raw BVN or NIN is stored. The BVN is kept encrypted on the link, only until
 the Tier 2 request that needs it has gone to the bank or the link ends.
 """
+import copy
 import hashlib
 import hmac
 import json
@@ -30,7 +31,9 @@ import re
 import secrets
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
@@ -41,7 +44,7 @@ from django.utils.crypto import salted_hmac
 from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
-from common.ratelimit import ratelimit
+from common.ratelimit import opaque_cache_identifier, ratelimit
 
 from .liveness import camera_csp, liveness_context, secure_camera_headers
 from .models import PendingAction, WhatsAppLink
@@ -58,17 +61,22 @@ MAX_REQUEST_BYTES = 3_000_000
 DONE_SECONDS = 60 * 60
 #: A sign-up left unfinished is offered its link again from the menu this long.
 RESUME_HOURS = 24
-#: Bank calls one link may make. Generous for a real customer; a held link
-#: cannot be used to hammer the bank.
-LIMITS = {"bvn_starts": 8, "resends": 5, "codes": 8, "faces": 12}
+#: Bank calls one account may make from its links in a day. Generous for a real
+#: customer; a link cannot be used to hammer the bank, and asking the chat for
+#: a new link does not start the count again. ``codes`` is per SMS code sent.
+LIMITS = {"bvn_starts": 8, "resends": 5, "codes": 8, "faces": 12, "tier3": 3}
+LIMIT_SECONDS = 24 * 60 * 60
+#: Requests one link may make in five minutes (the page polls every 5 seconds).
+LINK_REQUESTS, LINK_WINDOW = 240, 300
+OVER_LIMIT_TEXT = "Too many tries for today. Please try again tomorrow."
 #: After this many refused face checks, or waits for the account number, the
 #: customer may leave NIN and face for later in WhatsApp.
 FACE_TRIES_BEFORE_LATER = 2
 WAITS_BEFORE_LATER = 3
 _T2_SENT = ("pending", "confirmed", "rejected")
 #: Carried from a replaced link, so a new link continues where the old one was.
-_CARRIED = ("bvn_sealed", "tracking", "sent_to", "face_session", "t2", "face_fails", "waits",
-            "stage")
+_CARRIED = ("bvn_sealed", "tracking", "sent_to", "t2", "face_fails", "waits", "stage",
+            "spent_from", *LIMITS)
 
 TICKS_TEXT = "✓ Phone number verified\n✓ Email saved\n✓ App password created"
 LINK_HEADER = "Verify your identity"
@@ -147,10 +155,13 @@ def start(user, msisdn) -> str:
                     .exclude(state=DONE).order_by("created")):
             if isinstance(old.payload, dict) and old.payload.get("credentials") == _stamp(current):
                 carried = {key: old.payload[key] for key in _CARRIED if key in old.payload}
+                # A request still on its way to the bank belongs to the old
+                # link; the account's own marks say how it ended.
+                if carried.get("t2") not in (*_T2_SENT, "later"):
+                    carried.pop("t2", None)
             if old.state == OPEN:
                 old.state, old.expires_at = RETIRED, timezone.now()
-                old.payload = {key: value for key, value in (old.payload or {}).items()
-                               if key != "bvn_sealed"}
+                old.payload = _without_bvn(old.payload)
                 old.save(update_fields=["state", "expires_at", "payload"])
         payload = {**carried, "link_id": link.pk, "link_stamp": _link_stamp(link),
                    "credentials": _stamp(current)}
@@ -167,7 +178,24 @@ def start(user, msisdn) -> str:
                 continue
         if pa is None:
             raise ValueError("Could not create a sign-up link")
+    _forget_old_bvns()
     return _url(pa)
+
+
+def _without_bvn(payload) -> dict:
+    return {key: value for key, value in (payload or {}).items() if key != "bvn_sealed"}
+
+
+def _forget_old_bvns() -> None:
+    """Drop the encrypted BVN from links nobody came back to. Never raises."""
+    try:
+        cutoff = timezone.now() - timedelta(hours=RESUME_HOURS)
+        for old in (PendingAction.objects.filter(action_type=ACTION_TYPE, expires_at__lt=cutoff)
+                    .exclude(state=DONE).order_by("-expires_at")[:50]):
+            if isinstance(old.payload, dict) and "bvn_sealed" in old.payload:
+                PendingAction.objects.filter(pk=old.pk).update(payload=_without_bvn(old.payload))
+    except Exception:  # noqa: BLE001 - housekeeping must not stop a sign-up
+        log.warning("wa_signup_link_sweep_failed", exc_info=True)
 
 
 def send_link(user, msisdn) -> bool:
@@ -184,8 +212,9 @@ def send_link(user, msisdn) -> bool:
     sent = send_cta_url(msisdn, LINK_BODY if bank else LINK_BODY_NO_BANK, url, cta=LINK_CTA,
                         header=LINK_HEADER, footer=LINK_FOOTER)
     if not sent.get("success"):
-        PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, state=OPEN).update(
-            state=RETIRED, expires_at=timezone.now())
+        for row in PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, state=OPEN):
+            PendingAction.objects.filter(pk=row.pk).update(
+                state=RETIRED, expires_at=timezone.now(), payload=_without_bvn(row.payload))
         log.warning("wa_signup_link_send_failed user=%s", user.pk)
         return False
     log.info("wa_signup_link_sent user=%s", user.pk)
@@ -288,16 +317,65 @@ def _held_by_this_browser(request, pa) -> bool:
         hashlib.sha256(proof.encode()).hexdigest(), expected))
 
 
+def _candidate(request, pa) -> str:
+    """The cookie this browser was given when it opened the page, or ""."""
+    proof = request.COOKIES.get(_cookie_name(pa), "")
+    return proof if re.fullmatch(r"[A-Za-z0-9_-]{43}", proof) else ""
+
+
 def _hold(request, pa):
     """Give the link to this browser, if no browser holds it yet. Returns the
-    cookie value to set, "" when this browser already holds it, or None when
-    another browser does. Called under the action lock."""
+    cookie value to set, "" when this browser already has its cookie, or None
+    when another browser holds the link. Called under the action lock.
+
+    The cookie is handed out when the page is opened and only its hash is
+    kept here, on the first step. A first step whose answer is lost on the
+    way back therefore leaves the browser still holding its link."""
     if pa.payload.get("browser"):
         return "" if _held_by_this_browser(request, pa) else None
-    proof = secrets.token_urlsafe(32)
-    pa.payload["browser"] = hashlib.sha256(proof.encode()).hexdigest()
+    proof = _candidate(request, pa)
+    fresh = "" if proof else secrets.token_urlsafe(32)
+    pa.payload["browser"] = hashlib.sha256((proof or fresh).encode()).hexdigest()
     pa.save(update_fields=["payload"])
-    return proof
+    return fresh
+
+
+_GONE = object()
+_COUNTERS = ("spent_from", *LIMITS)
+
+
+def _track(pa):
+    """Remember the payload as read, so ``_save`` writes only what this request
+    changed and never undoes what another request did meanwhile."""
+    pa._seen = copy.deepcopy(pa.payload)
+    return pa
+
+
+def _save(pa) -> None:
+    """Write this request's changes to the link's payload, key by key, onto
+    the row as it is now. Counters are spent in ``_spend`` and never lowered."""
+    seen = getattr(pa, "_seen", None)
+    if seen is None:
+        pa.save(update_fields=["payload"])
+        return
+    with transaction.atomic():
+        row = PendingAction.objects.select_for_update().filter(pk=pa.pk).first()
+        if row is None or not isinstance(row.payload, dict):
+            return
+        mine, now = pa.payload, row.payload
+        for key in set(mine) | set(seen):
+            if key in _COUNTERS or mine.get(key, _GONE) == seen.get(key, _GONE):
+                continue
+            if key in mine:
+                now[key] = mine[key]
+            else:
+                now.pop(key, None)
+        if row.state == OPEN:
+            row.save(update_fields=["payload"])
+        # In place: the step handlers keep a reference to this dict.
+        pa.payload.clear()
+        pa.payload.update(now)
+        _track(pa)
 
 
 def _set_cookie(response, request, pa, proof):
@@ -351,7 +429,7 @@ def _bvn_step(pa, user) -> str:
             p.pop("tracking", None)
             changed = True
     if changed:
-        pa.save(update_fields=["payload"])
+        _save(pa)
     return step
 
 
@@ -419,8 +497,8 @@ def _state(pa, user, *, held: bool) -> dict:
         "can_later": bool(t2 == "form" and (int(p.get("face_fails") or 0) >= FACE_TRIES_BEFORE_LATER
                                             or int(p.get("waits") or 0) >= WAITS_BEFORE_LATER)),
     }
-    if p.pop("face_ended", False):
-        pa.save(update_fields=["payload"])
+    if held and p.pop("face_ended", False):
+        _save(pa)
         state["notice"] = ("Your bank could not confirm the face check. Try again, "
                            "or use the SMS code.")
     if held:
@@ -454,12 +532,44 @@ def _digits(value, length: int = 11) -> str:
 
 
 def _spend(pa, key: str) -> bool:
-    """Count one bank call against this link. False when the link has no more."""
-    used = int(pa.payload.get(key) or 0)
-    if used >= LIMITS[key]:
-        return False
-    pa.payload[key] = used + 1
-    return True
+    """Count one bank call against this account's links. False when there are
+    no more for today. Counted on the locked row, so requests sent together
+    cannot share one count."""
+    with transaction.atomic():
+        row = PendingAction.objects.select_for_update().filter(pk=pa.pk, state=OPEN).first()
+        if row is None or not isinstance(row.payload, dict):
+            return False
+        now = int(timezone.now().timestamp())
+        started = int(row.payload.get("spent_from") or 0)
+        if not started or now - started > LIMIT_SECONDS:
+            for name in LIMITS:
+                row.payload.pop(name, None)
+            row.payload["spent_from"] = now
+        used = int(row.payload.get(key) or 0)
+        allowed = used < LIMITS[key]
+        if allowed:
+            row.payload[key] = used + 1
+        row.save(update_fields=["payload"])
+        _copy_counters(row, pa)
+    return allowed
+
+
+def _copy_counters(row, pa) -> None:
+    for name in _COUNTERS:
+        if name in row.payload:
+            pa.payload[name] = row.payload[name]
+        else:
+            pa.payload.pop(name, None)
+
+
+def _new_code_sent(pa) -> None:
+    """A new SMS code starts its own count of guesses."""
+    with transaction.atomic():
+        row = PendingAction.objects.select_for_update().filter(pk=pa.pk, state=OPEN).first()
+        if row is not None and isinstance(row.payload, dict):
+            row.payload.pop("codes", None)
+            row.save(update_fields=["payload"])
+    pa.payload.pop("codes", None)
 
 
 def _answer(pa, user, *, ok=True, http_status=200, **extra):
@@ -487,14 +597,12 @@ def _bvn_start(pa, user, data):
         return _answer(pa, user, ok=False, http_status=400, field="bvn",
                        message="Your BVN is 11 digits. Check it and try again.")
     if not _spend(pa, "bvn_starts"):
-        pa.save(update_fields=["payload"])
-        return _answer(pa, user, ok=False, http_status=429,
-                       message="Too many tries from this link. Send Continue in WhatsApp for a new one.")
+        return _answer(pa, user, ok=False, http_status=429, message=OVER_LIMIT_TEXT)
     p = pa.payload
     p["bvn_sealed"] = _sealed(digits)
     p.pop("tracking", None)
     p.pop("face_session", None)
-    pa.save(update_fields=["payload"])
+    _save(pa)
     if data.get("via") == "face":
         from .router import _face_session_for_link
 
@@ -504,7 +612,7 @@ def _bvn_start(pa, user, data):
                            message="We couldn't open the face check for this BVN. Check the "
                                    "number, or use the SMS code.")
         p["face_session"] = session.state
-        pa.save(update_fields=["payload"])
+        _save(pa)
         log.info("wa_signup_link_bvn_face user=%s session=%s", user.pk, session.state[:8])
         return _answer(pa, user)
     try:
@@ -520,7 +628,8 @@ def _bvn_start(pa, user, data):
         # Only what the bank itself named (already masked), for the page's
         # "Enter the code sent to ..." line.
         p["sent_to"] = str(body.get("otp_destination") or "")[:24]
-        pa.save(update_fields=["payload"])
+        _new_code_sent(pa)
+        _save(pa)
         return _answer(pa, user, sent=True)
     if response.status_code in (200, 202) and (body.get("success") or body.get("pending")
                                               or body.get("already")):
@@ -557,10 +666,11 @@ def _bvn_code(pa, user, data):
         return _answer(pa, user, ok=False, http_status=409, field="bvn",
                        message="That code has expired. Send your BVN again for a new one.")
     if not _spend(pa, "codes"):
-        pa.save(update_fields=["payload"])
-        return _answer(pa, user, ok=False, http_status=429,
-                       message="Too many tries from this link. Send Continue in WhatsApp for a new one.")
-    pa.save(update_fields=["payload"])
+        # This code is spent: back to the BVN box for a new one.
+        pa.payload.pop("tracking", None)
+        _save(pa)
+        return _answer(pa, user, ok=False, http_status=429, field="bvn",
+                       message="Too many tries with this code. Send your BVN again for a new one.")
     try:
         payload, status = wallet_views.complete_wema_provisioning(user, code, tracking)
     except Exception:  # noqa: BLE001
@@ -570,11 +680,11 @@ def _bvn_code(pa, user, data):
     user.refresh_from_db()
     if payload.get("success") or payload.get("pending") or status == 202:
         pa.payload.pop("tracking", None)
-        pa.save(update_fields=["payload"])
+        _save(pa)
         return _answer(pa, user)
     if status == 400:   # the attempt is over: the same code cannot help
         pa.payload.pop("tracking", None)
-        pa.save(update_fields=["payload"])
+        _save(pa)
         return _answer(pa, user, ok=False, http_status=409, field="bvn", title="Verification failed",
                        message=(payload.get("message") or "That code has expired.")
                        + " Send your BVN again for a new code.")
@@ -589,10 +699,8 @@ def _bvn_resend(pa, user, data):
     if _bvn_step(pa, user) != "code" or not tracking:
         return _answer(pa, user, ok=False, http_status=409, message="Send your BVN first.")
     if not _spend(pa, "resends"):
-        pa.save(update_fields=["payload"])
         return _answer(pa, user, ok=False, http_status=429,
-                       message="No more resends from this link. Use the face check instead.")
-    pa.save(update_fields=["payload"])
+                       message="No more resends for today. Use the face check instead.")
     try:
         res = wema_provider.resend_wallet_otp(user.phone or "", tracking, bvn=True)
     except Exception:  # noqa: BLE001
@@ -607,7 +715,7 @@ def _bvn_change(pa, user, data):
     """Back to the BVN box: another number, or the other way to verify."""
     pa.payload.pop("tracking", None)
     pa.payload.pop("face_session", None)
-    pa.save(update_fields=["payload"])
+    _save(pa)
     return _answer(pa, user)
 
 
@@ -643,20 +751,18 @@ def _face(pa, user, data):
         return _answer(pa, user, ok=False, http_status=400, status="retry", field="face",
                        message="Take the face check again using this page.")
     if not _spend(pa, "faces"):
-        pa.save(update_fields=["payload"])
         return _answer(pa, user, ok=False, http_status=429, status="retry", field="face",
-                       message="Too many tries from this link. Send Continue in WhatsApp for a new one.")
-    pa.save(update_fields=["payload"])
+                       message=OVER_LIMIT_TEXT)
     checked = face_check.check_live_face(image, turns)
     face_check.log_outcome("whatsapp_signup", user, checked)
     if checked.code == "face_check_unavailable":
         # Not the customer's doing: let them leave this step for WhatsApp.
         pa.payload["face_fails"] = max(int(pa.payload.get("face_fails") or 0), FACE_TRIES_BEFORE_LATER)
-        pa.save(update_fields=["payload"])
+        _save(pa)
         return _answer(pa, user, ok=False, http_status=503, status="off", message=checked.message)
     if not checked.ok:
         pa.payload["face_fails"] = int(pa.payload.get("face_fails") or 0) + 1
-        pa.save(update_fields=["payload"])
+        _save(pa)
         return _answer(pa, user, ok=False, http_status=422, status="retry", field="face",
                        code=checked.code, message=checked.message)
     # Claim before the bank call: a double tap must not send the photo twice.
@@ -665,10 +771,10 @@ def _face(pa, user, data):
         if current is None:
             return _json(410, ok=False, status="closed", message=CLOSED_TEXT)
         if current.payload.get("t2") in (*_T2_SENT, "sending"):
-            return _answer(current, user, status="done")
+            return _answer(_track(current), user, status="done")
         current.payload["t2"] = "sending"
         current.save(update_fields=["payload"])
-        pa = current
+        pa = _track(current)
     try:
         response = upgrade_wema_identity(user, {"bvn": bvn, "nin": nin, "at_signup": True},
                                          checked=checked.frontal)
@@ -687,21 +793,21 @@ def _face(pa, user, data):
         # The bank verified the BVN a moment before it issues the account
         # number. The page keeps the photos and sends again shortly.
         pa.payload["waits"] = int(pa.payload.get("waits") or 0) + 1
-        pa.save(update_fields=["payload"])
+        _save(pa)
         return _answer(pa, user, ok=False, http_status=409, status="wait",
                        message="Your bank is still creating your account number. "
                                "Keep this page open; we'll send your face check as soon as it's ready.")
-    pa.save(update_fields=["payload"])
+    _save(pa)
     message = str(body.get("message") or "")
     if response.status_code in (400, 409) and re.search(r"\b(BVN|NIN)\b", message):
         field = "nin" if "NIN" in message and "BVN" not in message else "bvn2"
         if field == "bvn2":
             pa.payload.pop("bvn_sealed", None)
-            pa.save(update_fields=["payload"])
+            _save(pa)
         return _answer(pa, user, ok=False, http_status=409, status="retry", field=field,
                        message=message)
     pa.payload["face_fails"] = int(pa.payload.get("face_fails") or 0) + 1
-    pa.save(update_fields=["payload"])
+    _save(pa)
     return _answer(pa, user, ok=False, http_status=422, status="retry", field="face",
                    message="We couldn't send your face check to your bank. Please try again.")
 
@@ -709,10 +815,9 @@ def _face(pa, user, data):
 def _t2_finish(pa, user, outcome: str):
     """The Tier 2 request is with the bank: steps 2 and 3 are done, and the
     encrypted BVN kept for it goes."""
-    PendingAction.objects.filter(pk=pa.pk).update(
-        payload={**{k: v for k, v in pa.payload.items() if k != "bvn_sealed"},
-                 "t2": outcome if outcome in _T2_SENT else "pending"})
-    pa.refresh_from_db()
+    pa.payload.pop("bvn_sealed", None)
+    pa.payload["t2"] = outcome if outcome in _T2_SENT else "pending"
+    _save(pa)
     log.info("wa_signup_link_tier2_sent user=%s state=%s", user.pk, pa.payload.get("t2"))
     return _answer(pa, user, status="done")
 
@@ -731,7 +836,7 @@ def _face_later(pa, user, data):
                        message="Take the face check to continue.")
     if allowed and step == "form":
         pa.payload["t2"] = "later"
-        pa.save(update_fields=["payload"])
+        _save(pa)
         log.info("wa_signup_link_tier2_later user=%s", user.pk)
     return _answer(pa, user)
 
@@ -766,7 +871,8 @@ def _address(pa, user, data):
         return _answer(pa, user, ok=False, http_status=400, field="lga",
                        message="Enter your local government area.")
     if not (user.address_verified or user.address_verification_pending):
-        if pa.payload.get("t2") in _T2_SENT and _account_ready(user):
+        if (pa.payload.get("t2") in _T2_SENT and _account_ready(user)
+                and _spend(pa, "tier3")):
             try:
                 send_tier3_address(user, house, street, match, lga)
             except Exception:  # noqa: BLE001 - the address is still saved below
@@ -776,14 +882,14 @@ def _address(pa, user, data):
             user.set_address(f"{house} {street}, {lga}, {match}")
             user.save(update_fields=["address"])
     pa.payload["stage"] = "pin"
-    pa.save(update_fields=["payload"])
+    _save(pa)
     return _answer(pa, user)
 
 
 def _back(pa, user, data):
     """From the PIN back to the identity page."""
     pa.payload.pop("stage", None)
-    pa.save(update_fields=["payload"])
+    _save(pa)
     return _answer(pa, user)
 
 
@@ -842,6 +948,20 @@ def _pin_set(request, pa, user, data):
     return _json(200, ok=True, state={"stage": "done"}, first_name=_first_name(locked))
 
 
+def _link_over_limit(pa) -> bool:
+    """One link's own request allowance, so customers who share a mobile
+    network's address are not counted together."""
+    if not getattr(settings, "RATELIMIT_ENABLE", True):
+        return False
+    key = "rl:wa_signup_link:" + opaque_cache_identifier("wa_signup_link", str(pa.pk))
+    cache.add(key, 0, LINK_WINDOW)
+    try:
+        return cache.incr(key) > LINK_REQUESTS
+    except ValueError:
+        cache.set(key, 1, LINK_WINDOW)
+        return False
+
+
 def _first_name(user) -> str:
     return (user.first_name or "").strip().title()
 
@@ -875,6 +995,10 @@ def _post(request, code):
         proof = _hold(request, pa)
         if proof is None:
             return _json(403, ok=False, status="closed", message=OTHER_BROWSER_TEXT)
+        _track(pa)
+    if _link_over_limit(pa):
+        return _set_cookie(_json(429, ok=False, message="Too many requests. Wait a moment "
+                                                        "and try again."), request, pa, proof)
     if action == "pin":
         response = _pin_set(request, pa, user, data) if not proof else _json(
             409, ok=False, message="Finish the steps first.")
@@ -895,28 +1019,32 @@ def _get(request, code):
     held = _held_by_this_browser(request, pa)
     if pa.payload.get("browser") and not held:
         return _closed(request, status=403, message=OTHER_BROWSER_TEXT)
+    proof = ""
     if pa.state == DONE:
         state = {"stage": "done"}
     else:
         if _android_in_app(request) and request.GET.get("stay") != "1":
             # WhatsApp's in-app browser on Android often never opens the camera.
             return _chrome_handoff(request, _url(pa))
-        state = _state(pa, user, held=held)
+        state = _state(_track(pa), user, held=held)
+        if not pa.payload.get("browser") and not _candidate(request, pa):
+            # This browser's cookie, before its first step (see _hold).
+            proof = secrets.token_urlsafe(32)
     from accounts.views import _NIGERIAN_STATES
 
-    return render(request, "whatsapp/signup_web.html", {
+    return _set_cookie(render(request, "whatsapp/signup_web.html", {
         **liveness_context(request.signup_nonce),
         "screen": "page", "state": state, "return_to": _chat_link(),
         "first_name": _first_name(user) if pa.state == DONE else "",
         "picker_only": request.GET.get("stay") == "1",
         "places": {"states": sorted(_NIGERIAN_STATES),
                    "lgas": {state_name: list(lgas) for state_name, lgas in LGAS_BY_STATE.items()}},
-    })
+    }), request, pa, proof)
 
 
 @csrf_protect
 @ensure_csrf_cookie
-@ratelimit("wa_signup_web", limit=300, window=300)
+@ratelimit("wa_signup_web", limit=1500, window=300)
 def _protected(request, code):
     if request.method == "POST":
         return _post(request, code)
@@ -942,6 +1070,8 @@ def signup_page(request, code):
             response["Allow"] = "GET, POST"
         elif not request.is_secure() or request.build_absolute_uri("/").rstrip("/") != _origin():
             response = _closed(request, status=403)
+        elif not live():
+            response = _closed(request)
         elif request.method == "POST" and (
             request.headers.get("Origin") != _origin()
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
