@@ -384,9 +384,10 @@ def buyelectricity(request):
 @require_user
 def validate_rrr(request):
     """POST /api/utility/validate_rrr/ {access_token, rrr} -> {success, name, amount}"""
-    rrr = (request.data.get("rrr") or "").strip()
-    if not rrr:
+    rrr = request.data.get("rrr")
+    if not isinstance(rrr, str) or not rrr.strip():
         return fail("Enter the Remita RRR")
+    rrr = rrr.strip()
     res = remita_validate(rrr)
     if not res.get("success"):
         return fail(res.get("message", "Could not validate this RRR"), status=400)
@@ -404,9 +405,10 @@ def payremita(request):
     stays PENDING (ALAT has no Remita status endpoint — see wema.vas_status); it is
     never auto-refunded, so a maybe-paid bill is not double-spent."""
     user, data = request.user_obj, request.data
-    rrr = (data.get("rrr") or "").strip()
-    if not rrr:
+    rrr = data.get("rrr")
+    if not isinstance(rrr, str) or not rrr.strip():
         return fail("Enter the Remita RRR")
+    rrr = rrr.strip()
     amount = _amount(data.get("amount"))
     if amount is None or amount < 100:
         return fail("Enter a valid amount")

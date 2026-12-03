@@ -96,6 +96,19 @@ class UtilityTests(TestCase):
         self.assertEqual(body["name"], "ADA EZE")
         self.assertEqual(body["amount"], "5000.00")
 
+    def test_remita_rejects_non_string_references_before_provider_calls(self):
+        with patch("utility.views.remita_validate") as validate, \
+                patch("utility.views.remita_pay") as pay:
+            for path in ("/api/utility/validate_rrr/", "/api/utility/payremita/"):
+                for rrr in (120000000001, {"rrr": "120000000001"}, ["120000000001"]):
+                    with self.subTest(path=path, rrr=rrr):
+                        res, _ = self.post(path, {"access_token": self.token, "rrr": rrr,
+                                                  "amount": "5000", "transaction_pin": "1234"})
+                        self.assertEqual(res.status_code, 400)
+            validate.assert_not_called()
+            pay.assert_not_called()
+        self.assertEqual(self.balance(), Decimal("20000"))
+
     def test_payremita_success_debits_once(self):
         with patch("utility.views.remita_pay", return_value={"success": True, "status": "SUCCESS"}):
             res, body = self.post("/api/utility/payremita/", {
