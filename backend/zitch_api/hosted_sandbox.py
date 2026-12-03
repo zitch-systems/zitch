@@ -53,6 +53,8 @@ def start_session(request):
             "bvn_verified": True, "nin_verified": True,
         },
     )
+    if user.email != "vtpass-sandbox@zitch.invalid":
+        raise Http404()
     if created:
         user.set_unusable_password()
         user.set_transaction_pin("1234")
@@ -64,6 +66,11 @@ def start_session(request):
         wallet.bank_tier = 2
         wallet.save()
         credit(user, Decimal("50000"), "Sandbox opening balance")
+    # Keep the synthetic account at its intended Tier 2 when KYC is recalculated.
+    if not user.face_verified or user.tier == 1:
+        user.face_verified = True
+        user.recompute_tier()
+        user.save(update_fields=["face_verified", "tier"])
     return ok(access_token=AccessToken.issue(user).key)
 
 
