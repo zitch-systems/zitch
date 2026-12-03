@@ -189,6 +189,32 @@ class RenderBlueprintSafetyTests(SimpleTestCase):
                     name = re.search(r"^    name: (.+)$", block, re.M).group(1)
                     self.assertIn("- key: DJANGO_SUPERUSER_EMAIL", block, f"{filename} {name}")
 
+    def test_the_worker_follows_every_whatsapp_form_setting_on_the_api(self):
+        """The worker picks the page a form opens on; the API answers that page.
+
+        A switch set on one service and not the other sends customers to a page the
+        other side does not expect, or (the sign-up link) leaves "send Continue for a
+        new link" unanswered. Every WHATSAPP_FLOW setting is therefore set once, on
+        the API, and the worker reads it from there.
+        """
+        settings_text = BLUEPRINT.parent.joinpath("backend", "zitch_api", "settings.py").read_text(
+            encoding="utf-8")
+        block = re.search(r"^WHATSAPP_FLOW = \{\n.*?^\}\n", settings_text, re.M | re.S).group(0)
+        names = sorted(set(re.findall(r'os\.environ\.get\("(WHATSAPP_FLOW_[A-Z0-9_]+)"', block)))
+        self.assertIn("WHATSAPP_FLOW_SIGNUP_LINK", names)
+        self.assertGreaterEqual(len(names), 18)
+        for filename in ("render.yaml", "render.frankfurt.yaml"):
+            text = BLUEPRINT.with_name(filename).read_text(encoding="utf-8")
+            api = re.search(r"^    name: zitch-api-ry6y$.*?(?=^  - type:|\Z)", text, re.M | re.S).group(0)
+            worker = re.search(r"^    name: zitch-whatsapp-worker-ry6y$.*?(?=^  - type:|\Z)",
+                               text, re.M | re.S).group(0)
+            for name in names:
+                self.assertIn(f"- key: {name}\n        sync: false\n", api, f"{filename} {name}")
+                self.assertIn(
+                    f"- key: {name}\n        fromService: "
+                    f"{{type: web, name: zitch-api-ry6y, envVarKey: {name}}}\n",
+                    worker, f"{filename} {name}")
+
     def test_the_scheduler_cron_carries_what_every_job_needs(self):
         for filename in ("render.yaml", "render.frankfurt.yaml"):
             text = BLUEPRINT.with_name(filename).read_text(encoding="utf-8")
