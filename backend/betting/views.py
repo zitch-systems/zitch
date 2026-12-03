@@ -4,11 +4,11 @@ Same money pattern as the utility flows: verify PIN -> debit wallet (pending) ->
 call the aggregator -> settle the ledger (refund on failure).
 """
 from common.http import (
-    api, check_daily_limit, check_send_limits, fail, idempotent_replay, ok, parse_amount,
+    api, check_confirmed_price, check_daily_limit, check_send_limits, fail, idempotent_replay, ok, parse_amount,
     provider_purchase_response, require_user, spend_key, verify_transaction_pin,
 )
 from common.ratelimit import ratelimit
-from utility.providers import vtu_purchase, vtu_verify_customer
+from utility.providers import bill_charge, vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
 from .models import BettingPlatform
@@ -16,10 +16,11 @@ from .models import BettingPlatform
 
 @api
 def list_platforms(request):
-    """POST /api/betting/list/ -> {platforms: [{code, name, color}]}"""
+    """List platforms and their current bank fees."""
     platforms = BettingPlatform.objects.filter(active=True)
     return ok(platforms=[
-        {"code": p.code, "name": p.name, "color": p.color}
+        {"code": p.code, "name": p.name, "color": p.color,
+         "bank_fee": str(bill_charge(p.service_id or f"{p.code}-betting", {"amount": "100"}))}
         for p in platforms
     ])
 
@@ -59,8 +60,9 @@ def fund_betting(request):
     if platform is None:
         return fail("Betting platform not found", status=404)
 
-    user_id = (data.get("user_id") or "").strip()
-    if len(user_id) < 4:
+    raw_user_id = data.get("user_id")
+    user_id = raw_user_id.strip() if isinstance(raw_user_id, str) else ""
+    if not 4 <= len(user_id) <= 40:
         return fail("Enter a valid betting user ID")
 
     amount = parse_amount(data.get("amount"))
@@ -80,6 +82,17 @@ def fund_betting(request):
     if not platform.active:
         return fail("Betting platform not found", status=404)
 
+    service_id = platform.service_id or f"{platform.code}-betting"
+    bill = {"billersCode": user_id, "amount": str(amount)}
+    charge = bill_charge(service_id, bill)
+    total = amount + charge
+    if charge > 0 and "expected_total" not in data:
+        return fail("Update Zitch to review the bank fee before funding.", status=409,
+                    code="price_changed", current_price=str(total))
+    price_error = check_confirmed_price(data, total, field="expected_total")
+    if price_error is not None:
+        return price_error
+
     pin_err = verify_transaction_pin(user, data.get("transaction_pin"))
     if pin_err:
         return pin_err
@@ -87,23 +100,23 @@ def fund_betting(request):
     # Funding an external betting account moves spendable cash out of the wallet,
     # so it must respect the same KYC tier ceiling + large-transfer face check the
     # transfer/bill flows enforce — otherwise it's a tier/AML bypass by category.
-    limit_err = check_send_limits(user, amount)
+    limit_err = check_send_limits(user, total)
     if limit_err:
         return limit_err
 
     # Daily aggregate cap (shared "non-transfer spend" bucket) — after the replay
     # check so a deduped retry isn't re-counted. The "Betting" label prefix is what
     # _daily_spent matches on.
-    daily_err = check_daily_limit(user, amount, "bill")
+    daily_err = check_daily_limit(user, total, "bill")
     if daily_err:
         return daily_err
 
     try:
         status, txn, result = run_provider_purchase(
-            user, amount, f"Betting funding · {platform.name}",
-            {"platform": platform.code, "user_id": user_id},
-            lambda ref: vtu_purchase(platform.service_id or f"{platform.code}-betting",
-                                     {"billersCode": user_id, "amount": str(amount)}, reference=ref),
+            user, total, f"Betting funding · {platform.name}",
+            {"platform": platform.code, "user_id": user_id, "bill_amount": str(amount),
+             "bank_fee": str(charge)},
+            lambda ref: vtu_purchase(service_id, bill, reference=ref),
             idempotency_key=key,
         )
     except DuplicateTransaction:

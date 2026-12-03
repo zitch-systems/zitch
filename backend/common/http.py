@@ -672,16 +672,16 @@ def fail(message, status=400, **extra):
     return JsonResponse({"message": message, **extra}, status=status)
 
 
-def check_confirmed_price(data, amount):
+def check_confirmed_price(data, amount, *, field="expected_amount"):
     """Do not charge more or less than a current client explicitly confirmed.
 
     Older clients omit this field; current purchase screens send the displayed
     total. Call only AFTER replaying an existing idempotency key, so a catalogue
     price change cannot hide a payment that already happened.
     """
-    if "expected_amount" not in data:
+    if field not in data:
         return None
-    expected = parse_amount(data["expected_amount"])
+    expected = parse_amount(data[field])
     if expected is None:
         return fail("Refresh the price and confirm this purchase again.",
                     code="invalid_expected_amount")
