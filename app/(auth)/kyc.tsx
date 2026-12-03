@@ -475,6 +475,7 @@ const Kyc = () => {
         setBvnResendIn(BVN_RESEND_SECONDS);
         notify('BVN code resent', res.message || 'Enter the latest verification code.', 'success');
       } else if (res.pending) {
+        setStatus((current) => current ? { ...current, pending: true, message: res.message } : current);
         notify('Verification processing', res.message || 'Your BVN verification is still processing. Check your status again shortly.', 'info');
       } else notify('Error', res.message || 'Could not resend the BVN code');
     } catch { if (isCurrent()) notify('Error', 'Something went wrong.'); }
@@ -668,6 +669,7 @@ const Kyc = () => {
         setNinDeliveryNotice(res.delivery_notice || '');
         notify('NIN code resent', res.message || 'Enter the latest verification code.', 'success');
       } else if (res.pending) {
+        setStatus((current) => current ? { ...current, pending: true, message: res.message } : current);
         notify('Verification processing', res.message || 'Your NIN verification is still processing. Check your status again shortly.', 'info');
       } else notify('Error', res.message || 'Could not resend the NIN code');
     } catch { if (isCurrent()) notify('Error', 'Something went wrong.'); }

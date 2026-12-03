@@ -714,6 +714,9 @@ def complete_wema_provisioning(user, otp: str, tracking_id: str,
     from caller claims; echoed_identity, when supplied by older app clients, must
     match that record or the request is rejected loudly.
     """
+    if not all(isinstance(value, str) for value in (otp, tracking_id, echoed_identity)):
+        return {"success": False, "message": "Enter a valid verification code and reference."}, 400
+    otp, tracking_id = otp.strip(), tracking_id.strip()
     wallet = get_or_create_wallet(user)
     # NOTE: no early return when a NUBAN already exists. The bank's Account Creation
     # callback can provision it before the customer finishes the OTP step, and an
@@ -1180,8 +1183,8 @@ def wema_wallet_verify_otp(request):
         return fail("Bank account creation is not available right now")
     payload, status = complete_wema_provisioning(
         request.user_obj,
-        (request.data.get("otp") or "").strip(),
-        (request.data.get("tracking_id") or "").strip(),
+        request.data.get("otp", ""),
+        request.data.get("tracking_id", ""),
         echoed_identity=(request.data.get("bvn") or request.data.get("nin") or ""),
     )
     if payload.get("success"):
@@ -1199,16 +1202,22 @@ def wema_wallet_resend_otp(request):
     if not _wema_funding_enabled():
         return fail("Bank account creation is not available right now")
     user = request.user_obj
-    tracking_id = (request.data.get("tracking_id") or "").strip()
-    if not tracking_id:
+    tracking_id = request.data.get("tracking_id")
+    if not isinstance(tracking_id, str) or not tracking_id.strip():
         return fail("Missing tracking reference")
-    attempt = WemaProvisioningAttempt.objects.filter(
-        user=user, tracking_id=tracking_id, status=WemaProvisioningAttempt.PENDING,
-    ).first()
-    if attempt is None or attempt.expired:
-        return fail("This verification request has expired. Start account setup again.")
-    using_bvn = attempt.identity_type == WemaProvisioningAttempt.BVN
-    res = wema_provider.resend_wallet_otp(user.phone or "", tracking_id, bvn=using_bvn)
+    tracking_id = tracking_id.strip()
+    with db_transaction.atomic():
+        attempt = WemaProvisioningAttempt.objects.select_for_update().filter(
+            user=user, tracking_id=tracking_id, status=WemaProvisioningAttempt.PENDING,
+        ).first()
+        if attempt is not None and attempt.otp_verified_at is not None:
+            return fail("Your bank accepted the code. Your account is still being created.",
+                        status=202, success=False, pending=True, otp_required=False,
+                        account_setup_state="processing")
+        if attempt is None or attempt.expired:
+            return fail("This verification request has expired. Start account setup again.")
+        using_bvn = attempt.identity_type == WemaProvisioningAttempt.BVN
+        res = wema_provider.resend_wallet_otp(user.phone or "", tracking_id, bvn=using_bvn)
     if not res.get("success"):
         return fail(res.get("message", "Couldn't resend the OTP"), status=502)
     # A resend cannot move the code to a different handset — it goes back to the

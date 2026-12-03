@@ -1231,11 +1231,23 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
 
 
 def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
-             provider_call, receipt) -> str:
+             provider_call, receipt, *, current_total: Decimal | None = None) -> str:
     """Debit -> provider -> settle via the shared run_provider_purchase, then send
     the outcome. On success `receipt(txn, result)` returns ``(title, rows)`` and we
     send a branded, downloadable receipt JPEG. Returns the outcome text (also used
     verbatim on the secure Flow's success screen)."""
+    if current_total is not None and current_total != amount:
+        from wallet.models import Transaction
+
+        prior = Transaction.objects.filter(user=user, idempotency_key=f"wa-{pa.id}").first()
+        if prior is not None:
+            return _vtu_outcome(
+                pa, user, msisdn, amount, label, prior,
+                _stored_provider_result(prior), receipt, replay=True)
+        _clear_actions(msisdn)
+        line = "The bill total changed. Nothing was charged. Start again to review the new total."
+        reply(msisdn, line)
+        return Outcome(line, OUTCOME_FAILED)
     detail = _vtu_detail(pa, amount)
     # Enforce the per-txn tier ceiling + large-transfer face step-up here, so EVERY
     # VTU path is gated regardless of entry point (the AI-prefilled fast-paths reach
@@ -1812,6 +1824,8 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
     disco = DISCO_NAMES[pa.payload["disco"]].lower()
     disco_name = DISCO_NAMES[pa.payload["disco"]]
     meter, mt = pa.payload["meter"], pa.payload["meter_type"]
+    service_id = f"{disco}-electric"
+    bill = {"billersCode": meter, "variation_code": mt, "amount": str(amount)}
 
     def _receipt_rows(txn, res):
         token = res.get("token", "")
@@ -1827,10 +1841,9 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
 
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, amount), f"Electricity - {disco_name}",
-        lambda ref: vtu_purchase(f"{disco}-electric",
-                                 {"billersCode": meter, "variation_code": mt, "amount": str(amount),
-                                  **_bill_contact(user, msisdn)}, reference=ref),
+        lambda ref: vtu_purchase(service_id, {**bill, **_bill_contact(user, msisdn)}, reference=ref),
         _receipt_rows,
+        current_total=amount + bill_charge(service_id, bill),
     )
 
 
@@ -1942,6 +1955,7 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
     prov = CABLE_NAMES[pa.payload["prov"]].lower()
     prov_name = CABLE_NAMES[pa.payload["prov"]]
     iuc, plan_code, price = pa.payload["iuc"], pa.payload["plan_code"], Decimal(pa.payload["price"])
+    plan = CablePlan.available_for_provider(pa.payload["prov"]).filter(cable_plan_code=plan_code).first()
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, price), f"Cable - {prov_name} {pa.payload['plan_name']}",
         lambda ref: vtu_purchase(prov, {"billersCode": iuc, "variation_code": plan_code,
@@ -1950,6 +1964,7 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
             ("Provider", prov_name), ("Package", pa.payload["plan_name"]), ("Smartcard", iuc),
             *_fee_rows(pa, price), ("Reference", txn.reference),
             ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+        current_total=plan.price + plan.wema_charge if plan is not None else None,
     )
 
 
