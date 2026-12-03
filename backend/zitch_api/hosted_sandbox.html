@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Zitch Sandbox</title>
+<style>
+:root {color-scheme:light;font:16px system-ui;color:#173126;background:#edf5ee}
+main {max-width:35rem;margin:clamp(1rem,7vh,4rem) auto;padding:clamp(1rem,4vw,2rem);background:white;border-radius:1.25rem}
+h1 {font-size:2.25rem;margin:0} p {line-height:1.45} label {display:block;margin-top:1rem;font-weight:600}
+input,select,button {font:inherit;box-sizing:border-box;padding:.7rem;border:1px solid #a8c0ae;border-radius:.55rem}
+input,select {width:100%;margin-top:.35rem;color:inherit;background:#fafdfb}
+button {margin-top:1rem;background:#12533b;color:white;cursor:pointer} button:disabled {opacity:.55;cursor:wait}
+#status {background:#edf5ee;border-radius:.55rem;padding:.9rem;white-space:pre-wrap;overflow-wrap:anywhere}
+#status:empty {display:none} [hidden] {display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Zitch Sandbox</h1>
+<p>Test VTpass purchases with a simulated Zitch wallet. Use the sample numbers below.</p>
+<form id="login">
+<label>Sandbox access code <input id="code" type="password" required autocomplete="off"></label>
+<button>Open test wallet</button>
+</form>
+<form id="payment" hidden>
+<p id="balance"></p>
+<label>Service <select id="service">
+<option value="airtime">Airtime</option><option value="data">Mobile data</option>
+<option value="electricity">Electricity</option><option value="cable">Cable TV</option>
+</select></label>
+<label id="networkLabel">Network <select id="network">
+<option value="1">MTN</option><option value="2">Glo</option><option value="3">Airtel</option><option value="4">T2 / 9mobile</option>
+</select></label>
+<label id="cableLabel" hidden>Provider <select id="cable"><option value="2">DStv</option><option value="1">GOtv</option><option value="3">StarTimes</option></select></label>
+<label id="planLabel" hidden>Plan <select id="plan"></select></label>
+<label><span id="destinationLabel">Test phone number</span><input id="destination" required inputmode="numeric" value="08011111111"></label>
+<label id="amountLabel">Amount in naira <input id="amount" type="number" min="50" step="1" value="1000"></label>
+<label>Test PIN <input id="pin" type="password" inputmode="numeric" value="1234" required maxlength="4"></label>
+<button id="buy">Run test payment</button>
+<button id="check" type="button" hidden>Check payment status</button>
+</form>
+<p id="status" role="status"></p>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+let token = "", reference = "", listRequest = 0;
+const status = message => { byId("status").textContent = message; };
+
+async function post(path, payload) {
+  const response = await fetch(path, {
+    method:"POST",
+    headers:{"Content-Type":"application/json", ...(token ? {Authorization:"Bearer " + token} : {})},
+    body:JSON.stringify(payload)
+  });
+  const data = await response.json();
+  if (!response.ok || (data.success === false && !data.pending)) throw new Error(data.message || "Request failed");
+  return data;
+}
+const utility = (endpoint, payload) => post("/api/utility/" + endpoint + "/", payload);
+async function refreshBalance() {
+  const data = await post("/api/wallet_balance/", {});
+  byId("balance").textContent = "Simulated wallet balance ₦" + Number(data.wallet ?? 0).toLocaleString("en-NG");
+}
+async function configure(reset) {
+  const requestNumber = ++listRequest, service = byId("service").value;
+  const hasPlan = service === "cable" || service === "data";
+  byId("networkLabel").hidden = !["airtime","data"].includes(service);
+  byId("cableLabel").hidden = service !== "cable";
+  byId("planLabel").hidden = !hasPlan;
+  byId("amountLabel").hidden = hasPlan;
+  byId("destinationLabel").textContent = {airtime:"Test phone number",data:"Test phone number",electricity:"Test Ikeja prepaid meter number",cable:"Test smartcard number"}[service];
+  if (reset) byId("destination").value = {airtime:"08011111111",data:"08011111111",electricity:"1111111111111",cable:"1212121212"}[service];
+  byId("plan").replaceChildren();
+  byId("buy").disabled = hasPlan;
+  if (!hasPlan) return;
+  try {
+    const data = service === "cable"
+      ? await utility("get_cable_plans", {cablenetwork:byId("cable").value})
+      : await utility("get_data_plans", {datanetwork:byId("network").value,selectedPlanType:"1"});
+    if (requestNumber !== listRequest) return;
+    const plans = data.data_plans || data.cable_plans || [];
+    for (const item of plans) {
+      const option = new Option(item.name + " · ₦" + item.price, item.plan_code || item.cable_plan_code);
+      option.dataset.price = item.price;
+      byId("plan").add(option);
+    }
+    byId("buy").disabled = plans.length === 0;
+    if (!plans.length) status("No valid sandbox plans returned for this provider.");
+  } catch (error) { status(error.message); }
+}
+byId("service").onchange = () => configure(true);
+byId("network").onchange = byId("cable").onchange = () => configure(false);
+byId("login").onsubmit = async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector("button");
+  button.disabled = true;
+  try {
+    const data = await post("/sandbox/session/", {code:byId("code").value});
+    token = data.access_token;
+    byId("code").value = "";
+    byId("login").hidden = true;
+    byId("payment").hidden = false;
+    status("");
+    await refreshBalance();
+  } catch (error) { status(error.message); }
+  finally { button.disabled = false; }
+};
+byId("payment").onsubmit = async event => {
+  event.preventDefault();
+  byId("buy").disabled = true;
+  byId("check").hidden = true;
+  status("Sending the sandbox payment…");
+  const service = byId("service").value, destination = byId("destination").value, amount = byId("amount").value;
+  const network = byId("network").value, plan = byId("plan").selectedOptions[0], price = plan?.dataset.price;
+  const base = {transaction_pin:byId("pin").value,idempotency_key:crypto.randomUUID()};
+  const routes = {
+    airtime:["buyairtime",{amount,network,phone:destination}],
+    data:["buydata",{datanetwork:network,selectedDataPlan:plan?.value,phone:destination,expected_amount:price}],
+    electricity:["buyelectricity",{address:"",disco:"1",meter:destination,meter_type:"prepaid",amount,expected_total:amount}],
+    cable:["buycable",{cablenetwork:byId("cable").value,selectedcablePlan:plan?.value,iuc:destination,expected_amount:price,expected_total:price}]
+  };
+  try {
+    const [route, data] = routes[service];
+    const result = await utility(route, {...base,...data});
+    reference = result.reference;
+    byId("check").hidden = !result.pending || !reference;
+    status([result.message,reference && "Reference " + reference,result.token && "Meter token " + result.token].filter(Boolean).join("\n"));
+    await refreshBalance();
+  } catch (error) { status(error.message); }
+  finally { byId("buy").disabled = false; }
+};
+byId("check").onclick = async () => {
+  try {
+    const data = await post("/sandbox/status/", {reference});
+    status([data.status,"Reference " + reference,data.token && "Meter token " + data.token].filter(Boolean).join("\n"));
+    await refreshBalance();
+  } catch (error) { status(error.message); }
+};
+</script>
+</body>
+</html>
