@@ -1186,8 +1186,8 @@ def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: s
     if txn.transaction_status == Transaction.FAILED:
         # Failed is terminal and settle_or_refund has restored the held amount.
         # Use the persisted failure on a replay, not an invented provider result.
-        line = (f"❌ {label} ({detail}) failed: "
-                f"{customer_safe_failure(result, service=pa.action_type)}. "
+        reason = customer_safe_failure(result, service=pa.action_type, reference=txn.reference)
+        line = (f"❌ {label} ({detail}) failed: {reason}. "
                 f"You were not charged. Ref {txn.reference}.")
         reply(msisdn, line)
         return Outcome(line, OUTCOME_FAILED)
