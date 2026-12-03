@@ -263,16 +263,20 @@ def buycable(request):
     price_error = check_confirmed_price(data, plan.price)
     if price_error is not None:
         return price_error
+    # The package and bank fee are charged together from the customer's account.
+    charge = bill_charge(CABLE_NAMES[prov].lower(), {"variation_code": plan.cable_plan_code})
+    total = plan.price + charge
+    price_error = check_confirmed_price(data, total, field="expected_total")
+    if price_error is not None:
+        return price_error
     err = _check_pin(user, data)
     if err:
         return err
     verified = vtu_verify_customer(CABLE_NAMES[prov].lower(), iuc, plan_code)
     if not verified.get("success"):
         return fail(verified.get("message", "Could not verify IUC number"), status=400)
-    # The bank takes its charge from the same account on top of the package.
-    charge = bill_charge(CABLE_NAMES[prov].lower(), {"variation_code": plan.cable_plan_code})
     outcome = _run_purchase(
-        user, plan.price + charge, f"Cable — {CABLE_NAMES.get(prov, prov)} {plan.name}",
+        user, total, f"Cable — {CABLE_NAMES.get(prov, prov)} {plan.name}",
         {"iuc": iuc, "provider": prov, "plan_code": plan.cable_plan_code,
          "customer_name": str(verified.get("customer_name") or ""),
          "bill_amount": str(plan.price), "bank_fee": str(charge)},
@@ -337,6 +341,12 @@ def buyelectricity(request):
     replay = idempotent_replay(existing_for_key(user, idempotency_key))
     if replay:
         return replay
+    charge = bill_charge(f"{DISCO_NAMES[disco].lower()}-electric",
+                         {"variation_code": meter_type, "amount": str(amount)})
+    total = amount + charge
+    price_error = check_confirmed_price(data, total, field="expected_total")
+    if price_error is not None:
+        return price_error
     err = _check_pin(user, data)
     if err:
         return err
@@ -346,11 +356,8 @@ def buyelectricity(request):
         return fail(verified.get("message", "Could not verify meter number"), status=400)
     customer_name = str(verified.get("customer_name", "") or "").strip()
     customer_address = str(verified.get("customer_address", "") or "").strip()
-    # The bank takes its charge from the same account on top of the bill.
-    charge = bill_charge(f"{DISCO_NAMES[disco].lower()}-electric",
-                         {"variation_code": meter_type, "amount": str(amount)})
     outcome = _run_purchase(
-        user, amount + charge, f"Electricity — {disco_name}",
+        user, total, f"Electricity — {disco_name}",
         {"meter": meter, "disco": disco, "meter_type": meter_type,
          "customer_name": customer_name, "customer": customer_name,
          "customer_address": customer_address, "address": customer_address,

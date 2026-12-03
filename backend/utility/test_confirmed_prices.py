@@ -6,7 +6,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from exams.models import ExamProduct
-from utility.models import CablePlan, DataPlan
+from utility.models import CablePlan, DataPlan, WemaBiller
 from wallet.models import Transaction
 from wallet.services import get_or_create_wallet
 from wallet.tests import make_user
@@ -88,5 +88,31 @@ class ConfirmedPurchasePriceTests(TestCase):
                                             "idempotency_key": f"invalid-price-{index}"})
                 self.assertEqual(response.status_code, 400, response.content)
                 self.assertEqual(response.json()["code"], "invalid_expected_amount")
+        self.assertEqual(get_or_create_wallet(self.user).balance, Decimal("50000"))
+        self.assertFalse(Transaction.objects.filter(user=self.user, direction=Transaction.OUT).exists())
+
+    def test_bill_fee_change_requires_a_new_total_before_payment(self):
+        self.cable.wema_charge = Decimal("125")
+        self.cable.save(update_fields=["wema_charge"])
+        WemaBiller.objects.create(service_id="ikeja-electric", meter_type="prepaid",
+                                  package_id="1043", charge=Decimal("125"))
+        cases = [
+            ("/api/utility/buycable/", {"cablenetwork": "2",
+             "selectedcablePlan": self.cable.cable_plan_code, "iuc": "12345678901",
+             "expected_amount": "4000"}, Decimal("4000")),
+            ("/api/utility/buyelectricity/", {"disco": "1", "meter": "12345678901",
+             "meter_type": "prepaid", "amount": "1000"}, Decimal("1000")),
+        ]
+        with patch("utility.views.vtu_purchase") as purchase, \
+                patch("utility.views.vtu_verify_customer") as verify:
+            for index, (path, payload, amount) in enumerate(cases):
+                with self.subTest(path=path):
+                    response = self.post(path, {**payload, "expected_total": str(amount + 100),
+                                                "idempotency_key": f"stale-fee-{index}"})
+                    self.assertEqual(response.status_code, 409, response.content)
+                    self.assertEqual(response.json()["code"], "price_changed")
+                    self.assertEqual(Decimal(response.json()["current_price"]), amount + 125)
+            verify.assert_not_called()
+            purchase.assert_not_called()
         self.assertEqual(get_or_create_wallet(self.user).balance, Decimal("50000"))
         self.assertFalse(Transaction.objects.filter(user=self.user, direction=Transaction.OUT).exists())

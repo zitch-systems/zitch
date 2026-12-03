@@ -18,7 +18,7 @@ import { useWallet } from '@/lib/wallet';
 import { normalizeAmountInput } from '@/lib/amounts';
 
 const AMOUNTS = [200, 500, 1000, 2000, 5000, 10000];
-type Platform = { code: string; name: string; color: string };
+type Platform = { code: string; name: string; color: string; bank_fee?: string };
 type Step = null | 'confirm' | 'pin';
 
 const Betting = () => {
@@ -48,7 +48,7 @@ const Betting = () => {
     publicPost('/api/betting/list/', {}, 15000)
       .then((r) => { if (r.ok === false) throw new Error('Catalogue unavailable'); return r.json(); })
       .then((res) => { if (current && Array.isArray(res.platforms)) setPlatforms(res.platforms); })
-      .catch(() => {})
+      .catch(() => { if (current) setPlatforms([]); })
       .finally(() => { if (current) setCatalogueLoading(false); });
     return () => { current = false; };
   }, [quoteRevision]);
@@ -93,12 +93,15 @@ const Betting = () => {
 
   const platform = platforms.find((p) => p.code === selected);
   const amount = Number(amt || 0);
-  const valid = billPaymentsAvailable === true && !!platform && userId.length >= 4 && Number.isFinite(amount) && amount >= 100 && amount <= balance;
+  const bankFee = Number(platform?.bank_fee ?? 0);
+  const total = amount + bankFee;
+  const valid = billPaymentsAvailable === true && !catalogueLoading && !!platform && userId.length >= 4
+    && Number.isFinite(total) && bankFee >= 0 && amount >= 100 && total <= balance;
 
   const fund = async (pin: string) => {
     if (!isCurrentSession() || !valid || done || purchaseInFlight.current) return;
     const fingerprint = [selected, userId.trim(), String(amount)].join('|');
-    if (reviewedPayment.current !== null && reviewedPayment.current !== JSON.stringify([fingerprint, amount])) {
+    if (reviewedPayment.current !== null && reviewedPayment.current !== JSON.stringify([fingerprint, total])) {
       setStep('confirm');
       notify('Review payment again', 'The payment details changed. Check them before entering your PIN.');
       return;
@@ -110,7 +113,7 @@ const Betting = () => {
       const requestKey = await acquireSpendAttempt('betting', fingerprint);
       if (!isCurrentSession()) return;
       deliveryStarted = true;
-      const res = await bettingService.fund(selected, userId, amt, pin, requestKey);
+      const res = await bettingService.fund(selected, userId, amt, pin, requestKey, total.toFixed(2));
       if (!isCurrentSession()) return;
       const outcome = classifySpendResponse(res);
       if (outcome === 'success') {
@@ -136,6 +139,7 @@ const Betting = () => {
       } else {
         await clearSpendAttempt('betting', fingerprint, requestKey);
         if (!isCurrentSession()) return;
+        if (res.code === 'price_changed') setQuoteRevision((value) => value + 1);
         notify('Error', res.message || 'Transaction failed');
         setStep(null);
       }
@@ -166,7 +170,8 @@ const Betting = () => {
             : recovered
               ? 'This confirms your earlier betting-wallet funding. No new funding was made. Start a new purchase to fund again.'
             : `${money(amount)} added to your ${platform.name} account ${userId}.`}
-          rows={[['Platform', platform.name], ['User ID', userId], ['Fee', '₦0'], ['Total', money(amount), true]]}
+          rows={pending || recovered ? [['Platform', platform.name], ['User ID', userId]]
+            : [['Platform', platform.name], ['User ID', userId], ['Bank fee', money(bankFee)], ['Total', money(total), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
           footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
@@ -219,7 +224,7 @@ const Betting = () => {
         prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontWeight: '800' }} />}
       />
       <View style={{ height: 6 }} />
-      <BalanceHint amount={amount} balance={balance} />
+      <BalanceHint amount={total} balance={balance} />
       {billPaymentsAvailable !== true ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Bill payments are currently unavailable. Refresh your wallet or try again later.</Text> : null}
 
       <Btn label="Continue" disabled={!valid} onPress={() => setStep('confirm')} />
@@ -228,15 +233,15 @@ const Betting = () => {
         open={step === 'confirm'}
         onClose={() => setStep(null)}
         title="Confirm funding"
-        total={amount}
+        total={total}
         balance={balance}
-        rows={platform ? [['Platform', platform.name], ['User ID', userId]] : []}
-        onPay={() => { reviewedPayment.current = JSON.stringify([[selected, userId.trim(), String(amount)].join('|'), amount]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
+        rows={platform ? [['Platform', platform.name], ['User ID', userId], ['Funding amount', money(amount)], ['Bank fee', money(bankFee)]] : []}
+        onPay={() => { reviewedPayment.current = JSON.stringify([[selected, userId.trim(), String(amount)].join('|'), total]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 
       <Sheet protectScreen open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN">
         <Text style={{ fontSize: 13.5, lineHeight: 20, color: c.ink3, marginBottom: 16, marginTop: 0, fontFamily: font.regular }}>
-          {busy ? 'Authorizing payment…' : `Confirm payment of ${money(amount)}`}
+          {busy ? 'Authorizing payment…' : `Confirm payment of ${money(total)}`}
         </Text>
         <PinPad onComplete={(p) => fund(p)} busy={busy} error={pinError} />
       </Sheet>

@@ -26,14 +26,14 @@ jest.mock('@/lib/wallet', () => ({ useWallet: () => mockWallet }));
 jest.mock('@/lib/pendingSpend', () => ({ acquireSpendAttempt: (...args: unknown[]) => mockAcquire(...args), clearSpendAttempt: (...args: unknown[]) => mockClear(...args) }));
 jest.mock('@/lib/api', () => ({
   apiPost: (path: string, body: unknown) => path.includes('validate')
-    ? Promise.resolve(mockResponse({ success: true, customer_name: 'Verified customer' })) : mockSubmit(path, body),
+    ? Promise.resolve(mockResponse({ success: true, customer_name: 'Verified customer', bank_fee: '75.25' })) : mockSubmit(path, body),
   apiJson: (path: string, body: unknown) => path.includes('validate')
     ? Promise.resolve({ success: true, name: 'Verified payer', amount: 1000 }) : mockSubmit(path, body),
   publicPost: async (path: string) => mockResponse(path.includes('get_data_plans_price') ? { price: '1000' }
     : path.includes('get_data_plans') ? { data_plans: [{ plan_code: 'bundle-1', name: 'Data plan', price: 1000 }] }
-      : path.includes('get_cable_plans_price') ? { cable_plans_price: '1000' }
+      : path.includes('get_cable_plans_price') ? { cable_plans_price: '1000', bank_fee: '75.25' }
         : path.includes('get_cable_plans') ? { cable_plans: [{ cable_plan_code: 'cable-1', name: 'TV plan', price: 1000 }] }
-          : path.includes('betting') ? { platforms: [{ code: 'book', name: 'Book', color: '#000' }] }
+          : path.includes('betting') ? { platforms: [{ code: 'book', name: 'Book', color: '#000', bank_fee: '75.25' }] }
             : { exams: [{ code: 'waec', name: 'WAEC', description: 'Result checker', price: '1000' }] }),
 }));
 jest.mock('@/lib/services/bills', () => ({
@@ -99,6 +99,12 @@ describe.each(cases)('%s payment authorization', (_name, Component, prepare, raw
       await Promise.resolve();
     });
     expect(mockSubmit).toHaveBeenCalledTimes(1);
+    if (_name === 'cable' || _name === 'electricity') {
+      expect(mockSubmit).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ expected_total: '1075.25' }));
+    }
+    if (_name === 'betting') {
+      expect(mockSubmit).toHaveBeenCalledWith('betting', ['book', '123456', '1000', '123456', 'durable-attempt', '1075.25']);
+    }
     expect(mockAcquire).toHaveBeenCalledTimes(1);
     await act(async () => { finish(rawResponse ? mockResponse({ pending: true }) : { pending: true }); });
     expect(mockClear).not.toHaveBeenCalled();

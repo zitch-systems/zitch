@@ -28,9 +28,10 @@ export const bettingService = {
   // The name on the betting account, when the platform can be checked.
   verify: (platform: string, userId: string) =>
     apiJson<ApiResult<{ account_name?: string }>>(EP.betting.verify, { platform, user_id: userId }),
-  fund: (platform: string, userId: string, amount: number | string, pin: string, idempotencyKey: string) =>
+  fund: (platform: string, userId: string, amount: number | string, pin: string, idempotencyKey: string, expectedTotal: string) =>
     apiJson<BillResult>(EP.betting.fund, {
       platform, user_id: userId, amount, transaction_pin: pin, idempotency_key: idempotencyKey,
+      expected_total: expectedTotal,
     }),
 };
 

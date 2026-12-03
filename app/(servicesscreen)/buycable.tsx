@@ -228,6 +228,7 @@ const BuyCable = () => {
         cablenetwork: prov,
         selectedcablePlan: plan,
         expected_amount: currentPrice,
+        expected_total: total.toFixed(2),
         transaction_pin: enteredPin,
         idempotency_key: requestKey,
       });
