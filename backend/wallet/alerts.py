@@ -129,8 +129,13 @@ def _detail_lines(txn) -> str:
     """Safe transaction context for app-originated WhatsApp debit alerts.
 
     The alert is often the only thing the linked WhatsApp chat receives for an
-    app purchase. Keep provider secrets/tokens out, but include enough ledger
+    app purchase. Keep provider secrets out, but include enough ledger
     metadata to identify the transfer, top-up, or meter payment unambiguously.
+
+    A prepaid meter's token is not a provider secret: it is what the customer
+    paid for and types into the meter. The bank answers PayBill "pending" and
+    reports the outcome later, so for most prepaid purchases this alert is the
+    only message that can carry it. The push notification shows only the subject.
     """
     meta = _meta(txn)
     service = " ".join(str(getattr(txn, "service", "") or "").split())[:90]
@@ -156,6 +161,7 @@ def _detail_lines(txn) -> str:
         add("Customer", meta.get("customer_name") or meta.get("customer"))
         add("Meter", meta.get("meter"))
         add("Type", meta.get("meter_type"))
+        add("Token", _meter_token(txn))
         add("Address", meta.get("customer_address") or meta.get("address"), 180)
     elif any(word in low for word in ("airtime", "data")) or meta.get("phone"):
         add("Service", service)
@@ -164,6 +170,19 @@ def _detail_lines(txn) -> str:
         add("Service", service)
 
     return "".join(f"{line}\n" for line in lines)
+
+
+def _meter_token(txn) -> str:
+    """The token of a paid prepaid electricity purchase, or "" for anything else."""
+    meta = _meta(txn)
+    if (getattr(txn, "transaction_status", None) != txn.SUCCESS
+            or not str(getattr(txn, "service", "") or "").casefold().startswith("electricity")
+            or meta.get("meter_type") == "postpaid"):
+        return ""
+    token = meta.get("token")
+    if not isinstance(token, (str, int)) or isinstance(token, bool):
+        return ""
+    return " ".join(str(token).split())[:64]
 
 
 def _balance_rows(txn) -> list[tuple[str, str]]:
@@ -1346,6 +1365,9 @@ def _email_alert_entries(txn, *, reversal: bool = False) -> list:
         narration = _narration_line(txn).removeprefix("For: ").strip()
 
     entries.append(("Account", _mask_account(_transaction_account_number(txn)), ""))
+    token = "" if credit else _meter_token(txn)
+    if token:
+        entries.append(("Token", token, ""))
     if not credit and meta.get("transfer_fee"):
         try:
             fee = Decimal(str(meta["transfer_fee"]))

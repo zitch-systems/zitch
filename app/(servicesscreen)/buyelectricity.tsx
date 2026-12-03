@@ -206,6 +206,7 @@ const BuyElectricity = () => {
         meter,
         meter_type: meterType,
         amount: amt,
+        expected_total: total.toFixed(2),
         transaction_pin: enteredPin,
         idempotency_key: requestKey,
       });
@@ -236,6 +237,10 @@ const BuyElectricity = () => {
       } else {
         await clearSpendAttempt('electricity', fingerprint, requestKey);
         if (!isCurrentSession()) return;
+        if (result.code === 'price_changed') {
+          attempted.current = '';
+          invalidateMeter();
+        }
         notify('Error', result.message || 'Transaction failed');
         setStep(null);
       }

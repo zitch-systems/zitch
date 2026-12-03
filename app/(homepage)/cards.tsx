@@ -16,6 +16,7 @@ import { notify } from '@/components/design/Notify';
 import { useTheme, font } from '@/lib/theme';
 import { usePinScreenProtection } from '@/lib/screenCapture';
 import { mapTxn, transactionParams, useWallet } from '@/lib/wallet';
+import { features } from '@/lib/features';
 
 type Reveal = { pan: string; cvv: string; expiry: string; holder: string };
 type CardAction = {
@@ -27,7 +28,7 @@ type CardAction = {
 };
 const FUND_AMOUNTS = [1000, 2000, 5000, 10000, 20000, 50000];
 
-const Cards = () => {
+const CardsLive = () => {
   const { c } = useTheme();
   const { reload: reloadWallet } = useWallet();
   const [card, setCard] = useState<VirtualCard | null>(null);
@@ -490,5 +491,26 @@ const Cards = () => {
     </Screen>
   );
 };
+
+/** Shown on the Cards tab while virtual cards are not open (lib/features). */
+const CardsComingSoon = () => {
+  const { c } = useTheme();
+  return (
+    <Screen pad={false} tab>
+      <Text style={{ paddingHorizontal: 20, paddingTop: 6, fontSize: 26, fontFamily: font.extrabold, color: c.ink1 }}>Cards</Text>
+      <View style={{ alignItems: 'center', paddingHorizontal: 28, paddingTop: 96 }}>
+        <View style={{ width: 88, height: 88, borderRadius: 28, backgroundColor: 'rgba(15,162,149,.12)', alignItems: 'center', justifyContent: 'center' }}>
+          <ZIcon name="card" size={40} color={c.brand} />
+        </View>
+        <Text accessibilityRole="header" style={{ fontSize: 20, fontFamily: font.extrabold, color: c.ink1, marginTop: 22 }}>Coming soon</Text>
+        <Text style={{ fontSize: 14, lineHeight: 21, color: c.ink3, marginTop: 8, textAlign: 'center', maxWidth: 300, fontFamily: font.regular }}>
+          Zitch virtual cards for paying online are on the way. We will let you know when they are ready.
+        </Text>
+      </View>
+    </Screen>
+  );
+};
+
+const Cards = () => (features.cards ? <CardsLive /> : <CardsComingSoon />);
 
 export default Cards;

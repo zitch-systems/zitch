@@ -142,11 +142,14 @@ class Command(BaseCommand):
         for category in categories:
             if not isinstance(category, dict) or _norm(str(category.get("name", ""))) != "cabletv":
                 continue
-            for biller in category.get("billers") or []:
+            nested = category.get("billers")
+            for biller in nested if isinstance(nested, list) else []:
                 if not isinstance(biller, dict):
                     continue
                 biller_name = _norm(str(biller.get("name", "")))
-                packages.setdefault(biller_name, []).append(biller.get("packages") or [])
+                rows = biller.get("packages")
+                valid = [row for row in rows if wema._valid_bill_package(row, biller)] if isinstance(rows, list) else []
+                packages.setdefault(biller_name, []).append(valid)
                 charges.setdefault(biller_name, []).append(_charge(biller.get("charge")))
 
         matched = 0
@@ -241,11 +244,7 @@ class Command(BaseCommand):
                         words = re.findall(r"\b(?:pre|post)[ -]?paid\b",
                                            str(package.get("name", "")).lower())
                         variants = {_norm(word) for word in words}
-                        package_id = package.get("id")
-                        if (variants == {meter_type}
-                                and isinstance(package_id, (str, int))
-                                and not isinstance(package_id, bool)
-                                and str(package_id).strip()):
+                        if variants == {meter_type} and wema._valid_bill_package(package, hits[0]):
                             candidates.append(package)
                 if len(candidates) != 1:
                     unresolved += 1

@@ -46,6 +46,20 @@ class ConnectionReportTests(SimpleTestCase):
         self.assertEqual(report["products"]["debit"]["host"], "gw.example")
         self.assertEqual(report["products"]["debit"]["key"], "wallet")
 
+    @_with(BASE_URLS={"bills": "https://bills.example",
+                      "wallet_bvn": "https://bvn.example",
+                      "wallet_nin": "https://nin.example"},
+           KEYS={"wallet": "wallet-sub", "bills": "bill-sub"})
+    def test_bill_and_identity_host_overrides_are_independent(self):
+        self.assertEqual(wema._url("bills", "/api/BillsPayment/GetAllBills"),
+                         "https://bills.example/bills-payment/api/BillsPayment/GetAllBills")
+        self.assertEqual(wema._url("wallet_bvn", "/api/CustomerAccount/ResendOtpRequest/ResendOtp"),
+                         "https://bvn.example/account-creation/api/CustomerAccount/ResendOtpRequest/ResendOtp")
+        self.assertEqual(wema._url("wallet_nin", "/api/CustomerAccount/ResendOtpRequest/ResendOtp"),
+                         "https://nin.example/wallet-creation/api/CustomerAccount/ResendOtpRequest/ResendOtp")
+        self.assertEqual(wema.connection_report()["products"]["debit"]["host"], "gw.example")
+        self.assertEqual(wema._headers("bills")["Ocp-Apim-Subscription-Key"], "bill-sub")
+
     @_with()
     def test_a_product_with_no_key_says_none(self):
         card = wema.connection_report()["products"]["card"]

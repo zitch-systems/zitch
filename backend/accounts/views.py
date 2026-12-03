@@ -246,6 +246,8 @@ def _new_device_challenge(user, request) -> str:
       * an account a face check cannot be matched for (no verified BVN with proof,
         or unverified contact details), or when the face provider is switched off.
         Each of those is logged, so the gap is visible rather than silent.
+      * any account while the check is suspended (settings.NEW_DEVICE_SIGNIN_FACE_CHECK),
+        which is logged for each new-device sign-in it lets through.
     An HTTP sign-in without the device header counts as a new device: stripping
     one attacker-controlled header must not skip the check.
     """
@@ -258,6 +260,9 @@ def _new_device_challenge(user, request) -> str:
         return ""
     device_id = parse_device(request)["id"]
     if device_id and devices.filter(device_id=device_id).exists():
+        return ""
+    if not settings.NEW_DEVICE_SIGNIN_FACE_CHECK:
+        log.warning("new_device_signin_unchallenged user=%s reason=check_suspended", user.pk)
         return ""
     identity = _identity(user)
     if not (identity and identity[0] == "bvn" and user.phone_verified):
@@ -2603,6 +2608,12 @@ def kyc_face_status(request):
     status = session.status
     if status == WemaFaceSession.PENDING and session.expired:
         status = "expired"
+    elif (status == WemaFaceSession.PENDING
+          and session.account_failure_category in ("gateway_unavailable", "invalid_response")):
+        # The face check finished but the bank could not be reached to confirm
+        # it. The session stays open for its link; the app, which starts a new
+        # one on retry, is told this attempt is over rather than left polling.
+        status = WemaFaceSession.FAILED
     has_account = bool(get_or_create_wallet(user).account_number)
     account_state = "ready" if has_account else session.account_state
     if account_state == "unknown" and status == WemaFaceSession.VERIFIED:

@@ -66,8 +66,16 @@ from .services import (is_bank_payout, is_vas_purchase, merge_transaction_meta,
 
 log = logging.getLogger("zitch.security")
 
-# Wema's published gateway egress addresses — the source of every callback.
-DEFAULT_CALLBACK_IPS = ("135.236.18.76", "74.178.162.156")
+# Wema's gateway egress addresses — the source of every callback. 51.124.2.107
+# started delivering transaction callbacks on 2 Dec 2026 (first seen 17:03 UTC).
+DEFAULT_CALLBACK_IPS = ("135.236.18.76", "74.178.162.156", "51.124.2.107")
+
+
+def callback_ips() -> set:
+    """Every address a Wema callback may come from: the configured list plus the
+    known gateway addresses. An environment list that predates a new gateway
+    address must not silently refuse the bank's callbacks."""
+    return set(_conf("CALLBACK_IPS") or ()) | set(DEFAULT_CALLBACK_IPS)
 
 _REF_MAX = 64          # Transaction.reference is max_length=64
 _SECURITY_INFO_MAX = 4096
@@ -211,7 +219,7 @@ def _ip_ok(request, kind: str = "") -> tuple:
         return (server_ip or bool(_face_browser_origin(request))), ip
     if wema_provider.wema_simulation() or not _conf("CALLBACK_ENFORCE_IPS", False):
         return True, ip
-    allowed = set(_conf("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS)
+    allowed = callback_ips()
     return (ip in allowed), ip
 
 
@@ -334,6 +342,27 @@ def _callback_reference(body: dict) -> str:
 # ---------------------------------------------------------------------------
 # 1. Account Creation callback (requestType 2)
 # ---------------------------------------------------------------------------
+def _account_envelope(body: dict) -> dict:
+    """The account/address callback with its keys in one spelling.
+
+    Wema documents {title, message, requestType, data: {nuban, nubanName, ...}},
+    but production (2 Dec 2026) sent {Title, Message, Request: 2, Data: {NUBAN,
+    NUBANName, NUBANStatus, PhoneNumber, Email, Type, CustomerID, RequestId}}.
+    Matching the documented spelling only quarantined the first real account the
+    bank opened for us. Keys are matched case-insensitively, ``Request`` counts as
+    ``requestType`` when it is a plain value, and ``data`` keys come back lower-case.
+    """
+    top = {str(key).casefold(): value for key, value in (body or {}).items()}
+    raw = top.get("data")
+    data = ({str(key).casefold(): value for key, value in raw.items()}
+            if isinstance(raw, dict) else raw)
+    request_type = top.get("requesttype")
+    if request_type in (None, "") and isinstance(top.get("request"), (int, str)):
+        request_type = top.get("request")
+    return {"title": top.get("title"), "message": top.get("message"),
+            "requestType": request_type, "data": data}
+
+
 @wema_callback("account")
 def wema_account_callback(request):
     """The bank delivers the freshly minted NUBAN here.
@@ -345,7 +374,7 @@ def wema_account_callback(request):
     the authenticated holder-name check. The callback alone cannot lift KYC.
     Always answers 200 — a non-2xx invites a retry of an already recorded event.
     """
-    body = request.wema_body
+    body = _account_envelope(request.wema_body)
     # The address-verification result has this callback's envelope. Wema may send
     # it here; an account that is already ours is never "provisioned" again, so
     # without this it would vanish as a no-op.
@@ -362,14 +391,14 @@ def wema_account_callback(request):
     # a bad bank payload into a 500 and retry storm instead of quarantining it.
     raw_data = body.get("data")
     data = raw_data if isinstance(raw_data, dict) else {}
-    nuban = str(data.get("nuban") or data.get("accountNumber") or
-                data.get("account_number") or data.get("walletNumber") or "").strip()
-    phone = str(data.get("phoneNumber") or data.get("phone") or "").strip()
-    email = str(data.get("email") or data.get("emailAddress") or "").strip()
-    name = str(data.get("nubanName") or data.get("accountName") or
+    nuban = str(data.get("nuban") or data.get("accountnumber") or
+                data.get("account_number") or data.get("walletnumber") or "").strip()
+    phone = str(data.get("phonenumber") or data.get("phone") or "").strip()
+    email = str(data.get("email") or data.get("emailaddress") or "").strip()
+    name = str(data.get("nubanname") or data.get("accountname") or
                data.get("account_name") or "").strip()
-    status = str(data.get("nubanStatus") or data.get("status") or
-                 data.get("walletStatus") or "").strip()
+    status = str(data.get("nubanstatus") or data.get("status") or
+                 data.get("walletstatus") or "").strip()
 
     valid_schema = (
         str(body.get("requestType") or "").strip() == "2"
@@ -469,6 +498,15 @@ def _resolve_user(*, phone: str = "", email: str = ""):
             user = User.objects.filter(phone=value).first()
             if user is not None:
                 return user
+    # A customer with no email was registered with the bank as "<phone>@zitch.app"
+    # (wallet.views.start_wema_identity), and the bank echoes that address back.
+    # The account can be filed under the number on the BVN record rather than
+    # ours, so that address is then the only thing tying the callback to the user.
+    local_part, _, domain = email.strip().rpartition("@")
+    if local_part and domain.casefold() == "zitch.app":
+        user = User.objects.filter(phone=local_part).first()
+        if user is not None:
+            return user
     if email:
         matches = list(User.objects.filter(email__iexact=email)[:2])
         if len(matches) == 1:
@@ -571,6 +609,11 @@ def _authorize_payout(ref: str, security_info: str, ip: str) -> tuple:
         from .models import BillFundingBinding, Wallet
         from .services import LimitExceeded, biller_source_for_transaction
 
+        if ref.startswith("ZVRF"):
+            from utility.vtpass_checkout import authorize_refund
+
+            return authorize_refund(ref, max_age)
+
         bound_user_id = BillFundingBinding.objects.filter(transaction__reference=ref).values_list(
             "transaction__user_id", flat=True).first()
         if bound_user_id is not None:
@@ -616,6 +659,12 @@ def _authorize_payout(ref: str, security_info: str, ip: str) -> tuple:
         if age > max_age:
             return False, "stale"
 
+        if (txn.meta or {}).get("vas_rail") == "vtpass":
+            from utility.vtpass_checkout import collection_authorizable
+
+            if not collection_authorizable(txn):
+                return False, "bill_collection_unavailable"
+
         if bound_user_id is not None:
             try:
                 biller_source_for_transaction(txn.reference, amount=txn.amount)
@@ -633,6 +682,14 @@ def _authorize_payout(ref: str, security_info: str, ip: str) -> tuple:
         txn.meta = meta
         txn.save(update_fields=["meta"])
     return True, "authorized"
+
+
+def _is_bill(txn) -> bool:
+    """An electricity, cable or other bill purchase (the PayBill rail)."""
+    from .services import biller_transaction_type
+
+    meta = txn.meta if isinstance(txn.meta, dict) else {}
+    return meta.get("vas_type") == "bill" or biller_transaction_type(txn.service) == "bill"
 
 
 def _requery_cooled(txn) -> bool:
@@ -756,6 +813,12 @@ def wema_transaction_callback(request):
             direction=Transaction.OUT,
             meta__wema_transfer__platform_reference=ref,
         ).first()
+    if (txn is not None and (txn.meta or {}).get("vas_rail") == "vtpass") or ref.startswith("ZVRF"):
+        # This callback concerns a collection/refund leg. The reconciler reads
+        # authoritative transfer status before it can advance the VTpass order.
+        request.wema_action = "vtpass_bank_leg_status_received"
+        return JsonResponse({"status": True}, status=200)
+
     if txn is None:
         log.warning("wema_txn_cb_unknown ref=%s ip=%s", ref, request.wema_ip)
         alert("Wema transaction callback for an unknown reference", level="warning",
@@ -763,13 +826,24 @@ def wema_transaction_callback(request):
         return JsonResponse({"status": True}, status=200)
 
     outcome = "noop"
+    bank_source = request.wema_ip in callback_ips()
+    # A bill's final status is where its prepaid-meter token can come back: PayBill
+    # itself only ever answers "pending". Read only from the bank's own addresses,
+    # so a caller holding the URL elsewhere cannot put a token on a receipt.
+    bill = _is_bill(txn)
+    # `data` is the parsed envelope that carried the reference: it covers the
+    # callbacks that arrive with `data` as a JSON string rather than an object.
+    token = ((wema_provider._vas_token(body) or wema_provider._vas_token({"data": data}))
+             if bill and bank_source else "")
+    if bill:
+        # Field names only, never values: where the bank put the token, if anywhere.
+        log.info("wema_bill_cb_shape ref=%s keys=%s data_keys=%s token_found=%s",
+                 ref, sorted(str(key) for key in body)[:20],
+                 sorted(str(key) for key in data)[:20], bool(token))
     if txn.transaction_status == Transaction.PENDING:
         callback_outcome = payload_status.casefold().strip()
         vas_purchase = is_vas_purchase(txn)
-        trusted_vas = (
-            vas_purchase
-            and request.wema_ip in set(_conf("CALLBACK_IPS") or DEFAULT_CALLBACK_IPS)
-        )
+        trusted_vas = vas_purchase and bank_source
         terminal_success = callback_outcome in {
             "successful", "success", "completed", "complete", "200",
         }
@@ -777,11 +851,16 @@ def wema_transaction_callback(request):
             "failed", "failure", "declined", "rejected", "reversed", "400", "401",
         }
         if trusted_vas and (terminal_success or terminal_failure):
-            outcome = settle_or_refund(txn, {
+            result = {
                 "success": terminal_success, "pending": False,
                 "status": "CALLBACK_SUCCESS" if terminal_success else "CALLBACK_FAILED",
                 "reference": ref, "message": payload_status,
-            })
+            }
+            if terminal_success and token:
+                # settle_or_refund copies a successful result onto the row, where the
+                # alert, the receipt and the app's transaction screen all read it.
+                result["token"] = token
+            outcome = settle_or_refund(txn, result)
         elif _requery_cooled(txn):
             # Recorded below, just not re-asked. Duplicated and out-of-order callbacks
             # are normal here, and the poller still sweeps anything left pending.
@@ -805,6 +884,12 @@ def wema_transaction_callback(request):
             log.warning("wema_txn_cb_wrong_rail ref=%s ip=%s", ref, request.wema_ip)
     else:
         outcome = f"already_{txn.transaction_status}"
+        if (token and txn.transaction_status == Transaction.SUCCESS
+                and not str((txn.meta or {}).get("token") or "").strip()):
+            # Paid already (a synchronous answer, or an earlier callback without
+            # it): keep the token for the receipt and the app all the same.
+            merge_transaction_meta(txn, {"token": token})
+            log.info("wema_bill_cb_late_token ref=%s", ref)
 
     # Bank identifiers are stamped under a namespaced key so raw provider text never
     # merges into the ledger's own meta (and never reaches a customer unfiltered).
@@ -1087,6 +1172,19 @@ def wema_face_callback(request, state=""):
             # from the authenticated correlation request can attest a browser claim.
             if (provider_validated_account.get("success") is not True
                     or provider_validated_account.get("mock")):
+                bank_unreachable = (not provider_validated_account.get("mock")
+                                    and provider_validated_account.get("failure_category")
+                                    in {"gateway_unavailable", "invalid_response"})
+                if bank_unreachable:
+                    # The bank never judged this correlation, so nothing is granted
+                    # and nothing is spent: the session stays open until it expires
+                    # and the customer's link works again once the bank answers.
+                    request.wema_action = "deferred:provider_unreachable"
+                    log.warning("wema_face_browser_correlation_unconfirmed user=%s kind=%s",
+                                user.id, kind)
+                    user_id = user.id
+                    db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(user_id, kind))
+                    return JsonResponse({"status": True}, status=200)
                 session.status = WemaFaceSession.FAILED
                 session.save(update_fields=["status", "updated"])
                 request.wema_action = "denied:provider_correlation_validation"
@@ -1103,10 +1201,6 @@ def wema_face_callback(request, state=""):
                     user_id = user.id
                     db_transaction.on_commit(
                         lambda: _reconnect_existing_customer(user_id, kind))
-                elif provider_validated_account.get("failure_category") in {
-                        "gateway_unavailable", "invalid_response"}:
-                    user_id = user.id
-                    db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(user_id, kind))
                 return JsonResponse({"status": True}, status=200)
 
         # A successful face check may CLAIM an unverified identity, but it may not
@@ -1238,9 +1332,9 @@ def _reconnect_existing_customer(user_id: int, kind: str) -> None:
 def _tell_whatsapp_face_retry(user_id: int, kind: str) -> None:
     """The face check finished but the bank could not be reached to confirm it.
 
-    Without this the customer, who did everything right, hears nothing: the session
-    is closed and the callback answers 200. A new session is opened on retry, so
-    saying so is all that is needed."""
+    Without this the customer, who did everything right, hears nothing: the
+    callback answers 200 either way. Their session is left open, so the link they
+    already have works again once the bank answers."""
     from accounts.models import User
     from whatsapp.models import WhatsAppLink
 
@@ -1254,7 +1348,8 @@ def _tell_whatsapp_face_retry(user_id: int, kind: str) -> None:
             return
         from whatsapp.router import reply
         reply(msisdn, f"⚠️ Our partner bank could not confirm your {kind.upper()} face check just now. "
-                      "Nothing was lost - reply *6* in a few minutes to try again.")
+                      "Nothing was lost - open the same face check link again in a few minutes. "
+                      "If the link has expired, reply *6* for a new one.")
     except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
         log.warning("wa_face_retry_notify_failed user=%s", user_id, exc_info=True)
 
@@ -1366,11 +1461,13 @@ def wema_address_callback(request):
     A refusal stops the wait and is reported to the customer in WhatsApp; a
     pass is never announced. Always answers 200.
     """
-    body = request.wema_body
+    raw_body = request.wema_body
+    body = _account_envelope(raw_body)
     outcome = address_callback_outcome(body)
     data = body.get("data") if isinstance(body.get("data"), dict) else {}
-    account = re.sub(r"\D", "", str(data.get("nuban") or data.get("accountNumber")
-                                     or body.get("nuban") or body.get("accountNumber") or ""))
+    top = {str(key).casefold(): value for key, value in (raw_body or {}).items()}
+    account = re.sub(r"\D", "", str(data.get("nuban") or data.get("accountnumber")
+                                     or top.get("nuban") or top.get("accountnumber") or ""))
     log.info("wema_address_cb account=%s outcome=%s ip=%s",
              _fingerprint(account) if account else "-", outcome or "unclear", request.wema_ip)
     request.wema_action = "address:" + settle_address_verification(account, outcome)

@@ -412,7 +412,7 @@ class Tier2FaceCheckEndpointTests(TestCase):
 
     def test_malformed_requests_and_ineligible_customers(self):
         for data in ({}, {"frames": "abc", "turns": ["x"]}, {"frames": ["x"] * 4, "turns": ["x"]},
-                     {"frames": ["x"], "turns": ["x"] * 9}):
+                     {"frames": ["x"], "turns": ["x"] * 13}):
             with self.subTest(keys=sorted(data)):
                 self.assertEqual(self.post(**data).status_code, 400)
         anonymous = self.client.post(self.path, {}, content_type="application/json")

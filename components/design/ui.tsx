@@ -373,7 +373,8 @@ export const Money = ({
         fontFamily: font.extrabold,
         color: color || c.ink1,
         letterSpacing: -0.5,
-        fontVariant: ['tabular-nums'],
+        // Proportional figures: a headline amount stands alone, and fixed-width
+        // digits leave a gap either side of every 1 at this size.
       }}
     >
       {showk ? moneyk(amount) : money(amount)}
@@ -617,12 +618,15 @@ export const Sheet = ({
   onClose,
   children,
   title,
+  header,
   protectScreen = false,
 }: {
   open: boolean;
   onClose: () => void;
   children: React.ReactNode;
   title?: string;
+  /** Stays at the top of the sheet while its content scrolls (a search box). */
+  header?: React.ReactNode;
   /** Block screenshots only while a PIN-entry sheet is actually visible. */
   protectScreen?: boolean;
 }) => {
@@ -683,7 +687,8 @@ export const Sheet = ({
           </View>
           {/* "handled": first tap on a row/button inside the sheet activates it
               instead of only dismissing the keyboard. */}
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+          {header ? <View style={{ marginBottom: 10 }}>{header}</View> : null}
+          <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">{children}</ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>

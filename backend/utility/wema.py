@@ -661,10 +661,11 @@ def _gateway_request_id(headers) -> str:
     return ""
 
 
-def _get(product: str, path: str, params: dict | None = None) -> requests.Response:
+def _get(product: str, path: str, params: dict | None = None, *,
+         timeout: tuple[float, float] | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
         _gateway().get(_url(product, path), params=params or {},
-                       headers=_headers(product), timeout=REQUEST_TIMEOUT)))
+                       headers=_headers(product), timeout=timeout if timeout is not None else REQUEST_TIMEOUT)))
 
 
 def _post(product: str, path: str, body: dict, params: dict | None = None) -> requests.Response:
@@ -848,6 +849,21 @@ def _kyc_ok(data, *, allow_pending: bool = False) -> bool:
     containers = [data]
     while containers:
         item = containers.pop()
+        code = _ci_get(item, "code", default=None)
+        if isinstance(code, str) and code.casefold() in {
+            "invalidbvn", "facialvlidationfailed", "facialvalidationfailed",
+            "error", "foreignnumber", "livenesscheckfailed",
+        }:
+            return False
+        status_code = _ci_get(item, "statusCode", default=None)
+        if str(status_code).isdigit() and int(status_code) >= 400:
+            return False
+        if isinstance(status_code, str) and status_code.casefold() in {
+            "badrequest", "unauthorized", "forbidden", "notfound", "conflict",
+            "unprocessableentity", "internalservererror", "badgateway",
+            "serviceunavailable", "gatewaytimeout", "toomanyrequests",
+        }:
+            return False
         values = []
         for key in ("status", "success", "successful"):
             value = _ci_get(item, key, default=None)
@@ -880,6 +896,17 @@ def _kyc_ok(data, *, allow_pending: bool = False) -> bool:
     values = [_ci_get(data, key, default=None) for key in ("status", "success", "successful")]
     return (any(value is True for value in values)
             or _ci_get(data, "hasError", default=None) is False)
+
+
+def _bank_enum(data, key: str) -> str:
+    """The bank's `code` or `statusCode` for a log line.
+
+    Both are documented enums (code: InvalidBvn, ForeignNumber, Error, ...;
+    statusCode: an HTTP status name or number), so only a short word or number
+    is ever logged - never free text, which could carry customer details."""
+    value = _ci_get(data, key, default="")
+    text = str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+    return text if re.fullmatch(r"[A-Za-z0-9]{1,40}", text) else "-"
 
 
 @_new_partnership_instruction
@@ -922,10 +949,13 @@ def create_wallet_request(phone: str, email: str, *, bvn: str = "", nin: str = "
                                     {"phoneNumber": phone, "email": email, "nin": nin})
         data = resp.json()
         log.info(
-            "wema_wallet_otp_request kind=%s status=%s success=%s category=%s response_keys=%s",
+            "wema_wallet_otp_request kind=%s status=%s success=%s category=%s bank_code=%s "
+            "bank_status=%s request_id=%s response_keys=%s",
             kind, resp.status_code, _kyc_ok(data),
             (_face_account_diagnostic(data, resp.status_code)["failure_category"]
              if resp.status_code >= 400 else "none"),
+            _bank_enum(data, "code"), _bank_enum(data, "statusCode"),
+            _gateway_request_id(getattr(resp, "headers", None) or {}) or "-",
             sorted(str(key) for key in data.keys()) if isinstance(data, dict) else [],
         )
         # The documented ResponseModel has no `data` envelope, but the live gateway
@@ -1002,16 +1032,25 @@ def validate_wallet_otp(phone: str, otp: str, tracking_id: str, *, bvn: bool = F
         # initiation may accept 202 with tracking; validation must fail closed.
         completed = (200 <= resp.status_code < 300 and resp.status_code != 202
                      and _kyc_ok(data))
+        # Which field, if any, turned an otherwise positive answer down. A code
+        # the bank accepted but we refused is spent, so this must be visible.
+        held_by = "-"
         for item in (data, _ci_get(data, "data"), _ci_get(data, "result")):
             for key in ("message", "otpStatus", "verificationStatus"):
                 value = _ci_get(item, key)
                 if isinstance(value, str) and re.search(
                         r"\b(?:pending|processing|queued|in[ _-]?progress|failed|rejected|declined)\b",
                         value, re.I):
+                    if completed:
+                        held_by = key
                     completed = False
-        log.info(
-            "wema_wallet_otp_validate kind=%s status=%s success=%s has_tracking=%s",
+        log.log(
+            logging.WARNING if held_by != "-" else logging.INFO,
+            "wema_wallet_otp_validate kind=%s status=%s success=%s has_tracking=%s "
+            "held_by=%s bank_code=%s bank_status=%s message_fingerprint=%s",
             "bvn" if bvn else "nin", resp.status_code, completed, bool(tracking_id),
+            held_by, _bank_enum(data, "code"), _bank_enum(data, "statusCode"),
+            _fingerprint(_msg(data)),
         )
         return {"success": completed,
                 "message": _msg(data), "raw": data}
@@ -1299,8 +1338,12 @@ def create_wallet_with_face(phone: str, email: str, *, identity_type: str,
                          "rejected" if resp.status_code in (400, 401, 403, 404, 422) else "unknown")
         if not ok:
             log.warning(
-                "wema_face_account_failed status=%s category=%s message_fingerprint=%s",
-                resp.status_code, diagnostic["failure_category"], _fingerprint(message),
+                "wema_face_account_failed status=%s category=%s bank_code=%s bank_status=%s "
+                "request_id=%s message_fingerprint=%s",
+                resp.status_code, diagnostic["failure_category"], _bank_enum(data, "code"),
+                _bank_enum(data, "statusCode"),
+                _gateway_request_id(getattr(resp, "headers", None) or {}) or "-",
+                _fingerprint(message),
             )
         return {
             "success": ok,
@@ -1313,8 +1356,12 @@ def create_wallet_with_face(phone: str, email: str, *, identity_type: str,
             "raw": data,
         }
     except (requests.RequestException, ValueError) as exc:
-        log.warning("wema_face_account_failed category=gateway_unavailable error_type=%s host=%s",
-                    type(exc).__name__, _host(_url("face_account", path)))
+        response = getattr(exc, "response", None)
+        log.warning("wema_face_account_failed category=gateway_unavailable error_type=%s "
+                    "http_status=%s request_id=%s host=%s",
+                    type(exc).__name__, getattr(response, "status_code", None),
+                    _gateway_request_id(getattr(response, "headers", None) or {}) or "-",
+                    _host(_url("face_account", path)))
         return {"success": False, "message": "Bank gateway unavailable",
                 "account_state": "unknown", "failure_category": "gateway_unavailable"}
 
@@ -1379,7 +1426,68 @@ def get_account_details(phone: str, *, bvn: bool = False) -> dict:
     return first
 
 
+def _safe_bank_text(text: str) -> str:
+    """The bank's refusal wording for a log line, with digits and addresses masked."""
+    text = re.sub(r"\S+@\S+", "[email]", str(text or ""))
+    return re.sub(r"\d", "#", text).strip()[:120] or "-"
+
+
+def _phone_form(phone: str) -> str:
+    """Which spelling of a number was sent ("local", "intl", "plus", "other"), for logs."""
+    text = str(phone or "").strip()
+    digits = re.sub(r"\D", "", text)
+    if text.startswith("+"):
+        return "plus"
+    if len(digits) == 11 and digits.startswith("0"):
+        return "local"
+    if len(digits) == 13 and digits.startswith("234"):
+        return "intl"
+    return "other"
+
+
+def _lookup_phone_spellings(phone: str) -> list[str]:
+    """Every spelling of a Nigerian number the bank may have filed an account under.
+
+    The account is filed under the number in the bank's own spelling, and the bank
+    writes it in the local 11-digit form ("08031234567") in its callbacks, while
+    WhatsApp customers are held as "2348031234567". On 2 Dec 2026 a customer's
+    account was created (the bank's callback said so) yet every lookup by the
+    stored number answered 400. Ask in the local form first, then as stored, then
+    in the international form; each ask is a read, so asking again is harmless."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    spellings = []
+    if len(digits) == 13 and digits.startswith("234"):
+        spellings.append("0" + digits[3:])
+    elif len(digits) == 11 and digits.startswith("0"):
+        spellings.append(digits)
+    spellings.append(str(phone or "").strip())
+    if len(digits) == 11 and digits.startswith("0"):
+        spellings.append("234" + digits[1:])
+    elif len(digits) == 13 and digits.startswith("234"):
+        spellings.append(digits)
+    seen = []
+    for value in spellings:
+        if value and value not in seen:
+            seen.append(value)
+    return seen or [str(phone or "")]
+
+
 def _get_account_details_from(product: str, phone: str) -> dict:
+    first = None
+    for spelling in _lookup_phone_spellings(phone):
+        result = _get_account_details_once(product, spelling)
+        if first is None:
+            first = result
+        if result.get("success") and result.get("account_number"):
+            if spelling != phone:
+                log.info("wema_account_details_found_by_spelling product=%s", product)
+            return result
+        if (result.get("diagnostic") or {}).get("error_type"):
+            break  # the gateway did not answer; asking again in another spelling won't help
+    return first
+
+
+def _get_account_details_once(product: str, phone: str) -> dict:
     try:
         resp = _get(product, "/api/CustomerAccount/GetPartnershipAccountDetails",
                     {"phoneNumber": phone})
@@ -1399,10 +1507,13 @@ def _get_account_details_from(product: str, phone: str) -> dict:
                 _ci_get(d, "lastName", "lastname"),
             ) if str(x or "").strip()).strip()
         envelope_ok = 200 <= resp.status_code < 300 and _kyc_ok(data)
-        log.info("wema_account_details_read product=%s status=%s envelope_keys=%s has_account=%s",
+        log.info("wema_account_details_read product=%s status=%s envelope_keys=%s has_account=%s "
+                 "phone_form=%s bank_code=%s bank_status=%s bank_message=%s",
                  product, resp.status_code,
                  sorted(str(k) for k in data.keys()) if isinstance(data, dict) else type(data).__name__,
-                 bool(num))
+                 bool(num), _phone_form(phone), _bank_enum(data, "code"),
+                 _bank_enum(data, "statusCode"),
+                 _safe_bank_text(_msg(data)) if not num else "-")
         # An empty/malformed success is not evidence that a retry is safe.
         not_found = (envelope_ok and not num and isinstance(_ci_get(data, "data"), dict)
                      and not _ci_get(data, "errors", "error")
@@ -2231,14 +2342,16 @@ def nip_fee_for(amount_naira, charges: list) -> Decimal | None:
     return None
 
 
-def resolve_account(account_number: str, bank_code: str) -> dict:
+def resolve_account(account_number: str, bank_code: str, *,
+                    timeout: tuple[float, float] | None = None) -> dict:
     """Name enquiry — (account number, bank code) -> holder name."""
     if not wema_live():
         if _mock_blocked():
             return {"success": False, "message": "Name enquiry is not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM"}
     try:
-        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}")
+        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}",
+                    timeout=timeout)
         data = resp.json()
         r = data.get("result") if isinstance(data, dict) else None
         r = r if isinstance(r, dict) else {}
@@ -2275,7 +2388,9 @@ def resolve_account(account_number: str, bank_code: str) -> dict:
             )
         return out
     except (requests.RequestException, ValueError) as exc:
-        return _unreachable(exc)
+        log.warning("wema_name_enquiry_unanswered bank_code=%s account=%s error_type=%s",
+                    bank_code, _mask_account(account_number), type(exc).__name__)
+        return {**_unreachable(exc), "unreachable": True}
 
 
 TRANSFER_SETTLED_STATUSES = {
@@ -2612,7 +2727,15 @@ def confirm_transfer_status(reference: str, *, platform_reference: str = "") -> 
         }
 
     if terminal_results:
-        return terminal_results[0][1]
+        outcome, result = terminal_results[0]
+        if outcome == "failed":
+            # The bank's own reason for a failed transfer was recorded nowhere.
+            log.warning(
+                "wema_transfer_status_failed ref=%s status=%s message=%s",
+                _log_safe(reference, 40), _log_safe(result.get("status", ""), 40),
+                _log_safe(result.get("message", "")),
+            )
+        return result
 
     # Prefer an identified in-flight answer to an earlier lookup error or
     # reference mismatch when all lookups remain non-terminal.
@@ -2698,8 +2821,8 @@ def confirm_credit_status(reference: str) -> dict:
 #
 # The Client (single-account) variants debit the user's own NUBAN
 # (accountNumber / customerAccount) — matching the per-user-balance model — so
-# `source_account` is the sender's wallet.account_number (falls back to the pool
-# WEMA_SOURCE_ACCOUNT). Money-movement calls carry securityInfo (nullable in
+# `source_account` is the sender's wallet.account_number (never a pool fallback).
+# Money-movement calls carry securityInfo (nullable in
 # sandbox). Purchases mirror the VTU contract: success => delivered; a network
 # error returns pending=True so the caller never refunds a maybe-delivered buy.
 # Data/bills need Wema's own packageCode/packageId catalog, which differs from our
@@ -2900,17 +3023,35 @@ def purchase_data(amount_naira, reference: str, phone: str, network: str, packag
         return _vas_unanswered("data", reference, exc)
 
 
+def _bill_package_id(value) -> int | None:
+    """ALAT's packageId is a positive int32, never a biller id or legacy code."""
+    code = str(value).strip()
+    if not code.isascii() or not code.isdecimal() or len(code) > 10:
+        return None
+    number = int(code)
+    return number if 0 < number <= 2_147_483_647 else None
+
+
+def _valid_bill_package(package, biller) -> bool:
+    """Check the nested package ID and explicit parent ID when ALAT supplies one."""
+    return (isinstance(package, dict)
+            and _bill_package_id(package.get("id")) is not None
+            and (package.get("billerId") is None
+                 or str(package["billerId"]) == str(biller.get("id"))))
+
+
 def _flatten_bills(result) -> list:
     """Flatten ALAT's GetAllBills envelope (result[] categories -> billers[] ->
     packages[]) into purchasable rows keyed by the PackageViewModel ``id`` — the
-    integer packageId ValidateCustomer / PayBill expect. A biller with no packages
-    is emitted as its own row (code = biller id) so nothing is dropped."""
+    integer packageId ValidateCustomer / PayBill expect. A biller without a valid
+    package is not a purchasable row; its id is not a package id."""
     rows = []
     for cat in result if isinstance(result, list) else []:
         if not isinstance(cat, dict):
             continue
         cat_name = cat.get("name") or ""
-        for biller in cat.get("billers") or []:
+        billers = cat.get("billers")
+        for biller in billers if isinstance(billers, list) else []:
             if not isinstance(biller, dict):
                 continue
             base = {"biller": biller.get("name") or "", "biller_id": biller.get("id"),
@@ -2918,15 +3059,16 @@ def _flatten_bills(result) -> list:
                     "requires_validation": bool(biller.get("requiredValidation")),
                     "charge": biller.get("charge")}
             pkgs = biller.get("packages") or []
-            if isinstance(pkgs, list) and pkgs:
+            if isinstance(pkgs, list):
                 for pkg in pkgs:
-                    if isinstance(pkg, dict):
-                        rows.append({**base, "code": str(pkg.get("id") or ""),
-                                     "name": pkg.get("name") or biller.get("name") or "",
-                                     "amount": pkg.get("amount")})
-            else:
-                rows.append({**base, "code": str(biller.get("id") or ""),
-                             "name": biller.get("name") or "", "amount": None})
+                    if not _valid_bill_package(pkg, biller):
+                        continue
+                    rows.append({**base, "code": str(pkg["id"]),
+                                 "name": pkg.get("name") or biller.get("name") or "",
+                                 "amount": pkg.get("amount"),
+                                 "is_amount_editable": pkg.get("isAmountEditable"),
+                                 "min_amount": pkg.get("minAmount"),
+                                 "max_amount": pkg.get("maxAmount")})
     return rows
 
 
@@ -2940,11 +3082,17 @@ def get_bills() -> dict:
             return {"success": False, "message": "Bills are not configured"}
         return {"success": True, "mock": True, "bills": []}
     try:
-        data = _get("bills", "/api/BillsPayment/GetAllBills").json()
-        ok = _ok(data)
-        return {"success": ok, "bills": _flatten_bills(data.get("result", []) or []), "raw": data}
+        response = _get("bills", "/api/BillsPayment/GetAllBills")
+        data = response.json()
+        result = data.get("result") if isinstance(data, dict) else None
+        ok = 200 <= response.status_code < 300 and _ok(data) and isinstance(result, list)
+        if not ok:
+            return {"success": False, "bills": [], "message": "Bank bill catalogue unavailable", "raw": data}
+        return {"success": True, "bills": _flatten_bills(result), "raw": data}
     except requests.RequestException as exc:
         return _unreachable(exc)
+    except ValueError:
+        return {"success": False, "bills": [], "message": "Unreadable bank bill catalogue"}
 
 
 def _bill_customer_address(result: dict) -> str:
@@ -2995,9 +3143,12 @@ def validate_bill_customer(identifier: str, package_id: str) -> dict:
             return {"success": False, "message": "Bills are not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM",
                 "address": "12 Marina Road, Lagos"}
+    code = _bill_package_id(package_id)
+    if code is None:
+        return {"success": False, "message": "This biller package is not configured correctly."}
     try:
         body = {"channelId": settings.WEMA.get("CHANNEL_ID", ""), "identifier": identifier,
-                "packageId": _as_int(package_id)}
+                "packageId": code}
         response = _post("bills", "/api/BillsPayment/ValidateCustomer", body)
         data = response.json()
         result = data.get("result") if isinstance(data, dict) else None
@@ -3049,14 +3200,79 @@ _TOKEN_FIELDS = ("token", "meterToken", "rechargePin", "rechargeToken",
                  "purchaseToken", "creditToken", "stdToken")
 
 
+#: Text fields a bill's token can be written into ("Token: 1234-5678-...").
+_TOKEN_TEXT_FIELDS = ("message", "narration", "title", "description")
+#: A meter token has 16 to 24 digits (20 for the STS tokens Nigerian discos issue),
+#: written plain or in groups separated by one space or dash. Nothing else a bill
+#: response carries has that many digits and no more: account numbers have 10,
+#: phone and meter numbers 11 to 13, and NIP session ids 30.
+_METER_TOKEN_DIGITS = (16, 24)
+_GROUPED_DIGITS = re.compile(r"\d+(?:([ -])\d+(?:\1\d+)*)?")
+_TOKEN_WORD = re.compile(r"\btoken\b", re.I)
+
+
+def _meter_token_shape(text: str) -> str:
+    """``text`` itself when the whole of it is shaped like a meter token, else ""."""
+    text = str(text or "").strip()
+    match = _GROUPED_DIGITS.fullmatch(text)
+    digits = len(re.sub(r"\D", "", text)) if match else 0
+    low, high = _METER_TOKEN_DIGITS
+    return text if low <= digits <= high else ""
+
+
+def _token_in_text(text) -> str:
+    """The token written after the word "token" in a message, or ""."""
+    text = str(text or "")
+    for word in _TOKEN_WORD.finditer(text):
+        tail = text[word.end():word.end() + 80]
+        start = re.search(r"\d", tail)
+        if start is None or start.start() > 15:
+            continue
+        run = _GROUPED_DIGITS.match(tail, start.start())
+        groups, separator = re.split(r"[ -]", run.group()), run.group(1) or ""
+        # Stop at the token's 20 digits: a separator also separates the token
+        # from whatever number follows it ("... 7890 23.4kWh").
+        kept, count = [], 0
+        for group in groups:
+            if count >= 20:
+                break
+            kept.append(group)
+            count += len(group)
+        token = _meter_token_shape(separator.join(kept))
+        if token:
+            return token
+    return ""
+
+
 def _vas_token(data: dict) -> str:
-    """The prepaid-meter token in a bills response, or "" when there isn't one."""
-    r = data.get("result") if isinstance(data, dict) else None
-    for source in (r if isinstance(r, dict) else {}, data if isinstance(data, dict) else {}):
+    """The prepaid-meter token in a bills response or callback, or "" when there isn't one.
+
+    Looked for in the purchase ``result``, the callback's ``data`` envelope and the
+    top level: first under a field named for it, then in ``value`` (live results
+    carry one the published schema does not list), then written into a message.
+    ``value`` and messages are read only when what they hold is shaped like a
+    token, so an amount, an account number or a reference is never taken for one.
+    """
+    if not isinstance(data, dict):
+        return ""
+    sources = [source for source in (data.get("result"), data.get("data"), data)
+               if isinstance(source, dict)]
+    for source in sources:
         for field in _TOKEN_FIELDS:
             value = str(source.get(field) or "").strip()
             if value:
                 return value
+    for source in sources:
+        value = source.get("value")
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            token = _meter_token_shape(str(value))
+            if token:
+                return token
+    for source in sources:
+        for field in _TOKEN_TEXT_FIELDS:
+            token = _token_in_text(source.get(field))
+            if token:
+                return token
     return ""
 
 
@@ -3078,10 +3294,13 @@ def pay_bill(amount_naira, reference: str, *, package_id: str, identifier: str, 
     src = source_account or _vas_source()
     if not src:
         return {"success": False, "message": "Bill payment is temporarily unavailable"}
+    code = _bill_package_id(package_id)
+    if code is None:
+        return {"success": False, "message": "This biller package is not configured correctly."}
     try:
         body = {"clientId": settings.WEMA.get("CHANNEL_ID", ""), "customerAccount": src,
                 "amount": float(amount_naira), "charge": float(charge),
-                "transactionReference": reference, "packageId": _as_int(package_id),
+                "transactionReference": reference, "packageId": code,
                 "customerIdentifier": identifier, "customerEmail": email,
                 "customerPhoneNumber": _local_phone(phone), "customerName": name,
                 "securityInfo": _security_info(op="bill", reference=reference, amount=amount_naira)}

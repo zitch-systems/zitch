@@ -1429,7 +1429,7 @@ class TransferFormFlowTests(TestCase):
             resp = self._submit(pa, amount="2300", account_number=acct, bank="")
         self.assertEqual(resp["screen"], PIN_CHAIN)
         self.assertIn("GTBank", resp["data"]["details"])              # detected, not asked
-        enquiry.assert_called_once_with(acct, "058")
+        enquiry.assert_called_once_with(acct, "058", timeout=(2, 4))
 
     def test_no_checksum_match_asks_rather_than_guessing(self):
         from .flows import TRANSFER_FORM

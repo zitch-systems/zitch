@@ -237,6 +237,11 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     acct = pa.payload["account"]
     res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
+        if res.get("unreachable"):
+            # Retire this draft only, in case another action has started meanwhile.
+            PendingAction.objects.filter(pk=pa.pk, state=pa.state).delete()
+            return reply(msisdn, "The bank name check is temporarily unavailable. "
+                                 "Nothing was sent. Try sending the transfer request again shortly.")
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
@@ -423,6 +428,9 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
                    OUTCOME_SUCCESS)
 
 
+_ENQUIRY_RETRY_WAIT = 1.0
+
+
 def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
     """Execute a PIN-confirmed transfer (called by the chat PIN path AND the
     secure Flow endpoint). Sends the chat receipt and returns a short outcome
@@ -454,6 +462,12 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
     # paying against the stale name sends money to the wrong real person.
     confirmed_name = pa.payload["name"]
     fresh = payout_resolve_account(pa.payload["account"], bank.bank_code)
+    if not fresh.get("success") or not str(fresh.get("name") or "").strip():
+        # A read, so asking again is safe. On 27 Nov 2026 the bank answered one
+        # enquiry with no name for an account it had named two minutes earlier,
+        # and that single blank cancelled a payment the customer had authorised.
+        time.sleep(_ENQUIRY_RETRY_WAIT)
+        fresh = payout_resolve_account(pa.payload["account"], bank.bank_code)
     if not fresh.get("success") or not str(fresh.get("name") or "").strip():
         _clear_actions(msisdn)
         msg = ("We couldn't verify the recipient with the bank. Your transfer was not sent "
@@ -1172,8 +1186,8 @@ def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: s
     if txn.transaction_status == Transaction.FAILED:
         # Failed is terminal and settle_or_refund has restored the held amount.
         # Use the persisted failure on a replay, not an invented provider result.
-        line = (f"❌ {label} ({detail}) failed: "
-                f"{customer_safe_failure(result, service=pa.action_type)}. "
+        reason = customer_safe_failure(result, service=pa.action_type, reference=txn.reference)
+        line = (f"❌ {label} ({detail}) failed: {reason}. "
                 f"You were not charged. Ref {txn.reference}.")
         reply(msisdn, line)
         return Outcome(line, OUTCOME_FAILED)
@@ -1505,7 +1519,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
             return _ask_network(msisdn)
-        plans = list(DataPlan.objects.filter(network=net, active=True)[:8])
+        plans = list(DataPlan.available(network=net)[:8])
         if not plans:
             _clear_actions(msisdn)
             return reply(msisdn, "No data plans available for that network right now.")
@@ -1520,7 +1534,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
         head = f"{NETWORK_NAMES.get(net, '')}{' · ' + phone if phone else ''}\nWhich plan?"
         return reply_list(msisdn, head, rows, button_label="Choose a plan")
     if st == "plan":
-        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.objects.filter(plan_code=c).first())
+        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.available(plan_code=c).first())
         if plan is None:
             return _reroute_or_reprompt(pa, msisdn, text,
                                        "Reply with a plan number from the list, or \"cancel\".")
@@ -1800,7 +1814,7 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
     meter, mt = pa.payload["meter"], pa.payload["meter_type"]
 
     def _receipt_rows(txn, res):
-        token = res.get("token") or res.get("provider_reference", "")
+        token = res.get("token", "")
         rows = [("Disco", disco_name), ("Meter", f"{meter} ({mt})"),
                 ("Customer", pa.payload.get("customer") or "Verified customer"),
                 ("Address", pa.payload.get("customer_address")
@@ -2911,6 +2925,12 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
             # message they may scroll past.
             return Outcome("That payment was not completed. Check your balance and the chat "
                            "for any reversal details before trying again.", OUTCOME_FAILED)
+        if txn is None:
+            # Ended before any money moved: say why instead of "processing".
+            from .flows import unsent_outcome
+            unsent = unsent_outcome(action_id)
+            if unsent:
+                return Outcome(unsent, OUTCOME_FAILED)
         if time.monotonic() >= deadline:
             return None
         time.sleep(_SETTLE_POLL)
@@ -3003,6 +3023,10 @@ def run_flow_execution(pa: PendingAction, user) -> str:
         from .flows import remember_settled
 
         remember_settled(pa, str(outcome))
+    if getattr(outcome, "status", "") == OUTCOME_FAILED:
+        from .flows import remember_unsent
+
+        remember_unsent(pa, str(outcome))
     # Only the executor may retire an authorised action. Chat cancel/menu cannot
     # erase a queued payment or misreport cancellation after PIN confirmation.
     PendingAction.objects.filter(pk=pa.pk, user_id=user.pk).delete()

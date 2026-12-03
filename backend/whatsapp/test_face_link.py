@@ -27,6 +27,7 @@ from django.core.cache import cache
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
+from wallet import face_check
 from wallet import selfie_fixtures as fx
 from wallet.services import get_or_create_wallet
 
@@ -342,8 +343,9 @@ class FaceLinkTests(TestCase):
         self.assertIn('pattern="[0-9]{11}"', body)
         for move in ('data-lv-step="left"', 'data-lv-step="right"', 'data-lv-step="smile"'):
             self.assertIn(move, body)
-        # "Take photo" exists only as a hidden fallback, never the primary path.
-        self.assertIn('<button type="button" id="capture" class="hidden">Take photo</button>', body)
+        # Nothing to press anywhere on the camera path: no "Take photo" button.
+        self.assertNotIn("Take photo", body)
+        self.assertNotIn('id="capture"', body)
         self.assertIn("LV.session(", body)
         self.assertIn("submit();", body)                     # automatic once the moves pass
         self.assertIn("💡 Screen at full brightness to light your face", body)
@@ -368,6 +370,25 @@ class FaceLinkTests(TestCase):
         self.assertIn('capture="user"', body)               # blocked camera -> picker
         self.assertIn("function manual(", body)             # no model -> guided camera photo
         self.assertIn("withTimeout(engine,", body)
+        # 2 Dec 2026: the timed capture starts by itself, gives about six seconds
+        # for the turn (it was 2.7), sends itself, and never leaves the arrow on
+        # the still photo. A model load that failed is tried again on "Try again".
+        self.assertIn("manualCapture();\n  }", body)
+        timing = dict(re.findall(r"(TURN_FRAMES|TURN_GAP|TURN_LEAD) = (\d+)", body))
+        self.assertGreaterEqual(int(timing["TURN_FRAMES"]) * int(timing["TURN_GAP"]) + int(timing["TURN_LEAD"]), 6000)
+        self.assertLessEqual(int(timing["TURN_FRAMES"]), face_check.MAX_TURN_FRAMES)
+        capture = body[body.index("async function manualCapture"):body.index("// --- the guided moves")]
+        self.assertIn("submit();", capture)
+        self.assertNotIn("Use this photo", capture)
+        self.assertIn("clearPrompt();  // the arrow", body)
+        self.assertIn("if (engineFailed) loadEngine();", body)
+        script = self._static("liveness.js")
+        self.assertIn("if (loading === attempt) loading = null;", script)
+        self.assertIn("assets.timeoutMs || 180000", script)
+        # MediaPipe clears ModuleFactory on every start: the loader is added again
+        # before each one, the bundle (top-level `let`) only ever once.
+        self.assertIn("if (window.ModuleFactory) return start(vision, assets, delegate);", script)
+        self.assertEqual(script.count("addScript(assets.bundle"), 1)
         # Neither fallback skips the head turn the server measures.
         self.assertIn("Now slowly turn your head to the left", body)
         self.assertIn("turns.push(videoFrame(turnSide(video.videoWidth, video.videoHeight)", body)

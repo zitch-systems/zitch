@@ -141,8 +141,13 @@ def buyairtime(request):
 def get_data_plans(request):
     net = str(request.data.get("datanetwork", ""))
     plan_type = str(request.data.get("selectedPlanType", ""))
-    plans = DataPlan.objects.filter(network=net, plan_type=plan_type, active=True)
-    return ok(data_plans=[
+    from . import vtpass
+
+    categorized = not vtpass.selected()
+    plans = DataPlan.available(network=net)
+    if categorized:
+        plans = plans.filter(plan_type=plan_type)
+    return ok(has_plan_types=categorized, data_plans=[
         {"name": p.name, "validity": p.validity, "plan_code": p.plan_code, "price": str(p.price)}
         for p in plans
     ])
@@ -150,7 +155,7 @@ def get_data_plans(request):
 
 @api
 def get_data_plans_price(request):
-    plan = DataPlan.objects.filter(plan_code=str(request.data.get("selectedDataPlan", ""))).first()
+    plan = DataPlan.available(plan_code=str(request.data.get("selectedDataPlan", ""))).first()
     if plan is None:
         return fail("Plan not found", status=404)
     return ok(price=str(plan.price))
@@ -174,7 +179,7 @@ def buydata(request):
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
-    plan = DataPlan.objects.filter(plan_code=plan_code, network=net).first()
+    plan = DataPlan.available(plan_code=plan_code, network=net).first()
     if plan is None or not plan.active:
         return fail("Plan not found", status=404)
     price_error = check_confirmed_price(data, plan.price)
@@ -208,9 +213,9 @@ def get_cable_plans(request):
 
 @api
 def get_cable_plans_price(request):
-    plan = CablePlan.objects.filter(
-        cable_plan_code=str(request.data.get("cable_plan_code", "")), active=True,
-    ).exclude(wema_code="").first()
+    plan = CablePlan.available(
+        cable_plan_code=str(request.data.get("cable_plan_code", "")),
+    ).first()
     if plan is None:
         return fail("Plan not found", status=404)
     # The bank's charge rides on top of the package and is debited with it, so
@@ -263,16 +268,20 @@ def buycable(request):
     price_error = check_confirmed_price(data, plan.price)
     if price_error is not None:
         return price_error
+    # The package and bank fee are charged together from the customer's account.
+    charge = bill_charge(CABLE_NAMES[prov].lower(), {"variation_code": plan.cable_plan_code})
+    total = plan.price + charge
+    price_error = check_confirmed_price(data, total, field="expected_total")
+    if price_error is not None:
+        return price_error
     err = _check_pin(user, data)
     if err:
         return err
     verified = vtu_verify_customer(CABLE_NAMES[prov].lower(), iuc, plan_code)
     if not verified.get("success"):
         return fail(verified.get("message", "Could not verify IUC number"), status=400)
-    # The bank takes its charge from the same account on top of the package.
-    charge = bill_charge(CABLE_NAMES[prov].lower(), {"variation_code": plan.cable_plan_code})
     outcome = _run_purchase(
-        user, plan.price + charge, f"Cable — {CABLE_NAMES.get(prov, prov)} {plan.name}",
+        user, total, f"Cable — {CABLE_NAMES.get(prov, prov)} {plan.name}",
         {"iuc": iuc, "provider": prov, "plan_code": plan.cable_plan_code,
          "customer_name": str(verified.get("customer_name") or ""),
          "bill_amount": str(plan.price), "bank_fee": str(charge)},
@@ -337,6 +346,12 @@ def buyelectricity(request):
     replay = idempotent_replay(existing_for_key(user, idempotency_key))
     if replay:
         return replay
+    charge = bill_charge(f"{DISCO_NAMES[disco].lower()}-electric",
+                         {"variation_code": meter_type, "amount": str(amount)})
+    total = amount + charge
+    price_error = check_confirmed_price(data, total, field="expected_total")
+    if price_error is not None:
+        return price_error
     err = _check_pin(user, data)
     if err:
         return err
@@ -346,11 +361,8 @@ def buyelectricity(request):
         return fail(verified.get("message", "Could not verify meter number"), status=400)
     customer_name = str(verified.get("customer_name", "") or "").strip()
     customer_address = str(verified.get("customer_address", "") or "").strip()
-    # The bank takes its charge from the same account on top of the bill.
-    charge = bill_charge(f"{DISCO_NAMES[disco].lower()}-electric",
-                         {"variation_code": meter_type, "amount": str(amount)})
     outcome = _run_purchase(
-        user, amount + charge, f"Electricity — {disco_name}",
+        user, total, f"Electricity — {disco_name}",
         {"meter": meter, "disco": disco, "meter_type": meter_type,
          "customer_name": customer_name, "customer": customer_name,
          "customer_address": customer_address, "address": customer_address,
@@ -362,8 +374,7 @@ def buyelectricity(request):
     if not isinstance(outcome, tuple):
         return outcome
     status, txn, result = outcome
-    # Prepaid purchases return a recharge token from the aggregator (success only).
-    token = (result.get("token") or result.get("provider_reference", "")) if status == "success" else ""
+    token = result.get("token", "") if status == "success" else ""
     return provider_purchase_response(status, txn, result,
                                       success_message="Electricity purchase successful", token=token,
                                       customer_name=customer_name,
@@ -377,9 +388,10 @@ def buyelectricity(request):
 @require_user
 def validate_rrr(request):
     """POST /api/utility/validate_rrr/ {access_token, rrr} -> {success, name, amount}"""
-    rrr = (request.data.get("rrr") or "").strip()
-    if not rrr:
+    rrr = request.data.get("rrr")
+    if not isinstance(rrr, str) or not rrr.strip():
         return fail("Enter the Remita RRR")
+    rrr = rrr.strip()
     res = remita_validate(rrr)
     if not res.get("success"):
         return fail(res.get("message", "Could not validate this RRR"), status=400)
@@ -397,9 +409,10 @@ def payremita(request):
     stays PENDING (ALAT has no Remita status endpoint — see wema.vas_status); it is
     never auto-refunded, so a maybe-paid bill is not double-spent."""
     user, data = request.user_obj, request.data
-    rrr = (data.get("rrr") or "").strip()
-    if not rrr:
+    rrr = data.get("rrr")
+    if not isinstance(rrr, str) or not rrr.strip():
         return fail("Enter the Remita RRR")
+    rrr = rrr.strip()
     amount = _amount(data.get("amount"))
     if amount is None or amount < 100:
         return fail("Enter a valid amount")

@@ -41,6 +41,7 @@ const BuyData = () => {
   const [phone, setPhone] = useState(() => purchasablePhoneNumber(phoneNumber));
   const [net, setNet] = useState(() => networkForPhone(phone) || '1');
   const [planType, setPlanType] = useState('1');
+  const [hasPlanTypes, setHasPlanTypes] = useState(true);
   const [plan, setPlan] = useState('');
   const phoneEdited = useRef(false);
   // As on Airtime: the network follows the number until the customer picks one.
@@ -101,6 +102,7 @@ const BuyData = () => {
       .then((r) => { if (r.ok === false) throw new Error('Catalogue unavailable'); return r.json(); })
       .then((res) => {
         if (current && res?.data_plans) {
+          setHasPlanTypes(res.has_plan_types !== false);
           setPlans(res.data_plans.map((p: any) => ({
             id: String(p.plan_code),
             label: p.name,
@@ -265,8 +267,12 @@ const BuyData = () => {
         autoComplete="tel"
       />
 
-      <SectionTitle top={22}>Plan type</SectionTitle>
-      <PillTabs options={PLAN_TYPES} value={planType} onChange={setPlanType} />
+      {hasPlanTypes && (
+        <>
+          <SectionTitle top={22}>Plan type</SectionTitle>
+          <PillTabs options={PLAN_TYPES} value={planType} onChange={setPlanType} />
+        </>
+      )}
 
       <SectionTitle top={20}>Choose a plan</SectionTitle>
       {loadingPlans ? (

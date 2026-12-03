@@ -369,6 +369,41 @@ def remember_settled(pa, outcome: str) -> None:
         log.warning("wa_flow_settled_not_recorded pa=%s", getattr(pa, "pk", "?"), exc_info=True)
 
 
+def _unsent_key(action_id) -> str:
+    return f"wa_flow_unsent:{action_id}"
+
+
+def remember_unsent(pa, outcome: str) -> None:
+    """Record that an authorised action ended without a payment being made.
+
+    A recipient the bank could not confirm, a balance that fell short, a bank
+    switched off: each ends the action before any ledger row exists. The form
+    only ever read the ledger, so it waited out its budget and said "processing"
+    for a payment that had already been refused. Keyed on the action id, which
+    only server code holds here; a customer reaches it through their signed token.
+    """
+    if pa is None or not getattr(pa, "pk", None):
+        return
+    try:
+        from django.core.cache import cache
+        text = str(outcome or "").lstrip("❌⚠️ ").strip()[:300]
+        cache.set(_unsent_key(pa.pk), text or "That payment was not made.", _SETTLED_TTL)
+    except Exception:  # noqa: BLE001 - wording on a closing screen, never the payment
+        log.warning("wa_flow_unsent_not_recorded pa=%s", getattr(pa, "pk", "?"), exc_info=True)
+
+
+def unsent_outcome(action_id) -> str:
+    """Why this action ended with no payment, or "" if that was never recorded."""
+    if not action_id:
+        return ""
+    try:
+        from django.core.cache import cache
+        value = cache.get(_unsent_key(action_id))
+        return value if isinstance(value, str) else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _pending_key(token: str) -> str:
     """Cache key for an authorised payment whose Flow was answered too early.
 
@@ -577,6 +612,10 @@ def _refresh_pending_result(token: str):
         live = (PendingAction.objects.filter(pk=meta.get("action_id"))
                 .only("state").first())
         if live is None or live.state != "executing":
+            unsent = unsent_outcome(meta.get("action_id"))
+            if unsent:
+                forget_pending(token, status="failed")
+                return _result_screen(unsent, status="failed")
             forget_pending(token)
             return None
         return _result_screen(
@@ -2405,7 +2444,7 @@ def _vtu_data_screen(net: str, net_name: str, error: str = "", phone: str = "") 
 
     from .router import _money
 
-    plans = list(DataPlan.objects.filter(network=net, active=True)[:20])
+    plans = list(DataPlan.available(network=net)[:20])
     if not plans:
         log.warning("wa_vtu_data_no_plans net=%s", net)
         return _success_screen(
@@ -2543,8 +2582,8 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
         meta = {"phone": phone, "network": net}
         extra = {}
     else:
-        plan = DataPlan.objects.filter(plan_code=str(data.get("plan", "")).strip(),
-                                       network=net, active=True).first()
+        plan = DataPlan.available(plan_code=str(data.get("plan", "")).strip(),
+                                       network=net).first()
         if plan is None:
             return refuse("Pick a plan from the list.")
         amount = plan.price
@@ -2735,8 +2774,12 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
                        else "Enter the bank name, e.g. Kuda, GTBank or OPay.")
             return render(error=message)
 
-    res = payout_resolve_account(account, bank.bank_code)
+    # Leave time to deliver the Flow response after the bank's connect/read wait.
+    res = payout_resolve_account(account, bank.bank_code, timeout=(2, 4))
     if not res.get("success"):
+        if res.get("unreachable"):
+            return render(error="The bank name check is temporarily unavailable. "
+                                "Nothing was sent. Tap Continue to try again.")
         return render(
             error=f"Couldn't verify that account at {bank.name} - check the number.")
     name = (res.get("name") or "").strip() or "Bank recipient"

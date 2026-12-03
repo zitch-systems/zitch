@@ -52,6 +52,22 @@ class WemaCallbackAuthTests(TestCase):
                        REMOTE_ADDR="10.30.1.250")
         self.assertNotEqual(r.status_code, 403, "a listed bank IP must not be refused")
 
+    # 2 Dec 2026: Wema began sending transaction callbacks from 51.124.2.107. A
+    # configured list that predates that address (here only the first gateway) must
+    # still accept it, and an address that is not Wema's must still be refused.
+    @override_settings(DEBUG=False, TESTING=False,
+                       WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
+                       RATELIMIT_TRUSTED_PROXY_HOPS=1)
+    def test_new_wema_gateway_address_is_accepted_alongside_the_configured_list(self):
+        r = self._post(f"/webhooks/wema/account/{TOKEN}", {"data": {}},
+                       HTTP_X_FORWARDED_FOR="51.124.2.107, 10.30.28.8",
+                       REMOTE_ADDR="10.30.1.250")
+        self.assertNotEqual(r.status_code, 403, "Wema's new gateway must not be refused")
+        r = self._post(f"/webhooks/wema/account/{TOKEN}", {"data": {}},
+                       HTTP_X_FORWARDED_FOR="51.124.2.108, 10.30.28.8",
+                       REMOTE_ADDR="10.30.1.250")
+        self.assertEqual(r.status_code, 403, "an address that is not Wema's stays refused")
+
     @override_settings(DEBUG=False, TESTING=False,
                        WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
                        RATELIMIT_TRUSTED_PROXY_HOPS=1)
@@ -158,6 +174,39 @@ class WemaAccountCallbackTests(TestCase):
         r = self._post(self._payload(phone="2348030000777"))
         self.assertEqual(r.status_code, 200)
         self.assertEqual(Wallet.objects.get(user=self.user).account_number, "0155500099")
+
+    @patch("utility.wema.lift_debit_restriction", return_value={"success": True})
+    def test_provisions_from_the_shape_wema_sends_in_production(self, _pnd):
+        # 2 Dec 2026: the live callback used capitalised keys and "Request" for
+        # requestType, and was quarantined as an invalid schema.
+        r = self._post({
+            "Title": "Account Generated Successfully",
+            "Message": "Hi, your account has been generated.",
+            "Request": 2,
+            "Data": {"Type": 1, "Email": "cb@zitch.app", "NUBAN": "0155500099",
+                     "NUBANName": "ADA EZE", "RequestId": "", "CustomerID": "123",
+                     "NUBANStatus": "Active", "PhoneNumber": "08030000777"}})
+        self.assertEqual(r.status_code, 200)
+        w = Wallet.objects.get(user=self.user)
+        self.assertEqual(w.account_number, "0155500099")
+        self.assertEqual(w.account_name, "ADA EZE")
+
+    @patch("utility.wema.lift_debit_restriction", return_value={"success": True})
+    def test_customer_without_email_is_found_by_the_address_we_gave_the_bank(self, _pnd):
+        # No email on file: the bank was given "<phone>@zitch.app", and the account
+        # can come back filed under the number on the BVN record instead of ours.
+        user, _ = make_user("2348030000888", "")
+        r = self._post(self._payload(nuban="0155500100", phone="08099990000",
+                                     email="2348030000888@zitch.app"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Wallet.objects.get(user=user).account_number, "0155500100")
+
+    def test_production_shape_still_quarantines_a_wrong_request_type(self):
+        r = self._post({"Title": "t", "Message": "m", "Request": 3,
+                        "Data": {"Type": 1, "NUBAN": "0155500099", "NUBANStatus": "Active",
+                                 "PhoneNumber": "08030000777"}})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Wallet.objects.filter(account_number="0155500099").exists())
 
     def test_unknown_customer_is_recorded_not_guessed(self):
         r = self._post(self._payload(nuban="0999999999", phone="08099999999",

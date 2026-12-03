@@ -6,6 +6,7 @@ from time import monotonic
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
@@ -17,6 +18,20 @@ from wallet.services import (
 )
 
 log = logging.getLogger("wallet")
+
+
+def has_wema_credit_notification(since) -> bool:
+    """Check for an authenticated credit callback that reached wallet reconciliation."""
+    from whatsapp.models import WebhookEvent
+
+    return WebhookEvent.objects.filter(
+        Q(action__startswith="reconciled:") | Q(action__startswith="pending:"),
+        source="wema.notify",
+        outcome=WebhookEvent.ACCEPTED,
+        verified=True,
+        http_status=200,
+        created__gte=since,
+    ).exists()
 
 
 def _credit_accounted_for(wallet, row, norm):
@@ -204,10 +219,8 @@ def poll_recent_wema_credits(interval_seconds):
         log.info("wema_recent_credit_posted wallet=%s credits=%s elapsed_ms=%d",
                  wallet.pk, applied, (monotonic() - started) * 1000)
         from utility.alerts import alert
-        from whatsapp.models import WebhookEvent
 
-        if (not WebhookEvent.objects.filter(source="wema.notify", verified=True,
-                outcome=WebhookEvent.ACCEPTED, created__gte=timezone.now() - timedelta(minutes=10)).exists()
+        if (not has_wema_credit_notification(timezone.now() - timedelta(minutes=10))
                 and _cache_add("wema:recent-credit:notification-missing", 3600)):
             alert("Wema statement recovered a deposit with no recent accepted notification",
                   level="warning", wallet_id=wallet.pk)

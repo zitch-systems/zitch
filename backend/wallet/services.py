@@ -12,6 +12,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction as db_transaction
 from django.db.models import F, Q, Sum
 from django.utils import timezone
@@ -332,7 +333,7 @@ def debit(user, amount, service: str, meta: dict | None = None, reference: str |
     bill_source = None
     if enforce_limits:
         if is_biller_service(service):
-            bill_source = _biller_funding_context(user, amount, wallet=wallet)
+            bill_source = _biller_funding_context(user, amount, wallet=wallet, rail=(meta or {}).get("vas_rail"))
         else:
             assert_customer_spending_available(user)
     if wallet.balance < amount:
@@ -584,7 +585,7 @@ PROVIDER_REFUSED_MESSAGE = (
 )
 
 
-def customer_safe_failure(result: dict, *, service: str = "",
+def customer_safe_failure(result: dict, *, service: str = "", reference: str = "",
                           fallback: str = "please try again") -> str:
     """The reason a purchase failed, in terms that are TRUE FOR THE CUSTOMER.
 
@@ -626,24 +627,68 @@ def customer_safe_failure(result: dict, *, service: str = "",
             log.exception("vas_float_alert_failed rail=%s", rail)
         return PROVIDER_FLOAT_MESSAGE
     if message and _PROVIDER_REFUSED_RE.search(message):
-        # Paged for the same reason the float is: it fails EVERY purchase of the
-        # product, silently, one refunded customer at a time, and no code change
-        # clears it. It is the BANK refusing the payment at its authentication
-        # step, not a missing product: on 16 Nov 2026 bills ValidateCustomer
-        # worked with the same access while PayBill was refused, and Wema never
-        # called our Authentication URL for it (it does for transfers). The fix
-        # is on Wema's side: profile our Authentication URL for that product.
         try:
             from utility.alerts import alert
 
-            alert("Wema refused this payment at authentication - ask Wema to profile "
-                  "our Authentication URL for this product (every payment of it fails "
-                  "until they do)",
-                  level="error", service=service or "?", provider_said=message[:200])
+            alert("Wema refused a payment during authentication or access checks",
+                  level="error", service=service or "?",
+                  payment_reference=reference or "?",
+                  provider_status=str(result.get("status") or "")[:40],
+                  provider_said=message[:200],
+                  next_step=("Trace the payment with Wema and verify the request fields, "
+                             "product access and authorization callback delivery."))
         except Exception:  # noqa: BLE001
             log.exception("vas_refused_alert_failed service=%s", service)
         return PROVIDER_REFUSED_MESSAGE
     return message or fallback
+
+
+_PRODUCT_KIND_RE = re.compile(r"^(airtime|data|cable|electricity|remita|betting|exam)\b", re.I)
+
+
+def _refusal_pause_key(service) -> str:
+    match = _PRODUCT_KIND_RE.match(str(service or "").strip())
+    return f"vas:refused:{match.group(1).lower()}" if match else ""
+
+
+def _refusal_pause_seconds() -> int:
+    return max(0, int(getattr(settings, "VAS_REFUSED_PAUSE_SECONDS", 900) or 0))
+
+
+def product_refusal_paused(service) -> bool:
+    """True while this product is paused because the bank refused it at authentication.
+
+    From 16 to 26 November 2026 the bank answered "Authentication Failed" to
+    every electricity payment. Nothing stopped the next one: each customer was
+    debited, refused, refunded and told to try again. A refusal of that kind is
+    about the product, not the customer, so it now stops the product taking
+    payments for VAS_REFUSED_PAUSE_SECONDS. The first payment after the pause
+    finds out whether the bank has fixed it.
+    """
+    key = _refusal_pause_key(service)
+    if not key or not _refusal_pause_seconds():
+        return False
+    try:
+        return bool(cache.get(key))
+    except Exception:  # noqa: BLE001 - a cache that is down pauses nothing
+        return False
+
+
+def _note_product_refusal(service, status, result) -> None:
+    """Start the pause on a bank refusal; end it early on a delivered payment."""
+    key = _refusal_pause_key(service)
+    seconds = _refusal_pause_seconds()
+    if not key or not seconds:
+        return
+    try:
+        if status == "success":
+            cache.delete(key)
+        elif status == "failed" and _PROVIDER_REFUSED_RE.search(
+                str((result or {}).get("message") or "")):
+            cache.set(key, True, timeout=seconds)
+            log.warning("vas_product_paused product=%s seconds=%s", key.rsplit(":", 1)[-1], seconds)
+    except Exception:  # noqa: BLE001 - the pause must never break a settled purchase
+        log.exception("vas_product_pause_failed")
 
 
 def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
@@ -671,6 +716,10 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
     # debit still arbitrates concurrent requests via its unique idempotency key.
     if existing_for_key(user, idempotency_key) is not None:
         raise DuplicateTransaction(idempotency_key)
+    if product_refusal_paused(service):
+        from utility.providers import _VAS_UNAVAILABLE
+
+        raise LimitExceeded(_VAS_UNAVAILABLE)
     reconcile_meta = {**(meta or {}), "reconcile": True,
                       "provider_purchase": True}
     vas_type = biller_transaction_type(service)
@@ -688,13 +737,21 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
         # Whether the bank must authorise it, and how long it has to ask, goes
         # with it: only this service can tell (providers.bank_auth_window_stamp).
         # A caller's meta never supplies it.
-        from utility.providers import BANK_AUTH_WINDOW_KEY, bank_auth_window_stamp
+        from utility.providers import BANK_AUTH_WINDOW_KEY, bank_auth_window_stamp, vas_provider
 
         reconcile_meta.pop(BANK_AUTH_WINDOW_KEY, None)
-        reconcile_meta.update(vas_type=vas_type, **bank_auth_window_stamp())
+        rail = "wema" if vas_type == "remita" else vas_provider()
+        reconcile_meta.update(vas_type=vas_type, vas_rail=rail)
+        if rail == "wema":
+            reconcile_meta.update(bank_auth_window_stamp())
+        else:
+            from utility import vtpass
+
+            reconcile_meta["vtpass_mode"] = vtpass.mode()
     txn = debit(user, amount, service, meta=reconcile_meta, idempotency_key=idempotency_key)
     result = provider_call(txn.reference)
     status = settle_or_refund(txn, result)
+    _note_product_refusal(service, status, result)
     return status, txn, result
 
 
@@ -730,6 +787,9 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
     wallet = get_or_create_wallet(user)
     if wallet.account_number:
         return wallet, "This wallet already has an account number."
+    recovered, detail = _attach_after_accepted_code(user)
+    if recovered is not None:
+        return recovered, detail
     sessions = WemaFaceSession.objects.filter(user=user)
     if using_bvn is not None:
         sessions = sessions.filter(identity_type="bvn" if using_bvn else "nin")
@@ -738,6 +798,21 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
         recovered, detail = _attach_existing_customer_account(user, session)
         if recovered is not None:
             return recovered, detail
+    else:
+        # 2 Dec 2026: four verified customers from Aug-Sep had accounts at the
+        # bank that were never attached. Their callbacks never arrived and every
+        # lookup used the 234... spelling the bank does not file under (#791), so
+        # this sweep waited for a callback that would never come. Ask the bank,
+        # and attach only on the existing-customer rules (verified identity,
+        # holder-name match, opening review kept).
+        for kind in ("bvn", "nin"):
+            if getattr(user, f"{kind}_verified", False):
+                recovered, detail = _attach_verified_customer_account(
+                    user, kind, session_id=session.pk if session else None)
+                if recovered is not None or "does not match" in detail:
+                    # A holder-name mismatch needs a person; say so, not "waiting".
+                    return recovered, detail
+                break
     if (session and session.account_state == "awaiting_callback"
             and session.updated >= timezone.now() - timedelta(hours=1)):
         return None, "Account creation was accepted; awaiting the bank's account callback."
@@ -758,6 +833,58 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
     return None, "No funding account is available; waiting for a confirmed bank account callback."
 
 
+def _attach_after_accepted_code(user) -> tuple:
+    """Read back an account the bank created after accepting the customer's SMS code.
+
+    Accepting the code is the bank accepting account creation; the number follows
+    in the account callback and, on the bank's side, in the account-details read.
+    On 2 Dec 2026 the bank created an account and its callback was quarantined
+    (fixed since), and recovery never asked the bank again because only the
+    face-check route read accounts back. This is the same read and the same
+    attachment the code-check request makes (wallet.views), with the same later
+    holder-name check (finish_accepted_identity, run by the reconcile job).
+    It never asks the bank to create anything. Returns (None, detail) when there
+    is no accepted code or the bank has no account to give yet.
+    """
+    from utility import wema as wema_provider
+    from whatsapp.models import AuditLog
+    from .models import WemaProvisioningAttempt
+
+    # Any identity: callers pass using_bvn=user.bvn_verified, which is still False
+    # for a BVN customer until this very account lets the identity finish.
+    attempt = (WemaProvisioningAttempt.objects
+               .filter(user=user, status=WemaProvisioningAttempt.PENDING,
+                       otp_verified_at__isnull=False)
+               .order_by("-otp_verified_at", "-pk").first())
+    if attempt is None:
+        return None, "No accepted SMS code to recover from."
+    kind_bvn = attempt.identity_type == WemaProvisioningAttempt.BVN
+    lookup = wema_provider.get_account_details(user.phone or "", bvn=kind_bvn)
+    number = str(lookup.get("account_number") or "").strip()
+    if lookup.get("mock") or not lookup.get("success") or not re.fullmatch(r"[0-9]{10}", number):
+        log.info("wema_accepted_code_lookup_unresolved user=%s attempt=%s state=%s",
+                 user.pk, attempt.pk, lookup.get("account_lookup_state", "unknown"))
+        return None, "The bank has not returned the new account yet."
+    wallet, outcome = provision_wema_account(
+        user, account_number=number, account_name=lookup.get("account_name", ""),
+        bank_name=lookup.get("bank_name", ""), source="otp_recovery")
+    if outcome not in ("provisioned", "already"):
+        log.warning("wema_accepted_code_attach_refused user=%s outcome=%s", user.pk, outcome)
+        return None, "The new bank account could not be attached."
+    try:
+        pnd = wema_provider.lift_debit_restriction(number, bvn=kind_bvn)
+        if not pnd.get("success"):
+            log.warning("wema_pnd_lift_failed_recovery user=%s", user.pk)
+    except Exception:  # noqa: BLE001 - the account is attached; the hold is retried later
+        log.exception("wema_pnd_lift_error_recovery user=%s", user.pk)
+    AuditLog.objects.create(
+        actor_type="system", actor_id="accepted_code_recovery",
+        action="wema_account_recovered_after_code", target=f"user:{user.pk}",
+        after={"account_suffix": number[-4:], "identity_type": attempt.identity_type,
+               "attempt_id": attempt.pk})
+    return wallet, "Your new account was found and attached."
+
+
 def _name_tokens(value) -> set:
     return {t for t in re.split(r"[^a-z]+", str(value or "").lower()) if len(t) >= 2}
 
@@ -774,10 +901,20 @@ def _attach_existing_customer_account(user, session) -> tuple:
     The attachment carries an opening review, because an account that existed
     before this wallet may already hold money or history.
     """
+    return _attach_verified_customer_account(user, session.identity_type, session_id=session.pk)
+
+
+def _attach_verified_customer_account(user, kind, *, session_id=None) -> tuple:
+    """Attach the account the bank holds for a verified customer, on a name match.
+
+    The rules of _attach_existing_customer_account, which this serves: the
+    identity is verified, the bank's holder name shares the customer's first and
+    last name, the number is not retired or on another wallet, and the account
+    keeps an opening-balance review because it may predate this wallet.
+    """
     from utility import wema as wema_provider
     from whatsapp.models import AuditLog
 
-    kind = session.identity_type
     if kind not in ("bvn", "nin") or not getattr(user, f"{kind}_verified", False):
         return None, "Identity is not verified for this account lookup."
     lookup = wema_provider.get_account_details(user.phone or "", bvn=kind == "bvn")
@@ -800,7 +937,7 @@ def _attach_existing_customer_account(user, session) -> tuple:
     AuditLog.objects.create(
         actor_type="system", actor_id="existing_customer_lookup",
         action="wema_existing_account_attached", target=f"user:{user.pk}",
-        after={"account_suffix": number[-4:], "identity_type": kind, "session_id": session.pk})
+        after={"account_suffix": number[-4:], "identity_type": kind, "session_id": session_id})
     return wallet, "Your existing Wema account was found and attached."
 
 
@@ -826,6 +963,13 @@ def notify_funding_account_reconnected(user) -> None:
         from whatsapp.router import _send_account_details
         _send_account_details(msisdn, get_or_create_wallet(user),
                               intro="✅ *Your Zitch account number is ready*")
+        if not user.transaction_pin:
+            from whatsapp.router import reply
+
+            # Sign-up stops before the PIN when the account comes late, so the
+            # customer is told the one step left before they can pay.
+            reply(msisdn, "🔐 One step left: set your 6-digit transaction PIN to make "
+                          "payments. Reply *set pin* to set it now.")
     except Exception:  # noqa: BLE001
         log.warning("funding_account_reconnect_notify_failed user=%s", user.pk, exc_info=True)
 
@@ -939,6 +1083,28 @@ def pending_vas_purchases(cutoff):
         created__lte=cutoff,
     ).filter(Q(meta__provider_purchase=True) | legacy_services)
     return queryset.exclude(BANK_PAYOUT_META_FILTER)
+
+
+def prepaid_meters_without_token(cutoff, *, since, limit=200) -> list:
+    """Paid prepaid electricity purchases with no meter token recorded.
+
+    A prepaid purchase is worth nothing to the customer without its token: it is
+    what they type into the meter. The bank answers PayBill "pending" and reports
+    the outcome, and possibly the token, in a later callback, so rows paid after
+    ``cutoff`` are left alone while that callback can still arrive. A postpaid
+    bill has no token. Bounded to purchases created since ``since``.
+    """
+    # A purchase that never named its meter type is prepaid, as on the receipt.
+    # exclude(meta__meter_type="postpaid") would drop it too: the missing key
+    # compares as NULL in SQL, and NOT NULL is not true.
+    not_postpaid = Q(meta__meter_type__isnull=True) | ~Q(meta__meter_type="postpaid")
+    rows = (Transaction.objects
+            .filter(not_postpaid, transaction_status=Transaction.SUCCESS,
+                    direction=Transaction.OUT, service__istartswith="electricity",
+                    created__gte=since, created__lte=cutoff)
+            .only("reference", "meta", "created").order_by("created")[:limit])
+    return [txn for txn in rows
+            if not str((txn.meta if isinstance(txn.meta, dict) else {}).get("token") or "").strip()]
 
 
 def pending_card_fundings(cutoff):
@@ -3342,7 +3508,10 @@ def provision_wema_account(user, *, account_number: str, account_name: str = "",
 
         BankHistoryCheckpoint.objects.get_or_create(
             wallet=wallet, account_number=number,
-            defaults={"opening_review_required": source not in {"otp", "callback"}},
+            # "otp_recovery" is the same brand-new account as "otp", read back by
+            # the reconcile job after the bank accepted the SMS code (2 Dec 2026).
+            defaults={"opening_review_required":
+                      source not in {"otp", "otp_recovery", "callback"}},
         )
     log.info("wema_account_provisioned user=%s account=%s source=%s", user.id, number, source)
     if wallet.balance > 0:
@@ -3452,13 +3621,15 @@ def is_biller_service(service) -> bool:
     return bool(biller_transaction_type(service))
 
 
-def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None):
+def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None, rail=None):
     """Reserve new bills only against the customer's own Partnership account."""
     from utility.providers import biller_enabled, partnership_new_business_allowed
-    from utility import wema
+    from utility import vtpass, wema
     from wallet.partnership import REVIEW_MESSAGE, partnership_allowed, partnership_account_number
 
-    if not user.is_active or not biller_enabled():
+    rail = rail or ("vtpass" if vtpass.selected() else "wema")
+    enabled = vtpass.ready() if rail == "vtpass" else biller_enabled()
+    if not user.is_active or not enabled:
         raise LimitExceeded("Bill payments are temporarily unavailable.")
     if not partnership_allowed(user):
         raise LimitExceeded(REVIEW_MESSAGE)
@@ -3466,6 +3637,9 @@ def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None):
         raise LimitExceeded("Bill payments are temporarily unavailable.")
     wallet = wallet or Wallet.objects.get(user=user)
     source = wallet.account_number
+    if rail == "vtpass" and vtpass.mode() == "sandbox":
+        if source and not is_demo_account(wallet):
+            raise LimitExceeded("Use a sandbox wallet for VTpass sandbox payments.")
     if partnership_account_number(source):
         return source, ""
     # A retained retired number can never become a simulation funding source.
@@ -3506,7 +3680,7 @@ def biller_source_for_transaction(reference, *, amount, source_account="") -> st
             or txn.amount != amount or BillFundingRefund.objects.filter(binding=binding).exists()
             or (source_account and source_account != binding.source_account)):
         raise LimitExceeded("Bill funding does not match this payment.")
-    current = _biller_funding_context(txn.user, wallet=wallet)
+    current = _biller_funding_context(txn.user, wallet=wallet, rail=(txn.meta or {}).get("vas_rail") or "wema")
     if (current is None or current[0] != binding.source_account
             or current[1] != binding.approval_reference):
         raise LimitExceeded("Bill funding configuration changed; retry after review.")

@@ -3,8 +3,9 @@
 - The WhatsApp worker writes a heartbeat every 30 seconds. The scheduler cron
   checks it on every run: no heartbeat for 5 minutes means chat replies and
   transaction alerts have stopped.
-- The worker checks the scheduler: no completed reconcile_wema run for 20
-  minutes means the deposit and payout backstop has stopped.
+- The worker checks the scheduler: no finished reconcile_wema run for 20
+  minutes means the cron itself has stopped (a run that failed is reported by
+  the cron, not here).
 - The scheduler checks the alert outbox: an alert that has waited 5 minutes for
   its first send (the worker picks them up within a second) is stuck.
 - The scheduler checks Wema's deposit notifications: deposits credited in the
@@ -57,13 +58,19 @@ def check_worker(now=None) -> bool:
 
 
 def check_scheduler(now=None) -> bool:
-    """Alert when the scheduler cron has stopped completing runs."""
+    """Alert when the scheduler cron has stopped completing runs.
+
+    A run that finished with a failure still proves the cron is running, and
+    run_schedule reports that failure itself. Counting only clean runs made a
+    bank outage arrive as three alerts, the third wrongly naming the cron.
+    """
     from utility.alerts import alert
     from utility.models import ScheduledJobRun
 
     try:
         latest = (ScheduledJobRun.objects
-                  .filter(job="reconcile_wema", status=ScheduledJobRun.SUCCEEDED)
+                  .filter(job="reconcile_wema", finished__isnull=False,
+                          status__in=(ScheduledJobRun.SUCCEEDED, ScheduledJobRun.FAILED))
                   .order_by("-finished").values_list("finished", flat=True).first())
     except Exception:  # noqa: BLE001 - the database check runs again next time
         log.warning("watchdog_scheduler_check_failed")
@@ -115,14 +122,12 @@ def check_alert_outbox(now=None) -> bool:
 def check_wema_notifications(now=None) -> bool:
     """Alert when deposits arrive but Wema's deposit notifications do not.
 
-    Every Wema callback, accepted or refused, is recorded as a WebhookEvent
-    (source ``wema.notify`` for deposit notifications). A deposit credit is a
-    ``WEMA-CR-`` ledger row. Deposits in the window and not one accepted
-    notification means the bank is not calling, or is calling an address we do
-    not answer, and every credit is waiting for the next poll.
+    The bank also sends debit notifications to this endpoint. Only an
+    authenticated credit callback that reached reconciliation counts here.
     """
     from utility.alerts import alert
     from wallet.models import Transaction
+    from wallet.reconciliation import has_wema_credit_notification
     from whatsapp.models import WebhookEvent
 
     now = now or timezone.now()
@@ -133,15 +138,23 @@ def check_wema_notifications(now=None) -> bool:
         if not deposits:
             return True
         notices = WebhookEvent.objects.filter(source="wema.notify")
-        if notices.filter(outcome=WebhookEvent.ACCEPTED, created__gte=since).exists():
+        if has_wema_credit_notification(since):
             return True
-        last_any = notices.order_by("-created").values_list("created", "outcome").first()
+        # A GET is never the bank, whose notifications are POSTs. On 27 November
+        # 2026 the callback URLs were pasted into a chat whose link preview fetched
+        # each with GET, and this alert named that refused GET as the bank's last
+        # notification. A refused POST (wrong token or address) still counts.
+        last_any = (notices.exclude(outcome=WebhookEvent.REJECTED_METHOD)
+                    .order_by("-created").values_list("created", "outcome", "action").first())
     except Exception:  # noqa: BLE001
         log.warning("watchdog_wema_notification_check_failed")
         return True
-    alert("Wema deposit notifications are not arriving: deposits are credited only by polling",
+    alert("Zitch recorded deposits without a usable Wema credit notification",
           level="error", deposits_last_6h=deposits,
           last_notification=(f"{last_any[0]:%Y-%m-%d %H:%M} UTC ({last_any[1]})"
-                             if last_any else "never"))
+                             if last_any else "never"),
+          last_notification_action=(last_any[2] or "unknown") if last_any else "none",
+          next=("Ask Wema to trace credit notifications for this channel and endpoint. "
+                "Statement polling continues to check for deposits."))
     return False
 

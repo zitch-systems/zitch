@@ -51,6 +51,27 @@ class SchedulerWatchTests(TestCase):
             self.assertFalse(watchdog.check_scheduler())
         self.assertEqual(alert.call_args.kwargs["minutes_silent"], 25)
 
+    def test_a_run_that_failed_because_the_bank_was_down_is_still_a_run(self):
+        # 25 November 2026: the bank answered 500 for half an hour. The cron ran
+        # every ten minutes and reported each failure itself; this then emailed
+        # "the scheduler cron has not completed a run" about a cron that was running.
+        self.run_at(timezone.now() - timedelta(minutes=25))
+        failed = timezone.now() - timedelta(minutes=4)
+        ScheduledJobRun.objects.create(job="reconcile_wema", slot=failed, status=ScheduledJobRun.FAILED,
+                                       attempts=1, started=failed, finished=failed, exit_code=1)
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertTrue(watchdog.check_scheduler())
+        alert.assert_not_called()
+
+    def test_a_run_that_never_finished_does_not_count(self):
+        self.run_at(timezone.now() - timedelta(minutes=25))
+        started = timezone.now() - timedelta(minutes=4)
+        ScheduledJobRun.objects.create(job="reconcile_wema", slot=started, status=ScheduledJobRun.RUNNING,
+                                       attempts=1, started=started)
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertFalse(watchdog.check_scheduler())
+        self.assertEqual(alert.call_args.kwargs["minutes_silent"], 25)
+
     def test_before_the_scheduler_is_in_use_nothing_is_reported(self):
         with mock.patch("utility.alerts.alert") as alert:
             self.assertTrue(watchdog.check_scheduler())
@@ -114,10 +135,11 @@ class WemaNotificationWatchTests(TestCase):
     def deposit(self, reference="WEMA-CR-1"):
         self.credit(self.user, "100", "Deposit", reference=reference)
 
-    def notice(self, minutes_ago=1, outcome="accepted"):
+    def notice(self, minutes_ago=1, outcome="accepted", action="reconciled:1"):
         from whatsapp.models import WebhookEvent
 
-        row = WebhookEvent.objects.create(source="wema.notify", outcome=outcome, verified=True)
+        row = WebhookEvent.objects.create(source="wema.notify", outcome=outcome,
+                                          verified=True, action=action)
         WebhookEvent.objects.filter(pk=row.pk).update(
             created=timezone.now() - timedelta(minutes=minutes_ago))
 
@@ -135,6 +157,14 @@ class WemaNotificationWatchTests(TestCase):
             self.assertTrue(watchdog.check_wema_notifications())
         alert.assert_not_called()
 
+    def test_a_debit_notification_cannot_hide_missing_credit_notifications(self):
+        self.deposit()
+        self.notice(action="ignored:not_credit_or_missing_account")
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertFalse(watchdog.check_wema_notifications())
+        self.assertEqual(alert.call_args.kwargs["last_notification_action"],
+                         "ignored:not_credit_or_missing_account")
+
     def test_a_refused_or_old_notification_does_not_count(self):
         self.deposit()
         self.notice(minutes_ago=5, outcome="rejected_ip")
@@ -142,6 +172,19 @@ class WemaNotificationWatchTests(TestCase):
         with mock.patch("utility.alerts.alert") as alert:
             self.assertFalse(watchdog.check_wema_notifications())
         self.assertIn("rejected_ip", alert.call_args.kwargs["last_notification"])
+
+    def test_a_link_preview_fetching_the_url_is_not_the_banks_last_notification(self):
+        # 27 November 2026: the callback URLs were pasted into a chat, its link
+        # preview fetched each one with GET, and the alert named that refused GET
+        # as the bank's last notification. The bank's last one was hours earlier.
+        self.deposit()
+        self.notice(minutes_ago=60 * 7)
+        self.notice(minutes_ago=5, outcome="rejected_method")
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertFalse(watchdog.check_wema_notifications())
+        last = alert.call_args.kwargs["last_notification"]
+        self.assertIn("(accepted)", last)
+        self.assertNotIn("rejected_method", last)
 
     def test_no_deposits_means_nothing_to_judge(self):
         with mock.patch("utility.alerts.alert") as alert:

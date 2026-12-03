@@ -116,6 +116,38 @@ Wema endpoint shapes are marked
 VERIFY-BEFORE-LIVE in `utility/wema.py` (esp. the `securityInfo` scheme, the live
 host, and the tx-status legend).
 
+### VTpass bill payments
+
+The app and WhatsApp share the VTpass integration for Nigerian airtime, mobile data,
+electricity and DStv, GOtv and StarTimes packages. VTpass uses Zitch's merchant float.
+In live mode Wema collects the approved amount into the configured Zitch settlement
+account before VTpass receives the order. The reconciler looks up each leg using its
+own reference. A definitive VTpass rejection triggers a Wema refund before the local
+balance is restored. Preserve both providers' access during a rollback so existing
+pending purchases can settle.
+
+1. Set `VTPASS_MODE=sandbox` and the three sandbox API keys on an isolated test
+   deployment with `WEMA_SIMULATION=true`. On hosted staging with Django debug
+   off, also set `ALLOW_PRODUCTION_SIMULATION=true`. Use a staging-only database
+   and sandbox customer wallets. Set `VAS_PROVIDER=vtpass` and run
+   `python manage.py sync_vtpass_catalogue`. The importer keeps Wema and VTpass
+   plans separate and never removes an existing set when its replacement is empty.
+2. Exercise successful and declined purchases, delayed collection and bill outcomes,
+   prepaid tokens, and duplicate requests from the app and WhatsApp. Verify that
+   the Wema refund credit is matched by its narration token and never counted as
+   customer funding a second time.
+3. Before live cutover, confirm with Wema that the configured settlement account can
+   receive same-bank collections and is the Credit Wallet refund source. Configure
+   the exact settlement account name and Wema routing code, record the Wema approval
+   reference, and verify authenticated callbacks for collection and refund. Set
+   `VTPASS_MODE=live`, add the production credentials and fund the VTpass wallet.
+   Refresh the catalogue with live credentials before switching `VAS_PROVIDER`.
+   The web service, WhatsApp worker and scheduler must share the VTpass configuration.
+
+The cutover covers the existing Zitch airtime, data, electricity and cable catalogue.
+Remita continues through its separate endpoint. Exam PINs and betting need their own
+provider product contracts before they can be offered through VTpass.
+
 ## WhatsApp channel (deterministic; AI layer comes later)
 A WhatsApp banking channel where a **linked** user checks balance and sends money
 from chat. Built deterministic-first so money never depends on the AI being up.

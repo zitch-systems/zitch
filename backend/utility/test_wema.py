@@ -173,6 +173,13 @@ class WemaLiveTests(SimpleTestCase):
             "/create-account-face/api/partnership/tier1-nin-withoutOtp-v2"))
         self.assertEqual(mock_post.call_args.kwargs["json"]["nin"], "12345678901")
 
+    @patch("utility.wema.requests.get", side_effect=requests.ReadTimeout)
+    def test_interactive_name_enquiry_uses_supplied_timeout(self, mock_get):
+        result = wema.resolve_account("0123456789", "035", timeout=(2, 4))
+        self.assertFalse(result["success"])
+        self.assertTrue(result["unreachable"])
+        self.assertEqual(mock_get.call_args.kwargs["timeout"], (2, 4))
+
     @patch("utility.wema.requests.get")
     def test_name_enquiry_live(self, mock_get):
         mock_get.return_value = _resp({"result": {"accountName": "ADA EZE", "bankCode": "035"},
@@ -1073,13 +1080,32 @@ class WemaCatalogueTests(SimpleTestCase):
                  {"id": 1002, "name": "DStv Premium", "amount": 24500}]},
             {"id": 11, "name": "Ikeja Electric", "packages": []}]}]
         rows = wema._flatten_bills(result)
-        self.assertEqual(len(rows), 3)                  # 2 DStv packages + biller-without-packages
+        self.assertEqual(len(rows), 2)                  # only actual packages
         compact = [r for r in rows if r["name"] == "DStv Compact"][0]
         self.assertEqual(compact["code"], "1001")       # code = package id
         self.assertEqual(compact["biller"], "DStv")
         self.assertEqual(compact["category"], "Cable TV")
-        ie = [r for r in rows if r["biller"] == "Ikeja Electric"][0]
-        self.assertEqual(ie["code"], "11")              # no packages -> biller id
+        self.assertFalse(any(r["biller"] == "Ikeja Electric" for r in rows))
+        self.assertEqual(compact["amount"], 10500)
+
+    @override_settings(WEMA=WEMA_VAS)
+    @patch("utility.wema.requests.get")
+    def test_get_bills_rejects_http_errors_and_invalid_catalogue_shape(self, mock_get):
+        for body, status in (({"hasError": False, "result": []}, 403),
+                             ({"hasError": False, "result": {}}, 200),
+                             (["unexpected"], 200)):
+            with self.subTest(status=status, body=body):
+                mock_get.return_value = _resp(body, status=status)
+                self.assertFalse(wema.get_bills()["success"])
+
+    @override_settings(WEMA=WEMA_VAS)
+    @patch("utility.wema.requests.get")
+    def test_get_bills_uses_read_only_catalogue_route(self, mock_get):
+        mock_get.return_value = _resp({"hasError": False, "result": []})
+        self.assertTrue(wema.get_bills()["success"])
+        self.assertTrue(mock_get.call_args.args[0].endswith("/bills-payment/api/BillsPayment/GetAllBills"))
+        self.assertEqual(mock_get.call_args.kwargs["params"], {})
+        self.assertEqual(mock_get.call_args.kwargs["headers"]["access"], "chan-1")
 
     @override_settings(WEMA=WEMA_VAS)
     @patch("utility.wema.requests.get")
@@ -1118,6 +1144,10 @@ class WemaStrictEnvelopeTests(SimpleTestCase):
             {"status": "true"},
             {"successful": "true"},
             {"status": True, "successful": False},
+            {"status": True, "code": "InvalidBvn"},
+            {"status": True, "code": "ForeignNumber"},
+            {"status": True, "statusCode": "InternalServerError"},
+            {"status": True, "data": {"statusCode": 400}},
         ):
             with self.subTest(data=data):
                 self.assertFalse(wema._kyc_ok(data))
@@ -1601,6 +1631,18 @@ class WemaWalletCreateEnvelopeTests(SimpleTestCase):
         self.assertIn("category=gateway_unavailable", " ".join(logs.output))
 
     @patch("utility.wema.requests.post")
+    def test_the_banks_own_error_code_is_logged_but_never_free_text(self, mock_post):
+        mock_post.return_value = _resp({"message": "Phone 08030000000 is foreign",
+                                        "status": False, "code": "ForeignNumber",
+                                        "statusCode": "BadRequest"}, status=400)
+        with self.assertLogs("zitch", level="INFO") as logs:
+            wema.create_wallet_request("08030000000", "a@b.com", bvn="12345678901")
+        line = " ".join(logs.output)
+        self.assertIn("bank_code=ForeignNumber bank_status=BadRequest", line)
+        self.assertNotIn("08030000000", line)
+        self.assertEqual(wema._bank_enum({"code": "has spaces 080"}, "code"), "-")
+
+    @patch("utility.wema.requests.post")
     def test_bank_internal_error_is_marked_transient(self, mock_post):
         mock_post.return_value = _resp({"message": "Internal Server Error",
                                         "status": False, "statusCode": 500}, status=400)
@@ -1728,10 +1770,34 @@ class WemaConformanceFixTests(BillerTransportSourceMixin, SimpleTestCase):
         self.assertFalse(wema.validate_bill_customer("1234567890", "42")["success"])
 
     @patch("utility.wema.requests.post")
+    def test_invalid_bill_package_never_reaches_bank(self, mock_post):
+        for code in ("", "abc", "0", "-1", "2147483648", True):
+            with self.subTest(code=code):
+                self.assertFalse(wema.validate_bill_customer("12345678", code)["success"])
+                self.assertFalse(wema.pay_bill(2000, "R", package_id=code,
+                    identifier="12345678", source_account="01")["success"])
+        mock_post.assert_not_called()
+
+    @patch("utility.wema.requests.post")
     def test_pay_bill_sends_integer_packageid(self, mock_post):
         mock_post.return_value = _resp({"result": {"status": "SUCCESS"}, "hasError": False})
         wema.pay_bill(2000, "R", package_id="7", identifier="1234567890", source_account="01")
         self.assertEqual(mock_post.call_args[1]["json"]["packageId"], 7)
+
+    @patch("utility.wema.requests.post")
+    def test_pay_bill_uses_client_account_schema_not_pool(self, mock_post):
+        mock_post.return_value = _resp({"result": {"status": "SUCCESS"}, "hasError": False})
+        wema.pay_bill(2000, "R", package_id="7", identifier="1234567890",
+                      source_account="0155500011", phone="08030000000",
+                      email="test@example.com", name="Test Customer", charge=100)
+        self.assertTrue(mock_post.call_args.args[0].endswith("/bills-payment/api/Shared/PayBill"))
+        body = mock_post.call_args.kwargs["json"]
+        self.assertEqual(body["customerAccount"], "0155500011")
+        self.assertNotEqual(body["customerAccount"], WEMA_VAS["SOURCE_ACCOUNT"])
+        self.assertEqual(set(body), {"clientId", "customerAccount", "amount", "charge",
+            "transactionReference", "packageId", "customerIdentifier", "customerEmail",
+            "customerPhoneNumber", "customerName", "securityInfo"})
+        self.assertEqual(body["charge"], 100.0)
 
     @patch("utility.wema.requests.post")
     def test_bills_send_the_channel_id_as_access_and_x_api_key(self, mock_post):
