@@ -116,10 +116,16 @@ def buy_exam(request):
     phone = normalize_nigerian_mobile(data.get("phone"))
     key = data.get("idempotency_key")
     if service not in vtpass.EXAM_PRODUCTS or not variation or len(variation) > 100:
-        return fail("Select a valid WAEC product.")
+        return fail("Select a valid exam product.")
     if not phone or not isinstance(key, str) or not key.strip():
         return fail("A valid test phone and payment reference are required.")
-    key = spend_key(key, user, "sandbox_exam", product, phone)
+    profile_id = ""
+    if service == "jamb":
+        profile_id = str(data.get("profile_id") or "").strip()
+        if len(profile_id) != 10 or not profile_id.isascii() or not profile_id.isdecimal():
+            return fail("Enter a valid 10-digit JAMB Profile ID.")
+    bindings = (product, phone, profile_id) if profile_id else (product, phone)
+    key = spend_key(key, user, "sandbox_exam", *bindings)
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
@@ -128,7 +134,7 @@ def buy_exam(request):
         return pin_error
     plan = exam_plans(service).get(variation)
     if plan is None:
-        return fail("That WAEC plan is unavailable. Select a current plan.", status=404)
+        return fail("That exam plan is unavailable. Select a current plan.", status=404)
     if "expected_amount" not in data:
         return fail("Confirm the displayed price before paying.")
     amount = plan["price"]
@@ -139,6 +145,11 @@ def buy_exam(request):
 
     body = {"serviceID": service, "variation_code": variation, "quantity": 1,
             "phone": phone, "amount": str(amount)}
+    if profile_id:
+        verified = vtpass.verify(service, profile_id, variation)
+        if not verified.get("success"):
+            return fail("VTpass could not verify this JAMB Profile ID.", status=422)
+        body["billersCode"] = profile_id
 
     def purchase(reference):
         txn = Transaction.objects.only("created").get(user=user, reference=reference)

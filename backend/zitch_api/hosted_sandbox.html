@@ -37,6 +37,7 @@ button {margin-top:1rem;background:#12533b;color:white;cursor:pointer} button:di
 <label id="cableLabel" hidden>Provider <select id="cable"><option value="2">DStv</option><option value="1">GOtv</option><option value="3">StarTimes</option></select></label>
 <label id="planLabel" hidden>Plan <select id="plan"></select></label>
 <label><span id="destinationLabel">Test phone number</span><input id="destination" required inputmode="numeric" value="08011111111"></label>
+<label id="profileLabel" hidden>Test JAMB Profile ID <input id="profileId" inputmode="numeric" value="0123456789" maxlength="10" pattern="[0-9]{10}" disabled></label>
 <label id="amountLabel">Amount in naira <input id="amount" type="number" min="50" step="1" value="1000"></label>
 <label>Test PIN <input id="pin" type="password" inputmode="numeric" value="1234" required maxlength="4"></label>
 <button id="buy">Run test payment</button>
@@ -64,6 +65,12 @@ async function refreshBalance() {
   const data = await post("/api/wallet_balance/", {});
   byId("balance").textContent = "Simulated wallet balance ₦" + Number(data.wallet ?? 0).toLocaleString("en-NG");
 }
+function configureExamProfile() {
+  const isJamb = byId("service").value === "exam" && byId("plan").value.startsWith("jamb:");
+  byId("profileLabel").hidden = !isJamb;
+  byId("profileId").disabled = !isJamb;
+  byId("profileId").required = isJamb;
+}
 async function configure(reset) {
   const requestNumber = ++listRequest, service = byId("service").value;
   const hasPlan = ["cable","data","exam"].includes(service);
@@ -74,6 +81,7 @@ async function configure(reset) {
   byId("destinationLabel").textContent = {airtime:"Test phone number",data:"Test phone number",electricity:"Test Ikeja prepaid meter number",cable:"Test smartcard number",exam:"Test phone number"}[service];
   if (reset) byId("destination").value = {airtime:"08011111111",data:"08011111111",electricity:"1111111111111",cable:"1212121212",exam:"08011111111"}[service];
   byId("plan").replaceChildren();
+  configureExamProfile();
   byId("buy").disabled = hasPlan;
   if (!hasPlan) return;
   try {
@@ -90,10 +98,12 @@ async function configure(reset) {
       option.dataset.price = item.price;
       byId("plan").add(option);
     }
+    configureExamProfile();
     byId("buy").disabled = plans.length === 0;
     if (!plans.length) status("No valid sandbox plans returned for this provider.");
   } catch (error) { status(error.message); }
 }
+byId("plan").onchange = configureExamProfile;
 byId("service").onchange = () => configure(true);
 byId("network").onchange = byId("cable").onchange = () => configure(false);
 byId("login").onsubmit = async event => {
@@ -128,7 +138,7 @@ byId("payment").onsubmit = async event => {
   try {
     let result;
     if (service === "exam") {
-      result = await post("/sandbox/exams/buy/", {...base,exam:plan?.value,phone:destination,expected_amount:price});
+      result = await post("/sandbox/exams/buy/", {...base,exam:plan?.value,phone:destination,expected_amount:price,profile_id:byId("profileId").value});
     } else {
       const [route, data] = routes[service];
       result = await utility(route, {...base,...data});

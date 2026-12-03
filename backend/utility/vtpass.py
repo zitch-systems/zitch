@@ -22,7 +22,11 @@ ELECTRICITY = {
     f"{name}-electric": f"{name.replace(' ', '')}-electric"
     for name in ("ikeja", "eko", "abuja", "kano", "port harcourt", "jos", "kaduna", "enugu", "ibadan")
 }
-EXAM_PRODUCTS = {"waec": "WAEC Result Checker PIN", "waec-registration": "WAEC Registration PIN"}
+EXAM_PRODUCTS = {
+    "waec": "WAEC Result Checker PIN",
+    "waec-registration": "WAEC Registration PIN",
+    "jamb": "JAMB PIN",
+}
 TERMINAL_REJECTIONS = {"010", "011", "012", "013", "014", "016", "040", "085", "087"}
 
 
@@ -136,6 +140,14 @@ def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False):
                 if isinstance(token, str) and token.strip():
                     result["pins"] = [token.strip()]
                     break
+        elif exam == "jamb":
+            for value in (data.get("Pin"), data.get("purchased_code")):
+                match = re.fullmatch(r"(?:pin\s*:\s*)?([0-9]{6,32})", str(value or "").strip(), re.I)
+                if match:
+                    result["pins"] = [f"PIN {match[1]}"]
+                    break
+            if not result.get("pins"):
+                return pending("VTpass delivered the purchase and the JAMB PIN is pending.")
         if exam and not result.get("pins"):
             purchased_code = str(data.get("purchased_code") or "").strip()
             if not re.search(r"pin\s*:.*\d" if exam == "waec" else r"token\s*:.*\d", purchased_code, re.I):
@@ -152,12 +164,15 @@ def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False):
 
 
 def verify(service, identifier, variation=""):
-    if not ready() or service not in CABLE and service not in ELECTRICITY:
+    jamb_sandbox = service == "jamb" and mode() == "sandbox"
+    if not ready() or (service not in CABLE and service not in ELECTRICITY and not jamb_sandbox):
         return rejected("This biller is unavailable on VTpass.")
     payload = {"serviceID": provider_id(service), "billersCode": identifier}
     if service in ELECTRICITY:
         if variation not in {"prepaid", "postpaid"}:
             return rejected("Select a valid meter type.")
+        payload["type"] = variation
+    elif jamb_sandbox:
         payload["type"] = variation
     data = _request("POST", "merchant-verify", json=payload)
     content = data.get("content")
