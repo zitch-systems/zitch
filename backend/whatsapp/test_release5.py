@@ -107,6 +107,18 @@ class BillChargeTests(_BillPages, r2._MoneyBase):
         self.assertNotIn("Bank fee", confirm["data"]["details"])
         self.assertIn("Total (no fee): ₦3,000.00", confirm["data"]["details"])
 
+    def test_fee_change_after_confirmation_does_not_reserve_funds(self):
+        pa = self.open()
+        self.details(pa)
+        confirm = _exchange(sign_flow_token(pa), {"amount": "3000"})
+        self.assertEqual(confirm["screen"], flows.PIN_CHAIN)
+        WemaBiller.objects.filter(service_id="ikeja-electric").update(charge=Decimal("125"))
+        with patch("whatsapp.router.reply"), patch("whatsapp.router.run_provider_purchase") as purchase:
+            done = _exchange(sign_flow_token(pa), {"pin": "1234"})
+        self.assertIn("bill total changed", done["data"]["message"])
+        purchase.assert_not_called()
+        self.assertFalse(Transaction.objects.filter(user=self.user, idempotency_key=f"wa-{pa.pk}").exists())
+
 
 @override_settings(WHATSAPP_FLOW={**SIGNUP_ON, **V5})
 class SignupPinTests(r4.SignupBvnTests):

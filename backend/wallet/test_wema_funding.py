@@ -159,6 +159,29 @@ class WemaWalletProvisioningTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()["success"])
 
+    def test_resend_does_not_replace_an_accepted_code_awaiting_account(self):
+        tracking = self._post("/api/wallet/wema/create/",
+                              {"bvn": "22222222222"}).json()["tracking_id"]
+        WemaProvisioningAttempt.objects.filter(user=self.user, tracking_id=tracking).update(
+            otp_verified_at=timezone.now(), expires_at=timezone.now() - timedelta(minutes=1))
+        with patch("utility.wema.resend_wallet_otp") as resend:
+            result = self._post("/api/wallet/wema/resend-otp/", {"tracking_id": tracking})
+        self.assertEqual(result.status_code, 202)
+        self.assertTrue(result.json()["pending"])
+        self.assertFalse(result.json()["otp_required"])
+        resend.assert_not_called()
+
+    def test_malformed_onboarding_codes_do_not_reach_the_bank(self):
+        with patch("utility.wema.validate_wallet_otp") as validate, \
+                patch("utility.wema.resend_wallet_otp") as resend:
+            result = self._post("/api/wallet/wema/verify-otp/",
+                                {"otp": 123456, "tracking_id": "tracking"})
+            self.assertEqual(result.status_code, 400)
+            result = self._post("/api/wallet/wema/resend-otp/", {"tracking_id": ["tracking"]})
+            self.assertEqual(result.status_code, 400)
+        validate.assert_not_called()
+        resend.assert_not_called()
+
     def test_initiation_persists_only_a_keyed_identity_binding(self):
         raw = "22222222222"
         tracking = self._post("/api/wallet/wema/create/", {"bvn": raw}).json()["tracking_id"]

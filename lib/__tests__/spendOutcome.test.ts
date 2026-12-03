@@ -74,6 +74,12 @@ describe('classifySpendResponse', () => {
     expect(classifySpendResponse({ success: false, message: 'Duplicate request' } as any, 409)).toBe('unknown');
   });
 
+  it('distinguishes a name enquiry outage from an ambiguous payout failure', () => {
+    expect(classifySpendResponse({ success: false, code: 'name_enquiry_unavailable' }, 503)).toBe('failed');
+    expect(classifySpendResponse({ success: false }, 503)).toBe('unknown');
+    expect(classifySpendResponse({ success: false, code: 'name_enquiry_unavailable' }, 502)).toBe('unknown');
+  });
+
   it.each(['account_mismatch', 'recipient_changed'])(
     'treats the pre-debit transfer refusal %s on HTTP 409 as failed',
     (code) => {
