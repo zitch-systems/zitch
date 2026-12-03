@@ -22,6 +22,7 @@ ELECTRICITY = {
     f"{name}-electric": f"{name.replace(' ', '')}-electric"
     for name in ("ikeja", "eko", "abuja", "kano", "port harcourt", "jos", "kaduna", "enugu", "ibadan")
 }
+EXAM_PRODUCTS = {"waec": "WAEC Result Checker PIN", "waec-registration": "WAEC Registration PIN"}
 TERMINAL_REJECTIONS = {"010", "011", "012", "013", "014", "016", "040", "085", "087"}
 
 
@@ -107,7 +108,7 @@ def rejected(message="VTpass declined this payment."):
             "message": message}
 
 
-def _outcome(data, expected_id, *, prepaid=False, requery=False):
+def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False):
     code = str(data.get("code") or "")
     returned_id = data.get("requestId") or data.get("request_id")
     if returned_id and str(returned_id) != expected_id:
@@ -125,6 +126,21 @@ def _outcome(data, expected_id, *, prepaid=False, requery=False):
             if not match or len(re.sub(r"\D", "", match[1])) != 20:
                 return pending("VTpass delivered the purchase and the meter token is pending.")
             result["token"] = re.sub(r"\D", "", match[1])
+        if exam == "waec":
+            for card in data.get("cards") or []:
+                if isinstance(card, dict) and card.get("Pin") and card.get("Serial"):
+                    result["pins"] = [f"Serial {card['Serial']} · PIN {card['Pin']}"]
+                    break
+        elif exam == "waec-registration":
+            for token in data.get("tokens") or []:
+                if isinstance(token, str) and token.strip():
+                    result["pins"] = [token.strip()]
+                    break
+        if exam and not result.get("pins"):
+            purchased_code = str(data.get("purchased_code") or "").strip()
+            if not re.search(r"pin\s*:.*\d" if exam == "waec" else r"token\s*:.*\d", purchased_code, re.I):
+                return pending("VTpass delivered the purchase and the exam PIN is pending.")
+            result["pins"] = [purchased_code]
         return result
     if (code == "000" and status in {"failed", "reversed", "refunded"}) or code in {"016", "040"}:
         return rejected()
@@ -195,6 +211,16 @@ def submit(body, identifier):
                     identifier, prepaid=body.get("variation_code") == "prepaid")
 
 
+def purchase_sandbox_exam(body, reference, created):
+    if mode() != "sandbox" or not ready() or body.get("serviceID") not in EXAM_PRODUCTS:
+        return rejected("VTpass sandbox exam purchases are unavailable.")
+    identifier = request_id(reference, created)
+    if request_id(reference, datetime.now(ZoneInfo("Africa/Lagos")))[:8] != identifier[:8]:
+        return rejected("This payment request expired before submission.")
+    data = _request("POST", "pay", json={**body, "request_id": identifier})
+    return _outcome(data, identifier, exam=body["serviceID"])
+
+
 def purchase(service, payload, txn):
     try:
         body = prepare_purchase(service, payload, txn)
@@ -220,9 +246,9 @@ def _plan(service, code):
     return CablePlan.available_for_provider(CABLE[service]).filter(cable_plan_code=code).first()
 
 
-def status(identifier, *, prepaid=False):
+def status(identifier, *, prepaid=False, exam=""):
     data = _request("POST", "requery", json={"request_id": identifier})
-    return _outcome(data, identifier, prepaid=prepaid, requery=True)
+    return _outcome(data, identifier, prepaid=prepaid, exam=exam, requery=True)
 
 
 def requery(reference, created, meta):
@@ -234,7 +260,8 @@ def requery(reference, created, meta):
         return reconcile(reference)
     if created is None:
         return pending()
-    return status(request_id(reference, created), prepaid=meta.get("meter_type") == "prepaid")
+    return status(request_id(reference, created), prepaid=meta.get("meter_type") == "prepaid",
+                  exam=meta.get("sandbox_exam", ""))
 
 
 def variations(service):

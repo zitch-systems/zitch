@@ -29,6 +29,7 @@ button {margin-top:1rem;background:#12533b;color:white;cursor:pointer} button:di
 <label>Service <select id="service">
 <option value="airtime">Airtime</option><option value="data">Mobile data</option>
 <option value="electricity">Electricity</option><option value="cable">Cable TV</option>
+<option value="exam">Exam PIN</option>
 </select></label>
 <label id="networkLabel">Network <select id="network">
 <option value="1">MTN</option><option value="2">Glo</option><option value="3">Airtel</option><option value="4">T2 / 9mobile</option>
@@ -65,24 +66,27 @@ async function refreshBalance() {
 }
 async function configure(reset) {
   const requestNumber = ++listRequest, service = byId("service").value;
-  const hasPlan = service === "cable" || service === "data";
+  const hasPlan = ["cable","data","exam"].includes(service);
   byId("networkLabel").hidden = !["airtime","data"].includes(service);
   byId("cableLabel").hidden = service !== "cable";
   byId("planLabel").hidden = !hasPlan;
   byId("amountLabel").hidden = hasPlan;
-  byId("destinationLabel").textContent = {airtime:"Test phone number",data:"Test phone number",electricity:"Test Ikeja prepaid meter number",cable:"Test smartcard number"}[service];
-  if (reset) byId("destination").value = {airtime:"08011111111",data:"08011111111",electricity:"1111111111111",cable:"1212121212"}[service];
+  byId("destinationLabel").textContent = {airtime:"Test phone number",data:"Test phone number",electricity:"Test Ikeja prepaid meter number",cable:"Test smartcard number",exam:"Test phone number"}[service];
+  if (reset) byId("destination").value = {airtime:"08011111111",data:"08011111111",electricity:"1111111111111",cable:"1212121212",exam:"08011111111"}[service];
   byId("plan").replaceChildren();
   byId("buy").disabled = hasPlan;
   if (!hasPlan) return;
   try {
-    const data = service === "cable"
-      ? await utility("get_cable_plans", {cablenetwork:byId("cable").value})
-      : await utility("get_data_plans", {datanetwork:byId("network").value,selectedPlanType:"1"});
+    const requests = {
+      cable: () => utility("get_cable_plans", {cablenetwork:byId("cable").value}),
+      data: () => utility("get_data_plans", {datanetwork:byId("network").value,selectedPlanType:"1"}),
+      exam: () => post("/sandbox/exams/list/", {})
+    };
+    const data = await requests[service]();
     if (requestNumber !== listRequest) return;
-    const plans = data.data_plans || data.cable_plans || [];
+    const plans = data.data_plans || data.cable_plans || data.exams || [];
     for (const item of plans) {
-      const option = new Option(item.name + " · ₦" + item.price, item.plan_code || item.cable_plan_code);
+      const option = new Option(item.name + " · ₦" + item.price, item.plan_code || item.cable_plan_code || item.code);
       option.dataset.price = item.price;
       byId("plan").add(option);
     }
@@ -122,11 +126,16 @@ byId("payment").onsubmit = async event => {
     cable:["buycable",{cablenetwork:byId("cable").value,selectedcablePlan:plan?.value,iuc:destination,expected_amount:price,expected_total:price}]
   };
   try {
-    const [route, data] = routes[service];
-    const result = await utility(route, {...base,...data});
+    let result;
+    if (service === "exam") {
+      result = await post("/sandbox/exams/buy/", {...base,exam:plan?.value,phone:destination,expected_amount:price});
+    } else {
+      const [route, data] = routes[service];
+      result = await utility(route, {...base,...data});
+    }
     reference = result.reference;
     byId("check").hidden = !result.pending || !reference;
-    status([result.message,reference && "Reference " + reference,result.token && "Meter token " + result.token].filter(Boolean).join("\n"));
+    status([result.message,reference && "Reference " + reference,result.token && "Meter token " + result.token,...(result.pins || [])].filter(Boolean).join("\n"));
     await refreshBalance();
   } catch (error) { status(error.message); }
   finally { byId("buy").disabled = false; }
@@ -134,7 +143,7 @@ byId("payment").onsubmit = async event => {
 byId("check").onclick = async () => {
   try {
     const data = await post("/sandbox/status/", {reference});
-    status([data.status,"Reference " + reference,data.token && "Meter token " + data.token].filter(Boolean).join("\n"));
+    status([data.status,"Reference " + reference,data.token && "Meter token " + data.token,...(data.pins || [])].filter(Boolean).join("\n"));
     await refreshBalance();
   } catch (error) { status(error.message); }
 };

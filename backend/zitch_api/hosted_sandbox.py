@@ -1,6 +1,6 @@
 """Browser checkout for the separately deployed VTpass sandbox."""
 import os
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from secrets import compare_digest
 
@@ -9,12 +9,19 @@ from django.http import Http404, HttpResponse
 from django.urls import path
 
 from accounts.models import AccessToken, User
-from common.http import api, fail, ok, require_user
+from common.http import (
+    api, check_confirmed_price, check_daily_limit, check_send_limits, fail, idempotent_replay, ok,
+    provider_purchase_response, require_user, spend_key, verify_transaction_pin,
+)
+from common.phones import normalize_nigerian_mobile
 from common.ratelimit import ratelimit
 from utility import vtpass, wema
 from utility.providers import vas_requery
 from wallet.models import Transaction, Wallet
-from wallet.services import credit, settle_or_refund
+from wallet.services import (
+    DuplicateTransaction, InsufficientFunds, LimitExceeded, credit, existing_for_key,
+    run_provider_purchase, settle_or_refund,
+)
 from zitch_api.urls import urlpatterns as app_urls
 
 
@@ -60,6 +67,92 @@ def start_session(request):
     return ok(access_token=AccessToken.issue(user).key)
 
 
+def exam_plans(service):
+    plans = {}
+    ambiguous = set()
+    for item in vtpass.variations(service):
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("variation_code") or "").strip()
+        name = str(item.get("name") or "").strip()
+        try:
+            price = Decimal(str(item.get("variation_amount")))
+        except InvalidOperation:
+            continue
+        if (not code or ":" in code or not name or not price.is_finite()
+                or not Decimal("0") < price <= Decimal("99999999.99")
+                or price != price.quantize(Decimal("0.01"))):
+            continue
+        if code in plans and price != plans[code]["price"]:
+            ambiguous.add(code)
+        plans[code] = {"code": f"{service}:{code}", "name": f"{vtpass.EXAM_PRODUCTS[service]} · {name}",
+                       "price": price}
+    return {code: plan for code, plan in plans.items() if code not in ambiguous}
+
+
+@ratelimit("hosted_exam_list", limit=20, window=60)
+@api
+@require_user
+def list_exams(request):
+    sandbox_guard()
+    return ok(exams=[plan for service in vtpass.EXAM_PRODUCTS for plan in exam_plans(service).values()])
+
+
+@ratelimit("hosted_exam_buy", limit=10, window=60)
+@api
+@require_user
+def buy_exam(request):
+    sandbox_guard()
+    user, data = request.user_obj, request.data
+    product = str(data.get("exam") or "")
+    service, _, variation = product.partition(":")
+    phone = normalize_nigerian_mobile(data.get("phone"))
+    key = data.get("idempotency_key")
+    if service not in vtpass.EXAM_PRODUCTS or not variation or len(variation) > 100:
+        return fail("Select a valid WAEC product.")
+    if not phone or not isinstance(key, str) or not key.strip():
+        return fail("A valid test phone and payment reference are required.")
+    key = spend_key(key, user, "sandbox_exam", product, phone)
+    replay = idempotent_replay(existing_for_key(user, key))
+    if replay:
+        return replay
+    pin_error = verify_transaction_pin(user, data.get("transaction_pin"))
+    if pin_error:
+        return pin_error
+    plan = exam_plans(service).get(variation)
+    if plan is None:
+        return fail("That WAEC plan is unavailable. Select a current plan.", status=404)
+    if "expected_amount" not in data:
+        return fail("Confirm the displayed price before paying.")
+    amount = plan["price"]
+    error = (check_confirmed_price(data, amount) or check_send_limits(user, amount)
+             or check_daily_limit(user, amount, "bill"))
+    if error is not None:
+        return error
+
+    body = {"serviceID": service, "variation_code": variation, "quantity": 1,
+            "phone": phone, "amount": str(amount)}
+
+    def purchase(reference):
+        txn = Transaction.objects.only("created").get(user=user, reference=reference)
+        return vtpass.purchase_sandbox_exam(body, reference, txn.created)
+
+    try:
+        status, txn, result = run_provider_purchase(
+            user, amount, f"Exam PIN · {vtpass.EXAM_PRODUCTS[service]}",
+            {"sandbox_exam": service, "exam": product, "phone": phone, "quantity": 1},
+            purchase, idempotency_key=key,
+        )
+    except DuplicateTransaction:
+        return idempotent_replay(existing_for_key(user, key)) or fail("Duplicate request", status=409)
+    except InsufficientFunds:
+        return fail("Insufficient simulated wallet balance", status=402)
+    except LimitExceeded as exc:
+        return fail(str(exc), status=403, code="limit_exceeded")
+    return provider_purchase_response(status, txn, result,
+                                      success_message="Exam PIN purchased", pins=result.get("pins", []))
+
+
 @ratelimit("hosted_sandbox_status", limit=15, window=60)
 @api
 @require_user
@@ -73,12 +166,15 @@ def payment_status(request):
         outcome = vas_requery(txn.reference, txn.meta, service=txn.service, created=txn.created)
         settle_or_refund(txn, outcome)
         txn.refresh_from_db(fields=["transaction_status", "meta"])
-    return ok(reference=txn.reference, status=txn.transaction_status, token=txn.meta.get("token", ""))
+    return ok(reference=txn.reference, status=txn.transaction_status, token=txn.meta.get("token", ""),
+              pins=txn.meta.get("pins", []))
 
 
 urlpatterns = [
     path("sandbox/", page),
     path("sandbox/session/", start_session),
     path("sandbox/status/", payment_status),
+    path("sandbox/exams/list/", list_exams),
+    path("sandbox/exams/buy/", buy_exam),
     *app_urls,
 ]
