@@ -641,7 +641,8 @@ def provider_purchase_response(status, txn, result, *, success_message, **succes
         from wallet.services import customer_safe_failure
 
         return fail(
-            customer_safe_failure(result, fallback="Transaction failed"),
+            customer_safe_failure(result, service=txn.service, reference=txn.reference,
+                                  fallback="Transaction failed"),
             status=422,
             code="purchase_failed",
             reference=txn.reference,

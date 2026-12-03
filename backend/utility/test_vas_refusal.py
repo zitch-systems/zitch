@@ -334,14 +334,20 @@ class RefusedMessageIsNotBlamedOnTheCustomerTests(TestCase):
         self.assertEqual(msg, PROVIDER_REFUSED_MESSAGE)
         self.assertNotIn("profiled", msg)
 
-    def test_an_entitlement_refusal_pages_someone(self):
-        """No code change clears it — the tenant has to be provisioned for the
-        product — and it fails every purchase silently until somebody does."""
+    def test_a_refusal_alert_includes_the_evidence_needed_to_trace_it(self):
         from wallet.services import customer_safe_failure
 
         with mock.patch("utility.alerts.alert") as alert:
-            customer_safe_failure({"message": "Access denied"}, service="airtime")
-        self.assertTrue(alert.called)
+            customer_safe_failure({"message": "Authentication Failed", "status": "REFUSED_409"},
+                                  service="electricity", reference="BILL-123")
+        alert.assert_called_once()
+        message, = alert.call_args.args
+        details = alert.call_args.kwargs
+        self.assertNotIn("profile", message)
+        self.assertEqual(details["payment_reference"], "BILL-123")
+        self.assertEqual(details["provider_status"], "REFUSED_409")
+        self.assertIn("request fields", details["next_step"])
+        self.assertIn("callback delivery", details["next_step"])
 
     def test_a_message_the_customer_can_act_on_still_reaches_them(self):
         from wallet.services import customer_safe_failure

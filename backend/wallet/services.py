@@ -585,7 +585,7 @@ PROVIDER_REFUSED_MESSAGE = (
 )
 
 
-def customer_safe_failure(result: dict, *, service: str = "",
+def customer_safe_failure(result: dict, *, service: str = "", reference: str = "",
                           fallback: str = "please try again") -> str:
     """The reason a purchase failed, in terms that are TRUE FOR THE CUSTOMER.
 
@@ -627,20 +627,16 @@ def customer_safe_failure(result: dict, *, service: str = "",
             log.exception("vas_float_alert_failed rail=%s", rail)
         return PROVIDER_FLOAT_MESSAGE
     if message and _PROVIDER_REFUSED_RE.search(message):
-        # Paged for the same reason the float is: it fails EVERY purchase of the
-        # product, silently, one refunded customer at a time, and no code change
-        # clears it. It is the BANK refusing the payment at its authentication
-        # step, not a missing product: on 16 Nov 2026 bills ValidateCustomer
-        # worked with the same access while PayBill was refused, and Wema never
-        # called our Authentication URL for it (it does for transfers). The fix
-        # is on Wema's side: profile our Authentication URL for that product.
         try:
             from utility.alerts import alert
 
-            alert("Wema refused this payment at authentication - ask Wema to profile "
-                  "our Authentication URL for this product (every payment of it fails "
-                  "until they do)",
-                  level="error", service=service or "?", provider_said=message[:200])
+            alert("Wema refused a payment during authentication or access checks",
+                  level="error", service=service or "?",
+                  payment_reference=reference or "?",
+                  provider_status=str(result.get("status") or "")[:40],
+                  provider_said=message[:200],
+                  next_step=("Trace the payment with Wema and verify the request fields, "
+                             "product access and authorization callback delivery."))
         except Exception:  # noqa: BLE001
             log.exception("vas_refused_alert_failed service=%s", service)
         return PROVIDER_REFUSED_MESSAGE
