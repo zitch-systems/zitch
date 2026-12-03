@@ -22,6 +22,14 @@ class DataPlan(models.Model):
     price = models.DecimalField(max_digits=10, decimal_places=2)
     active = models.BooleanField(default=True)
 
+    @classmethod
+    def available(cls, **filters):
+        from . import vtpass
+
+        plans = cls.objects.filter(active=True, **filters)
+        prefix = {"plan_code__startswith": vtpass.PLAN_PREFIX}
+        return plans.filter(**prefix) if vtpass.selected() else plans.exclude(**prefix)
+
     def __str__(self):
         return f"{self.get_network_display()} {self.name} ({self.validity})"
 
@@ -45,8 +53,18 @@ class CablePlan(models.Model):
     active = models.BooleanField(default=True)
 
     @classmethod
+    def available(cls, **filters):
+        from . import vtpass
+
+        plans = cls.objects.filter(active=True, **filters)
+        prefix = {"cable_plan_code__startswith": vtpass.PLAN_PREFIX}
+        if vtpass.selected():
+            return plans.filter(**prefix)
+        return plans.exclude(**prefix).exclude(wema_code="")
+
+    @classmethod
     def available_for_provider(cls, provider):
-        return cls.objects.filter(provider=provider, active=True).exclude(wema_code="")
+        return cls.available(provider=provider)
 
     def __str__(self):
         return f"{self.get_provider_display()} {self.name}"

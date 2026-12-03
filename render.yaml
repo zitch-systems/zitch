@@ -178,6 +178,22 @@ services:
         sync: false
       - key: VAS_PROVIDER
         sync: false
+      - key: VTPASS_MODE
+        sync: false
+      - key: VTPASS_API_KEY
+        sync: false
+      - key: VTPASS_PUBLIC_KEY
+        sync: false
+      - key: VTPASS_SECRET_KEY
+        sync: false
+      - key: VTPASS_SETTLEMENT_ACCOUNT
+        sync: false
+      - key: VTPASS_SETTLEMENT_ACCOUNT_NAME
+        sync: false
+      - key: VTPASS_SETTLEMENT_BANK_CODE
+        sync: false
+      - key: VTPASS_WEMA_APPROVAL_REFERENCE
+        sync: false
       # Prembly credentials support independently validated higher-tier identity checks.
       # Consumers inherit these values so app and WhatsApp cannot drift.
       - key: PREMBLY_BASE_URL
@@ -437,6 +453,32 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CUTOVER_APPROVED}
       - key: WEMA_BILLER_MODE
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLER_MODE}
+      - key: VAS_PROVIDER
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VAS_PROVIDER}
+      - key: VTPASS_MODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_MODE}
+      - key: VTPASS_API_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_API_KEY}
+      - key: VTPASS_PUBLIC_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_PUBLIC_KEY}
+      - key: VTPASS_SECRET_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SECRET_KEY}
+      - key: VTPASS_SETTLEMENT_ACCOUNT
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT}
+      - key: VTPASS_SETTLEMENT_ACCOUNT_NAME
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT_NAME}
+      - key: VTPASS_SETTLEMENT_BANK_CODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_BANK_CODE}
+      - key: VTPASS_WEMA_APPROVAL_REFERENCE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_WEMA_APPROVAL_REFERENCE}
+      - key: WEMA_CALLBACK_TOKEN
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CALLBACK_TOKEN}
+      - key: WEMA_CALLBACK_ENFORCE_IPS
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CALLBACK_ENFORCE_IPS}
+      - key: WEMA_CALLBACK_IPS
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CALLBACK_IPS}
+      - key: WEMA_AUTH_REQUIRE_SECURITY_INFO
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_AUTH_REQUIRE_SECURITY_INFO}
       # Match GitHub CI exactly; never let Render's moving default change prod.
       - key: PYTHON_VERSION
         value: "3.11.16"
@@ -666,6 +708,24 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CUTOVER_APPROVED}
       - key: WEMA_BILLER_MODE
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLER_MODE}
+      - key: VAS_PROVIDER
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VAS_PROVIDER}
+      - key: VTPASS_MODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_MODE}
+      - key: VTPASS_API_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_API_KEY}
+      - key: VTPASS_PUBLIC_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_PUBLIC_KEY}
+      - key: VTPASS_SECRET_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SECRET_KEY}
+      - key: VTPASS_SETTLEMENT_ACCOUNT
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT}
+      - key: VTPASS_SETTLEMENT_ACCOUNT_NAME
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT_NAME}
+      - key: VTPASS_SETTLEMENT_BANK_CODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_BANK_CODE}
+      - key: VTPASS_WEMA_APPROVAL_REFERENCE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_WEMA_APPROVAL_REFERENCE}
       # Match GitHub CI exactly; never let Render's moving default change prod.
       - key: PYTHON_VERSION
         value: "3.11.16"

@@ -1519,7 +1519,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
             return _ask_network(msisdn)
-        plans = list(DataPlan.objects.filter(network=net, active=True)[:8])
+        plans = list(DataPlan.available(network=net)[:8])
         if not plans:
             _clear_actions(msisdn)
             return reply(msisdn, "No data plans available for that network right now.")
@@ -1534,7 +1534,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
         head = f"{NETWORK_NAMES.get(net, '')}{' · ' + phone if phone else ''}\nWhich plan?"
         return reply_list(msisdn, head, rows, button_label="Choose a plan")
     if st == "plan":
-        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.objects.filter(plan_code=c).first())
+        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.available(plan_code=c).first())
         if plan is None:
             return _reroute_or_reprompt(pa, msisdn, text,
                                        "Reply with a plan number from the list, or \"cancel\".")
@@ -1814,7 +1814,7 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
     meter, mt = pa.payload["meter"], pa.payload["meter_type"]
 
     def _receipt_rows(txn, res):
-        token = res.get("token") or res.get("provider_reference", "")
+        token = res.get("token", "")
         rows = [("Disco", disco_name), ("Meter", f"{meter} ({mt})"),
                 ("Customer", pa.payload.get("customer") or "Verified customer"),
                 ("Address", pa.payload.get("customer_address")
