@@ -56,6 +56,12 @@ class ChatTestCase(TestCase):
 
 class ScreenshotTests(ChatTestCase):
 
+    def test_bank_timeout_retires_the_unconfirmed_chat_transfer(self):
+        self.enquiry.return_value = {"success": False, "unreachable": True}
+        output = self.say(f"Send 1800 to Access Bank {ACCOUNT}")
+        self.assertIn("Nothing was sent", output)
+        self.assertFalse(PendingAction.objects.filter(user=self.user, action_type="transfer").exists())
+
     def test_the_amount_question_is_remembered_and_1800_is_the_amount(self):
         asked = self.say("Transfer to access 1668720613 centrac enterprise")
         self.assertIn(f"How much would you like to send to Access Bank {ACCOUNT}?", asked)

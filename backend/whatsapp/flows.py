@@ -2774,8 +2774,12 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
                        else "Enter the bank name, e.g. Kuda, GTBank or OPay.")
             return render(error=message)
 
-    res = payout_resolve_account(account, bank.bank_code)
+    # Leave time to deliver the Flow response after the bank's connect/read wait.
+    res = payout_resolve_account(account, bank.bank_code, timeout=(2, 4))
     if not res.get("success"):
+        if res.get("unreachable"):
+            return render(error="The bank name check is temporarily unavailable. "
+                                "Nothing was sent. Tap Continue to try again.")
         return render(
             error=f"Couldn't verify that account at {bank.name} - check the number.")
     name = (res.get("name") or "").strip() or "Bank recipient"

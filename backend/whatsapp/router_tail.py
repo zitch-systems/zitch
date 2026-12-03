@@ -237,6 +237,11 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     acct = pa.payload["account"]
     res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
+        if res.get("unreachable"):
+            # Retire this draft only, in case another action has started meanwhile.
+            PendingAction.objects.filter(pk=pa.pk, state=pa.state).delete()
+            return reply(msisdn, "The bank name check is temporarily unavailable. "
+                                 "Nothing was sent. Try sending the transfer request again shortly.")
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
