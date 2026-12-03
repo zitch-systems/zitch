@@ -1374,6 +1374,12 @@ def _money(amount: Decimal) -> str:
 # --------------------------------------------------------------------------- #
 # pending-action helpers (one in-progress flow per number)
 # --------------------------------------------------------------------------- #
+#: Pages opened in a browser (identity verification, the sign-up link). They
+#: are not chat flows: the chat neither answers them nor times them out, and
+#: each checks its own link binding.
+_BROWSER_ACTIONS = ("verification_web", "signup_web")
+
+
 def _current_action(msisdn: str) -> PendingAction | None:
     """The LIVE flow for this number.
 
@@ -1384,7 +1390,7 @@ def _current_action(msisdn: str) -> PendingAction | None:
     """
     return PendingAction.objects.filter(
         msisdn=msisdn, expires_at__gte=timezone.now()).exclude(
-            action_type="verification_web").order_by("-created").first()
+            action_type__in=_BROWSER_ACTIONS).order_by("-created").first()
 
 
 def _announce_timeout(msisdn: str) -> bool:
@@ -1401,7 +1407,7 @@ def _announce_timeout(msisdn: str) -> bool:
     # payment that has to be reconciled rather than forgotten.
     expired = PendingAction.objects.filter(
         msisdn=msisdn, expires_at__lt=timezone.now()).exclude(
-            state=EXECUTING_STATE).exclude(action_type="verification_web")
+            state=EXECUTING_STATE).exclude(action_type__in=_BROWSER_ACTIONS)
     # An unanswered question from the assistant is not a flow that timed out:
     # nothing was started, so there is nothing to report. It just goes.
     expired.filter(action_type="clarify").delete()
@@ -1438,7 +1444,9 @@ def _clear_actions(msisdn: str, *, include_web: bool = False) -> None:
             action_type="verification_web", state__in=("web_processing", "web_review"))
     if not include_web:
         rows = rows.exclude(action_type="verification_web")
-    rows.delete()
+    # The sign-up link is never cleared from the chat: it holds no payment, and
+    # "cancel" or "menu" must not strand a customer half way through sign-up.
+    rows.exclude(action_type="signup_web").delete()
 
 
 def retire_unsubmitted_actions(user, msisdns) -> int:
@@ -1453,7 +1461,7 @@ def retire_unsubmitted_actions(user, msisdns) -> int:
     if not numbers:
         return 0
     return (PendingAction.objects.filter(user=user, msisdn__in=numbers)
-            .exclude(state=EXECUTING_STATE).exclude(action_type="verification_web")
+            .exclude(state=EXECUTING_STATE).exclude(action_type__in=_BROWSER_ACTIONS)
             .update(expires_at=timezone.now()))
 
 
@@ -1677,6 +1685,15 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     convo = ConversationState.for_msisdn(msisdn)
     if convo.status == ConversationState.HUMAN:
         return
+
+    # A sign-up that moved to its link and is not finished: "continue" (or a
+    # greeting) sends a fresh link rather than the menu of an account that
+    # cannot pay yet.
+    if not user.transaction_pin:
+        from . import signup_web
+
+        if signup_web.chat_wants_link(user, msisdn, low) and _current_action(msisdn) is None:
+            return signup_web.resend(user, msisdn)
 
     if low in ("cancel", "quit"):
         _clear_actions(msisdn, include_web=True)

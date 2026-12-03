@@ -350,6 +350,15 @@ def signup_after_password(ob):
         # Only the hash ever sat here, and the account now holds it.
         ob.payload.pop("flow_pw_hash", None)
     ob.payload[SIGNUP_MARK] = True
+    if F.signup_link_live():
+        # The rest of sign-up moves to the link (whatsapp/signup_web.py): the
+        # account exists, so the form's part is over and its row goes. When the
+        # link cannot be sent the form carries on with its own pages below.
+        from . import signup_web
+
+        if signup_web.hand_over(user, ob.msisdn):
+            _clear_onboarding(ob.msisdn)
+            return F._success_screen(signup_web.FORM_DONE_TEXT, status="success")
     if _bank_ready(user):
         return _to_bvn(ob)
     return _to_address(ob)

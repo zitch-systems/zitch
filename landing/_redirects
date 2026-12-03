@@ -1,2 +1,4 @@
 # The short WhatsApp approve link (zitch.ng/a/<code>) is served by the API.
 /a/*  https://api.zitch.ng/a/:splat  302
+# The WhatsApp sign-up link (zitch.ng/s/<code>) is served by the API too.
+/s/*  https://api.zitch.ng/s/:splat  302

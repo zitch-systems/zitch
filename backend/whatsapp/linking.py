@@ -43,7 +43,8 @@ def _lock_actions(user_id):
     # Same action -> user -> link order as login_flow and payment dispatch.
     # Browser grants revoke themselves against their deleted/replaced link.
     return list(PendingAction.objects.select_for_update().filter(user_id=user_id)
-                .exclude(state="executing").exclude(action_type="verification_web"))
+                .exclude(state="executing")
+                .exclude(action_type__in=("verification_web", "signup_web")))
 
 
 def redeem_link(code, msisdn):

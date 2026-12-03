@@ -244,7 +244,7 @@ def handle_login(token, action, data):
         if (ob.step == PIN_STATE or one_screen) and action == "data_exchange":
             old_actions = list(PendingAction.objects.select_for_update().filter(
                 user_id=ob.payload.get("user_id"),
-            ).exclude(action_type=WEB_ACTION_TYPE).exclude(state=EXECUTING_STATE))
+            ).exclude(action_type__in=(WEB_ACTION_TYPE, "signup_web")).exclude(state=EXECUTING_STATE))
         user = User.objects.select_for_update().filter(pk=ob.payload.get("user_id"), is_active=True).first()
         registered = _canonical_phone(user.phone) if user else ""
         if (not user or not registered or registered != ob.msisdn
