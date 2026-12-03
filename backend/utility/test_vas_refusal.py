@@ -151,11 +151,8 @@ class RefusedInTheBodyUnderHttp200Tests(BillerTransportSourceMixin, SimpleTestCa
             shown = customer_safe_failure(res, service="airtime")
         self.assertEqual(shown, PROVIDER_REFUSED_MESSAGE)
         self.assertNotIn("Authentication", shown)
-        # The page names the real cause (the bank's authentication step and our
-        # Authentication URL), not the retired "not entitled for this tenant" guess.
-        page = paged.call_args.args[0]
-        self.assertIn("Authentication URL", page)
-        self.assertNotIn("entitled", page)
+        self.assertIn("authentication", paged.call_args.args[0])
+        self.assertEqual(paged.call_args.kwargs["provider_said"], "Authentication Failed")
 
     @override_settings(WEMA=WEMA_LIVE)
     def test_the_other_refusal_wordings(self):
