@@ -52,22 +52,28 @@ def refresh_sandbox_wallet(user):
     must not prevent the shared synthetic wallet from being used again.
     """
     cutoff = timezone.now() - STALE_SANDBOX_EXAM_AGE
-    stale = Transaction.objects.filter(
+    stale = list(Transaction.objects.select_for_update().filter(
         user=user,
         transaction_status=Transaction.PENDING,
         created__lt=cutoff,
         meta__vas_rail="vtpass",
         meta__sandbox_exam__isnull=False,
-    )
-    for txn in stale:
-        settle_or_refund(txn, {
-            "success": False,
-            "pending": False,
-            "status": "SANDBOX_REQUEST_EXPIRED",
-            "message": "The sandbox provider did not record this exam purchase. Test funds were returned.",
-        })
-
+    ))
     wallet = Wallet.objects.select_for_update().get(user=user)
+    for txn in stale:
+        meta = dict(txn.meta or {})
+        meta.pop("reconcile", None)
+        meta.update({
+            "failure": "The sandbox provider did not record this exam purchase. Test funds were returned.",
+            "failure_status": "SANDBOX_REQUEST_EXPIRED",
+        })
+        txn.meta = meta
+        txn.transaction_status = Transaction.FAILED
+        txn.save(update_fields=["transaction_status", "meta"])
+        wallet.balance += txn.amount
+
+    if stale:
+        wallet.save(update_fields=["balance", "updated"])
     if wallet.balance < SANDBOX_WALLET_TARGET:
         credit(user, SANDBOX_WALLET_TARGET - wallet.balance,
                "Sandbox test wallet refill", meta={"sandbox_refill": True})
