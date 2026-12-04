@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from utility import providers, vtpass, vtpass_checkout
 from utility.management.commands.sync_vtpass_catalogue import sync_service
@@ -71,6 +72,34 @@ class VTpassTests(TestCase):
         self.assertTrue(fresh["pending"])
         self.assertFalse(old["pending"])
         self.assertEqual(old["status"], "FAILED")
+
+    def test_hosted_sandbox_refunds_stale_exam_and_refills_wallet(self):
+        from zitch_api.hosted_sandbox import refresh_sandbox_wallet
+
+        user, _ = make_user("08010000003", "hosted-vtpass@zitch.test", balance="3435.03")
+        stale = Transaction.objects.create(
+            user=user, amount=Decimal("14450"), service="Exam PIN · WAEC Registration",
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference="ZTCHSTALEWAEC", currency="NGN",
+            meta={"vas_rail": "vtpass", "sandbox_exam": "waec-registration"},
+        )
+        Transaction.objects.filter(pk=stale.pk).update(
+            created=timezone.now() - timedelta(minutes=6))
+        recent = Transaction.objects.create(
+            user=user, amount=Decimal("5000"), service="Exam PIN · JAMB",
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference="ZTCHRECENTJAMB", currency="NGN",
+            meta={"vas_rail": "vtpass", "sandbox_exam": "jamb"},
+        )
+
+        refresh_sandbox_wallet(user)
+
+        stale.refresh_from_db()
+        recent.refresh_from_db()
+        self.assertEqual(stale.transaction_status, Transaction.FAILED)
+        self.assertEqual(stale.meta["failure_status"], "SANDBOX_REQUEST_EXPIRED")
+        self.assertEqual(recent.transaction_status, Transaction.PENDING)
+        self.assertEqual(Wallet.objects.get(user=user).balance, Decimal("100000.00"))
 
     def test_prepaid_requires_utility_token_not_reference(self):
         self.assertTrue(vtpass._outcome(SUCCESS, "ref", prepaid=True)["pending"])
