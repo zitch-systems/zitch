@@ -112,7 +112,8 @@ def rejected(message="VTpass declined this payment."):
             "message": message}
 
 
-def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False):
+def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False,
+             missing_reference_final=False):
     code = str(data.get("code") or "")
     returned_id = data.get("requestId") or data.get("request_id")
     if returned_id and str(returned_id) != expected_id:
@@ -156,10 +157,22 @@ def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False):
         return result
     if (code == "000" and status in {"failed", "reversed", "refunded"}) or code in {"016", "040"}:
         return rejected()
+    # VTpass documents 019 as a rapid duplicate that it did not process.  It is
+    # safe to release a new purchase reservation when no provider transaction
+    # accompanies that response.  A 019 returned by a later status lookup is
+    # not evidence about the original submission, so requery remains pending.
+    if code == "019" and not requery and not transaction:
+        return rejected("VTpass rejected this rapid duplicate. Wait 30 seconds and try again.")
     # A purchase can be refused before a transaction exists. The same
     # permission error on requery says nothing about the original purchase.
     if code == "028" and not requery and not transaction:
         return rejected("This service is temporarily unavailable through VTpass.")
+    # In the sandbox VTpass returns 015 when the request ID was never recorded.
+    # Keep a short grace period for a just-submitted timeout, then release the
+    # hold instead of leaving a demonstrably nonexistent transaction pending
+    # forever.  Live reconciliation does not opt into this sandbox rule.
+    if code == "015" and requery and missing_reference_final and not transaction:
+        return rejected("VTpass did not record this payment.")
     if not requery and code in TERMINAL_REJECTIONS:
         return rejected()
     # Unknown reference, duplicate, pending, malformed and timeout responses
@@ -265,9 +278,14 @@ def _plan(service, code):
     return CablePlan.available_for_provider(CABLE[service]).filter(cable_plan_code=code).first()
 
 
-def status(identifier, *, prepaid=False, exam=""):
+def status(identifier, *, prepaid=False, exam="", created=None):
     data = _request("POST", "requery", json={"request_id": identifier})
-    return _outcome(data, identifier, prepaid=prepaid, exam=exam, requery=True)
+    missing_reference_final = False
+    if mode() == "sandbox" and created is not None:
+        now = datetime.now(created.tzinfo or ZoneInfo("Africa/Lagos"))
+        missing_reference_final = (now - created).total_seconds() >= 120
+    return _outcome(data, identifier, prepaid=prepaid, exam=exam, requery=True,
+                    missing_reference_final=missing_reference_final)
 
 
 def requery(reference, created, meta):
@@ -280,7 +298,7 @@ def requery(reference, created, meta):
     if created is None:
         return pending()
     return status(request_id(reference, created), prepaid=meta.get("meter_type") == "prepaid",
-                  exam=meta.get("sandbox_exam", ""))
+                  exam=meta.get("sandbox_exam", ""), created=created)
 
 
 def variations(service):
