@@ -1,5 +1,6 @@
 """Browser checkout for the separately deployed VTpass sandbox."""
 import os
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from secrets import compare_digest
@@ -7,6 +8,7 @@ from secrets import compare_digest
 from django.db import transaction
 from django.http import Http404, HttpResponse
 from django.urls import path
+from django.utils import timezone
 
 from accounts.models import AccessToken, User
 from common.http import (
@@ -25,6 +27,10 @@ from wallet.services import (
 from zitch_api.urls import urlpatterns as app_urls
 
 
+SANDBOX_WALLET_TARGET = Decimal("100000.00")
+STALE_SANDBOX_EXAM_AGE = timedelta(minutes=5)
+
+
 def sandbox_guard():
     if not (os.environ.get("ZITCH_SANDBOX_ACCESS_CODE")
             and vtpass.mode() == "sandbox" and vtpass.ready() and wema.wema_simulation()):
@@ -35,6 +41,36 @@ def page(request):
     sandbox_guard()
     content = Path(__file__).with_name("hosted_sandbox.html").read_text()
     return HttpResponse(content, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+def refresh_sandbox_wallet(user):
+    """Release abandoned hosted exam holds and restore reusable test funds.
+
+    This is reachable only behind ``sandbox_guard`` on the separately hosted
+    simulation deployment.  A provider status request can itself hang in the
+    sandbox, so an old exam request that never returned a provider transaction
+    must not prevent the shared synthetic wallet from being used again.
+    """
+    cutoff = timezone.now() - STALE_SANDBOX_EXAM_AGE
+    stale = Transaction.objects.filter(
+        user=user,
+        transaction_status=Transaction.PENDING,
+        created__lt=cutoff,
+        meta__vas_rail="vtpass",
+        meta__sandbox_exam__isnull=False,
+    )
+    for txn in stale:
+        settle_or_refund(txn, {
+            "success": False,
+            "pending": False,
+            "status": "SANDBOX_REQUEST_EXPIRED",
+            "message": "The sandbox provider did not record this exam purchase. Test funds were returned.",
+        })
+
+    wallet = Wallet.objects.select_for_update().get(user=user)
+    if wallet.balance < SANDBOX_WALLET_TARGET:
+        credit(user, SANDBOX_WALLET_TARGET - wallet.balance,
+               "Sandbox test wallet refill", meta={"sandbox_refill": True})
 
 
 @ratelimit("hosted_sandbox_session", limit=8, window=300)
@@ -71,6 +107,7 @@ def start_session(request):
         user.face_verified = True
         user.recompute_tier()
         user.save(update_fields=["face_verified", "tier"])
+    refresh_sandbox_wallet(user)
     return ok(access_token=AccessToken.issue(user).key)
 
 
