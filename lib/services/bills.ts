@@ -36,10 +36,13 @@ export const bettingService = {
 };
 
 export const examsService = {
-  buy: (exam: string, quantity: number, phone: string, pin: string, idempotencyKey: string, expectedAmount?: number | string) =>
+  verify: (exam: string, profileId: string) =>
+    apiJson<ApiResult<{ customer_name?: string }>>(EP.exams.verify, { exam, profile_id: profileId }),
+  buy: (exam: string, quantity: number, phone: string, pin: string, idempotencyKey: string, expectedAmount?: number | string, profileId?: string) =>
     apiJson<BillResult>(EP.exams.buy, {
       exam, quantity, phone, transaction_pin: pin, idempotency_key: idempotencyKey,
       ...(expectedAmount == null ? {} : { expected_amount: expectedAmount }),
+      ...(profileId ? { profile_id: profileId } : {}),
     }),
 };
 
