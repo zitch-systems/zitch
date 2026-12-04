@@ -2342,6 +2342,52 @@ def nip_fee_for(amount_naira, charges: list) -> Decimal | None:
     return None
 
 
+# The name check is a read: asking it again cannot move money. On 3 Dec 2026 the
+# bank answered it with HTTP 502 twice (16:02 and 20:46 UTC) while its other
+# routes were answering normally seconds earlier, and each 502 ended a WhatsApp
+# transfer at the first attempt. A gateway that could not reach its upstream
+# (502/503/504) or a connection that never opened is asked again, inside a time
+# budget, before the customer is told the check is unavailable. A read timeout
+# is not repeated: it has already spent the caller's whole wait.
+_NAME_ENQUIRY_RETRY_STATUSES = frozenset({502, 503, 504})
+_NAME_ENQUIRY_RETRY_DELAYS = (0.5, 1.5)
+_NAME_ENQUIRY_BUDGET = 20.0
+
+
+def _name_enquiry_retryable(exc: Exception) -> bool:
+    if isinstance(exc, requests.HTTPError):
+        return getattr(getattr(exc, "response", None), "status_code",
+                       None) in _NAME_ENQUIRY_RETRY_STATUSES
+    if isinstance(exc, requests.ReadTimeout):
+        return False
+    return isinstance(exc, (requests.ConnectionError, requests.ConnectTimeout))
+
+
+def _name_enquiry_get(account_number: str, bank_code: str,
+                      timeout: tuple[float, float] | None) -> requests.Response:
+    """The name-enquiry GET, asked again when the gateway itself fell over.
+
+    An interactive caller's own timeout is its whole wait (a WhatsApp form must
+    answer within seconds), so the budget is that timeout; otherwise it is
+    _NAME_ENQUIRY_BUDGET. No attempt starts once the budget is spent.
+    """
+    path = f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}"
+    budget = float(sum(timeout)) if timeout is not None else _NAME_ENQUIRY_BUDGET
+    started = time.monotonic()
+    for delay in (*_NAME_ENQUIRY_RETRY_DELAYS, None):
+        try:
+            return _get("debit", path, timeout=timeout)
+        except requests.RequestException as exc:
+            if (delay is None or not _name_enquiry_retryable(exc)
+                    or time.monotonic() - started + delay >= budget):
+                raise
+            log.info("wema_name_enquiry_retry bank_code=%s error_type=%s http_status=%s wait_s=%s",
+                     bank_code, type(exc).__name__,
+                     getattr(getattr(exc, "response", None), "status_code", None), delay)
+            time.sleep(delay)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def resolve_account(account_number: str, bank_code: str, *,
                     timeout: tuple[float, float] | None = None) -> dict:
     """Name enquiry — (account number, bank code) -> holder name."""
@@ -2350,8 +2396,7 @@ def resolve_account(account_number: str, bank_code: str, *,
             return {"success": False, "message": "Name enquiry is not configured"}
         return {"success": True, "mock": True, "name": "ADEYEMI WILLIAM"}
     try:
-        resp = _get("debit", f"/api/Shared/AccountNameEnquiry/{bank_code}/{account_number}",
-                    timeout=timeout)
+        resp = _name_enquiry_get(account_number, bank_code, timeout)
         data = resp.json()
         r = data.get("result") if isinstance(data, dict) else None
         r = r if isinstance(r, dict) else {}
@@ -2388,8 +2433,15 @@ def resolve_account(account_number: str, bank_code: str, *,
             )
         return out
     except (requests.RequestException, ValueError) as exc:
-        log.warning("wema_name_enquiry_unanswered bank_code=%s account=%s error_type=%s",
-                    bank_code, _mask_account(account_number), type(exc).__name__)
+        # The status and the gateway's own request id are what the bank needs to
+        # find the call in its logs; no request id means something in front of
+        # the API gateway answered.
+        failed = getattr(exc, "response", None)
+        log.warning("wema_name_enquiry_unanswered bank_code=%s account=%s error_type=%s "
+                    "http_status=%s request_id=%s",
+                    bank_code, _mask_account(account_number), type(exc).__name__,
+                    getattr(failed, "status_code", None),
+                    _gateway_request_id(getattr(failed, "headers", None)) or "-")
         return {**_unreachable(exc), "unreachable": True}
 
 
