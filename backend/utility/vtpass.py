@@ -156,6 +156,10 @@ def _outcome(data, expected_id, *, prepaid=False, exam="", requery=False):
         return result
     if (code == "000" and status in {"failed", "reversed", "refunded"}) or code in {"016", "040"}:
         return rejected()
+    # A purchase can be refused before a transaction exists. The same
+    # permission error on requery says nothing about the original purchase.
+    if code == "028" and not requery and not transaction:
+        return rejected("This service is temporarily unavailable through VTpass.")
     if not requery and code in TERMINAL_REJECTIONS:
         return rejected()
     # Unknown reference, duplicate, pending, malformed and timeout responses

@@ -41,6 +41,21 @@ class VTpassTests(TestCase):
             self.assertTrue(vtpass._outcome(data, "ref", requery=True)["pending"])
         self.assertFalse(vtpass._outcome({"code": "040"}, "ref")["pending"])
 
+    def test_unwhitelisted_airtime_purchase_refunds_but_requery_does_not(self):
+        user, token = make_user("08010000001", "vtpass@zitch.test", balance="20000")
+        refusal = {"code": "028", "response_description": "PRODUCT IS NOT WHITELISTED"}
+        with patch("utility.vtpass._request", return_value=refusal):
+            result = self.client.post("/api/utility/buyairtime/", {
+                "access_token": token, "amount": "100", "network": "2", "phone": "08011111111",
+                "transaction_pin": "1234", "idempotency_key": "vtpass-glo-unwhitelisted",
+            }, content_type="application/json")
+        self.assertEqual(result.status_code, 422, result.content)
+        self.assertTrue(result.json()["refunded"])
+        txn = Transaction.objects.get(user=user, direction=Transaction.OUT)
+        self.assertEqual(txn.transaction_status, Transaction.FAILED)
+        self.assertEqual(Wallet.objects.get(user=user).balance, Decimal("20000"))
+        self.assertTrue(vtpass._outcome(refusal, "ref", requery=True)["pending"])
+
     def test_prepaid_requires_utility_token_not_reference(self):
         self.assertTrue(vtpass._outcome(SUCCESS, "ref", prepaid=True)["pending"])
         data = {**SUCCESS, "purchased_code": "Token : 1234-1234-1234-1234-1234"}
