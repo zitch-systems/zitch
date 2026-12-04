@@ -1,4 +1,4 @@
-from datetime import datetime, timezone as utc
+from datetime import datetime, timedelta, timezone as utc
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -55,6 +55,22 @@ class VTpassTests(TestCase):
         self.assertEqual(txn.transaction_status, Transaction.FAILED)
         self.assertEqual(Wallet.objects.get(user=user).balance, Decimal("20000"))
         self.assertTrue(vtpass._outcome(refusal, "ref", requery=True)["pending"])
+
+    def test_rapid_duplicate_refunds_new_purchase_but_not_requery(self):
+        refusal = {"code": "019", "response_description": "LIKELY DUPLICATE TRANSACTION"}
+        purchase = vtpass._outcome(refusal, "ref")
+        self.assertFalse(purchase["pending"])
+        self.assertEqual(purchase["status"], "FAILED")
+        self.assertTrue(vtpass._outcome(refusal, "ref", requery=True)["pending"])
+
+    def test_old_sandbox_request_missing_at_provider_is_terminal(self):
+        refusal = {"code": "015", "response_description": "INVALID REQUEST ID"}
+        with patch("utility.vtpass._request", return_value=refusal):
+            fresh = vtpass.status("ref", created=datetime.now(utc.utc))
+            old = vtpass.status("ref", created=datetime.now(utc.utc) - timedelta(minutes=3))
+        self.assertTrue(fresh["pending"])
+        self.assertFalse(old["pending"])
+        self.assertEqual(old["status"], "FAILED")
 
     def test_prepaid_requires_utility_token_not_reference(self):
         self.assertTrue(vtpass._outcome(SUCCESS, "ref", prepaid=True)["pending"])
