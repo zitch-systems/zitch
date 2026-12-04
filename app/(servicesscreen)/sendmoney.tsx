@@ -69,6 +69,13 @@ const SendMoney = () => {
   // bank) and the search box at the top of the bank sheet.
   const [bankTyping, setBankTyping] = useState<string | null>(null);
   const [bankQuery, setBankQuery] = useState('');
+  // Leaving the Bank field closes its suggestions a moment later, not at once:
+  // where a tap on a suggestion takes focus from the field first (the web app,
+  // and phones that dismiss the keyboard on a tap), closing at once removed the
+  // suggestion before the tap reached it, and nothing was chosen.
+  const bankBlurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keepBankSuggestions = () => { if (bankBlurTimer.current) { clearTimeout(bankBlurTimer.current); bankBlurTimer.current = null; } };
+  useEffect(() => keepBankSuggestions, []);
   const [step, setStep] = useState<Step>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -169,6 +176,7 @@ const SendMoney = () => {
     if (!isCurrentSession()) return;
     const requestedAccount = acct;
     const generation = ++bankResolveGeneration.current;
+    keepBankSuggestions();
     setBank(b); setBankSheet(false); setBankTyping(null); setBankQuery(''); Keyboard.dismiss(); setMatches([]); setBankName(''); setBankNameFor(''); setBankErr('');
     if (requestedAccount.length !== 10) { setResolvingBank(false); return; }
     setResolvingBank(true);
@@ -531,15 +539,15 @@ const SendMoney = () => {
             accessibilityLabel="Bank"
             value={bankTyping ?? (bank?.name || '')}
             onChangeText={setBankTyping}
-            onFocus={() => setBankTyping('')}
-            onBlur={() => setBankTyping(null)}
+            onFocus={() => { keepBankSuggestions(); setBankTyping(''); }}
+            onBlur={() => { keepBankSuggestions(); bankBlurTimer.current = setTimeout(() => { bankBlurTimer.current = null; setBankTyping(null); }, 250); }}
             autoCapitalize="words"
             autoCorrect={false}
             returnKeyType="search"
             placeholder={resolvingBank ? 'Detecting…' : bankTyping === null ? 'Select bank' : bank ? `${bank.name} · type to change` : 'Type a bank name'}
             prefix={bank && bankTyping === null ? <BankLogo name={bank.name} color={bank.color} logo={bank.logo} size={26} /> : <ZIcon name={bankTyping === null ? 'bank' : 'search'} size={18} color={c.ink3} />}
             suffix={(
-              <Pressable accessibilityRole="button" accessibilityLabel="Select bank" hitSlop={12} onPress={() => { Keyboard.dismiss(); setBankTyping(null); setBankQuery(''); setBankSheet(true); }} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Select bank" hitSlop={12} onPress={() => { keepBankSuggestions(); Keyboard.dismiss(); setBankTyping(null); setBankQuery(''); setBankSheet(true); }} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
                 <ZIcon name="down" size={16} color={c.ink3} />
               </Pressable>
             )}

@@ -706,6 +706,8 @@ describe('SendMoney recipient response binding', () => {
     expect(tree.root.findAllByProps({ testID: 'bank-suggestions' })).toHaveLength(0);
     await act(async () => { bankField().props.onChangeText('bank b'); });
     expect(bankField().props.value).toBe('bank b');
+    // The field loses focus before the tap arrives, as it does on the web.
+    await act(async () => { bankField().props.onBlur(); });
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Bank A' })).toHaveLength(0);
     await act(async () => { control(tree, 'Bank B').props.onPress(); });
     expect(mockResolveBank).toHaveBeenCalledWith('0123456789', 'bank-b');
@@ -723,7 +725,13 @@ describe('SendMoney recipient response binding', () => {
     await act(async () => { control(tree, 'Bank').props.onFocus(); });
     await act(async () => { control(tree, 'Bank').props.onChangeText('zzz'); });
     expect(JSON.stringify(tree.toJSON())).toContain('No bank matches');
-    await act(async () => { control(tree, 'Bank').props.onBlur(); });
+    jest.useFakeTimers();
+    try {
+      await act(async () => { control(tree, 'Bank').props.onBlur(); });
+      // Still open for a moment, so a tap on a suggestion that blurs the field lands.
+      expect(control(tree, 'Bank').props.value).toBe('zzz');
+      await act(async () => { jest.advanceTimersByTime(300); });
+    } finally { jest.useRealTimers(); }
     expect(control(tree, 'Bank').props.value).toBe('Bank A');
     act(() => tree.unmount());
   });
