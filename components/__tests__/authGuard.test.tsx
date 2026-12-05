@@ -1,8 +1,9 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { AppState, Text, type AppStateStatus } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import AuthGuard from '@/components/AuthGuard';
 import { enterAccount } from '@/lib/enterAccount';
+import { beginExternalActivity, endExternalActivity } from '@/lib/session';
 
 // The real guard and the real session module: only storage, the keychain and
 // navigation are stand-ins, so this is the decision a launch actually makes.
@@ -95,6 +96,51 @@ it('lands a WhatsApp approval link on the approval once the customer unlocks', a
   const after = await mountGuarded();
   expect(mockRedirect).not.toHaveBeenCalled();
   expect(shows(after)).toBe(true);
+});
+
+describe('app switcher', () => {
+  let appStateListener: (state: AppStateStatus) => void;
+  const hidden = (tree: renderer.ReactTestRenderer) =>
+    tree.root.findAll((node) => node.props.accessibilityElementsHidden === true).length > 0;
+
+  beforeEach(() => {
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_name, callback) => {
+      appStateListener = callback;
+      return { remove: jest.fn() } as any;
+    });
+  });
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  async function unlockedScreen() {
+    await enterAccount(() => true);
+    const tree = await mountGuarded();
+    expect(shows(tree)).toBe(true);
+    expect(hidden(tree)).toBe(false);
+    return tree;
+  }
+
+  it('hides the balance as soon as iOS goes inactive, before the snapshot', async () => {
+    const tree = await unlockedScreen();
+    act(() => { appStateListener('inactive'); });
+    expect(hidden(tree)).toBe(true);
+    await act(async () => { appStateListener('active'); });
+    expect(hidden(tree)).toBe(false);
+  });
+
+  it('still hides it on background', async () => {
+    const tree = await unlockedScreen();
+    act(() => { appStateListener('background'); });
+    expect(hidden(tree)).toBe(true);
+  });
+
+  it('leaves the screen alone while the camera or a picker is up', async () => {
+    const tree = await unlockedScreen();
+    beginExternalActivity();
+    try {
+      act(() => { appStateListener('inactive'); });
+      expect(hidden(tree)).toBe(false);
+    } finally { endExternalActivity(); }
+  });
 });
 
 it('still sends a signed-out device to sign in', async () => {

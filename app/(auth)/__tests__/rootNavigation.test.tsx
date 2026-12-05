@@ -37,6 +37,8 @@ jest.mock('@/lib/session', () => ({
 jest.mock('@/lib/secureStore', () => ({ getSessionGeneration: () => mockGeneration, getToken: () => mockGetToken() }));
 jest.mock('@/lib/biometrics', () => ({ reconcileCachedPin: async () => {} }));
 jest.mock('@/lib/pendingApproval', () => ({ rememberWhatsAppApprovalUrl: async () => {} }));
+const mockProtectAppSwitcher = jest.fn();
+jest.mock('@/lib/screenCapture', () => ({ protectAppSwitcher: () => mockProtectAppSwitcher() }));
 jest.mock('expo-router', () => {
   const R = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -129,6 +131,12 @@ it('starts enforcement when navigation becomes ready and retains foreground chec
   expect(navigationListeners.size).toBe(0);
 });
 
+
+it('turns on app-switcher protection once at launch', async () => {
+  await act(async () => { tree = renderer.create(<RootLayout />); });
+  await act(async () => { jest.advanceTimersByTime(30_000); appStateListener('active'); });
+  expect(mockProtectAppSwitcher).toHaveBeenCalledTimes(1);
+});
 
 it('routes an unlocked notification tap to account activity', async () => {
   await act(async () => { tree = renderer.create(<RootLayout />); });
