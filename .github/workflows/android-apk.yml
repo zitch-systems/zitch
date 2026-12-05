@@ -88,6 +88,27 @@ jobs:
       - name: Check APK verifier safety gates
         run: python3 -m unittest discover -s scripts/__tests__ -p 'test_android*.py'
 
+      # Every test build gets its own, higher versionCode, so Android installs it
+      # as an UPDATE over the Zitch Test already on the phone. With one shared
+      # code (17) a new APK could be refused as "App not installed", and the only
+      # way round was to uninstall first, which erases everything the app keeps
+      # on the phone: the session, biometric sign-in and biometric payments.
+      # run_number only grows for this workflow; 1000 keeps every test build
+      # above the 17 already installed. The store app (com.zitch.app) is a
+      # different package and keeps app.json's code.
+      - name: Give this test build its own versionCode
+        run: |
+          code=$((1000 + GITHUB_RUN_NUMBER))
+          node -e '
+            const fs = require("fs");
+            const app = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const code = Number(process.argv[1]);
+            if (!(code > app.expo.android.versionCode)) throw new Error("test versionCode must exceed app.json");
+            app.expo.android.versionCode = code;
+            fs.writeFileSync("app.json", JSON.stringify(app, null, 2) + "\n");
+          ' "$code"
+          echo "Test build versionCode: $code"
+
       - name: Expo prebuild (generate the native android/ project)
         # Test builds are their own app, "Zitch Test" (com.zitch.app.test), so they
         # install beside the Play Store app instead of failing with "App not installed".
