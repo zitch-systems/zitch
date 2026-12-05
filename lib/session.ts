@@ -23,6 +23,25 @@ export async function touchActivity(): Promise<void> {
   await AsyncStorage.setItem(LAST_ACTIVE_KEY, Date.now().toString());
 }
 
+/**
+ * The session generation THIS PROCESS has unlocked, or null before any unlock.
+ *
+ * Memory only, on purpose. Every way into an account (fingerprint or password
+ * sign-in, sign-up OTP, password reset, the new-device face check) ends in
+ * unlockSession(), so a session signed in or unlocked during this run is marked
+ * here. A cold start begins with nothing marked, so a session left on the device
+ * by an earlier run stays locked until the customer unlocks it, whichever screen
+ * the launch opened. Before this, only the index screen sent a returning
+ * customer to /signin: a link straight into a route (zitch://wallet, a WhatsApp
+ * approval) skipped it, and with no activity stamps (a fresh process, or an iOS
+ * reinstall, which keeps Keychain items but wipes AsyncStorage) every other check
+ * passed and the balance showed without a fingerprint or password.
+ *
+ * Nothing is purged here: after an app update the stored session is kept and
+ * the usual unlock is all that is asked.
+ */
+let unlockedGeneration: number | null = null;
+
 /** Lock the session (keep the token; require biometric/password to re-enter). */
 export async function lockSession(): Promise<void> {
   await AsyncStorage.setItem(LOCK_KEY, '1');
@@ -30,13 +49,27 @@ export async function lockSession(): Promise<void> {
 
 /** Clear the lock after a successful re-authentication, and mark activity. */
 export async function unlockSession(): Promise<void> {
+  unlockedGeneration = getSessionGeneration();
   await AsyncStorage.removeItem(LOCK_KEY);
   await touchActivity();
 }
 
-/** True while the session is locked by the idle timeout. */
-export async function isSessionLocked(): Promise<boolean> {
+/** The persisted lock written by the idle timeout or a long time away. */
+async function isLockFlagSet(): Promise<boolean> {
   return (await AsyncStorage.getItem(LOCK_KEY)) === '1';
+}
+
+/**
+ * True while the session is locked: by the idle timeout or a long time away, or
+ * because a stored session has not been unlocked in this process yet (a cold
+ * start). With no stored session there is nothing to unlock, so it is false.
+ */
+export async function isSessionLocked(): Promise<boolean> {
+  if (await isLockFlagSet()) return true;
+  if (unlockedGeneration === getSessionGeneration()) return false;
+  const token = await getToken();
+  // Checked again after the keychain read: an unlock that landed meanwhile wins.
+  return !!token && unlockedGeneration !== getSessionGeneration();
 }
 
 /** True if a session exists but has been idle beyond the limit. */
@@ -44,7 +77,9 @@ export async function isSessionIdleExpired(): Promise<boolean> {
   const token = await getToken();
   if (!token) return false;
   const raw = await AsyncStorage.getItem(LAST_ACTIVE_KEY);
-  if (!raw) return false; // no stamp yet (e.g. just signed in) — don't force out
+  // No stamp yet (e.g. just signed in) — don't force out. A cold start with no
+  // stamp is still asked to unlock: see isSessionLocked.
+  if (!raw) return false;
   const last = Number(raw);
   if (!Number.isFinite(last)) return false;
   return Date.now() - last > IDLE_LIMIT_MS;
@@ -59,7 +94,7 @@ export async function isSessionIdleExpired(): Promise<boolean> {
  */
 export async function enforceIdleTimeout(): Promise<boolean> {
   const generation = getSessionGeneration();
-  if (await isSessionLocked()) return false; // already locked — nothing to do
+  if (await isLockFlagSet()) return false; // already locked — nothing to do
   if (await isSessionIdleExpired() && generation === getSessionGeneration()) {
     await lockSession();
     return true;
@@ -105,7 +140,9 @@ export async function isSessionHardExpired(): Promise<boolean> {
   const token = await getToken();
   if (!token) return false;
   const raw = await AsyncStorage.getItem(LAST_ACTIVE_KEY);
-  if (!raw) return false; // no stamp yet (e.g. just signed in) — don't force out
+  // No stamp yet (e.g. just signed in) — don't force out. Without a stamp the
+  // session is kept, and a cold start still has to unlock it (isSessionLocked).
+  if (!raw) return false;
   const last = Number(raw);
   if (!Number.isFinite(last)) return false;
   return Date.now() - last > HARD_EXPIRE_MS;
