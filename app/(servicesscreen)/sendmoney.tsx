@@ -131,6 +131,9 @@ const SendMoney = () => {
   const [bankErr, setBankErr] = useState('');
   const [matches, setMatches] = useState<BankMatch[]>([]);  // shown when >1 bank matches
   const bankResolveGeneration = useRef(0);
+  // Bumped by "Try again" under a failed check, to ask the bank(s) once more
+  // without retyping the account (the bank's name check can be down for a while).
+  const [detectRetry, setDetectRetry] = useState(0);
 
   const applyMatch = (m: BankMatch, requestedAccount = acct) => {
     setBank(banks.find((b) => b.code === m.bank) || { code: m.bank, name: m.bank_name, color: c.brand });
@@ -167,7 +170,7 @@ const SendMoney = () => {
       }
     }, 500);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [acct, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [acct, mode, detectRetry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sheetBanks = useMemo(() => searchBanks(banks, bankQuery), [banks, bankQuery]);
   // The full list is several hundred banks. Mounting every row the moment the
@@ -608,7 +611,15 @@ const SendMoney = () => {
           ) : activeBankName ? (
             <Text style={{ color: c.brandDeep, fontFamily: font.bold, fontSize: 12.5, marginTop: 8 }}>✓ {activeBankName}</Text>
           ) : bankErr ? (
-            <Text style={{ color: c.red, fontFamily: font.semibold, fontSize: 12.5, marginTop: 8 }}>{bankErr}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: 8 }}>
+              <Text style={{ flex: 1, color: c.red, fontFamily: font.semibold, fontSize: 12.5 }}>{bankErr}</Text>
+              {acct.length === 10 ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Check the account again" hitSlop={10}
+                  onPress={() => (bank ? chooseBank(bank) : setDetectRetry((n) => n + 1))}>
+                  <Text style={{ color: c.brand, fontFamily: font.bold, fontSize: 12.5 }}>Try again</Text>
+                </Pressable>
+              ) : null}
+            </View>
           ) : null}
           <View style={{ height: 16 }} />
         </>

@@ -266,6 +266,10 @@ def resolve_account(request):
                   matches=[{"bank": bank.code, "bank_name": bank.name, "name": res.get("name", "")}])
 
     matches = detect_account_banks(acct)  # auto-detect across banks
+    if not matches and getattr(matches, "unreachable", False):
+        # The rail could not be asked, so picking the bank by hand would fail
+        # the same way: say the check is unavailable, not that no bank matched.
+        return _name_enquiry_failure({"unreachable": True})
     # More than one bank: put the most probable first (this customer's own
     # history, the check digit, then where other customers send it).
     matches = rank_account_matches(request.user_obj, acct, matches)

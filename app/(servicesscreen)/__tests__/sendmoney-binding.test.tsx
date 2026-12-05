@@ -409,6 +409,28 @@ describe('SendMoney recipient response binding', () => {
     act(() => tree.unmount());
   });
 
+  it('asks the banks again from Try again after the name check was unavailable', async () => {
+    jest.useFakeTimers();
+    loadBankCatalogue();
+    mockResolveBank
+      .mockResolvedValueOnce({ success: false, message: 'The bank could not verify the recipient right now. Try again shortly.' })
+      .mockResolvedValueOnce({ success: true, matches: [{ bank: 'bank-a', bank_name: 'Bank A', name: 'Ada Eze' }] });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<SendMoney />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => { control(tree, 'Account number').props.onChangeText('0123456789'); });
+    await act(async () => { jest.advanceTimersByTime(600); await Promise.resolve(); await Promise.resolve(); });
+    expect(tree.root.findAllByType(Text).some((n) => String(n.props.children).startsWith('The bank could not verify'))).toBe(true);
+    await act(async () => { pressText(tree, 'Try again'); });
+    await act(async () => { jest.advanceTimersByTime(600); await Promise.resolve(); await Promise.resolve(); });
+    expect(mockResolveBank.mock.calls).toEqual([['0123456789'], ['0123456789']]);
+    expect(tree.root.findAllByType(Text).some((n) => n.props.children?.[1] === 'Ada Eze' || n.props.children === '✓ Ada Eze')).toBe(true);
+    act(() => tree.unmount());
+  });
+
   it('keeps bank transfer disabled when manual holder-name verification fails', async () => {
     jest.useFakeTimers();
     loadBankCatalogue();
