@@ -57,7 +57,9 @@
     .a-box { display: flex; align-items: center; gap: 9px; background: var(--surface2); border: 1px solid var(--line); border-radius: 14px; padding: 9px 13px; min-height: 48px; }
     .a-box:focus-within { border-color: var(--brand); background: var(--surface); }
     .a-box.bad { border-color: var(--red); }
-    .a-box input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: none; padding: 0; font: 500 14px "Manrope", system-ui, sans-serif; color: var(--ink1); }
+    .a-box input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: none; padding: 0; font: 500 16px "Manrope", system-ui, sans-serif; color: var(--ink1); }
+    .a-box:focus-within { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-tint); }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
     .a-box input::placeholder { color: var(--ink3); opacity: 1; font-size: 13px; }
     .a-box input:disabled { color: var(--ink2); -webkit-text-fill-color: var(--ink2); opacity: 1; }
     /* iOS zooms the page when a focused field's text is under 16px. */
@@ -93,6 +95,11 @@
     .a-addr .two > :first-child { width: 96px; flex: none; }
     .a-addr .two > :last-child { flex: 1; min-width: 0; }
     .a-addr .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 360px) {
+      .a-addr .pair { grid-template-columns: minmax(0, 1fr); }
+      .a-code-foot { flex-wrap: wrap; }
+      .a-top-row { flex-wrap: wrap; }
+    }
     .a-box .suf { display: grid; flex: none; }
     .a-addr .pair .a-box { padding-right: 10px; gap: 6px; }
     .a-addr .pair .a-box input::placeholder { font-size: 12px; }
