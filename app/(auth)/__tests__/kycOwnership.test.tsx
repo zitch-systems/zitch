@@ -625,3 +625,25 @@ describe('the email from sign-up (Verify me, 17 Nov 2026)', () => {
     act(() => tree.unmount());
   });
 });
+
+it('never tells an account already on Tier 2 that Tier 2 is unavailable', async () => {
+  mockParams.verify_identity = '';
+  mockApiJson.mockResolvedValue({ ...state, tier: 2, bvn_verified: true, nin_verified: true, face_verified: true,
+    email_verified: true, account_provider: 'partnership', bank_upgrade_required: true, tier2_face_available: false });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Kyc />); });
+  const output = JSON.stringify(tree.toJSON());
+  expect(output).not.toContain('temporarily unavailable');
+  expect(tree.root.findByProps({ accessibilityLabel: 'Face verification, Verified' })).toBeTruthy();
+  act(() => tree.unmount());
+});
+
+it('still tells a Tier 1 account that Tier 2 is unavailable', async () => {
+  mockParams.verify_identity = '';
+  mockApiJson.mockResolvedValue({ ...state, tier: 1, bvn_verified: true, email_verified: true,
+    account_provider: 'partnership', bank_upgrade_required: true, tier2_face_available: false });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Kyc />); });
+  expect(JSON.stringify(tree.toJSON())).toContain('Tier 2 verification is temporarily unavailable');
+  act(() => tree.unmount());
+});

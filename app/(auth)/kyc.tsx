@@ -836,7 +836,11 @@ const Kyc = () => {
         }
 
         if (hasTier1Identity) {
-          if (tier2Unavailable && (needsBankUpgrade || !status.face_verified)) todo.push(<Tier2Unavailable key="t2-off" />);
+          // "Tier 2 is temporarily unavailable" only matters to someone who still
+          // needs Tier 2. An account already on Tier 2 or above was shown it for
+          // nothing whenever the face-check service was off (5 Dec 2026).
+          if (tier2Unavailable && tier >= 2) { if (status.face_verified) done.push({ key: 'face', icon: 'user', color: C_SELFIE, title: 'Face verification', sub: 'Verified' }); }
+          else if (tier2Unavailable && (needsBankUpgrade || !status.face_verified)) todo.push(<Tier2Unavailable key="t2-off" />);
           else if (needsBankUpgrade) todo.push(<MethodCard key="t2" id="upgrade" icon="user" color={C_SELFIE} title="Tier 2 · Face verification" sub="Your BVN and NIN, then a live face check" badge="Next" />);
           // Zitch's own limiter (17 Nov 2026): the tap asks where it stands
           // (useTierClaim): confirmed applies now, refused opens "Details need review".
