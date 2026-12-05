@@ -42,7 +42,7 @@ from wallet.services import (attach_existing_bank_account, get_or_create_wallet,
                              wema_account_reference)
 
 from .models import (
-    IdentityProof, LoginChallenge, OTP, AccessToken, PremblyFaceSession, PushDevice, RefreshToken, User, hash_identifier,
+    IdentityProof, LoginChallenge, OTP, AccessToken, PushDevice, RefreshToken, User, hash_identifier,
     password_rejection, record_identity_proof, rehydrate_verified_identity_flags,
 )
 
@@ -345,11 +345,8 @@ def signin_face_start(request):
     row, refusal = _open_challenge(request)
     if refusal:
         return refusal
-    result = start_tier2_liveness(row.user, purpose="login")
-    if result.get("success") and result.get("session"):
-        session = PremblyFaceSession.objects.filter(
-            user=row.user, state=result["session"], purpose="login").first()
-        LoginChallenge.objects.filter(pk=row.pk).update(face_session=session)
+    # Each challenge gets its own session, linked to it as it is created.
+    result = start_tier2_liveness(row.user, purpose="login", challenge=row)
     return JsonResponse(result, status=503 if result.get("unavailable") else
                         202 if result.get("pending") else 200 if result.get("success") else 409)
 
@@ -366,7 +363,10 @@ def signin_face_status(request):
     if refusal:
         return refusal
     session = str(request.data.get("session") or "")
-    if row.face_session_id is None or str(row.face_session.state) != session:
+    # The session must be this challenge's own: one linked to another sign-in as
+    # well (as sessions were before each challenge got its own) opens neither.
+    if (row.face_session_id is None or str(row.face_session.state) != session
+            or LoginChallenge.objects.filter(face_session_id=row.face_session_id).exclude(pk=row.pk).exists()):
         return fail("Start the face check again.", status=409, code="face_session_mismatch")
     result = verify_tier2_liveness(row.user, {"session": session}, purpose="login")
     if not result.get("success"):
