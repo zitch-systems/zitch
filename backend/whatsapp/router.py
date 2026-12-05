@@ -1402,7 +1402,10 @@ def parse_amount(text: str) -> Decimal | None:
     # the row was stored as 100.56 while the wallet moved by 100.555, the purchase
     # was then refused as a mismatch and refunded, and each attempt left the
     # customer a kobo ahead with the ledger out of step with the balance.
-    val = val.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    # Only an amount finer than a kobo is touched; "5000" stays "5000" so the
+    # stored form of an ordinary amount does not change.
+    if val.as_tuple().exponent < -2:
+        val = val.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
     return val if val > 0 else None
 
 
