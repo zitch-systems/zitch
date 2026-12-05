@@ -102,14 +102,18 @@ class Command(BaseCommand):
         # ours vs theirs and `--apply` takes theirs. A stale code here surfaces to
         # the user as "account enquiry failed", never as a bank problem.
         # Heritage Bank is deliberately absent (licence revoked June 2024).
-        # Logos are served from the ichtrojan/nigerian-banks repo (the backing
-        # store of nigerianbanks.xyz); every referenced file was verified to
-        # exist. Blank logo -> the app renders a colored monogram instead.
+        # Logos are served from our own site, zitch.ng/assets/banks/ (Cloudflare,
+        # cached at the edge): 96 px copies of the ichtrojan/nigerian-banks files
+        # (the backing store of nigerianbanks.xyz). Fetching the originals from
+        # raw.githubusercontent.com made the picker slow — some were 100-200 KB —
+        # and a throttled request fell back to a monogram. The app also bundles
+        # these same files (lib/bankLogos.ts), so new builds need no download.
+        # Blank logo -> the app renders a colored monogram instead.
         # `popular` marks the high-volume banks the auto-detect name-enquiry
         # sweep probes (see transfers.services.detect_account_banks) — sweeping
         # all ~40 banks per typed account would be slow and costly.
         from transfers.models import Bank
-        LOGO = "https://raw.githubusercontent.com/ichtrojan/nigerian-banks/master/logos/{}.png".format
+        LOGO = "https://zitch.ng/assets/banks/{}.png".format
         BANKS = [
             # code, name, color, bank_code, logo, popular
             ("access", "Access Bank", "#F68B1F", "044", LOGO("access-bank"), True),

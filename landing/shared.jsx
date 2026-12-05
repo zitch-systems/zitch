@@ -65,11 +65,11 @@
   // Real Zitch logo — ribbon mark (transparent) by default, circular badge via `badge`
   function ZMark({ size = 40, glow = false, badge = false }) {
     if (badge) {
-      return React.createElement('img', { src: 'assets/brand/zitch-badge.png', width: size, height: size, alt: 'Zitch',
+      return React.createElement('img', { src: 'assets/brand/zitch-badge.png?v=coil', width: size, height: size, alt: 'Zitch',
         style: { borderRadius: '50%', objectFit: 'cover', display: 'block',
           filter: glow ? 'drop-shadow(0 10px 26px rgba(92,245,235,.45))' : 'none' } });
     }
-    return React.createElement('img', { src: 'assets/brand/zitch-mark.png', width: size, height: 'auto', alt: 'Zitch',
+    return React.createElement('img', { src: 'assets/brand/zitch-mark.png?v=coil', width: size, height: 'auto', alt: 'Zitch',
       style: { display: 'block',
         filter: glow ? 'drop-shadow(0 6px 18px rgba(92,245,235,.5))' : 'none' } });
   }

@@ -4,6 +4,7 @@ import ZIcon from '@/components/design/ZIcon';
 import { Sheet, Btn, Money, money, Field } from '@/components/design/ui';
 import { Naira, NText } from '@/components/design/Naira';
 import { formatAmountInput } from '@/lib/format';
+import { bundledBankLogo } from '@/lib/bankLogos';
 import { normalizeAmountInput } from '@/lib/amounts';
 import { useTheme, font, iconTint } from '@/lib/theme';
 import { router } from 'expo-router';
@@ -140,12 +141,27 @@ export const AmountField = ({
 // Bank logo badge: the bank's real logo (served by the API) on a white tile,
 // falling back to a colored monogram square when there's no logo URL or the
 // image fails to load — the picker never shows a blank/broken image.
-export const BankLogo = ({ name, color, logo, size = 36 }: { name: string; color: string; logo?: string; size?: number }) => {
+export const BankLogo = ({ name, color, logo, code, size = 36 }: { name: string; color: string; logo?: string; code?: string; size?: number }) => {
   const { c } = useTheme();
   // Track WHICH uri failed (not a plain boolean): the same mounted instance is
   // reused when the user switches banks (e.g. the field prefix), and one bank's
   // broken logo must not blank out the next bank's working one.
   const [failedUri, setFailedUri] = useState('');
+  // The common banks' logos ship inside the app: drawn on the first frame, with
+  // no download that could arrive late, flash, or fail into a monogram.
+  const bundled = bundledBankLogo(code, logo);
+  if (bundled) {
+    return (
+      <View
+        style={{
+          width: size, height: size, borderRadius: size * 0.3, backgroundColor: '#fff',
+          borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+        }}
+      >
+        <Image source={bundled} fadeDuration={0} resizeMode="contain" style={{ width: size * 0.72, height: size * 0.72 }} />
+      </View>
+    );
+  }
   if (logo && failedUri !== logo) {
     return (
       <View
