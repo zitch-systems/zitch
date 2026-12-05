@@ -1119,7 +1119,7 @@ def pending_card_fundings(cutoff):
 
 
 @db_transaction.atomic
-def reverse_transfer(reference: str) -> Transaction | None:
+def reverse_transfer(reference: str, *, only_if_pending: bool = False) -> Transaction | None:
     """Refund a settled outbound transfer the provider later failed/reversed.
 
     Bank payouts are settled optimistically on send, so the disbursement webhook
@@ -1127,6 +1127,12 @@ def reverse_transfer(reference: str) -> Transaction | None:
     call (while the row is still Successful/Pending) credits the money back and
     marks it Failed — duplicate webhooks can't double-refund. Returns the row if
     this call performed the reversal, else None.
+
+    `only_if_pending` is for callers acting on a status they read BEFORE taking
+    this lock (the reconcile cron). Between its read and this lock a verified
+    success callback may have settled the row; refunding it then would pay the
+    customer back for money that did reach the recipient. Such a row is left as
+    it is and logged for review instead.
     """
     txn = (
         Transaction.objects.select_for_update()
@@ -1135,6 +1141,10 @@ def reverse_transfer(reference: str) -> Transaction | None:
     )
     if (txn is None or txn.transaction_status == Transaction.FAILED
             or _active_reversal_quarantine(txn)):
+        return None
+    if only_if_pending and txn.transaction_status != Transaction.PENDING:
+        log.warning("payout_failure_after_settlement_held reference=%s status=%s",
+                    reference, txn.transaction_status)
         return None
     wallet = Wallet.objects.select_for_update().get(user=txn.user)
     wallet.balance += txn.amount
