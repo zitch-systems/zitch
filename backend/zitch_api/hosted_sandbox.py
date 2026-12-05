@@ -3,7 +3,8 @@ import os
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from secrets import compare_digest
+from secrets import compare_digest, token_hex
+from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError, transaction
 from django.http import Http404, HttpResponse
@@ -83,6 +84,50 @@ def refresh_sandbox_wallet(user):
     if wallet.balance < SANDBOX_WALLET_TARGET:
         credit(user, SANDBOX_WALLET_TARGET - wallet.balance,
                "Sandbox test wallet refill", meta={"sandbox_refill": True})
+
+
+@ratelimit("hosted_electricity_probe", limit=20, window=600)
+@api
+def test_electricity_provider(request):
+    """Run an isolated VTpass sandbox electricity probe without Zitch ledger locks."""
+    sandbox_guard()
+    data = request.data
+    supplied = str(data.get("code") or "")
+    if not compare_digest(supplied.encode(), os.environ["ZITCH_SANDBOX_ACCESS_CODE"].encode()):
+        return fail("Incorrect sandbox access code", status=401)
+    from utility.views import DISCO_NAMES
+
+    disco = str(data.get("disco") or "")
+    if disco not in DISCO_NAMES:
+        return fail("Select a valid electricity provider")
+    service = f"{DISCO_NAMES[disco].lower()}-electric"
+    meter = str(data.get("meter") or "1111111111111").strip()
+    try:
+        amount = Decimal(str(data.get("amount") or "2000"))
+    except InvalidOperation:
+        return fail("Enter a valid amount")
+    if not amount.is_finite() or amount < Decimal("1000"):
+        return fail("Minimum amount is ₦1,000")
+    verified = vtpass.verify(service, meter, "prepaid")
+    if not verified.get("success"):
+        return ok(provider=DISCO_NAMES[disco], verified=False,
+                  provider_success=False, message=verified.get("message", "Verification failed"))
+    request_id = timezone.now().astimezone(ZoneInfo("Africa/Lagos")).strftime("%Y%m%d%H%M") + token_hex(12)
+    response = vtpass._request("POST", "pay", json={
+        "request_id": request_id, "serviceID": vtpass.provider_id(service),
+        "billersCode": meter, "variation_code": "prepaid", "amount": str(amount),
+        "phone": "08011111111",
+    })
+    outcome = vtpass._outcome(response, request_id, prepaid=True)
+    content = response.get("content")
+    content = content if isinstance(content, dict) else {}
+    provider_txn = content.get("transactions")
+    provider_txn = provider_txn if isinstance(provider_txn, dict) else {}
+    return ok(provider=DISCO_NAMES[disco], verified=True, request_id=request_id,
+              provider_code=str(response.get("code") or ""),
+              provider_status=str(provider_txn.get("status") or ""),
+              provider_success=bool(outcome.get("success")), pending=bool(outcome.get("pending")),
+              message=outcome.get("message", ""), token=outcome.get("token", ""))
 
 
 @ratelimit("hosted_sandbox_session", limit=8, window=300)
@@ -246,6 +291,7 @@ def payment_status(request):
 urlpatterns = [
     path("sandbox/", page),
     path("sandbox/session/", start_session),
+    path("sandbox/electricity/test/", test_electricity_provider),
     path("sandbox/status/", payment_status),
     path("sandbox/exams/list/", list_exams),
     path("sandbox/exams/buy/", buy_exam),
