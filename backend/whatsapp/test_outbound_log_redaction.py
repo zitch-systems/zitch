@@ -38,6 +38,10 @@ class OutboundLogRedactionTests(TestCase):
         text = "💰 Your Zitch balance is now ₦5,000.00. Reply *menu* for options."
         self.assertEqual(redact_outbound_log(text), text)
 
+    def test_words_after_pin_are_not_mistaken_for_an_exam_pin(self):
+        text = "🔐 Set your transaction PIN whenever you like. Your PIN protects payments."
+        self.assertEqual(redact_outbound_log(text), text)
+
     def test_inbound_split_codes_and_code_sentences_are_masked(self):
         from whatsapp.views import _PIN_RE, _redact_chat_log
 

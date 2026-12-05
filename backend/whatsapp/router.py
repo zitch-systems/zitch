@@ -459,7 +459,8 @@ _OUT_LINK_RE = re.compile(r"(https?://[^\s]*?/(?:a|s|scan|wa/approve|wa/verify|w
 # Electricity token: 20 digits, usually grouped in fours.
 _OUT_TOKEN_RE = re.compile(r"(Token:\*?\s*)(\d[\d -]{8,}\d)")
 # Exam PINs come back from the biller as "PIN <value>" (utility/vtpass._exam_pins).
-_OUT_EXAM_PIN_RE = re.compile(r"(\bPIN\s+)([0-9A-Za-z][0-9A-Za-z-]{5,})")
+# A value always has a digit, so ordinary copy ("your PIN whenever ...") is kept.
+_OUT_EXAM_PIN_RE = re.compile(r"(\bPIN\s+)(?=[0-9A-Za-z-]*\d)([0-9A-Za-z][0-9A-Za-z-]{5,})")
 
 
 def redact_outbound_log(text: str) -> str:
