@@ -52,7 +52,10 @@ def refresh_sandbox_wallet(user):
     must not prevent the shared synthetic wallet from being used again.
     """
     cutoff = timezone.now() - STALE_SANDBOX_EXAM_AGE
-    stale = list(Transaction.objects.select_for_update().filter(
+    # A concurrent status/reconciliation request may already own one of these
+    # rows while it waits on the provider.  Opening the test wallet must not
+    # queue behind that external call; leave the busy row for the next refresh.
+    stale = list(Transaction.objects.select_for_update(skip_locked=True).filter(
         user=user,
         transaction_status=Transaction.PENDING,
         created__lt=cutoff,
