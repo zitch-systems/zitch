@@ -7,16 +7,21 @@ Each class is one thing a customer saw that was wrong:
 - a bank outage during a chat transfer threw the details away, before or after
   the PIN;
 - a meter or smartcard check that never reached the provider blamed the number;
-- a new request typed at an airtime/data step was ignored.
+- a new request typed at an airtime/data step was ignored;
+- the sign-in nudge, the timeout notice and a failed face-check link said the
+  wrong thing.
 """
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
-from wallet.models import Transaction
+from wallet.models import Transaction, WemaFaceSession
 from whatsapp import router
-from whatsapp.models import PendingAction
+from whatsapp.models import PendingAction, WaOnboarding
 from whatsapp.test_chat_followups import ACCOUNT, ChatTestCase, NAME_ENQUIRY, _out
+from whatsapp.test_face_kyc import FACE_ON, VERIFIED_BVN
 from whatsapp.test_flows import MSISDN, _make_user
 
 #: A provider that could not be asked at all.
@@ -322,3 +327,56 @@ class VtuStepRerouteTests(TestCase):
         router._advance_pick_service(pa, self.user, MSISDN, "hmm")
         self.assertIn("Reply 1 for Airtime or 2 for Data", _said(before))
         self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())
+
+
+# --------------------------------------------------------------------------- #
+# 7-9. Sign-in nudge, timeout notice, face-check link
+# --------------------------------------------------------------------------- #
+class SmallCopyTests(TestCase):
+
+    def test_the_sign_in_nudge_does_not_say_email_code(self):
+        from whatsapp.login_flow import STATES
+
+        ob = WaOnboarding.objects.create(msisdn=MSISDN, step=STATES[0], payload={},
+                                         expires_at=timezone.now() + timedelta(minutes=10))
+        before = len(_out())
+        router._advance_onboarding(ob, MSISDN, "hello")
+        out = _said(before)
+        self.assertIn("sign-in code", out)
+        self.assertNotIn("email code", out)
+
+    def _expire(self, user, action_type, state):
+        pa = router._new_flow(user, MSISDN, action_type, state, {})
+        PendingAction.objects.filter(pk=pa.pk).update(
+            expires_at=timezone.now() - timedelta(seconds=1))
+        before = len(_out())
+        self.assertTrue(router._announce_timeout(MSISDN))
+        return _said(before)
+
+    def test_only_a_money_flow_timeout_says_nothing_was_charged(self):
+        user = _make_user()
+        self.assertIn("nothing was charged", self._expire(user, "transfer", "amount"))
+        out = self._expire(user, "beneficiary", router.BENEFICIARY_STATE)
+        self.assertIn("That request timed out", out)
+        self.assertNotIn("charged", out)
+
+
+@override_settings(WEMA=FACE_ON)
+class FaceLinkSendFailureTests(TestCase):
+
+    def test_a_link_that_did_not_send_is_said_and_the_step_stays(self):
+        from whatsapp.test_face_kyc import MSISDN as FACE_MSISDN, _user
+
+        user = _user()
+        pa = PendingAction.objects.create(
+            user=user, msisdn=FACE_MSISDN, action_type="kyc", state=router.FACE_ID_STATE,
+            payload={}, expires_at=router._flow_deadline(router.FACE_ID_STATE))
+        with patch.object(router, "send_cta_url", return_value={"success": False}), \
+                patch.object(router, "reply") as rep, \
+                patch.object(router, "_kyc_next") as moved_on:
+            router._kyc_send_face_link(pa, user, FACE_MSISDN, "bvn", VERIFIED_BVN)
+        moved_on.assert_not_called()
+        self.assertIn("couldn't send the face check link", rep.call_args.args[1])
+        pa.refresh_from_db()
+        self.assertEqual(pa.state, router.FACE_ID_STATE)
+        self.assertFalse(WemaFaceSession.objects.filter(user=user).exists())

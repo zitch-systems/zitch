@@ -1435,6 +1435,13 @@ def _current_action(msisdn: str) -> PendingAction | None:
             action_type__in=_BROWSER_ACTIONS).order_by("-created").first()
 
 
+#: Flows that end in a charge: a payment, a purchase, or the step choosing one.
+_MONEY_FLOWS = frozenset((
+    "transfer", "airtime", "data", "electricity", "cable", "exam", "convert",
+    "savings_create", "loan_repay", "qr", "pick_service",
+))
+
+
 def _announce_timeout(msisdn: str) -> bool:
     """Tell the customer their flow ran out of time, then clear it. Returns
     whether anything had in fact expired.
@@ -1470,8 +1477,11 @@ def _announce_timeout(msisdn: str) -> bool:
         return True
     mins = int((PIN_TTL if armed else FLOW_TTL).total_seconds() // 60)
     what = "That payment wasn't confirmed in time" if armed else "That request timed out"
-    reply(msisdn, f"⌛ {what} - it expired after {mins} minute{'' if mins == 1 else 's'} "
-                  "and nothing was charged.\n\nStart again whenever you're ready.")
+    # Only a flow that could have charged something says nothing was: saying it
+    # after editing a saved recipient reads as if money had been at stake.
+    charged = " and nothing was charged" if stale.action_type in _MONEY_FLOWS else ""
+    reply(msisdn, f"⌛ {what} - it expired after {mins} minute{'' if mins == 1 else 's'}"
+                  f"{charged}.\n\nStart again whenever you're ready.")
     return True
 
 
@@ -2468,7 +2478,8 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
                                  "connected yet. Contact Zitch support and we'll verify it's you "
                                  "and help you choose a new PIN. Never send your PIN in this chat."
                          + _support_suffix())
-        return reply(msisdn, "Enter your email code and PIN only in the secure sign-in form above. "
+        # "Sign-in code", not "email code": the code may have gone by SMS.
+        return reply(msisdn, "Enter your sign-in code and PIN only in the secure sign-in form above. "
                      "Never send them in chat. Reply *cancel* to restart.")
     if not _chat_signup_allowed():
         _clear_onboarding(msisdn)
@@ -4701,7 +4712,7 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
     # in their history forever - while also looking exactly like the phishing
     # messages we tell people to ignore. The CTA opens in WhatsApp's own browser
     # with only the label showing.
-    send_cta_url(
+    sent = send_cta_url(
         msisdn,
         "🤳 *One last step - the face check*\n\n"
         "Your bank runs this check on their own secure page. Your photo never "
@@ -4713,6 +4724,16 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
         # query string; send_cta_url's ordinary fallback would put it in the thread
         # in clear, permanently, which is the exact thing the button exists to stop.
         allow_text_fallback=False)
+    if not sent.get("success"):
+        # Nothing arrived, so nothing moves on: the step stays where it was and
+        # the unused session goes, as in _send_identity_face_option. Moving on
+        # here left the customer waiting for a link that never came.
+        log.warning("wa_face_link_send_failed user=%s kind=%s", user.pk, kind)
+        if not session.is_account_recovery:
+            session.delete()
+        return reply(msisdn, "⚠️ We couldn't send the face check link just now. Send your "
+                             f"{kind.upper()} again in a few minutes to retry, or reply "
+                             "\"cancel\".")
     _touch(pa, state="idle", payload=pa.payload)
     return _kyc_next(pa, user, msisdn)
 
