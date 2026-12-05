@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Animated, RefreshControl, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { ZCoil } from '@/components/design/Loading';
-import { decide, PullCoil, TopPart, usePull } from '@/components/design/coilPull';
+import { PullCoil, SIDEWAYS, SLOP, startsPull, TopPart, usePull } from '@/components/design/coilPull';
 
 export type CoilRefreshProps = ScrollViewProps & {
   refreshing: boolean;
@@ -36,24 +36,30 @@ export const CoilRefreshScrollView = ({ refreshing, onRefresh, children, onScrol
   const pullingNow = useRef(false);
   const p = usePull(refreshing, onRefresh);
   const startY = useRef(0);
-  const active = useRef(false);
 
+  const pullingTop = useRef(false);
+
+  // Started by the gesture library once the finger has gone SLOP down; going up
+  // or sideways first gives the touch up. (A manually activated gesture, as this
+  // was until 5 Dec 2026, never starts on a phone when its callbacks run on the
+  // JS thread: see CoilRefresh.android.tsx.)
   const topPan = useMemo(() => Gesture.Pan()
     .withTestId('coil-pull-top')
     .runOnJS(true)
-    .manualActivation(true)
-    .onTouchesDown((e) => { startY.current = e.allTouches[0]?.absoluteY ?? 0; })
-    .onTouchesMove((e, manager) => {
-      if (active.current) return;
-      const dy = (e.allTouches[0]?.absoluteY ?? startY.current) - startY.current;
-      const d = decide(dy, { onTop: true, scrollY: 0, busy: p.busy() || pullingNow.current });
-      if (d === 'scroll') manager.fail();
-      else if (d === 'pull') manager.activate();
+    .activeOffsetY(SLOP)
+    .failOffsetY(-SLOP)
+    .failOffsetX([-SIDEWAYS, SIDEWAYS])
+    .onBegin((e) => { startY.current = e.absoluteY; })
+    .onStart(() => {
+      pullingTop.current = startsPull({ onTop: true, scrollY: 0, busy: p.busy() || pullingNow.current });
+      if (pullingTop.current) p.begin();
     })
-    .onStart(() => { active.current = true; p.begin(); })
-    .onUpdate((e) => p.move(e.translationY))
-    .onEnd(() => { p.end(); })
-    .onFinalize((_e, success) => { active.current = false; if (!success) p.cancel(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+    .onUpdate((e) => { if (pullingTop.current) p.move(e.absoluteY - startY.current); })
+    .onEnd(() => { if (pullingTop.current) p.end(); })
+    .onFinalize((_e, success) => {
+      if (pullingTop.current && !success) p.cancel();
+      pullingTop.current = false;
+    }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const track = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const pulled = e.nativeEvent.contentOffset.y < -2;

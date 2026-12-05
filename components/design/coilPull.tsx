@@ -23,6 +23,9 @@ export const HOLD = 60;
 /** The finger must travel this far down before a pull starts. */
 export const SLOP = 10;
 
+/** A finger that drifts this far sideways first is swiping, not pulling. */
+export const SIDEWAYS = 24;
+
 /** Harder to pull the further it goes, never past PULL_MAX. */
 export const rubber = (d: number) => PULL_MAX * (1 - Math.exp(-d / (PULL_MAX * 1.6)));
 
@@ -39,6 +42,15 @@ export const decide = (dy: number, { onTop, scrollY, busy }: { onTop: boolean; s
   if (dy > SLOP) return 'pull';
   return 'wait';
 };
+
+/**
+ * Whether a downward drag that has just started is a pull (Android and the still
+ * part on iOS, where the gesture library has already seen the finger go SLOP
+ * down). On the still part at the top any such drag is; on the scrolling part
+ * only with the list at its top; never while the screen is reloading.
+ */
+export const startsPull = ({ onTop, scrollY, busy }: { onTop: boolean; scrollY: number; busy: boolean }) =>
+  !busy && (onTop || scrollY <= 1);
 
 /**
  * The pull's state: how far the content has moved, whether the coil shows, and

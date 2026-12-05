@@ -4,7 +4,7 @@ import renderer, { act } from 'react-test-renderer';
 import 'react-native-gesture-handler/jestSetup';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import { State } from 'react-native-gesture-handler';
-import { decide, SLOP } from '@/components/design/coilPull';
+import { decide, SLOP, startsPull } from '@/components/design/coilPull';
 import { CoilRefreshScrollView } from '@/components/design/CoilRefresh';
 
 // 17 Nov 2026: "dragging down on the home wallet and card screen should reload the
@@ -29,12 +29,38 @@ describe('when a drag becomes a pull', () => {
   });
 });
 
+describe('when a drag the gesture library has started is a pull (Android, iOS top)', () => {
+  it('is one on the still part whatever the list is doing, and on the list only at its top', () => {
+    expect(startsPull({ onTop: true, scrollY: 400, busy: false })).toBe(true);
+    expect(startsPull({ onTop: false, scrollY: 0, busy: false })).toBe(true);
+    expect(startsPull({ onTop: false, scrollY: 40, busy: false })).toBe(false);
+  });
+  it('is never one while the screen is reloading', () => {
+    expect(startsPull({ onTop: true, scrollY: 0, busy: true })).toBe(false);
+  });
+});
+
+// The finger goes down 300 points from the top and travels `dy` down.
 const pull = (id: string, dy: number) => fireGestureHandler(getByGestureTestId(id), [
-  { state: State.BEGAN, translationY: 0 },
-  { state: State.ACTIVE, translationY: dy / 2 },
-  { state: State.ACTIVE, translationY: dy },
-  { state: State.END, translationY: dy },
+  { state: State.BEGAN, y: 300, absoluteY: 300 },
+  { state: State.ACTIVE, y: 300 + dy / 2, absoluteY: 300 + dy / 2 },
+  { state: State.ACTIVE, y: 300 + dy, absoluteY: 300 + dy },
+  { state: State.END, y: 300 + dy, absoluteY: 300 + dy },
 ]);
+
+it('iOS: the still top\'s pull is started by the gesture library, not from touch callbacks', () => {
+  let tree!: renderer.ReactTestRenderer;
+  act(() => {
+    tree = renderer.create(
+      <CoilRefreshScrollView refreshing={false} onRefresh={jest.fn()} top={<Text>Good morning</Text>}><Text>Pay a bill</Text></CoilRefreshScrollView>,
+    );
+  });
+  const { config, handlers } = getByGestureTestId('coil-pull-top') as unknown as { config: Record<string, unknown>; handlers: Record<string, unknown> };
+  expect(config.manualActivation).toBeFalsy();
+  expect(config.activeOffsetYStart ?? config.activeOffsetYEnd).toBe(SLOP);
+  expect(handlers.onTouchesMove).toBeUndefined();
+  act(() => tree.unmount());
+});
 
 it('iOS: a long drag down on the still top refreshes, a short one does not', () => {
   const onRefresh = jest.fn();
