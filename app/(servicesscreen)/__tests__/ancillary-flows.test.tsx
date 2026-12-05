@@ -262,6 +262,41 @@ it('retains a zero freeze and decimal limits without rounding, and sends a canon
   expect(mockApiJson).toHaveBeenCalledWith('/api/limits/transaction/', { limit: '1234.56', pin: '246810' });
 });
 
+it('keeps the PIN sheet open with the message after a mistyped PIN, then saves on the right one', async () => {
+  mockApiJson.mockResolvedValue(limitState);
+  await render(<Limits />);
+  await act(async () => { tree!.root.findByType(Field).props.onChangeText('20000'); });
+  await press('Save limit');
+  mockApiJson.mockResolvedValueOnce({ success: false, code: 'pin_incorrect', message: 'Incorrect PIN. 2 attempts left.' });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('111111'); });
+  expect(tree!.root.findByType(PinSheet).props.open).toBe(true);
+  expect(tree!.root.findByType(PinSheet).props.error).toBe('Incorrect PIN. 2 attempts left.');
+  expect(tree!.root.findByType(PinSheet).props.busy).toBe(false);
+  expect(notify).not.toHaveBeenCalled();
+
+  mockApiJson.mockResolvedValueOnce({ success: true, message: 'Transaction limit updated' });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('246810'); });
+  expect(mockApiJson).toHaveBeenLastCalledWith('/api/limits/', {}, 10000);
+  expect(mockApiJson).toHaveBeenCalledWith('/api/limits/transaction/', { limit: '20000', pin: '246810' });
+  expect(tree!.root.findByType(PinSheet).props.open).toBe(false);
+  expect(notify).toHaveBeenCalledWith('Saved', 'Transaction limit updated');
+});
+
+it('still removes the limit on the retry after a wrong PIN, and opens a fresh sheet without the old error', async () => {
+  mockApiJson.mockResolvedValue({ ...limitState, self_txn_limit: '10000.00', transaction_limit: '10000.00' });
+  await render(<Limits />);
+  await press('Remove my limit');
+  mockApiJson.mockResolvedValueOnce({ success: false, code: 'pin_incorrect', message: 'Incorrect PIN' });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('111111'); });
+  expect(tree!.root.findByType(PinSheet).props.subtitle).toContain('remove your own limit');
+  mockApiJson.mockResolvedValueOnce({ success: true });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('246810'); });
+  expect(mockApiJson).toHaveBeenCalledWith('/api/limits/transaction/', { limit: 'off', pin: '246810' });
+
+  await press('Remove my limit');
+  expect(tree!.root.findByType(PinSheet).props.error).toBe('');
+});
+
 it('disables limit edits after a failed fetch and provides a retry', async () => {
   mockApiJson.mockResolvedValueOnce({ success: false, message: 'No connection' });
   await render(<Limits />);
