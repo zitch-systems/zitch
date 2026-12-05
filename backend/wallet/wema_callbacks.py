@@ -1349,7 +1349,7 @@ def _tell_whatsapp_face_retry(user_id: int, kind: str) -> None:
         from whatsapp.router import reply
         reply(msisdn, f"⚠️ Our partner bank could not confirm your {kind.upper()} face check just now. "
                       "Nothing was lost - open the same face check link again in a few minutes. "
-                      "If the link has expired, reply *6* for a new one.")
+                      "If the link has expired, reply *verify* for a new one.")
     except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
         log.warning("wa_face_retry_notify_failed user=%s", user_id, exc_info=True)
 

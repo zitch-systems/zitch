@@ -260,6 +260,26 @@ class FaceCallbackNotifiesChatTests(TestCase):
         self.assertNotIn("account is being created", message)
         self.assertNotIn("SMS code already sent", message)
 
+    def test_the_retry_message_names_the_reply_that_sends_a_new_face_link(self):
+        """Menu option 6 is Add money. The word that gets a new face check is
+        *verify*: it opens identity verification, which offers the face check."""
+        from wallet.wema_callbacks import _tell_whatsapp_face_retry
+        user = _user()
+        user.bvn_verified = user.nin_verified = False
+        user.bvn_hash = ""
+        user.tier = 0
+        user.save(update_fields=["bvn_verified", "nin_verified", "bvn_hash", "tier"])
+        with patch("whatsapp.router.reply") as reply:
+            _tell_whatsapp_face_retry(user.id, "bvn")
+        text = reply.call_args.args[1]
+        self.assertIn("reply *verify* for a new one", text)
+        self.assertNotIn("*6*", text)
+        with patch.object(router, "_face_step_available", return_value=True), \
+                patch.object(router, "reply"), \
+                patch.object(router, "reply_buttons") as buttons:
+            router.handle_inbound(MSISDN, "verify")
+        self.assertIn("bvn_face", [choice for choice, _label in buttons.call_args.args[2]])
+
     def test_verified_face_without_account_does_not_restart_identity_flow(self):
         from datetime import timedelta
         from django.utils import timezone
