@@ -534,6 +534,52 @@ class PinResetOtpTests(TestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_transaction_pin("246810"))
 
+    def _complete_reset(self):
+        pa, code, _ = self._reset()
+        self._submit(pa, number=code)
+        pa.refresh_from_db()
+        self._submit(pa, pin="246810")
+        pa.refresh_from_db()
+        with patch("utility.providers.send_email",
+                   return_value={"success": True}) as mail:
+            self._submit(pa, pin="246810")
+        return mail
+
+    def test_a_completed_reset_emails_the_owner_a_security_notice(self):
+        # The chat reset proves only possession of the phone number, so a SIM
+        # swap is enough. The verified email is the channel that does not move
+        # with the SIM, so the owner hears about it at once.
+        mail = self._complete_reset()
+        mail.assert_called_once()
+        to, subject, text = mail.call_args[0][:3]
+        self.assertEqual(to, "ada@zitch.test")
+        self.assertEqual(subject, "Your Zitch PIN was changed")
+        self.assertIn("changed on WhatsApp", text)
+        self.assertIn("If this wasn't you", text)
+        self.assertNotIn("246810", text + str(mail.call_args))   # never the PIN
+
+    def test_an_unverified_email_gets_no_notice(self):
+        # The chat reset itself requires a verified email; the helper still
+        # refuses to write to an address nobody proved.
+        from whatsapp.flows import _email_pin_changed_notice
+
+        self.user.email_verified = False
+        with patch("utility.providers.send_email") as mail:
+            _email_pin_changed_notice(self.user)
+        mail.assert_not_called()
+
+    def test_a_failed_notice_does_not_undo_the_reset(self):
+        pa, code, _ = self._reset()
+        self._submit(pa, number=code)
+        pa.refresh_from_db()
+        self._submit(pa, pin="246810")
+        pa.refresh_from_db()
+        with patch("utility.providers.send_email", side_effect=RuntimeError("down")):
+            done = self._submit(pa, pin="246810")
+        self.assertEqual(done["screen"], RESULT_SCREEN)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_transaction_pin("246810"))
+
     def test_three_wrong_codes_cancel_the_reset(self):
         from whatsapp.flows import CODE_RETRY, SUCCESS_SCREEN
 
