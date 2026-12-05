@@ -168,3 +168,33 @@ class TranscribeCapabilityTests(TestCase):
         for provider in ("openai", "groq"):
             with patch("whatsapp.llm.active_config", return_value={"provider": provider}):
                 self.assertTrue(llm.transcribes(), provider)
+
+
+class ReactionTests(TestCase):
+    """A thumbs-up on a receipt is not a request and gets no answer."""
+
+    def post(self, message):
+        import json
+
+        event = {"entry": [{"changes": [{"value": {"messages": [
+            {"from": "2348000000077", **message}]}}]}]}
+        return self.client.post("/webhooks/whatsapp", data=json.dumps(event),
+                                content_type="application/json")
+
+    def replies(self):
+        from whatsapp.models import WaMessageLog
+
+        return list(WaMessageLog.objects.filter(
+            msisdn="2348000000077", direction=WaMessageLog.OUT).values_list("text", flat=True))
+
+    def test_a_reaction_is_recorded_and_not_answered(self):
+        from whatsapp.models import WaMessageLog
+
+        self.post({"id": "r1", "type": "reaction", "reaction": {"message_id": "x", "emoji": "👍"}})
+        self.assertEqual(self.replies(), [])
+        self.assertTrue(WaMessageLog.objects.filter(
+            msisdn="2348000000077", direction=WaMessageLog.IN).exists())
+
+    def test_a_sticker_is_still_told_what_can_be_read(self):
+        self.post({"id": "s1", "type": "sticker", "sticker": {"id": "st"}})
+        self.assertEqual(self.replies(), [media.CANNOT_READ["other"]])

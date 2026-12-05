@@ -534,6 +534,10 @@ def _process(msg: dict) -> None:
             message_id=mid, msisdn=frm, logged_text=logged,
             payload={"is_text": is_text, "body": body, "flow_reply": is_flow_reply,
                      "list_reply": is_list_reply,
+                     # An emoji reaction to one of our messages (a thumbs-up on
+                     # a receipt) is not a request: answering it with "I can only
+                     # read text" is noise. Recorded, never answered.
+                     "silent": msg_type == "reaction",
                      "retired_setup_input": private_setup_input,
                      "media_kind": msg_type if media_id else "",
                      "media_id": media_id, "media_caption": media_caption},

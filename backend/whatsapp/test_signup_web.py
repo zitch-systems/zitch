@@ -728,6 +728,24 @@ class ChatTests(_LinkBase):
         self.assertFalse(rows.filter(state=OPEN).exists())
         self.assertFalse(any("bvn_sealed" in row.payload for row in rows))
 
+    def test_the_reply_8_routes_lead_to_the_link_until_the_identity_is_verified(self):
+        # The spend refusal and "set pin" both say "reply 8"; 8 must not open a
+        # second, different verification in the chat while the link is the way.
+        for text in ("8", "verify me", "set pin", "pin", "kyc", "limits"):
+            self.cta.reset_mock()
+            menu = self.inbound(text)
+            self.cta.assert_called_once()
+            menu.assert_not_called()
+        self.assertFalse(PendingAction.objects.filter(action_type="kyc").exists())
+
+    def test_a_verified_identity_without_a_pin_keeps_the_chat_routes(self):
+        self.user.bvn_verified = True
+        self.user.save(update_fields=["bvn_verified"])
+        self.cta.reset_mock()
+        self.inbound("8")
+        self.inbound("set pin")
+        self.cta.assert_not_called()
+
     @override_settings(WHATSAPP_FLOW=SIGNUP_ON)
     def test_with_the_flag_off_the_chat_never_sends_one(self):
         self.cta.reset_mock()
