@@ -62,6 +62,17 @@ class ShortApproveLinkTests(TestCase):
         self.assertEqual(page.status_code, 404)
         self.assertNotIn("waapprove", page.content.decode())
 
+    @override_settings(RATELIMIT_ENABLE=True)
+    def test_guessing_short_codes_is_rate_limited(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        client = Client()
+        statuses = [client.get(f"/a/zzzz{i:02d}").status_code for i in range(31)]
+        self.assertEqual(statuses[:30], [404] * 30)
+        self.assertEqual(statuses[30], 429)
+        cache.clear()
+
     @override_settings(ZITCH_LINKS={**LINKS, "SHORT_BASE": ""})
     def test_without_a_short_origin_the_long_link_stays(self):
         pa = _pending(self.user)
