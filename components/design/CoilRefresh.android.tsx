@@ -2,7 +2,7 @@ import React, { useMemo, useRef } from 'react';
 import { Animated, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { CoilRefreshProps } from '@/components/design/CoilRefresh';
-import { decide, PullCoil, TopPart, usePull } from '@/components/design/coilPull';
+import { PullCoil, SIDEWAYS, SLOP, startsPull, TopPart, usePull } from '@/components/design/coilPull';
 
 export { HOLD, PULL_MAX, TRIGGER } from '@/components/design/coilPull';
 
@@ -12,9 +12,9 @@ export { HOLD, PULL_MAX, TRIGGER } from '@/components/design/coilPull';
  * Android's scroll view does not bounce, so the pull is a pan gesture beside the
  * scroll, never instead of it. It covers the whole screen: the still part at the
  * top (`top`) and the scrolling part. On the still part any downward drag is a
- * pull; on the scrolling part only once the list is at its top. A finger that
- * moves up first, or a list that is not at the top, leaves the touch to the
- * scroll view untouched. The scrolling part slides down under the still part,
+ * pull; on the scrolling part only when the list is at its top as the drag
+ * starts. A finger that moves up or sideways first, or a list that is not at the
+ * top, leaves the touch to the scroll view untouched. The scrolling part slides down under the still part,
  * the coil grows in the gap, and past the trigger it turns there until the
  * screen has reloaded.
  */
@@ -24,34 +24,44 @@ export const CoilRefreshScrollView = ({ refreshing, onRefresh, children, onScrol
   const startY = useRef(0);
   const onTop = useRef(false);
   const topH = useRef(0);
-  const active = useRef(false);
+  const hasTop = useRef(false);
+  hasTop.current = !!top;
+  const pulling = useRef(false);
 
   const native = useMemo(() => Gesture.Native(), []);
+  // The gesture library decides when the drag starts: SLOP points down starts it,
+  // and going up or sideways first gives the touch up for good. Whether that drag
+  // is a pull is decided once, as it starts (startsPull).
+  //
+  // Until 5 Dec 2026 this was a manually activated gesture: the code called
+  // manager.activate() from the touch callbacks. With runOnJS that call does
+  // nothing on a phone (the library changes a gesture's state only from its UI
+  // thread), so the pull never started on Android. Tests passed because the test
+  // double starts the gesture itself.
   const pan = useMemo(() => Gesture.Pan()
     .withTestId('coil-pull')
     .runOnJS(true)
-    .manualActivation(true)
-    .onTouchesDown((e) => {
-      const t = e.allTouches[0];
-      startY.current = t?.absoluteY ?? 0;
+    .activeOffsetY(SLOP)
+    .failOffsetY(-SLOP)
+    .failOffsetX([-SIDEWAYS, SIDEWAYS])
+    .onBegin((e) => {
+      startY.current = e.absoluteY;
       // `y` is relative to this view, whose first child is the still part.
-      onTop.current = !!top && (t?.y ?? Infinity) < topH.current;
+      onTop.current = hasTop.current && e.y < topH.current;
     })
-    .onTouchesMove((e, manager) => {
-      if (active.current) return;   // already a pull: onUpdate follows the finger
-      const dy = (e.allTouches[0]?.absoluteY ?? startY.current) - startY.current;
-      const d = decide(dy, { onTop: onTop.current, scrollY: scrollY.current, busy: p.busy() });
-      if (d === 'scroll') manager.fail();
-      else if (d === 'pull') manager.activate();
+    .onStart(() => {
+      pulling.current = startsPull({ onTop: onTop.current, scrollY: scrollY.current, busy: p.busy() });
+      if (pulling.current) p.begin();
     })
-    .onStart(() => { active.current = true; p.begin(); })
-    .onUpdate((e) => p.move(e.translationY))
-    .onEnd(() => { p.end(); })
+    // Measured from where the finger went down, whatever the platform does to
+    // the gesture's own translation when it starts.
+    .onUpdate((e) => { if (pulling.current) p.move(e.absoluteY - startY.current); })
+    .onEnd(() => { if (pulling.current) p.end(); })
     .onFinalize((_e, success) => {
-      active.current = false;
-      if (!success) p.cancel();
+      if (pulling.current && !success) p.cancel();
+      pulling.current = false;
     })
-    .simultaneousWithExternalGesture(native), [native, top]); // eslint-disable-line react-hooks/exhaustive-deps
+    .simultaneousWithExternalGesture(native), [native]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const track = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollY.current = e.nativeEvent.contentOffset.y;
