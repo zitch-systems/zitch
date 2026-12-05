@@ -795,4 +795,38 @@ describe('SendMoney recipient response binding', () => {
     act(() => tree.unmount());
   });
 
+  const textShown = (tree: renderer.ReactTestRenderer, fragment: string) =>
+    tree.root.findAllByType(Text).some((node) => String(node.props.children).includes(fragment));
+
+  it.each([
+    ['the network fails', () => mockApiPost.mockRejectedValueOnce(new Error('offline'))],
+    ['the server refuses', () => mockApiPost.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ message: 'Down' }) })],
+  ])('says recipients could not load, not that there are none, when %s, and retries', async (_case, fail) => {
+    loadBankCatalogue();
+    fail();
+    mockApiPost.mockResolvedValueOnce({ ok: true, json: async () => ({ beneficiaries: [{ id: 1, name: 'Ada Eze', account_number: '0123456789', bank_name: 'Bank A', initials: 'AE', last_sent_at: '2026-12-01T10:00:00Z' }] }) });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<SendMoney />); });
+    expect(textShown(tree, 'We could not load your recipients')).toBe(true);
+    expect(textShown(tree, 'No recent transfers yet')).toBe(false);
+    await act(async () => { control(tree, 'Saved beneficiaries').props.onPress(); });
+    expect(textShown(tree, 'No saved beneficiaries yet')).toBe(false);
+
+    await act(async () => { control(tree, 'Retry loading recipients').props.onPress(); });
+    expect(mockApiPost).toHaveBeenCalledTimes(2);
+    await act(async () => { control(tree, 'Recent transfers').props.onPress(); });
+    expect(textShown(tree, 'Ada Eze')).toBe(true);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Retry loading recipients' })).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('still shows the empty state when the address book really is empty', async () => {
+    loadBankCatalogue();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<SendMoney />); });
+    expect(textShown(tree, 'No recent transfers yet')).toBe(true);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Retry loading recipients' })).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
 });
