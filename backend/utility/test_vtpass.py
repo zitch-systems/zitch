@@ -1,4 +1,4 @@
-from datetime import datetime, timezone as utc
+from datetime import datetime, timedelta, timezone as utc
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -40,6 +40,100 @@ class VTpassTests(TestCase):
                      {"code": "000", "content": {"transactions": {"status": "pending"}}}):
             self.assertTrue(vtpass._outcome(data, "ref", requery=True)["pending"])
         self.assertFalse(vtpass._outcome({"code": "040"}, "ref")["pending"])
+
+    def test_documented_response_codes(self):
+        # 014 (request id reused) may hide a delivered purchase: requery, never refund.
+        self.assertTrue(vtpass._outcome({"code": "014"}, "ref")["pending"])
+        self.assertTrue(vtpass._outcome({"code": "019"}, "ref")["pending"])
+        for code in ("091", "016"):
+            self.assertFalse(vtpass._outcome({"code": code}, "ref", requery=True)["pending"])
+        for code in ("018", "027", "028", "030", "013"):
+            self.assertFalse(vtpass._outcome({"code": code}, "ref")["pending"])
+            self.assertTrue(vtpass._outcome({"code": code}, "ref", requery=True)["pending"])
+        reversed_ = {"code": "000", "content": {"transactions": {"status": "reversed"}}}
+        self.assertFalse(vtpass._outcome(reversed_, "ref", requery=True)["pending"])
+
+    def test_unknown_request_id_fails_only_after_grace(self):
+        now = datetime.now(utc.utc)
+        fresh = vtpass.request_id("A", now)
+        stale = vtpass.request_id("A", now - vtpass.UNKNOWN_REQUEST_GRACE - timedelta(minutes=2))
+        self.assertTrue(vtpass._outcome({"code": "015"}, fresh, requery=True)["pending"])
+        self.assertFalse(vtpass._outcome({"code": "015"}, stale, requery=True)["pending"])
+        self.assertTrue(vtpass._outcome({"code": "015"}, stale)["pending"])
+
+    def test_meter_token_formats_from_every_disco(self):
+        samples = (
+            {"token": "Token : 26362054405982757802"},
+            {"Token": "token: 47133158230925458394", "purchased_code": "Token : token: 47133158230925458394"},
+            {"mainToken": "16739183028312083948"},
+            {"Token": "2821 4114 2307 6578 1220"},
+            {"Token": "3737-6908-5582-9000-2367"},
+            {"Token": "Token : 210921796415", "purchased_code": "Token : 54930129384756123456"},
+            {"content": {"transactions": {"status": "delivered", "extras": "Token: 35415287261928374650"}}},
+        )
+        for extra in samples:
+            with self.subTest(extra=extra):
+                data = {**SUCCESS, **extra}
+                token = vtpass._outcome(data, "ref", prepaid=True)["token"]
+                self.assertEqual(len(token), 20)
+                self.assertTrue(token.isdigit())
+
+    def test_exam_pins_are_returned(self):
+        waec = {**SUCCESS, "cards": [{"Serial": "WRN1", "Pin": "111"}, {"Serial": "WRN2", "Pin": "222"}]}
+        self.assertEqual(vtpass._outcome(waec, "ref", exam="waec")["pins"],
+                         ["Serial WRN1 · PIN 111", "Serial WRN2 · PIN 222"])
+        reg = {**SUCCESS, "tokens": ["0100070365657400875"]}
+        self.assertEqual(vtpass._outcome(reg, "ref", exam="waec-registration")["pins"], ["0100070365657400875"])
+        jamb = {**SUCCESS, "Pin": "Pin : 3678251321392432"}
+        self.assertEqual(vtpass._outcome(jamb, "ref", exam="jamb")["pins"], ["PIN 3678251321392432"])
+        self.assertTrue(vtpass._outcome(SUCCESS, "ref", exam="jamb")["pending"])
+
+    def test_app_exam_purchases(self):
+        from exams.models import ExamProduct
+
+        _, token = make_user("08010000003", "vtpassexam@zitch.test", balance="50000")
+        ExamProduct.objects.create(code="waec", name="WAEC", description="Result checker",
+                                   price=Decimal("3900"), service_id="waec")
+        ExamProduct.objects.create(code="jamb", name="JAMB", description="UTME",
+                                   price=Decimal("7700"), service_id="jamb")
+        listing = self.client.post("/api/exams/list/", {}, content_type="application/json").json()
+        jamb_row = next(e for e in listing["exams"] if e["code"] == "jamb")
+        self.assertTrue(jamb_row["needs_profile_id"])
+        self.assertEqual(jamb_row["max_quantity"], 1)
+        results = {
+            "merchant-verify": {"code": "000", "content": {"Customer_Name": "Ada Candidate"}},
+            "pay": {**SUCCESS, "cards": [{"Serial": "S1", "Pin": "P1"}, {"Serial": "S2", "Pin": "P2"}],
+                    "Pin": "Pin : 3678251321392432"},
+        }
+        with patch("utility.vtpass._request",
+                   side_effect=lambda method, route, **kw: results[route]) as request:
+            waec = self.client.post("/api/exams/buy/", {
+                "access_token": token, "exam": "waec", "quantity": 2, "phone": "08011111111",
+                "transaction_pin": "1234", "idempotency_key": "exam-waec",
+            }, content_type="application/json")
+            self.assertEqual(waec.status_code, 200, waec.content)
+            self.assertEqual(len(waec.json()["pins"]), 2)
+            sent = request.call_args.kwargs["json"]
+            self.assertEqual((sent["serviceID"], sent["variation_code"], sent["quantity"]),
+                             ("waec", "waecdirect", 2))
+            missing = self.client.post("/api/exams/buy/", {
+                "access_token": token, "exam": "jamb", "phone": "08011111111",
+                "transaction_pin": "1234", "idempotency_key": "exam-jamb-missing",
+            }, content_type="application/json")
+            self.assertEqual(missing.json()["code"], "profile_id_required")
+            verify = self.client.post("/api/exams/verify/", {
+                "access_token": token, "exam": "jamb", "profile_id": "0123456789",
+            }, content_type="application/json")
+            self.assertEqual(verify.json()["customer_name"], "Ada Candidate")
+            jamb = self.client.post("/api/exams/buy/", {
+                "access_token": token, "exam": "jamb", "phone": "08011111111", "profile_id": "0123456789",
+                "transaction_pin": "1234", "idempotency_key": "exam-jamb",
+            }, content_type="application/json")
+            self.assertEqual(jamb.status_code, 200, jamb.content)
+            self.assertEqual(jamb.json()["pins"], ["PIN 3678251321392432"])
+            sent = request.call_args.kwargs["json"]
+            self.assertEqual((sent["serviceID"], sent["variation_code"], sent["billersCode"]),
+                             ("jamb", "utme-no-mock", "0123456789"))
 
     def test_prepaid_requires_utility_token_not_reference(self):
         self.assertTrue(vtpass._outcome(SUCCESS, "ref", prepaid=True)["pending"])

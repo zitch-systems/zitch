@@ -188,7 +188,7 @@ def reconcile(reference):
     if stage == "collected":
         return _fulfil(txn)
     if stage == "fulfilling":
-        result = vtpass.status(state["request_id"], prepaid=state["body"].get("variation_code") == "prepaid")
+        result = vtpass.status(state["request_id"], **vtpass.kind(state["body"]))
         return _after_fulfilment(txn, result)
     if stage == "refund_due":
         return _refund(txn)

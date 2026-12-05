@@ -6,7 +6,7 @@ import { getSessionGeneration } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
 import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
 import { examsService } from '@/lib/services/bills';
-import { Screen, Header, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
+import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
 import { Label, Monogram, ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
 import { RecentField, type RecentItem } from '@/components/design/billkit';
 import { useBillRecents, refreshBillRecents, shortDate, groupPhone } from '@/lib/recents';
@@ -20,7 +20,7 @@ const EXAM_COLORS: Record<string, string> = {
   waec: '#0B7A3B', neco: '#1E5BB8', jamb: '#7A1FA2', nabteb: '#C0392B',
 };
 
-type Exam = { code: string; name: string; description: string; price: string };
+type Exam = { code: string; name: string; description: string; price: string; needs_profile_id?: boolean; max_quantity?: number };
 type Step = null | 'confirm' | 'pin';
 
 const Exams = () => {
@@ -71,12 +71,33 @@ const Exams = () => {
   }, [quoteRevision]);
 
   const exam = exams.find((e) => e.code === selected);
+  const maxQty = Math.max(1, Math.min(10, exam?.max_quantity ?? 10));
+  const needsProfile = !!exam?.needs_profile_id;
+  const [profileId, setProfileId] = useState('');
+  const [candidate, setCandidate] = useState<{ id: string; name: string } | null>(null);
+  const [candidateError, setCandidateError] = useState('');
+  useEffect(() => { if (qty > maxQty) setQty(maxQty); }, [qty, maxQty]);
+  useEffect(() => {
+    setCandidate(null);
+    setCandidateError('');
+    if (!needsProfile || !/^\d{10}$/.test(profileId)) return;
+    let current = true;
+    examsService.verify(selected, profileId)
+      .then((res) => {
+        if (!current) return;
+        if (res.success !== false && res.customer_name) setCandidate({ id: profileId, name: String(res.customer_name) });
+        else setCandidateError(res.message || 'Could not verify this Profile ID');
+      })
+      .catch(() => { if (current) setCandidateError('Could not verify this Profile ID'); });
+    return () => { current = false; };
+  }, [needsProfile, profileId, selected]);
+  const profileReady = !needsProfile || candidate?.id === profileId;
   const amount = exam ? Number(exam.price) * qty : 0;
-  const valid = billPaymentsAvailable === true && !!exam && /^0[789]\d{9}$/.test(phone) && Number.isFinite(amount) && amount > 0 && amount <= balance;
+  const valid = billPaymentsAvailable === true && !!exam && profileReady && qty <= maxQty && /^0[789]\d{9}$/.test(phone) && Number.isFinite(amount) && amount > 0 && amount <= balance;
 
   const purchase = async (pin: string) => {
     if (!isCurrentSession() || !valid || done || purchaseInFlight.current) return;
-    const fingerprint = [selected, String(qty), phone.trim()].join('|');
+    const fingerprint = [selected, String(qty), phone.trim(), needsProfile ? profileId : ''].join('|');
     if (reviewedPayment.current !== null && reviewedPayment.current !== JSON.stringify([fingerprint, amount])) {
       setStep('confirm');
       notify('Review payment again', 'The payment details changed. Check them before entering your PIN.');
@@ -89,7 +110,7 @@ const Exams = () => {
       const requestKey = await acquireSpendAttempt('exam', fingerprint);
       if (!isCurrentSession()) return;
       deliveryStarted = true;
-      const res = await examsService.buy(selected, qty, phone, pin, requestKey, amount);
+      const res = await examsService.buy(selected, qty, phone, pin, requestKey, amount, needsProfile ? profileId : undefined);
       if (!isCurrentSession()) return;
       const outcome = classifySpendResponse(res);
       if (outcome === 'success') {
@@ -207,10 +228,27 @@ const Exams = () => {
           <Text style={{ fontSize: 22, fontFamily: font.bold, color: c.ink1 }}>−</Text>
         </Pressable>
         <Text style={{ fontSize: 20, fontFamily: font.extrabold, color: c.ink1, minWidth: 28, textAlign: 'center' }}>{qty}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Increase quantity" accessibilityState={{ disabled: qty >= 10 }} disabled={qty >= 10} onPress={() => setQty((q) => Math.min(10, q + 1))} style={{ width: 46, height: 46, borderRadius: 13, borderWidth: 1.5, borderColor: c.line, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Increase quantity" accessibilityState={{ disabled: qty >= maxQty }} disabled={qty >= maxQty} onPress={() => setQty((q) => Math.min(maxQty, q + 1))} style={{ width: 46, height: 46, borderRadius: 13, borderWidth: 1.5, borderColor: c.line, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 22, fontFamily: font.bold, color: c.ink1 }}>+</Text>
         </Pressable>
       </View>
+
+      {needsProfile ? (
+        <>
+          <Label>JAMB Profile ID</Label>
+          <Field
+            tint
+            value={profileId}
+            onChangeText={(v) => setProfileId(v.replace(/\D/g, '').slice(0, 10))}
+            keyboardType="number-pad"
+            maxLength={10}
+            placeholder="10-digit Profile ID"
+          />
+          <Text style={{ color: candidateError ? c.red : c.ink3, fontFamily: font.regular, fontSize: 12.5, marginTop: 6, marginBottom: 12 }}>
+            {candidate?.id === profileId ? `Candidate: ${candidate.name}` : candidateError || 'We check the Profile ID with JAMB before you pay.'}
+          </Text>
+        </>
+      ) : null}
 
       <RecentField
         label="Phone number (PIN delivery)"
@@ -238,8 +276,8 @@ const Exams = () => {
         title="Confirm purchase"
         total={amount}
         balance={balance}
-        rows={exam ? [['Exam', exam.name], ['Item', exam.description], ['Quantity', String(qty)], ['Phone', phone]] : []}
-        onPay={() => { reviewedPayment.current = JSON.stringify([[selected, String(qty), phone.trim()].join('|'), amount]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
+        rows={exam ? [['Exam', exam.name], ['Item', exam.description], ['Quantity', String(qty)], ...(needsProfile && candidate ? [['Candidate', `${candidate.name} · ${profileId}`] as [string, string]] : []), ['Phone', phone]] : []}
+        onPay={() => { reviewedPayment.current = JSON.stringify([[selected, String(qty), phone.trim(), needsProfile ? profileId : ''].join('|'), amount]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 
       <Sheet protectScreen open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN">

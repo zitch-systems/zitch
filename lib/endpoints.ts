@@ -96,7 +96,7 @@ export const EP = {
     repay: '/api/loans/repay/',
   },
   betting: { fund: '/api/betting/fund/', verify: '/api/betting/verify/' },
-  exams: { buy: '/api/exams/buy/' },
+  exams: { buy: '/api/exams/buy/', verify: '/api/exams/verify/' },
   convert: { fx: '/api/convert/fx/' },
 } as const;
 

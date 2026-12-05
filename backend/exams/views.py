@@ -7,7 +7,8 @@ from common.http import (
     api, check_confirmed_price, check_daily_limit, check_send_limits, fail, idempotent_replay, ok,
     provider_purchase_response, require_user, spend_key, verify_transaction_pin,
 )
-from utility.providers import vtu_purchase
+from utility import vtpass
+from utility.providers import vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
 from .models import ExamProduct
@@ -18,9 +19,51 @@ def list_exams(request):
     """POST /api/exams/list/ -> {exams: [{code, name, description, price}]}"""
     exams = ExamProduct.objects.filter(active=True)
     return ok(exams=[
-        {"code": e.code, "name": e.name, "description": e.description, "price": str(e.price)}
+        {"code": e.code, "name": e.name, "description": e.description, "price": str(e.price),
+         "needs_profile_id": _is_jamb(e), "max_quantity": _max_quantity(e)}
         for e in exams
     ])
+
+
+def _service(product):
+    return product.service_id or f"{product.code}-pin"
+
+
+def _is_jamb(product):
+    return vtpass.exam_service(_service(product)) == "jamb" or product.code.lower().startswith("jamb")
+
+
+def _max_quantity(product):
+    # On VTpass, JAMB and WAEC registration PINs are bought one per candidate.
+    if not vtpass.selected():
+        return 10
+    return 1 if _is_jamb(product) or vtpass.exam_service(_service(product)) == "waec-registration" else 10
+
+
+def _profile_id(value):
+    value = "".join(str(value or "").split())
+    return value if len(value) == 10 and value.isdigit() else ""
+
+
+@api
+@require_user
+def verify_exam(request):
+    """POST /api/exams/verify/ {access_token, exam, profile_id} -> {customer_name}
+
+    JAMB PINs are issued against a candidate's Profile ID; confirm it first.
+    """
+    product = ExamProduct.objects.filter(code=str(request.data.get("exam", "")), active=True).first()
+    if product is None:
+        return fail("Exam product not found", status=404)
+    if not _is_jamb(product):
+        return fail("This exam does not need a Profile ID")
+    profile = _profile_id(request.data.get("profile_id"))
+    if not profile:
+        return fail("Enter the candidate's 10-digit JAMB Profile ID")
+    res = vtu_verify_customer(_service(product), profile)
+    if not res.get("success"):
+        return fail(res.get("message") or "Could not verify this JAMB Profile ID")
+    return ok(customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""))
 
 
 @api
@@ -39,14 +82,21 @@ def buy_exam(request):
     except (TypeError, ValueError):
         quantity = 1
     quantity = max(1, min(10, quantity))
+    if quantity > _max_quantity(product):
+        return fail(f"{product.name} PINs are bought one per candidate", code="quantity_not_allowed")
     phone = data.get("phone", "")
+    profile = ""
+    if _is_jamb(product):
+        profile = _profile_id(data.get("profile_id"))
+        if not profile:
+            return fail("Enter the candidate's 10-digit JAMB Profile ID", code="profile_id_required")
     amount = product.price * quantity
 
     raw_key = data.get("idempotency_key")
     if not isinstance(raw_key, str) or not raw_key.strip():
         return fail("A stable idempotency key is required for exam purchases",
                     status=400, code="idempotency_key_required")
-    key = spend_key(raw_key, user, "exam", product.code, phone, quantity)
+    key = spend_key(raw_key, user, "exam", product.code, phone, quantity, *([profile] if profile else []))
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
@@ -72,12 +122,22 @@ def buy_exam(request):
     if daily_err:
         return daily_err
 
+    # Check the JAMB Profile ID before any money moves: VTpass refuses an
+    # unknown one only after the purchase is under way.
+    if profile and vtpass.selected():
+        check = vtu_verify_customer(_service(product), profile)
+        if not check.get("success"):
+            return fail(check.get("message") or "Could not verify this JAMB Profile ID",
+                        code="profile_id_invalid")
+
     try:
         status, txn, result = run_provider_purchase(
             user, amount, f"Exam PIN · {product.name} x{quantity}",
-            {"exam": product.code, "phone": phone, "quantity": quantity},
-            lambda ref: vtu_purchase(product.service_id or f"{product.code}-pin",
-                                     {"billersCode": phone, "quantity": quantity, "phone": phone}, reference=ref),
+            {"exam": product.code, "exam_service": _service(product), "phone": phone, "quantity": quantity,
+             **({"profile_id": profile} if profile else {})},
+            lambda ref: vtu_purchase(_service(product),
+                                     {"billersCode": profile or phone, "quantity": quantity, "phone": phone,
+                                      "profile_id": profile}, reference=ref),
             idempotency_key=key,
         )
     except DuplicateTransaction:
