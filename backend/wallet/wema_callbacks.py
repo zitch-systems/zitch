@@ -1190,8 +1190,9 @@ def wema_face_callback(request, state=""):
                     request.wema_action = "deferred:provider_unreachable"
                     log.warning("wema_face_browser_correlation_unconfirmed user=%s kind=%s",
                                 user.id, kind)
-                    user_id = user.id
-                    db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(user_id, kind))
+                    user_id, session_id = user.id, session.pk
+                    db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(
+                        user_id, kind, correlation=correlation, session_id=session_id))
                     return JsonResponse({"status": True}, status=200)
                 session.status = WemaFaceSession.FAILED
                 session.save(update_fields=["status", "updated"])
@@ -1337,27 +1338,22 @@ def _reconnect_existing_customer(user_id: int, kind: str) -> None:
         log.warning("wema_face_existing_notify_failed user=%s", user_id, exc_info=True)
 
 
-def _tell_whatsapp_face_retry(user_id: int, kind: str) -> None:
+def _tell_whatsapp_face_retry(user_id: int, kind: str, *, correlation: str = "",
+                              session_id=None) -> None:
     """The face check finished but the bank could not be reached to confirm it.
 
     Without this the customer, who did everything right, hears nothing: the
     callback answers 200 either way. Their session is left open, so the link they
-    already have works again once the bank answers."""
+    already have works again once the bank answers. Sent through the outbox
+    (``wallet.notices``): once per face check, retried on a Meta error, and
+    dropped if the bank confirms the check before it goes out."""
     from accounts.models import User
-    from whatsapp.models import WhatsAppLink
+
+    from .notices import queue_face_retry
 
     try:
         user = User.objects.get(pk=user_id)
-        msisdn = (WhatsAppLink.objects
-                  .filter(user=user, status=WhatsAppLink.ACTIVE)
-                  .exclude(wa_msisdn="")
-                  .values_list("wa_msisdn", flat=True).first())
-        if not msisdn:
-            return
-        from whatsapp.router import reply
-        reply(msisdn, f"⚠️ Our partner bank could not confirm your {kind.upper()} face check just now. "
-                      "Nothing was lost - open the same face check link again in a few minutes. "
-                      "If the link has expired, reply *verify* for a new one.")
+        queue_face_retry(user, kind, correlation=correlation, session_id=session_id)
     except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
         log.warning("wa_face_retry_notify_failed user=%s", user_id, exc_info=True)
 
@@ -1503,13 +1499,16 @@ def settle_address_verification(account: str, outcome: str) -> str:
         log.warning("wema_address_cb_no_request user=%s outcome=%s", user.pk, outcome)
         return "no_pending_request"
     if outcome == "rejected":
+        refused_at = timezone.now()
         User.objects.filter(pk=user.pk).update(
             address_verification_pending=False, tier3_review="rejected",
-            tier3_review_at=timezone.now())
+            tier3_review_at=refused_at)
         # A refusal is the one result the customer is told about; a pass is
-        # silent and Tier 3 applies when they tap it (17 Nov 2026).
-        from whatsapp.verification_web import notify_tier3_refused
-        notify_tier3_refused(user)
+        # silent and Tier 3 applies when they tap it (17 Nov 2026). It arrives
+        # long after they last wrote, so it goes through the outbox, which
+        # sends the approved template once their 24-hour window has closed.
+        from .notices import queue_tier3_refused
+        queue_tier3_refused(user, refused_at)
         return "rejected"
     if outcome != "verified":
         return "unclear"

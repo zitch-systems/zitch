@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from accounts.models import User, hash_identifier
 from wallet.models import Wallet
+from whatsapp.models import WaMessageLog
 from wallet.tests import make_user
 from wallet.wema_callbacks import ADDRESS_CB_RESPONSE
 
@@ -145,14 +146,39 @@ class AddressCallbackTests(TestCase):
         reply.assert_not_called()
         User.objects.filter(pk=self.user.pk).update(
             address_verified=False, address_verification_pending=True, tier3_review="pending")
+        # The customer wrote today, so the button message can still land.
+        WaMessageLog.objects.create(msisdn="2348030001111", direction=WaMessageLog.IN, text="hi")
         with patch("whatsapp.verification_web.start_verification", return_value="https://x/v/t"), \
-             patch("whatsapp.providers.send_cta_url", return_value={"success": True}) as cta:
+             patch("whatsapp.providers.send_cta_url", return_value={"success": True}) as cta, \
+             self.captureOnCommitCallbacks(execute=True):
             _r, _read, reply = self._post(wema_body(
                 title="Address verification failed",
                 message="Address verification failed for customer with details below"))
         reply.assert_not_called()
         self.assertEqual(cta.call_args.args, ("2348030001111", TIER3_REFUSED_TEXT, "https://x/v/t"))
         self.assertEqual(cta.call_args.kwargs["cta"], "Enter address")
+
+    def test_a_refusal_after_the_chat_window_closed_is_sent_as_the_approved_template(self):
+        """The bank's answer comes hours or days after the customer last wrote.
+        A button message then is accepted by Meta and fails with 131047, so the
+        customer never learned the address was refused."""
+        from whatsapp.models import WhatsAppLink
+
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn="2348030001111",
+                                    status=WhatsAppLink.ACTIVE)
+        with patch("whatsapp.providers.send_cta_url") as cta, \
+             patch("whatsapp.router.reply_template",
+                   return_value={"success": True, "message_id": "wamid.T3"}) as template, \
+             self.captureOnCommitCallbacks(execute=True):
+            self._post(wema_body(title="Address verification failed",
+                                 message="Address verification failed for customer with details below"))
+        cta.assert_not_called()
+        number, name, (summary, reference) = template.call_args.args
+        self.assertEqual((number, name), ("2348030001111", "txn_alert"))
+        self.assertIn("could not verify your address", summary)
+        self.assertIn("Upgrade to Tier 3", summary)
+        self.assertEqual(reference, "0123****89")
+        self.assertEqual(self.user.customer_notices.get().deliveries.get().state, "accepted")
 
     def test_a_refusal_without_a_whatsapp_link_sends_nothing_and_still_answers(self):
         User.objects.filter(pk=self.user.pk).update(
