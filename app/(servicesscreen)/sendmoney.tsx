@@ -530,7 +530,7 @@ const SendMoney = () => {
             <Text style={{ fontFamily: font.bold, color: c.ink1 }}>{picked.name}</Text>
             <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.regular }}>{picked.account_number} · {picked.bank_name}</Text>
           </View>
-          <Pressable onPress={() => setPicked(null)}><Text style={{ fontSize: 13, fontFamily: font.bold, color: c.brand }}>Change</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setPicked(null)}><Text style={{ fontSize: 13, fontFamily: font.bold, color: c.brand }}>Change</Text></Pressable>
         </View>
       ) : mode === 'bank' ? (
         <>
@@ -594,6 +594,7 @@ const SendMoney = () => {
               {matches.map((m) => (
                 <Pressable
                   key={m.bank}
+                  accessibilityRole="button"
                   onPress={() => {
                     bankResolveGeneration.current += 1;
                     setResolvingBank(false);
