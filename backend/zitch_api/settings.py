@@ -1239,6 +1239,8 @@ if SENTRY_DSN and not TESTING:
         import sentry_sdk
         from sentry_sdk.integrations.django import DjangoIntegration
 
+        from common.telemetry import scrub_event as _scrub_sentry_event
+
         sentry_sdk.init(
             dsn=SENTRY_DSN,
             integrations=[DjangoIntegration()],
@@ -1248,6 +1250,9 @@ if SENTRY_DSN and not TESTING:
             # Identity enrollment and bank callbacks must not enter error telemetry.
             max_request_body_size="never",
             include_local_variables=False,
+            # The bank callback token rides in the URL path; strip it from events.
+            before_send=_scrub_sentry_event,
+            before_send_transaction=_scrub_sentry_event,
         )
     except Exception:  # noqa: BLE001 — observability must never break boot
         pass
