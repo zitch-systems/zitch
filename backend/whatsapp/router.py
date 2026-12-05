@@ -1748,6 +1748,21 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
         return reply(msisdn, "⌛ That list has expired, so nothing was selected. "
                              "Reply \"menu\" to start again.")
 
+    # 5 Dec 2026 audit: a reply button tapped after its card was gone (the card
+    # timed out, or "cancel" cleared it) was read as free text and answered
+    # "Sorry, I didn't get that". The Tier 2 / Tier 3 buttons carry what they
+    # mean, so the tap does the same as it would on a live card.
+    if low in ("tier2", "tier3"):
+        return _upgrade_tap(user, msisdn, low)
+    if low == "later":
+        return reply(msisdn, "No problem. Reply \"menu\" whenever you're ready.")
+    # "ok", "thanks", a thumbs-up, "hello there": a courtesy, not a request.
+    # Answered as one, not with "Sorry, I didn't get that" and the whole menu.
+    if not re.search(r"\d", low) and _is_acknowledgement(low):
+        return reply(msisdn, "👍 Reply \"menu\" whenever you need anything.")
+    if _GREETING_RE.fullmatch(low):
+        return send_menu(msisdn)
+
     # Idle re-auth. WhatsApp's Chat Lock guards the window and we can neither
     # require nor verify it, so this guards the thing we can: what the bot will
     # reveal. Only reads are gated - every action already authenticates at the
@@ -4174,6 +4189,25 @@ def _kyc_code_ok(pa: PendingAction, msisdn: str, val: str) -> bool | None:
     return False
 
 
+#: A greeting with a word or two around it: "hello there", "good morning Zitch".
+_GREETING_RE = re.compile(
+    r"(?:hi+|hello+|hey+|hiya|good\s+(?:morning|afternoon|evening|day))"
+    r"(?:\s+(?:there|zitch|team|guys|sir|ma))?\s*[!.,]*")
+
+
+def _upgrade_tap(user, msisdn: str, low: str) -> None:
+    """"Upgrade to Tier 2/3" - the same answer as on the live verification card."""
+    if low == "tier2":
+        if not user.tier1_identity_verified or user.tier >= 2:
+            return _start_kyc(user, msisdn)
+        return _tier2_from_chat(user, msisdn)
+    if user.tier < 2:
+        return reply(msisdn, "Tier 3 starts after Tier 2. Reply *tier2* to review your identity and live face checks.")
+    if user.tier >= 3:
+        return _start_kyc(user, msisdn)
+    return _send_tier3_from_chat(user, msisdn)
+
+
 def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if is_retired_setup(pa):
         PendingAction.objects.filter(pk=pa.pk).delete()
@@ -5973,6 +6007,90 @@ def _accept_identity_in_chat(pa: PendingAction, user, msisdn: str, text: str) ->
     return handler(pa, user, msisdn, val)
 
 
+#: Words that only restate what the open form is for, so they never read as
+#: "the customer has moved on" while that form is open.
+_FORM_OWN_WORDS = {
+    "vtu": re.compile(r"\b(airtime|data|recharge|vtu|buy|top\s*up|topup|mtn|glo|airtel|"
+                      r"9mobile|etisalat|for|me|my|number|line|self|myself)\b"),
+    "transfer": re.compile(r"\b(send|transfer|pay|to|money|account|acct|bank)\b"),
+}
+#: Typed pieces kept while a form is open. Enough for "amount, number, bank".
+_FORM_TYPED_MAX = 4
+
+
+def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
+    """A message typed while the send-money or airtime/data form is open.
+
+    The card says "tap the form, or type it here". 5 Dec 2026 audit: the
+    customer who took the second option and answered piece by piece ("500",
+    then "me"; "5000", then "0123456789", then "gtb") was refused the digits
+    and then dropped to "Sorry, I didn't get that" with the menu on the first
+    word. The pieces are now kept and read together, as one chat instruction:
+    once they make a purchase or a transfer it starts in the chat (the form
+    has moved no money, so it is simply replaced); until then the reply says
+    what is still needed. Only a message that names something else leaves.
+    """
+    vtu = pa.state == FLOW_VTU_STATE
+    low = (text or "").strip().lower()
+    if not low:
+        return None
+    rest = _FORM_OWN_WORDS["vtu" if vtu else "transfer"].sub(" ", low)
+    leaving = (
+        low in ("menu", "hi", "hello", "start", "help", "back")
+        or _names_another_intent(rest)
+        or len(rest.split()) >= 5
+    )
+    if leaving:
+        _clear_actions(msisdn)
+        reply(msisdn, "Okay - leaving that " + ("purchase." if vtu else "transfer."))
+        return handle_inbound(msisdn, text)
+
+    typed = [str(t) for t in (pa.payload.get("typed") or [])][-(_FORM_TYPED_MAX - 1):] + [text.strip()[:80]]
+    joined = " ".join(typed)
+    if vtu:
+        kind = "data" if str(pa.payload.get("vtu_kind") or pa.action_type) == "data" else "airtime"
+        own = _own_phone(user) or ""
+        reading = re.sub(r"\b(me|myself|my\s+(?:number|line|phone)|self)\b", own or r"\g<0>",
+                         joined, flags=re.I)
+        if kind not in reading.lower():
+            reading = f"{kind} {reading}"
+        intent = vas_text_intent(reading)
+        if intent and intent["input"].get("phone") is None and own:
+            intent["input"]["phone"] = own
+        if intent:
+            _clear_actions(msisdn)
+            if dispatch_intent(user, msisdn, intent, reading):
+                _record_intent(msisdn, intent)
+                return None
+            return reply(msisdn, "Sorry, I couldn't start that. Reply \"airtime\" to try again.")
+        pa.payload["typed"] = typed
+        _touch(pa, payload=pa.payload)
+        what = "plan" if kind == "data" else "amount"
+        return reply(msisdn, f"📱 Got it. Tell me the {what} and the phone number "
+                             f"(or \"me\") - e.g. \"{'data for 08166938327' if kind == 'data' else '500 for me'}\" - "
+                             "or use the secure *Airtime & data* form above. Reply \"cancel\" to stop.")
+
+    reading = f"send {joined}"
+    acct, amount = _paste_parts(reading)
+    if acct:
+        form_id = pa.pk
+        if _start_transfer_from_paste(user, msisdn, reading, last_resort=True):
+            PendingAction.objects.filter(pk=form_id).delete()
+            return None
+    pa.payload["typed"] = typed
+    _touch(pa, payload=pa.payload)
+    need = []
+    if not acct:
+        need.append("the 10-digit account number")
+    if amount is None:
+        need.append("the amount")
+    if acct and amount is not None:
+        need.append("the bank")
+    return reply(msisdn, "💸 Got it. Now send " + " and ".join(need)
+                 + " - e.g. \"5000 to 0123456789 GTBank\" - or fill the secure *Send money* "
+                   "form above. Reply \"cancel\" to stop.")
+
+
 def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if is_retired_setup(pa):
         PendingAction.objects.filter(pk=pa.pk).delete()
@@ -5994,22 +6112,12 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         # This branch previously sat in _confirm_prompt(pa) - a string builder
         # with no `text` or `msisdn` in scope - where it was dead code one
         # routing change away from a NameError.
-        if _is_new_command(text):
-            _clear_actions(msisdn)
-            reply(msisdn, "Okay - leaving that transfer.")
-            return handle_inbound(msisdn, text)
-        return reply(msisdn, "💸 Please fill the secure *Send money* form above - "
-                             "or reply \"cancel\".")
+        return _typed_beside_form(pa, user, msisdn, text)
     if pa.state == FLOW_VTU_STATE:
         # The airtime/data form. Same escape hatch as the transfer form: nothing
         # has been bought, so a clear new instruction replaces it rather than
         # trapping the customer in "fill the form".
-        if _is_new_command(text):
-            _clear_actions(msisdn)
-            reply(msisdn, "Okay - leaving that purchase.")
-            return handle_inbound(msisdn, text)
-        return reply(msisdn, "📱 Please use the secure *Airtime & data* form above - "
-                             "or reply \"cancel\".")
+        return _typed_beside_form(pa, user, msisdn, text)
     if pa.state == FLOW_BILL_STATE:
         # The secure bill form is open; the chat sub-menu stays usable beside it.
         from .release2 import advance_bill_chat
