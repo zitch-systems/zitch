@@ -91,3 +91,20 @@ class TierWindowTests(TestCase):
         send.assert_called_once()
         self.user.refresh_from_db()
         self.assertEqual(tier3_claim_state(self.user), "processing")
+
+
+class Tier3RefusalLogTests(TestCase):
+    """The bank's Tier 3 refusal reason must be readable in the log (5 Dec 2026:
+    "Cust***ed" was all three refusals showed)."""
+
+    def test_logs_the_banks_reason_with_digits_masked(self):
+        from accounts.views import _bank_reason, _bank_status
+        self.assertEqual(_bank_reason("Customer address could not be verified"),
+                         "Customer address could not be verified")
+        self.assertEqual(_bank_reason("Customer 0228565772 already upgraded\n"),
+                         "Customer ########## already upgraded")
+        self.assertEqual(len(_bank_reason("x" * 500)), 200)
+        self.assertEqual(_bank_status({"status": False, "statusCode": "400", "result": {"code": "07"}, "data": "kept out"}),
+                         "status=False,statusCode=400,result.code=07")
+        self.assertEqual(_bank_status(None), "NoneType")
+

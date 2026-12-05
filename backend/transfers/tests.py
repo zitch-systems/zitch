@@ -239,6 +239,56 @@ class BankTransferTests(TestCase):
         self.assertEqual(Transaction.objects.get(reference=body["reference"]).transaction_status, Transaction.SUCCESS)
         self.assertEqual(Beneficiary.objects.filter(user=self.user, account_number="0123456789").count(), 1)
 
+    def test_send_to_a_recent_recipient_by_its_stored_bank_code(self):
+        # 5 Dec 2026: a recent recipient carries the NIBSS code ("058") the payout
+        # stored, and the app sends it straight back as `bank`. That found no bank
+        # by slug, so paying a recent failed with "Select a bank".
+        self.post("/api/transfers/send/", {
+            "access_token": self.token, "account_number": "0123456789", "bank": "gtb",
+            "name": "John Doe", "amount": "5000", "transaction_pin": "1234"})
+        recent = Beneficiary.objects.get(user=self.user, account_number="0123456789")
+        self.assertEqual(recent.bank_code, "058")
+        res, body = self.post("/api/transfers/send/", {
+            "access_token": self.token, "account_number": "0123456789", "bank": recent.bank_code,
+            "name": "John Doe", "amount": "2000", "transaction_pin": "1234"})
+        self.assertEqual(res.status_code, 200, body)
+        self.assertTrue(body["success"])
+        res, body = self.post("/api/transfers/resolve/", {
+            "access_token": self.token, "account_number": "0123456789", "bank": "058"})
+        self.assertEqual(res.status_code, 200, body)
+        self.assertEqual(body["bank"], "gtb")
+
+    def test_an_unknown_bank_is_still_refused(self):
+        res, body = self.post("/api/transfers/send/", {
+            "access_token": self.token, "account_number": "0123456789", "bank": "999",
+            "name": "John Doe", "amount": "2000", "transaction_pin": "1234"})
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(body["message"], "Select a bank")
+
+    def test_detect_answers_by_the_deadline_when_a_bank_hangs(self):
+        import threading
+        import transfers.services as services
+        from transfers.services import detect_account_banks
+        self.bank.popular = True
+        self.bank.save()
+        Bank.objects.create(code="acc", name="Access Bank", bank_code="044", color="#F68B1F", popular=True)
+        release = threading.Event()
+
+        def fake_resolve(acct, bank_code):
+            if bank_code == "044":
+                release.wait(5)
+                return {"success": False}
+            return {"success": True, "name": "ADA EZE"}
+
+        try:
+            with patch.object(services, "DETECT_DEADLINE", 0.3), \
+                 patch("utility.providers.payout_live", return_value=True), \
+                 patch("utility.providers.payout_resolve_account", side_effect=fake_resolve):
+                matches = detect_account_banks("0000000002")
+        finally:
+            release.set()
+        self.assertEqual([m["bank"] for m in matches], ["gtb"])
+
     def test_send_dedupes_beneficiary_on_repeat(self):
         payload = {"access_token": self.token, "account_number": "0123456789", "bank": "gtb",
                    "name": "John Doe", "amount": "5000", "transaction_pin": "1234"}

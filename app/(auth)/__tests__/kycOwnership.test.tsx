@@ -603,10 +603,10 @@ describe('the email from sign-up (Verify me, 17 Nov 2026)', () => {
     mockApiJson.mockResolvedValue({ ...state, tier: 1, bvn_verified: true, email: 'ada@example.com', email_verified: true });
     let tree!: renderer.ReactTestRenderer;
     await act(async () => { tree = renderer.create(<Kyc />); });
-    const card = emailCard(tree);
-    expect(card.props.accessibilityLabel).toBe('Email address, ada@example.com · Verified');
-    expect(card.props.disabled).toBe(true);
-    await act(async () => { card.props.onPress(); });
+    // A verified step is a row in the Verified list, with nothing to tap (5 Dec 2026).
+    expect(emailCard(tree)).toBeUndefined();
+    const row = tree.root.findByProps({ accessibilityLabel: 'Email address, ada@example.com · Verified' });
+    expect(row.props.onPress).toBeUndefined();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Send email code' })).toHaveLength(0);
     act(() => tree.unmount());
   });

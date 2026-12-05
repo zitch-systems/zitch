@@ -62,6 +62,23 @@ def list_banks(request):
                       "color": b.color, "logo": b.logo} for b in banks])
 
 
+def active_bank(requested):
+    """The active bank the app named, by our slug ("wema") or by its NIBSS code
+    ("035").
+
+    A recent or saved recipient carries the NIBSS code (Beneficiary.bank_code is
+    what the payout used), and the send screen passes it straight back as
+    `bank`. Looking that up by slug alone found nothing, so paying a recent
+    recipient failed with "Select a bank" before any money moved (5 Dec 2026).
+    The slug wins when both could match.
+    """
+    value = str(requested or "").strip()
+    if not value:
+        return None
+    return (Bank.objects.filter(code=value, active=True).first()
+            or Bank.objects.filter(bank_code=value, active=True).exclude(bank_code="").order_by("-popular", "name").first())
+
+
 def _beneficiary(b) -> dict:
     """One recipient, as the app reads it.
 
@@ -238,7 +255,7 @@ def resolve_account(request):
 
     bank_slug = str(request.data.get("bank", "") or "").strip()
     if bank_slug:  # explicit bank (manual pick / override) — resolve at just that one
-        bank = Bank.objects.filter(code=bank_slug, active=True).first()
+        bank = active_bank(bank_slug)
         if bank is None:
             return fail("Select a bank", status=404)
         res = payout_resolve_account(acct, bank.bank_code)
@@ -337,7 +354,7 @@ def bank_transfer(request):
     pin_err = verify_transaction_pin(user, data.get("transaction_pin"))
     if pin_err:
         return pin_err
-    bank = Bank.objects.filter(code=bank_code, active=True).first()
+    bank = active_bank(bank_code)
     if bank is None:
         return fail("Select a bank", status=404)
 
