@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from secrets import compare_digest
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.http import Http404, HttpResponse
 from django.urls import path
 from django.utils import timezone
@@ -62,7 +62,10 @@ def refresh_sandbox_wallet(user):
         meta__vas_rail="vtpass",
         meta__sandbox_exam__isnull=False,
     ))
-    wallet = Wallet.objects.select_for_update().get(user=user)
+    # Do not let a provider reconciliation holding the shared test wallet make
+    # the login endpoint hang.  The caller treats a busy wallet as a best-effort
+    # refill miss and can try again on the next session.
+    wallet = Wallet.objects.select_for_update(nowait=True).get(user=user)
     for txn in stale:
         meta = dict(txn.meta or {})
         meta.pop("reconcile", None)
@@ -116,7 +119,13 @@ def start_session(request):
         user.face_verified = True
         user.recompute_tier()
         user.save(update_fields=["face_verified", "tier"])
-    refresh_sandbox_wallet(user)
+    try:
+        # Isolate a NOWAIT lock miss in its own savepoint so the access token can
+        # still be issued from the surrounding session transaction.
+        with transaction.atomic():
+            refresh_sandbox_wallet(user)
+    except DatabaseError:
+        pass
     return ok(access_token=AccessToken.issue(user).key)
 
 
