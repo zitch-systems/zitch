@@ -307,6 +307,64 @@ class TransactionAlertOutboxTests(TestCase):
         self.assertEqual((row.state, row.error_code), (Delivery.RETRY, "delivery_failed_131026"))
         self.assertFalse(whatsapp_alert_failed("wamid.ONE", 131047))   # already reopened
 
+    def test_a_template_that_fails_later_is_retried_as_the_template_while_the_window_is_closed(self):
+        """Meta accepted the template and then failed it for another reason
+        (132000). The customer still has not written in 24 hours, so free-form
+        text cannot land: the retry must not drop back to it, fail with 131047
+        and bounce between the two until the tries run out."""
+        txn = self.movement()
+        self.whatsapp.return_value = {"success": True, "message_id": "wamid.FREE"}
+        row = txn.alert_deliveries.get(channel="whatsapp")
+        self.assertTrue(_dispatch_alert(row.pk))
+        self.assertTrue(whatsapp_alert_failed("wamid.FREE", 131047))
+        with patch("whatsapp.router.reply_template",
+                   return_value={"success": True, "message_id": "wamid.TEMPLATE-1"}) as template:
+            self.assertTrue(_dispatch_alert(row.pk))
+            self.assertTrue(whatsapp_alert_failed("wamid.TEMPLATE-1", 132000))
+            row.refresh_from_db()
+            self.assertEqual((row.state, row.error_code), (Delivery.RETRY, "delivery_failed_132000"))
+            Delivery.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now() - timedelta(seconds=1))
+            template.return_value = {"success": True, "message_id": "wamid.TEMPLATE-2"}
+            self.assertTrue(_dispatch_alert(row.pk))
+        self.assertEqual(template.call_count, 2)
+        self.assertEqual(self.whatsapp.call_count, 1)     # free-form went out once, at the start
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.provider_reference), (Delivery.ACCEPTED, "wamid.TEMPLATE-2"))
+
+    def test_a_template_refused_at_send_time_is_retried_as_the_template(self):
+        txn = self.movement()
+        self.whatsapp.return_value = {"success": True, "message_id": "wamid.FREE"}
+        row = txn.alert_deliveries.get(channel="whatsapp")
+        self.assertTrue(_dispatch_alert(row.pk))
+        self.assertTrue(whatsapp_alert_failed("wamid.FREE", 131047))
+        with patch("whatsapp.router.reply_template",
+                   return_value={"success": False, "error_code": 132000}) as template:
+            self.assertFalse(_dispatch_alert(row.pk))
+            row.refresh_from_db()
+            self.assertEqual((row.state, row.error_code), (Delivery.RETRY, "window_closed"))
+            self.assertGreater(row.next_attempt_at, timezone.now())     # after the usual wait
+            Delivery.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now() - timedelta(seconds=1))
+            template.return_value = {"success": True, "message_id": "wamid.TEMPLATE"}
+            self.assertTrue(_dispatch_alert(row.pk))
+        self.assertEqual(template.call_count, 2)
+        self.assertEqual(self.whatsapp.call_count, 1)
+
+    def test_a_later_failure_goes_free_form_again_once_the_customer_has_written(self):
+        from whatsapp.models import WaMessageLog
+
+        txn = self.movement()
+        self.whatsapp.return_value = {"success": True, "message_id": "wamid.FREE"}
+        row = txn.alert_deliveries.get(channel="whatsapp")
+        self.assertTrue(_dispatch_alert(row.pk))
+        self.assertTrue(whatsapp_alert_failed("wamid.FREE", 131026))
+        WaMessageLog.objects.create(msisdn=self.link.wa_msisdn, direction=WaMessageLog.IN, text="hi")
+        Delivery.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now() - timedelta(seconds=1))
+        self.whatsapp.return_value = {"success": True, "message_id": "wamid.FREE-2"}
+        with patch("whatsapp.router.reply_template") as template:
+            self.assertTrue(_dispatch_alert(row.pk))
+        template.assert_not_called()
+        self.assertEqual(self.whatsapp.call_count, 2)
+
     def test_an_alert_with_no_contact_route_is_dropped_after_thirty_minutes(self):
         self.user.email_verified = False
         self.user.save(update_fields=["email_verified"])

@@ -645,6 +645,48 @@ def _window_closed(result) -> bool:
         return False
 
 
+#: How long after the customer's last message free-form text still lands. Meta's
+#: window is 24 hours; the margin leaves room for the send itself.
+SERVICE_WINDOW = timedelta(hours=23, minutes=45)
+
+
+def whatsapp_window_open(msisdn: str) -> bool:
+    """Whether this customer wrote to us recently enough for free-form text.
+
+    Read from the inbound audit log, which records every message they send.
+    Wrong only in the safe direction: with no row to go on the window counts as
+    closed, and a template sent inside an open window is still delivered."""
+    from whatsapp.models import WaMessageLog
+
+    return bool(msisdn) and WaMessageLog.objects.filter(
+        msisdn=msisdn, direction=WaMessageLog.IN,
+        created__gte=timezone.now() - SERVICE_WINDOW).exists()
+
+
+def _active_msisdn(user_id) -> str:
+    from whatsapp.models import WhatsAppLink
+
+    return (WhatsAppLink.objects.filter(user_id=user_id, status=WhatsAppLink.ACTIVE)
+            .exclude(wa_msisdn="").values_list("wa_msisdn", flat=True).first() or "")
+
+
+def _whatsapp_template_due(user_id, error_code) -> bool:
+    """Whether a WhatsApp retry has to go as the template, not free-form text.
+
+    Always after a window-closed refusal. Also after any other failure Meta
+    reported once it had accepted the send, while the customer still has not
+    written in the window: that send was most often the template itself (a
+    132000 parameter refusal, a paused template), and dropping back to text
+    would only fail with 131047, reopen as a window refusal and send the
+    template again, bouncing between the two until the tries ran out."""
+    if error_code == WINDOW_CLOSED:
+        return True
+    if not str(error_code or "").startswith(DELIVERY_FAILED):
+        return False
+    msisdn = _active_msisdn(user_id)
+    return bool(msisdn) and not whatsapp_window_open(msisdn)
+
+
 def _oneline(text) -> str:
     """One-line form for a WhatsApp template parameter.
 
@@ -692,6 +734,20 @@ def _whatsapp_alert_via_template(txn, msisdn: str, *, reversal: bool = False):
     logged with the fix and never raised, so it cannot break the ledger write
     that triggered the alert. Returns the bounded provider outcome.
     """
+    return send_alert_template(msisdn, _whatsapp_template_summary(txn, reversal=reversal),
+                               txn.reference, log_ref=txn.reference)
+
+
+def send_alert_template(msisdn: str, summary: str, reference: str, *, log_ref: str = ""):
+    """Send ``{{1}}`` summary and ``{{2}}`` reference through the alert template.
+
+    The approved body reads "Zitch: {{1}}" then "Ref {{2}} — open the Zitch app
+    for full details. Not you? Contact Zitch support immediately." It is the
+    only UTILITY template on the account, so every message that has to reach a
+    customer outside the 24-hour window goes through it: transaction alerts and
+    the customer notices in ``wallet.notices``. A failed result is marked
+    ``template`` so the outbox retries it as the template again.
+    """
     cfg = getattr(settings, "WHATSAPP", {}) or {}
     template = str(cfg.get("TXN_ALERT_TEMPLATE") or "").strip()
     if not template:
@@ -699,18 +755,17 @@ def _whatsapp_alert_via_template(txn, msisdn: str, *, reversal: bool = False):
     lang = str(cfg.get("TXN_ALERT_TEMPLATE_LANG") or "en_US").strip() or "en_US"
     from whatsapp.router import reply_template
 
-    summary = _whatsapp_template_summary(txn, reversal=reversal)
-    result = reply_template(msisdn, template, [summary, txn.reference], lang=lang)
+    result = reply_template(msisdn, template, [_oneline(summary), _oneline(reference)], lang=lang)
     if isinstance(result, dict) and result.get("success") is True:
-        log.info("txn_alert_whatsapp_template_sent ref=%s template=%s", txn.reference, template)
+        log.info("txn_alert_whatsapp_template_sent ref=%s template=%s", log_ref, template)
         return result
     log.warning(
         "txn_alert_whatsapp_template_not_delivered ref=%s template=%s code=%s — the "
         "out-of-window fallback needs a two-variable UTILITY template named %r, APPROVED in "
         "WhatsApp Manager (see docs/whatsapp-production-operations.md); set WHATSAPP_TXN_ALERT_TEMPLATE to "
         "rename it, or blank to disable the fallback",
-        txn.reference, template, (result or {}).get("error_code"), template)
-    return result
+        log_ref, template, (result or {}).get("error_code"), template)
+    return {**result, "template": True} if isinstance(result, dict) else result
 
 
 def mark_awaiting_settlement(txn) -> None:
@@ -1019,7 +1074,7 @@ def _send_alert_channel(row):
     from utility.providers import send_email, send_sms
 
     txn = row.transaction
-    if row.channel == "whatsapp" and row.error_code == WINDOW_CLOSED:
+    if row.channel == "whatsapp" and _whatsapp_template_due(txn.user_id, row.error_code):
         return _whatsapp_template_for_owner(txn, reversal=row.reversal)
     subject, body = _describe(txn, reversal=row.reversal)
     if row.channel == "email":
@@ -1038,6 +1093,8 @@ def _send_alert_channel(row):
 #: error_code of a WhatsApp alert Meta accepted and later failed because the
 #: customer's 24-hour window had closed: the next try goes as the template.
 WINDOW_CLOSED = "window_closed"
+#: error_code prefix of one Meta accepted and later failed for any other reason.
+DELIVERY_FAILED = "delivery_failed_"
 
 
 def _whatsapp_template_for_owner(txn, *, reversal=False):
@@ -1057,7 +1114,8 @@ def whatsapp_alert_failed(message_id: str, error_code=None) -> bool:
     webhook. The alert was recorded ACCEPTED and the template fallback never ran,
     so a customer who had not written to us in a day was never told about their
     money. Such an alert is reopened: sent as the template straight away when the
-    window had closed, and retried as usual for any other failure.
+    window had closed, and retried as usual for any other failure — as the
+    template again while the window is still closed (`_whatsapp_template_due`).
     """
     from .models import TransactionAlertDelivery
 
@@ -1073,7 +1131,7 @@ def whatsapp_alert_failed(message_id: str, error_code=None) -> bool:
         channel="whatsapp", provider_reference=str(message_id)[:128],
         state=TransactionAlertDelivery.ACCEPTED,
     ).update(state=TransactionAlertDelivery.RETRY,
-             error_code=WINDOW_CLOSED if window else f"delivery_failed_{code or 'unknown'}"[:64],
+             error_code=WINDOW_CLOSED if window else f"{DELIVERY_FAILED}{code or 'unknown'}"[:64],
              next_attempt_at=now if window else now + timedelta(seconds=60), updated=now)
     if changed:
         log.warning("txn_alert_delivery_failed_after_acceptance code=%s window_closed=%s",
@@ -1171,6 +1229,11 @@ def _finish_alert(row, result):
         # arrives twice is better than one that never arrives.
         state, reason = row.RETRY, "outcome_unknown"
         next_attempt = now + max(UNKNOWN_OUTCOME_WAIT, _retry_delay(row.attempts))
+    if state == row.RETRY and result.get("template") is True:
+        # The template itself failed. It was sent because the window is closed,
+        # so the next try is the template again, after the same wait: free-form
+        # text there would only fail with 131047 and bounce back.
+        reason = WINDOW_CLOSED
     # A very slow accepted response can resolve our expired-dispatch review only
     # while it still carries the exact winning token. No new sender can claim it.
     changed = TransactionAlertDelivery.objects.filter(
