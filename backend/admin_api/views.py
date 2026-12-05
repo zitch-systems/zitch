@@ -374,8 +374,8 @@ def login(request):
     """POST /api/admin/login {username|email, password} -> {token, role, name, email}
 
     Requires ``is_staff``. Reuses the app's AccessToken so the same TTL/expiry
-    rules apply. Generic error on bad credentials; a clear (but non-enumerating)
-    403 when valid creds belong to a non-staff account.
+    rules apply. One generic 401 for bad credentials and for a non-staff account's
+    right password alike (see below).
     """
     if request.method != "POST":
         return fail("Method not allowed", status=405)
@@ -405,8 +405,12 @@ def login(request):
         record_audit("admin.login_failed", target=mask_pii(ident), actor_type="system")
         return fail("Incorrect credentials", status=401)
     if not (user.is_staff and user.is_active):
+        # Answered and counted exactly like a wrong password. A distinct reply
+        # told anyone with a customer's email whether they had guessed that
+        # customer's password, on a budget apart from the customer lockout.
+        note_login_failure("admin", ident)
         record_audit("admin.login_denied", actor=user, target=mask_pii(ident))
-        return fail("This account does not have operator access", status=403)
+        return fail("Incorrect credentials", status=401)
     # Second factor. Checked AFTER the password and the staff gate, so a wrong
     # password and a missing code are indistinguishable from outside — otherwise this
     # endpoint would confirm which identifiers are real operator accounts.
