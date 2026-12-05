@@ -231,6 +231,35 @@ def _signup_contacts(data):
     return phone, email, None
 
 
+def _signup_email(phone: str, supplied: str = "", *, resend: bool = False) -> str:
+    """The email a new sign-up code for `phone` carries into the account it creates.
+
+    The code goes to the phone, but the email beside it is whatever the caller
+    typed, and the caller need not own the phone. Taking it from the latest request
+    let anyone who knew a number in mid-sign-up put their own address on the
+    account (and the email is a recovery channel). So the requests for this number
+    over the last day, the window the code allowance counts, settle it:
+      * a resend continues the sign-up in progress and never takes an email from
+        the request;
+      * requests that all name one email keep it;
+      * two different emails mean someone else asked too, so the code carries no
+        email: the account is created without one, and the customer adds and
+        proves it in the app.
+    """
+    signup = OTP.objects.filter(phone=phone, purpose=OTP.SIGNUP).order_by("-created", "-pk")
+    recent = list(signup.filter(created__gte=timezone.now() - timedelta(hours=24))
+                  .values_list("email", flat=True))
+    if resend:
+        if not recent:
+            prior = signup.first()
+            return prior.email if prior else supplied
+        supplied = recent[0]
+    if any((email or "").strip().lower() != supplied.strip().lower() for email in recent):
+        log.warning("signup_email_contested phone=%r", mask_pii(phone))
+        return ""
+    return supplied
+
+
 def _challenge_hash(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -420,7 +449,7 @@ def phone_verification(request):
                                            note="If this wasn't you, you can safely ignore this email."))
         else:
             code = _otp_code()
-            OTP.issue(phone=phone, code=code, email=email)
+            OTP.issue(phone=phone, code=code, email=_signup_email(phone, email))
             # SMS ONLY: the signup OTP proves control of the PHONE (the identity
             # being registered). Emailing it to the caller-supplied, unverified
             # `email` would let an attacker receive the code for someone else's
@@ -454,6 +483,12 @@ def verify_otp(request):
     if raw_password is not None and not isinstance(raw_password, str):
         return fail("Enter a valid password")
     password = raw_password or ""
+    # Optional: the email this sign-up was started with. The app sends none today;
+    # a client that does gets a refusal when the code was asked for with another.
+    raw_email = request.data.get("email")
+    if raw_email is not None and not isinstance(raw_email, str):
+        return fail("Enter a valid email address")
+    submitted_email = (raw_email or "").strip().lower()
     if not isinstance(raw_phone, str) or not isinstance(raw_code, str):
         return fail("Phone and OTP are required")
     phone, code = raw_phone.strip(), raw_code.strip()
@@ -491,6 +526,12 @@ def verify_otp(request):
             OTP.objects.filter(pk=otp.pk, used=False, attempts__lt=OTP.MAX_ATTEMPTS).update(
                 attempts=F("attempts") + 1)
             return fail("Invalid OTP", status=400)
+        # Checked only after the code: whoever holds it holds the phone, and only
+        # they may learn that the code was asked for with a different email.
+        if submitted_email and otp.email and submitted_email != otp.email.strip().lower():
+            log.warning("signup_email_mismatch phone=%r ip=%s", mask_pii(phone), client_ip(request))
+            return fail("This code was sent for a sign-up with a different email. Go back and start again.",
+                        status=409, code="signup_email_mismatch")
         if user is not None and (not user.is_active or user.has_usable_password()
                                  or (user.email or "").strip().lower()
                                  != (otp.email or "").strip().lower()):
@@ -548,7 +589,9 @@ def resend_verify_otp(request):
 
     Carries the email from the original phone_verification forward so the
     verified user is created with the right email and set-password works.
-    The client may also pass `email` explicitly to override.
+    A supplied `email` is used only when this number has no sign-up to continue:
+    anyone can ask for a resend, so it must never change the email of a sign-up
+    someone else started (see _signup_email).
     """
     phone, supplied_email, contact_error = _signup_contacts(request.data)
     if contact_error is not None:
@@ -572,11 +615,7 @@ def resend_verify_otp(request):
     if existing is not None:
         email = existing.email or ""
     else:
-        email = supplied_email
-        if not email:
-            prior = (OTP.objects.filter(phone=phone, purpose=OTP.SIGNUP)
-                     .order_by("-created", "-pk").first())
-            email = prior.email if prior else ""
+        email = _signup_email(phone, supplied_email, resend=True)
     code = _otp_code()
     OTP.issue(phone=phone, code=code, email=email)
     # SMS ONLY, same reason as phone_verification: a signup OTP authenticates into
@@ -623,10 +662,10 @@ def password_forgot(request):
         OTP.issue(phone=user.phone, code=code, email=user.email or "", purpose=OTP.RESET)
         message = f"Your Zitch password reset code is {code}"
         send_sms(user.phone, message)
-        # A chat-onboarded account's email was typed into WhatsApp and never
-        # proven — one typo from being someone else's inbox. Until the in-app
-        # round-trip verifies it, the reset code goes to the phone alone, which
-        # is the identity these accounts actually authenticated with.
+        # An email nobody has proven (typed into WhatsApp, or at app sign-up,
+        # where only the phone is verified) is not a recovery channel. Until the
+        # in-app round-trip verifies it, the reset code goes to the phone alone,
+        # which is the identity every account actually authenticated with.
         reset_email = "" if _email_unproven_for_recovery(user) else (user.email or "")
         send_email(reset_email, "Your Zitch password reset code", message,
                    html=_branded_email("Reset your password",
@@ -1320,10 +1359,15 @@ def _email_unproven_for_recovery(user) -> bool:
     began going to unverified chat-typed addresses. Splitting them is what lets
     the KYC decision stand without giving that away.
 
+    App sign-up is no different (Dec 2026): it verifies the phone, never the
+    inbox, and the email is whatever the sign-up request said. A stranger who
+    knew a number in mid-sign-up could put their own address there and then be
+    emailed the reset code. So only a verified email is a recovery channel.
+
     The phone still gets the code either way, and it is the identity these
     accounts actually authenticated with — so nobody is locked out by this.
     """
-    return bool(getattr(user, "onboarded_via_whatsapp", False) and not user.email_verified)
+    return not user.email_verified
 
 
 def _email_gate(user):
