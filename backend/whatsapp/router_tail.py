@@ -107,6 +107,9 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return reply(msisdn, "Something went wrong picking that bank. Reply \"menu\" to start over.")
         return _resolve_and_confirm(pa, user, msisdn, bank)
 
+    if state == NAME_RETRY_STATE:
+        return _retry_name_check(pa, user, msisdn, text)
+
     if state == "pin":
         return _try_pin(pa, user, msisdn, text)
 
@@ -238,10 +241,7 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
         if res.get("unreachable"):
-            # Retire this draft only, in case another action has started meanwhile.
-            PendingAction.objects.filter(pk=pa.pk, state=pa.state).delete()
-            return reply(msisdn, "The bank name check is temporarily unavailable. "
-                                 "Nothing was sent. Try sending the transfer request again shortly.")
+            return _name_check_unavailable(pa, msisdn, bank)
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
@@ -261,6 +261,53 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
                   "Confirm transfer\n"
                   f"{_money(amount)} -> {name.upper()}\n"
                   f"{bank.name} • {acct}{cost}")
+
+
+#: A transfer waiting to ask the bank for the account name again, after the
+#: bank's name check was unavailable.
+NAME_RETRY_STATE = "name_retry"
+
+_NAME_CHECK_DOWN = ("The bank name check is temporarily unavailable. Nothing was sent - "
+                    "your transfer details are saved.")
+
+
+def _name_check_unavailable(pa: PendingAction, msisdn: str, bank) -> None:
+    """The bank could not be asked whose account this is. Keep the transfer and
+    offer to ask again, as the send-money form does ("Tap Continue to try
+    again"). Deleting it made the customer type every detail again once the
+    bank was back.
+
+    Kept only while it is still the draft this check started from: the check
+    can take seconds, and a message handled meanwhile may have replaced it.
+    """
+    pa.payload["retry_bank"] = bank.code
+    kept = PendingAction.objects.filter(pk=pa.pk, state=pa.state).update(
+        state=NAME_RETRY_STATE, payload=pa.payload,
+        expires_at=_flow_deadline(NAME_RETRY_STATE, pa.payload))
+    if not kept:
+        return reply(msisdn, "The bank name check is temporarily unavailable. "
+                             "Nothing was sent. Try sending the transfer request again shortly.")
+    pa.state = NAME_RETRY_STATE
+    return reply_buttons(
+        msisdn, f"{_NAME_CHECK_DOWN}\n\nTap *Try again* in a minute, or reply \"cancel\".",
+        [("continue", "Try again")],
+        fallback=f"{_NAME_CHECK_DOWN}\n\nReply *continue* in a minute to try again, "
+                 "or \"cancel\".")
+
+
+def _retry_name_check(pa: PendingAction, user, msisdn: str, text: str) -> None:
+    """The NAME_RETRY_STATE step: "continue" (or the Try again button) asks the
+    bank again with the saved details; a new request starts that instead."""
+    low = (text or "").strip().lower()
+    if low in ("try again", "retry", "again") or _pending_reply_kind(text) == "proceed":
+        bank = Bank.objects.filter(code=pa.payload.pop("retry_bank", ""), active=True).first()
+        if bank is not None:
+            return _resolve_and_confirm(pa, user, msisdn, bank)
+        _touch(pa, state="bank", payload=pa.payload)
+        return reply(msisdn, "Which bank? Type the bank name (e.g. GTBank, Access, Opay).")
+    return _reroute_or_reprompt(pa, msisdn, text,
+                                "Reply *continue* to check the account name with the bank "
+                                "again, or \"cancel\".")
 
 
 def _flow_pin_ok(pa: PendingAction, user, msisdn: str, text: str) -> bool:
@@ -431,6 +478,35 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
 _ENQUIRY_RETRY_WAIT = 1.0
 
 
+def _bank_down_after_pin(pa: PendingAction, user, msisdn: str, bank) -> Outcome:
+    """The PIN was right but the bank could not be asked whose account this is,
+    so nothing was paid. Said as an outage - "check the account details" blamed
+    the customer for the bank being down - and the details are kept for a retry.
+
+    Kept as a NEW draft waiting on the name check (NAME_RETRY_STATE), never as
+    this action: "continue" asks the bank again, shows the confirm card and takes
+    a fresh PIN. This approval is spent; a later attempt cannot ride on it.
+    """
+    amount = Decimal(pa.payload["amount"])
+    who = pa.payload["name"].upper()
+    keep = {"pin_attempts": 0, "amount": str(amount), "account": pa.payload["account"],
+            "retry_bank": bank.code}
+    if pa.payload.get("narration"):
+        keep["narration"] = pa.payload["narration"]
+    _new_flow(user, msisdn, "transfer", NAME_RETRY_STATE, keep)
+    line = (f"⚠️ The bank is unavailable right now, so your {_money(amount)} transfer to {who} "
+            "was not sent and you were not charged.")
+    reply_buttons(
+        msisdn, f"{line}\n\nYour details are saved - tap *Try again* in a minute and confirm "
+                "with your PIN.",
+        [("continue", "Try again")],
+        fallback=f"{line}\n\nYour details are saved - reply *continue* in a minute to try "
+                 "again (you'll confirm with your PIN), or \"cancel\".")
+    return Outcome("The bank is unavailable right now. Your transfer was not sent and you "
+                   "were not charged. Your details are saved in the chat to try again.",
+                   OUTCOME_FAILED)
+
+
 def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
     """Execute a PIN-confirmed transfer (called by the chat PIN path AND the
     secure Flow endpoint). Sends the chat receipt and returns a short outcome
@@ -470,6 +546,8 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
         fresh = payout_resolve_account(pa.payload["account"], bank.bank_code)
     if not fresh.get("success") or not str(fresh.get("name") or "").strip():
         _clear_actions(msisdn)
+        if fresh.get("unreachable"):
+            return _bank_down_after_pin(pa, user, msisdn, bank)
         msg = ("We couldn't verify the recipient with the bank. Your transfer was not sent "
                "and you were not charged. Check the account details and try again shortly.")
         reply(msisdn, msg)

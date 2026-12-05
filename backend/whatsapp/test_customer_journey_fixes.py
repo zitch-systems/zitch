@@ -3,16 +3,22 @@
 Each class is one thing a customer saw that was wrong:
 
 - typing beside an open PIN reset (or identity check) was answered as if a
-  payment were waiting.
+  payment were waiting;
+- a bank outage during a chat transfer threw the details away, before or after
+  the PIN.
 """
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 
+from wallet.models import Transaction
 from whatsapp import router
 from whatsapp.models import PendingAction
-from whatsapp.test_chat_followups import _out
+from whatsapp.test_chat_followups import ACCOUNT, ChatTestCase, NAME_ENQUIRY, _out
 from whatsapp.test_flows import MSISDN, _make_user
+
+#: A provider that could not be asked at all.
+DOWN = {"success": False, "unreachable": True}
 
 
 def _said(before: int) -> str:
@@ -144,3 +150,73 @@ class UnlockCardReplyTests(TestCase):
         self.assertIn("Nothing was changed", out)
         self.assertNotIn("payment", out.lower())
         self.assertFalse(PendingAction.objects.filter(pk=self.pa.pk).exists())
+
+
+# --------------------------------------------------------------------------- #
+# 3-4. A bank outage during a chat transfer keeps the details
+# --------------------------------------------------------------------------- #
+class NameCheckOutageTests(ChatTestCase):
+
+    def test_an_outage_before_the_pin_keeps_the_draft_and_continue_retries(self):
+        self.enquiry.return_value = DOWN
+        out = self.say(f"Send 1800 to Access Bank {ACCOUNT}")
+        self.assertIn("temporarily unavailable", out)
+        self.assertIn("Nothing was sent", out)
+        self.assertIn("continue", out)
+        draft = PendingAction.objects.get(user=self.user, action_type="transfer")
+        self.assertEqual(draft.state, router.NAME_RETRY_STATE)
+
+        self.enquiry.return_value = NAME_ENQUIRY
+        again = self.say("continue")
+        self.assertIn("Confirm transfer", again)
+        self.assertIn("₦1,800.00", again)
+        self.assertIn("CENTRAC ENTERPRISE", again)
+        self.assertEqual(self.enquiry.call_args.args, (ACCOUNT, "044"))
+
+    def test_a_new_request_at_the_retry_step_starts_that_instead(self):
+        self.enquiry.return_value = DOWN
+        self.say(f"Send 1800 to Access Bank {ACCOUNT}")
+        out = self.say("balance")
+        self.assertIn("leaving that", out)
+        self.assertFalse(PendingAction.objects.filter(
+            user=self.user, action_type="transfer").exists())
+
+
+@patch.object(router, "_ENQUIRY_RETRY_WAIT", 0)
+class NameCheckOutageAfterPinTests(ChatTestCase):
+    """The fresh name check after the PIN could not reach the bank."""
+
+    def _armed(self):
+        out = self.say(f"Send 1800 to Access Bank {ACCOUNT}")
+        self.assertIn("Confirm transfer", out)
+        return PendingAction.objects.get(user=self.user, action_type="transfer")
+
+    def test_the_outage_is_named_and_the_details_wait_for_a_fresh_pin(self):
+        armed = self._armed()
+        paid = Transaction.objects.filter(user=self.user).count()
+        self.enquiry.return_value = DOWN
+        out = self.say("1234")
+        self.assertIn("bank is unavailable", out)
+        self.assertIn("not sent", out)
+        self.assertNotIn("Check the account details", out)
+        self.assertEqual(Transaction.objects.filter(user=self.user).count(), paid)
+        draft = PendingAction.objects.get(user=self.user, action_type="transfer")
+        self.assertNotEqual(draft.pk, armed.pk)            # never the approved action
+        self.assertEqual(draft.state, router.NAME_RETRY_STATE)
+        self.assertNotIn("name", draft.payload)            # the bank names it again
+
+        self.enquiry.return_value = NAME_ENQUIRY
+        again = self.say("continue")
+        self.assertIn("Confirm transfer", again)
+        draft.refresh_from_db()
+        self.assertEqual(draft.state, "pin")               # a new PIN is asked for
+
+    def test_the_secure_form_path_keeps_a_new_draft_too(self):
+        armed = self._armed()
+        self.enquiry.return_value = DOWN
+        outcome = router.run_flow_execution(armed, self.user)
+        self.assertEqual(outcome.status, router.OUTCOME_FAILED)
+        self.assertIn("bank is unavailable", str(outcome))
+        self.assertFalse(PendingAction.objects.filter(pk=armed.pk).exists())
+        draft = PendingAction.objects.get(user=self.user, action_type="transfer")
+        self.assertEqual(draft.state, router.NAME_RETRY_STATE)
