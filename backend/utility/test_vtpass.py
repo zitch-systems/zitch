@@ -18,6 +18,16 @@ SUCCESS = {"code": "000", "content": {"transactions": {"status": "delivered"}}}
 
 @override_settings(VAS_PROVIDER="vtpass", VTPASS=CREDENTIALS)
 class VTpassTests(TestCase):
+    def test_all_twelve_electricity_providers_are_routable(self):
+        expected = {
+            "ikeja-electric", "eko-electric", "abuja-electric", "kano-electric",
+            "portharcourt-electric", "jos-electric", "kaduna-electric", "enugu-electric",
+            "ibadan-electric", "aba-electric", "benin-electric", "yola-electric",
+        }
+        actual = {vtpass.provider_id(service) for service in vtpass.ELECTRICITY}
+        self.assertEqual(actual, expected)
+        self.assertTrue(all(vtpass.supported(service) for service in vtpass.ELECTRICITY))
+
     @override_settings(DEBUG=False, TESTING=False, ALLOW_PRODUCTION_SIMULATION=True)
     def test_hosted_sandbox_requires_simulation_and_never_uses_live_wema(self):
         with patch("utility.wema.wema_simulation", return_value=False), patch(
