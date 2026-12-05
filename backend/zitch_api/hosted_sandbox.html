@@ -35,6 +35,14 @@ button {margin-top:1rem;background:#12533b;color:white;cursor:pointer} button:di
 <option value="1">MTN</option><option value="2">Glo</option><option value="3">Airtel</option><option value="4">T2 / 9mobile</option>
 </select></label>
 <label id="cableLabel" hidden>Provider <select id="cable"><option value="2">DStv</option><option value="1">GOtv</option><option value="3">StarTimes</option></select></label>
+<label id="discoLabel" hidden>Electricity provider <select id="disco">
+<option value="1">Ikeja Electric</option><option value="2">Eko Electric</option>
+<option value="3">Abuja Electric</option><option value="4">Kano Electric</option>
+<option value="5">Port Harcourt Electric</option><option value="6">Jos Electric</option>
+<option value="7">Kaduna Electric</option><option value="8">Enugu Electric</option>
+<option value="9">Ibadan Electric</option><option value="10">Aba Electric</option>
+<option value="11">Benin Electric</option><option value="12">Yola Electric</option>
+</select></label>
 <label id="planLabel" hidden>Plan <select id="plan"></select></label>
 <label><span id="destinationLabel">Test phone number</span><input id="destination" required inputmode="numeric" value="08011111111"></label>
 <label id="profileLabel" hidden>Test JAMB Profile ID <input id="profileId" inputmode="numeric" value="0123456789" maxlength="10" pattern="[0-9]{10}" disabled></label>
@@ -76,9 +84,10 @@ async function configure(reset) {
   const hasPlan = ["cable","data","exam"].includes(service);
   byId("networkLabel").hidden = !["airtime","data"].includes(service);
   byId("cableLabel").hidden = service !== "cable";
+  byId("discoLabel").hidden = service !== "electricity";
   byId("planLabel").hidden = !hasPlan;
   byId("amountLabel").hidden = hasPlan;
-  byId("destinationLabel").textContent = {airtime:"Test phone number",data:"Test phone number",electricity:"Test Ikeja prepaid meter number",cable:"Test smartcard number",exam:"Test phone number"}[service];
+  byId("destinationLabel").textContent = {airtime:"Test phone number",data:"Test phone number",electricity:"Test prepaid meter number",cable:"Test smartcard number",exam:"Test phone number"}[service];
   if (reset) byId("destination").value = {airtime:"08011111111",data:"08011111111",electricity:"1111111111111",cable:"1212121212",exam:"08011111111"}[service];
   byId("plan").replaceChildren();
   configureExamProfile();
@@ -132,7 +141,7 @@ byId("payment").onsubmit = async event => {
   const routes = {
     airtime:["buyairtime",{amount,network,phone:destination}],
     data:["buydata",{datanetwork:network,selectedDataPlan:plan?.value,phone:destination,expected_amount:price}],
-    electricity:["buyelectricity",{address:"",disco:"1",meter:destination,meter_type:"prepaid",amount,expected_total:amount}],
+    electricity:["buyelectricity",{address:"",disco:byId("disco").value,meter:destination,meter_type:"prepaid",amount,expected_total:amount}],
     cable:["buycable",{cablenetwork:byId("cable").value,selectedcablePlan:plan?.value,iuc:destination,expected_amount:price,expected_total:price}]
   };
   try {
