@@ -71,10 +71,12 @@ export const CoilRefreshScrollView = ({ refreshing, onRefresh, children, onScrol
 
   return (
     <View style={{ flex: 1 }}>
-      {top ? <GestureDetector gesture={topPan}><View collapsable={false}><TopPart top={top} onHeight={() => {}} /></View></GestureDetector> : null}
+      {/* A pull from the still top slides the whole screen, coil at the very top (5 Dec 2026). */}
+      {p.coil ? <PullCoil pull={p.pull} /> : null}
+      {top ? <GestureDetector gesture={topPan}><Animated.View collapsable={false} style={{ transform: [{ translateY: p.pull }], zIndex: 1 }}><TopPart top={top} onHeight={() => {}} /></Animated.View></GestureDetector> : null}
       <View style={{ flex: 1 }}>
         {/* Behind the content: it shows in the gap the pull opens above it. */}
-        {p.coil ? <PullCoil pull={p.pull} /> : (pulling || refreshing) ? (
+        {p.coil ? null : (pulling || refreshing) ? (
           <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
             style={{ position: 'absolute', top: 12, left: 0, right: 0, alignItems: 'center', opacity, transform: [{ scale }] }}>
             <ZCoil height={46} box={38} />

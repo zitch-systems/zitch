@@ -156,7 +156,7 @@ export async function storeSession(result: {
   const generation = ++sessionGeneration;
   // A password sign-in / OTP / reset replaces the entire session. Never pair a
   // new customer's access token with another customer's refresh token or PIN.
-  await Promise.all([clearToken(), clearRefreshToken(), clearTransactionPin()]);
+  await Promise.all([clearToken(), clearRefreshToken(), clearTransactionPin(), clearWalletSnapshot()]);
   try {
     requireGeneration(generation);
     await saveSpendAccountNamespace(result.account_namespace || '');
@@ -341,6 +341,30 @@ export async function getRememberedIdentifier(): Promise<string> {
   return (await AsyncStorage.getItem(LAST_IDENTIFIER_KEY)) || '';
 }
 
+// The last balance, account details and newest few transactions, so Home,
+// Wallet and Me open on real figures instead of "Loading…" while the fresh copy
+// loads (5 Dec 2026). Kept in the device keychain/keystore like the session,
+// never on the web, and dropped on sign-out and on any new sign-in.
+const WALLET_SNAPSHOT_KEY = 'z-wallet-snapshot';
+
+export async function saveWalletSnapshot(json: string, expectedGeneration = sessionGeneration): Promise<void> {
+  if (isWeb || !json) return;
+  await mutateSecret(WALLET_SNAPSHOT_KEY, async () => {
+    requireGeneration(expectedGeneration);
+    await SecureStore.setItemAsync(WALLET_SNAPSHOT_KEY, json, KEYCHAIN_OPTS);
+  });
+}
+
+export async function getWalletSnapshot(): Promise<string | null> {
+  if (isWeb) return null;
+  try { return await SecureStore.getItemAsync(WALLET_SNAPSHOT_KEY, KEYCHAIN_OPTS); } catch { return null; }
+}
+
+async function clearWalletSnapshot(): Promise<void> {
+  if (isWeb) return;
+  await mutateSecret(WALLET_SNAPSHOT_KEY, () => SecureStore.deleteItemAsync(WALLET_SNAPSHOT_KEY, KEYCHAIN_OPTS));
+}
+
 export async function clearSession(): Promise<void> {
   sessionGeneration += 1;
 
@@ -362,7 +386,7 @@ export async function clearSession(): Promise<void> {
   // SPEND_ACCOUNT_NAMESPACE_KEY also remains. It is a pseudonymous pointer to
   // that account's unresolved idempotency records, not an authentication secret.
   await Promise.all([
-    clearToken(), clearRefreshToken(), clearTransactionPin(),
+    clearToken(), clearRefreshToken(), clearTransactionPin(), clearWalletSnapshot(),
     ...[
     'userID', 'sessionExpiration', 'UserEmail', 'UserPhone', 'UserFirstName',
     'UserLastName', 'otpPending', 'lastActiveAt',
