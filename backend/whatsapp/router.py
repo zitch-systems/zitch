@@ -2896,6 +2896,27 @@ def _has_real_email(user) -> bool:
     return bool(email) and not email.endswith("@zitch.app")
 
 
+#: PIN reset codes one account can be sent per hour. "reset pin" and "resend"
+#: each send a new SMS, which costs money and buzzes the account owner's phone.
+PIN_RESET_SMS_PER_HOUR = 5
+
+
+def _pin_reset_sms_allowed(user) -> bool:
+    """Count one PIN reset SMS for this account; False once the hour's cap is
+    used. Off with the rest of the rate limiting (RATELIMIT_ENABLE)."""
+    if not getattr(settings, "RATELIMIT_ENABLE", True):
+        return True
+    from django.core.cache import cache
+
+    key = f"wa:pin-reset-sms:{user.pk}"
+    cache.add(key, 0, 3600)
+    try:
+        return cache.incr(key) <= PIN_RESET_SMS_PER_HOUR
+    except ValueError:  # evicted between add and incr
+        cache.set(key, 1, 3600)
+        return True
+
+
 def _start_pin_reset(user, msisdn: str) -> None:
     """Set or replace the transaction PIN, in the encrypted Flow.
 
@@ -2928,6 +2949,13 @@ def _start_pin_reset(user, msisdn: str) -> None:
         return reply(msisdn, f"🔐 To set a new PIN we first need to verify your {listed} - "
                              "your PIN authorises payments, so we confirm it's really you.\n\n"
                              + next_step)
+    # Checked before the open reset is cleared, so the last code sent still works.
+    sends_sms = not (getattr(settings, "TESTING", False) or settings.DEBUG) \
+        and not _kyc_test_code(user)
+    if sends_sms and not _pin_reset_sms_allowed(user):
+        log.warning("wa_pin_reset_sms_capped user=%s", user.pk)
+        return reply(msisdn, "🔐 We've already sent several PIN reset codes in the last hour. "
+                             "Use the latest code on the secure screen, or try again later.")
     _clear_actions(msisdn)
     # The verified flags prove who the account belongs to; they do not prove who
     # is HOLDING this chat today. A messenger session outlives a SIM swap, and a

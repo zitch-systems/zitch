@@ -130,6 +130,37 @@ class PinResetCardReplyTests(TestCase):
         self.assertNotIn("payment", out.lower())
 
 
+@override_settings(TESTING=False, DEBUG=False, RATELIMIT_ENABLE=True)
+class PinResetSmsCapTests(TestCase):
+    """"resend" sends a new code each time; one account gets five an hour."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = _make_user()
+        self.texts = []
+        for target, kw in (("flows_live", {"return_value": True}),
+                           ("send_flow", {"return_value": {"success": True}}),
+                           ("sms_live", {"return_value": True}),
+                           ("send_sms", {"side_effect": lambda phone, text: (
+                               self.texts.append(text) or {"success": True})})):
+            p = patch(f"whatsapp.router.{target}", **kw)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_sixth_code_in_an_hour_is_refused_and_the_open_reset_kept(self):
+        for _ in range(router.PIN_RESET_SMS_PER_HOUR):
+            router._start_pin_reset(self.user, MSISDN)
+        live = PendingAction.objects.get(msisdn=MSISDN, action_type="setpin")
+        before = len(_out())
+        router._start_pin_reset(self.user, MSISDN)
+        self.assertIn("several PIN reset codes", _said(before))
+        self.assertEqual(len(self.texts), router.PIN_RESET_SMS_PER_HOUR)
+        # The last code sent still works: its reset was not cleared.
+        self.assertTrue(PendingAction.objects.filter(pk=live.pk).exists())
+
+
 class UnlockCardReplyTests(TestCase):
     """The identity re-check ("unlock") card's button is *Verify identity*, and
     there is no payment behind it."""
