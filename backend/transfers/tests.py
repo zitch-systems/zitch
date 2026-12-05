@@ -192,6 +192,53 @@ class BankTransferTests(TestCase):
         self.assertEqual(probed, [popular.bank_code])  # gtb (not popular) skipped
         self.assertEqual([m["bank"] for m in matches], [popular.code])
 
+    def test_detect_while_the_rail_is_down_says_so_and_keeps_nothing(self):
+        # 5 Dec 2026, from 20:37 UTC: every name enquiry came back 502. The empty
+        # sweep was cached for ten minutes as "no bank matched", so the customer
+        # was told to pick the bank by hand, and kept being told so after the
+        # rail came back.
+        from django.core.cache import cache
+
+        from transfers.services import detect_account_banks
+        self.bank.popular = True
+        self.bank.save()
+        cache.delete("acctdetect:0000000003")
+        down = {"success": False, "unreachable": True, "message": "unavailable"}
+        with patch("utility.providers.payout_live", return_value=True), \
+             patch("utility.providers.payout_resolve_account", return_value=down):
+            matches = detect_account_banks("0000000003")
+            self.assertEqual(list(matches), [])
+            self.assertTrue(matches.unreachable)
+            res, body = self.post("/api/transfers/resolve/", {
+                "access_token": self.token, "account_number": "0000000003"})
+        self.assertEqual(res.status_code, 503, body)
+        self.assertEqual(body.get("code"), "name_enquiry_unavailable")
+        self.assertIsNone(cache.get("acctdetect:0000000003"))
+        # The rail is back: the very next try finds the bank.
+        with patch("utility.providers.payout_live", return_value=True), \
+             patch("utility.providers.payout_resolve_account",
+                   return_value={"success": True, "name": "ADA EZE"}):
+            res, body = self.post("/api/transfers/resolve/", {
+                "access_token": self.token, "account_number": "0000000003"})
+        self.assertEqual(res.status_code, 200, body)
+        self.assertEqual(body["bank"], "gtb")
+
+    def test_detect_still_says_no_match_when_every_bank_answered(self):
+        from django.core.cache import cache
+
+        from transfers.services import detect_account_banks
+        self.bank.popular = True
+        self.bank.save()
+        cache.delete("acctdetect:0000000004")
+        with patch("utility.providers.payout_live", return_value=True), \
+             patch("utility.providers.payout_resolve_account",
+                   return_value={"success": False, "message": "Invalid account"}):
+            matches = detect_account_banks("0000000004")
+            res, body = self.post("/api/transfers/resolve/", {
+                "access_token": self.token, "account_number": "0000000004"})
+        self.assertFalse(matches.unreachable)
+        self.assertEqual(res.status_code, 404, body)
+
     def test_resolve_requires_10_digits(self):
         res, _ = self.post("/api/transfers/resolve/", {"access_token": self.token, "account_number": "123", "bank": "gtb"})
         self.assertEqual(res.status_code, 400)
