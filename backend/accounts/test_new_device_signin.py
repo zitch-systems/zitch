@@ -176,6 +176,44 @@ class NewDeviceSigninTests(TestCase):
     def test_a_password_reset_on_a_known_device_signs_in_as_before(self):
         self.assertTrue(self.reset(OLD).json()["access_token"])
 
+    def test_a_device_let_in_while_the_check_was_suspended_is_new_once_it_is_back(self):
+        with override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False):
+            self.assertTrue(self.signin().json()["access_token"])
+            self.assertTrue(self.signin().json()["access_token"])   # again: still let in
+        self.assertEqual(KnownDevice.objects.get(user=self.user, device_id=NEW).enrolment,
+                         KnownDevice.CHECK_SUSPENDED)
+        body = self.signin().json()
+        self.assertEqual(body["code"], "new_device_face_required")
+        self.assertNotIn("access_token", body)
+        # A device remembered before enrolment was recorded keeps working as it did.
+        self.assertTrue(self.signin(OLD).json()["access_token"])
+        # Passing the face check makes it a known device from then on.
+        session = self.start(body["challenge"])[0].json()["session"]
+        self.assertTrue(self.status(body["challenge"], session, self.attestation()).json()["access_token"])
+        self.assertEqual(KnownDevice.objects.get(user=self.user, device_id=NEW).enrolment,
+                         KnownDevice.FACE_CHECK)
+        self.assertTrue(self.signin().json()["access_token"])
+
+    def test_a_first_device_let_in_while_suspended_is_checked_once_the_check_is_back(self):
+        KnownDevice.objects.filter(user=self.user).delete()
+        with override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False):
+            self.assertTrue(self.signin().json()["access_token"])
+        self.assertEqual(self.signin().json()["code"], "new_device_face_required")
+        # Nor does it leave the account looking device-less to the next phone.
+        self.assertEqual(self.signin("someone-else-0003").json()["code"], "new_device_face_required")
+
+    def test_a_reset_while_suspended_does_not_make_the_device_known(self):
+        with override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False):
+            self.assertTrue(self.reset().json()["access_token"])
+        r = self.post("/api/sigin/", {"email_or_phone": "08011112222", "password": "Another-test-pass2!"})
+        self.assertEqual(r.json()["code"], "new_device_face_required")
+
+    @override_settings(PREMBLY={**CONFIG, "FACE_SDK_ENABLED": False})
+    def test_a_suspended_device_is_let_in_when_no_face_check_can_run(self):
+        with override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False):
+            self.signin()
+        self.assertTrue(self.signin().json()["access_token"])
+
     def test_a_reset_that_signs_in_remembers_the_device(self):
         # An account with no device yet: the reset's phone becomes its first, so
         # the next sign-in from anywhere else is the one that is challenged.
@@ -205,22 +243,32 @@ class SignupDeviceTests(TestCase):
     def signin(self, device):
         return self.post("/api/sigin/", {"email_or_phone": self.PHONE, "password": PASSWORD}, device)
 
-    def test_sign_up_remembers_the_phone_that_created_the_account(self):
+    def sign_up(self, device):
         from accounts.models import OTP
 
         OTP.issue(phone=self.PHONE, code="135790", email="owner@example.test")
         r = self.post("/api/verify_otp/", {"phone": self.PHONE, "otp": "135790", "first_name": "Ada",
-                                           "last_name": "Eze", "password": PASSWORD}, OLD)
+                                           "last_name": "Eze", "password": PASSWORD}, device)
         self.assertTrue(r.json()["access_token"])
         user = User.objects.get(phone=self.PHONE)
-        self.assertTrue(KnownDevice.objects.filter(user=user, device_id=OLD).exists())
         user.bvn_verified = True
         user.set_bvn("12345678901")
         user.save()
         record_identity_proof(user, "bvn", "12345678901", source=IdentityProof.WEMA_FACE)
+        return user
+
+    def test_sign_up_remembers_the_phone_that_created_the_account(self):
+        user = self.sign_up(OLD)
+        self.assertEqual(KnownDevice.objects.get(user=user, device_id=OLD).enrolment, KnownDevice.SIGNUP)
         # Someone else with the password, on their own phone, is challenged...
         self.assertEqual(self.signin(NEW).json()["code"], "new_device_face_required")
         # ...and the owner's own phone signs in as before.
+        self.assertTrue(self.signin(OLD).json()["access_token"])
+
+    def test_the_sign_up_phone_stays_known_when_it_signed_up_during_the_suspension(self):
+        # The number was proven by its SMS code: that is not a sign-in the check let through.
+        with override_settings(NEW_DEVICE_SIGNIN_FACE_CHECK=False):
+            self.sign_up(OLD)
         self.assertTrue(self.signin(OLD).json()["access_token"])
 
     def test_a_code_check_alone_remembers_nothing(self):

@@ -264,9 +264,11 @@ def _challenge_hash(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _new_device_challenge(user, request) -> str:
-    """A one-time challenge when this sign-in comes from a device the account has
-    never used and a face check can actually be run for it; "" otherwise.
+def _new_device_challenge(user, request) -> tuple[str, str]:
+    """(challenge, enrolment): a one-time challenge when this sign-in comes from a
+    device the account has never used and a face check can actually be run for it,
+    "" otherwise; and, when there is no challenge, how the device is enrolled by the
+    session about to be issued (KnownDevice.enrolment).
 
     Not challenged, and signed in as before:
       * an account with no remembered device yet (the device it signs in from now
@@ -276,7 +278,10 @@ def _new_device_challenge(user, request) -> str:
         or unverified contact details), or when the face provider is switched off.
         Each of those is logged, so the gap is visible rather than silent.
       * any account while the check is suspended (settings.NEW_DEVICE_SIGNIN_FACE_CHECK),
-        which is logged for each new-device sign-in it lets through.
+        which is logged for each new-device sign-in it lets through. Those devices
+        are enrolled as CHECK_SUSPENDED and count as new once the check is back,
+        first devices included: the suspension must not leave behind devices that
+        nobody checked but that the check would then trust.
     An HTTP sign-in without the device header counts as a new device: stripping
     one attacker-controlled header must not skip the check.
     """
@@ -285,21 +290,23 @@ def _new_device_challenge(user, request) -> str:
     from utility.liveness import _identity, tier2_face_available
 
     devices = KnownDevice.objects.filter(user=user)
-    if not devices.exists():
-        return ""
     device_id = parse_device(request)["id"]
-    if device_id and devices.filter(device_id=device_id).exists():
-        return ""
+    known = devices.filter(device_id=device_id).first() if device_id else None
+    if known is not None and known.trusted:
+        return "", known.enrolment
     if not settings.NEW_DEVICE_SIGNIN_FACE_CHECK:
-        log.warning("new_device_signin_unchallenged user=%s reason=check_suspended", user.pk)
-        return ""
+        if known is None:
+            log.warning("new_device_signin_unchallenged user=%s reason=check_suspended", user.pk)
+        return "", KnownDevice.CHECK_SUSPENDED
+    if not devices.exists():
+        return "", KnownDevice.NOT_REQUIRED
     identity = _identity(user)
     if not (identity and identity[0] == "bvn" and user.phone_verified):
         log.warning("new_device_signin_unchallengeable user=%s reason=no_bvn_face_reference", user.pk)
-        return ""
+        return "", KnownDevice.NOT_REQUIRED
     if not tier2_face_available():
         log.warning("new_device_signin_unchallengeable user=%s reason=face_provider_off", user.pk)
-        return ""
+        return "", KnownDevice.NOT_REQUIRED
     raw = secrets.token_urlsafe(32)
     LoginChallenge.objects.create(
         user=user, key=_challenge_hash(raw), device_id=device_id,
@@ -308,7 +315,7 @@ def _new_device_challenge(user, request) -> str:
     # raw text, so a crafted header cannot write into the log.
     device_tag = hashlib.sha256(device_id.encode()).hexdigest()[:12] if device_id else "-"
     log.warning("new_device_signin_challenged user=%s device=%s", user.pk, device_tag)
-    return raw
+    return raw, ""
 
 
 def _open_challenge(request):
@@ -374,7 +381,8 @@ def signin_face_status(request):
         current.consumed_at = timezone.now()
         current.save(update_fields=["consumed_at"])
     # Now the device is the customer's: score and remember it as any sign-in does.
-    evaluate_login(request, row.user)
+    from accounts.models import KnownDevice
+    evaluate_login(request, row.user, enrolment=KnownDevice.FACE_CHECK)
     log.warning("new_device_signin_confirmed user=%s", row.user.pk)
     return ok(**_session_payload(row.user, request), message="Signed in")
 
@@ -405,7 +413,7 @@ def signin(request):
     # A device this account has never used gets no session until a face check
     # proves it is the customer (decided Nov 2026: every new-device sign-in).
     # Checked before evaluate_login, which would otherwise remember the device.
-    challenge = _new_device_challenge(user, request)
+    challenge, enrolment = _new_device_challenge(user, request)
     if challenge:
         return ok(success=False, code="new_device_face_required", challenge=challenge,
                   face_provider="prembly",
@@ -416,7 +424,7 @@ def signin(request):
     # the first minute of a takeover instead of a reconstruction from rotated logs —
     # and it is what makes the new-device step-up on a large spend meaningful.
     from common.risk import evaluate_login
-    evaluate_login(request, user)
+    evaluate_login(request, user, enrolment=enrolment)
     return ok(**_session_payload(user, request), message="Signed in")
 
 
@@ -581,8 +589,9 @@ def verify_otp(request):
         payload = _session_payload(user, request)
     # The phone that proved the number is the account's first known device.
     # Remembering nothing here let whoever signed in next become that device.
+    from accounts.models import KnownDevice
     from common.risk import evaluate_login
-    evaluate_login(request, user)
+    evaluate_login(request, user, enrolment=KnownDevice.SIGNUP)
     return ok(**payload, message="Verified")
 
 
@@ -733,7 +742,7 @@ def password_reset(request):
         # The new-device rule covers recovery too: a reset code alone must not
         # open a session on a phone this account has never used. The password
         # is changed either way; only the session waits for the face check.
-        challenge = _new_device_challenge(user, request)
+        challenge, enrolment = _new_device_challenge(user, request)
         if challenge:
             return ok(success=True, code="new_device_face_required", challenge=challenge,
                       face_provider="prembly",
@@ -741,7 +750,7 @@ def password_reset(request):
         payload = _session_payload(user, request)
     # A session issued here is a sign-in like any other: score and remember the device.
     from common.risk import evaluate_login
-    evaluate_login(request, user)
+    evaluate_login(request, user, enrolment=enrolment)
     return ok(**payload, message="Password reset")
 
 
