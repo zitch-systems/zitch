@@ -20,7 +20,10 @@ AIRTIME = {"mtn-airtime": "mtn", "glo-airtime": "glo", "airtel-airtime": "airtel
            "9mobile-airtime": "etisalat"}
 ELECTRICITY = {
     f"{name}-electric": f"{name.replace(' ', '')}-electric"
-    for name in ("ikeja", "eko", "abuja", "kano", "port harcourt", "jos", "kaduna", "enugu", "ibadan")
+    for name in (
+        "ikeja", "eko", "abuja", "kano", "port harcourt", "jos", "kaduna", "enugu",
+        "ibadan", "aba", "benin", "yola",
+    )
 }
 EXAM_PRODUCTS = {
     "waec": "WAEC Result Checker PIN",
