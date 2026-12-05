@@ -1465,13 +1465,29 @@ def _advance_pick_service(pa: PendingAction, user, msisdn: str, text: str) -> No
         if choice in ("2", "data"):
             return _start_data(user, msisdn)
         _, rows = SERVICE_MENUS["airtime_data"]
-        return reply_list(msisdn, "Reply 1 for Airtime or 2 for Data.", rows, button_label="Choose")
+        return _reroute_or_reprompt(pa, msisdn, text, lambda: reply_list(
+            msisdn, "Reply 1 for Airtime or 2 for Data.", rows, button_label="Choose"))
     if choice in ("1", "electricity", "light", "nepa", "power"):
         return _start_electricity(user, msisdn)
     if choice in ("2", "cable", "tv", "dstv", "gotv", "startimes"):
         return _start_cable(user, msisdn)
     _, rows = SERVICE_MENUS["bill"]
-    return reply_list(msisdn, "Reply 1 for Electricity or 2 for Cable TV.", rows, button_label="Choose")
+    return _reroute_or_reprompt(pa, msisdn, text, lambda: reply_list(
+        msisdn, "Reply 1 for Electricity or 2 for Cable TV.", rows, button_label="Choose"))
+
+
+#: A network named in a reply to an airtime/data question is still about this
+#: purchase, though "mtn" and "glo" also start one from scratch.
+_NETWORK_WORD_RE = re.compile(r"\b(?:mtn|glo|airtel|9mobile|etisalat)\b")
+
+
+def _vtu_reprompt(pa: PendingAction, msisdn: str, text: str, prompt) -> None:
+    """An airtime/data step that didn't get its answer. A different request
+    ("send 5000 to 0123456789 gtb") starts that request, as the transfer steps
+    do; a reply naming a network is asked again."""
+    if _NETWORK_WORD_RE.search((text or "").lower()):
+        return prompt() if callable(prompt) else reply(msisdn, prompt)
+    return _reroute_or_reprompt(pa, msisdn, text, prompt)
 
 
 def _choice_id(text: str, names: dict) -> str | None:
@@ -1504,7 +1520,7 @@ def _advance_airtime(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "network":
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
-            return _ask_network(msisdn)
+            return _vtu_reprompt(pa, msisdn, text, lambda: _ask_network(msisdn))
         pa.payload["net"] = net
         # The number may already be known (the AI path collects it first when the
         # message named a person). Asking for it again reads as not listening.
@@ -1519,7 +1535,7 @@ def _advance_airtime(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "phone":
         phone = _phone_from(text, user)
         if not phone:
-            return reply(msisdn, "Enter a valid phone number (or \"me\").")
+            return _vtu_reprompt(pa, msisdn, text, "Enter a valid phone number (or \"me\").")
         pa.payload["phone"] = phone
         # A number reached this rung from "recharge tobi 2k" - the amount was in
         # the message and the prefix names the network, so asking for either
@@ -1612,7 +1628,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "network":
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
-            return _ask_network(msisdn)
+            return _vtu_reprompt(pa, msisdn, text, lambda: _ask_network(msisdn))
         plans = list(DataPlan.available(network=net)[:8])
         if not plans:
             _clear_actions(msisdn)
@@ -1640,7 +1656,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "phone":
         phone = _phone_from(text, user)
         if not phone:
-            return reply(msisdn, "Enter a valid phone number (or \"me\").")
+            return _vtu_reprompt(pa, msisdn, text, "Enter a valid phone number (or \"me\").")
         price = Decimal(pa.payload["price"])
         if _insufficient(user, price):
             _clear_actions(msisdn)

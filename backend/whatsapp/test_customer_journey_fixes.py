@@ -6,7 +6,8 @@ Each class is one thing a customer saw that was wrong:
   payment were waiting;
 - a bank outage during a chat transfer threw the details away, before or after
   the PIN;
-- a meter or smartcard check that never reached the provider blamed the number.
+- a meter or smartcard check that never reached the provider blamed the number;
+- a new request typed at an airtime/data step was ignored.
 """
 from unittest.mock import patch
 
@@ -270,3 +271,54 @@ class BillCheckOutageTests(TestCase):
             why, is_limit = cable_check_package(pa, self.user)
         self.assertIn("Smartcard checks are unavailable right now", why)
         self.assertFalse(is_limit)
+
+
+# --------------------------------------------------------------------------- #
+# 6. A new request typed at an airtime / data step
+# --------------------------------------------------------------------------- #
+class VtuStepRerouteTests(TestCase):
+    NEW = "send 5000 to 0123456789 gtb"
+
+    def setUp(self):
+        self.user = _make_user()
+
+    def _check_rerouted(self, action, state, payload, advance):
+        pa = router._new_flow(self.user, MSISDN, action, state, payload)
+        before = len(_out())
+        with patch.object(router, "handle_inbound") as inbound:
+            advance(pa, self.user, MSISDN, self.NEW)
+        inbound.assert_called_once_with(MSISDN, self.NEW)
+        self.assertIn("leaving that", _said(before))
+        self.assertFalse(PendingAction.objects.filter(pk=pa.pk).exists())
+
+    def test_each_step_starts_the_new_request(self):
+        cases = (
+            ("airtime", "network", {}, router._advance_airtime),
+            ("airtime", "phone", {"net": "1"}, router._advance_airtime),
+            ("data", "network", {}, router._advance_data),
+            ("data", "phone", {"net": "1", "plan_code": "mtn-1gb", "price": "500",
+                               "plan_name": "1GB"}, router._advance_data),
+            ("pick_service", "airtime_data", {}, router._advance_pick_service),
+            ("pick_service", "bill", {}, router._advance_pick_service),
+        )
+        for action, state, payload, advance in cases:
+            with self.subTest(action=action, state=state):
+                self._check_rerouted(action, state, payload, advance)
+
+    def test_a_reply_naming_a_network_is_asked_again(self):
+        # "mtn" and "glo" also start an airtime request from scratch, but at
+        # this step they are an answer to the question.
+        pa = router._new_flow(self.user, MSISDN, "airtime", "phone", {"net": "1"})
+        before = len(_out())
+        with patch.object(router, "handle_inbound") as inbound:
+            router._advance_airtime(pa, self.user, MSISDN, "my mtn line")
+        inbound.assert_not_called()
+        self.assertIn("Enter a valid phone number", _said(before))
+        self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())
+
+    def test_an_unclear_answer_is_asked_again(self):
+        pa = router._new_flow(self.user, MSISDN, "pick_service", "airtime_data", {})
+        before = len(_out())
+        router._advance_pick_service(pa, self.user, MSISDN, "hmm")
+        self.assertIn("Reply 1 for Airtime or 2 for Data", _said(before))
+        self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())

@@ -5901,17 +5901,22 @@ def _names_another_intent(text: str) -> bool:
     return any(word in low for word in _INTENT_WORDS) or bool(_INTENT_WORDS_WHOLE.search(low))
 
 
-def _reroute_or_reprompt(pa, msisdn: str, text: str, prompt: str) -> None:
+def _reroute_or_reprompt(pa, msisdn: str, text: str, prompt) -> None:
     """Either start what they actually asked for, or repeat the prompt.
 
     The cancellation is explicit - "Okay, leaving that" - because silently
     replacing one half-finished money action with another is its own way to lose
     somebody. Nothing here has moved money: these states are all pre-PIN.
+
+    `prompt` is the line to repeat, or a callable that re-asks (a step whose
+    question is a tap-to-pick list rather than a line).
     """
     if _names_another_intent(text):
         _clear_actions(msisdn)
         reply(msisdn, "Okay - leaving that. Starting the new one.")
         return handle_inbound(msisdn, text)
+    if callable(prompt):
+        return prompt()
     return reply(msisdn, prompt)
 
 
