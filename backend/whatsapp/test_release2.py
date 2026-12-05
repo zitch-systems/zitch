@@ -560,6 +560,15 @@ class BillFormTests(_MoneyBase):
         self.assertEqual(resp["screen"], flows.BILL_SCREEN)
         self.assertIn("Couldn't validate that meter", resp["data"]["error"])
 
+    def test_a_meter_check_outage_is_not_blamed_on_the_number(self):
+        pa = self.open()
+        with patch("whatsapp.router.vtu_verify_customer",
+                   return_value={"success": False, "unreachable": True}):
+            resp = self.details(pa)
+        self.assertEqual(resp["screen"], flows.BILL_SCREEN)
+        self.assertIn("Meter checks are unavailable right now", resp["data"]["error"])
+        self.assertNotIn("Check the number", resp["data"]["error"])
+
     def test_verified_meter_amount_pin_pays_with_the_chat_executor(self):
         pa = self.open()
         with patch("whatsapp.router.vtu_verify_customer",

@@ -5,7 +5,8 @@ Each class is one thing a customer saw that was wrong:
 - typing beside an open PIN reset (or identity check) was answered as if a
   payment were waiting;
 - a bank outage during a chat transfer threw the details away, before or after
-  the PIN.
+  the PIN;
+- a meter or smartcard check that never reached the provider blamed the number.
 """
 from unittest.mock import patch
 
@@ -220,3 +221,52 @@ class NameCheckOutageAfterPinTests(ChatTestCase):
         self.assertFalse(PendingAction.objects.filter(pk=armed.pk).exists())
         draft = PendingAction.objects.get(user=self.user, action_type="transfer")
         self.assertEqual(draft.state, router.NAME_RETRY_STATE)
+
+
+# --------------------------------------------------------------------------- #
+# 5. A meter / smartcard check that never reached the provider
+# --------------------------------------------------------------------------- #
+class BillCheckOutageTests(TestCase):
+
+    def setUp(self):
+        self.user = _make_user()
+
+    def test_the_chat_meter_step_says_the_check_is_down(self):
+        pa = router._new_flow(self.user, MSISDN, "electricity", "meter", {
+            "disco": "1", "meter_type": "prepaid", "meter": "01234567890", "amount": "5000"})
+        before = len(_out())
+        with patch.object(router, "vtu_verify_customer", return_value=DOWN):
+            router._electricity_next(pa, self.user, MSISDN)
+        out = _said(before)
+        self.assertIn("Meter checks are unavailable right now", out)
+        self.assertNotIn("Check the number", out)
+        pa.refresh_from_db()
+        self.assertEqual(pa.state, "meter")
+
+    def test_a_refused_meter_still_asks_for_the_number(self):
+        pa = router._new_flow(self.user, MSISDN, "electricity", "meter", {
+            "disco": "1", "meter_type": "prepaid", "meter": "01234567890", "amount": "5000"})
+        before = len(_out())
+        with patch.object(router, "vtu_verify_customer", return_value={"success": False}):
+            router._electricity_next(pa, self.user, MSISDN)
+        self.assertIn("Couldn't validate that meter", _said(before))
+
+    def test_the_chat_smartcard_step_says_the_check_is_down(self):
+        pa = router._new_flow(self.user, MSISDN, "cable", "iuc", {
+            "prov": "2", "plan_code": "dstv-compact", "price": "9000", "plan_name": "Compact"})
+        before = len(_out())
+        with patch.object(router, "vtu_verify_customer", return_value=DOWN):
+            router._advance_cable(pa, self.user, MSISDN, "1234567890")
+        out = _said(before)
+        self.assertIn("Smartcard checks are unavailable right now", out)
+        self.assertNotIn("Check the number", out)
+
+    def test_the_package_recheck_says_the_check_is_down(self):
+        from whatsapp.release4 import cable_check_package
+
+        pa = router._new_flow(self.user, MSISDN, "cable", "iuc", {
+            "prov": "2", "iuc": "1234567890", "plan_code": "dstv-compact"})
+        with patch.object(router, "vtu_verify_customer", return_value=DOWN):
+            why, is_limit = cable_check_package(pa, self.user)
+        self.assertIn("Smartcard checks are unavailable right now", why)
+        self.assertFalse(is_limit)

@@ -1822,6 +1822,26 @@ class WemaConformanceFixTests(BillerTransportSourceMixin, SimpleTestCase):
         self.assertFalse(wema.validate_bill_customer("1234567890", "42")["success"])
 
     @patch("utility.wema.requests.post")
+    def test_bill_validation_says_when_the_bank_was_not_reached(self, mock_post):
+        # The chat says "meter checks are unavailable" for an outage and "check
+        # the number" only for a refusal, so the two must be told apart here.
+        mock_post.return_value = _resp({"hasError": False, "result": {
+            "isValidated": False, "customerName": ""}})
+        refused = wema.validate_bill_customer("1234567890", "42")
+        self.assertFalse(refused["success"])
+        self.assertNotIn("unreachable", refused)
+        for failure in (requests.ConnectionError("down"), requests.Timeout("slow")):
+            with self.subTest(failure=type(failure).__name__):
+                mock_post.side_effect = failure
+                down = wema.validate_bill_customer("1234567890", "42")
+                self.assertFalse(down["success"])
+                self.assertTrue(down["unreachable"])
+        mock_post.side_effect = None
+        mock_post.return_value = _resp({})
+        mock_post.return_value.json.side_effect = ValueError("gateway error page")
+        self.assertTrue(wema.validate_bill_customer("1234567890", "42")["unreachable"])
+
+    @patch("utility.wema.requests.post")
     def test_invalid_bill_package_never_reaches_bank(self, mock_post):
         for code in ("", "abc", "0", "-1", "2147483648", True):
             with self.subTest(code=code):

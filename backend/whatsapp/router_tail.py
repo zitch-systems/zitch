@@ -1754,11 +1754,15 @@ def _electricity_next(pa: PendingAction, user, msisdn: str) -> None:
 
     note = ""
     if not p.get("meter_verified"):
-        if not electricity_verify_meter(p):
+        verified = electricity_verify_meter(p)
+        if not verified:
             _touch(pa, state="meter", payload=p)
             # Plain re-prompt: this branch runs from _electricity_next, which has no
             # customer message in scope - the meter came from an earlier turn, so
             # there is nothing here that could be a new instruction.
+            if verified is None:
+                return reply(msisdn, METER_CHECK_DOWN + " Send the meter number again in a few "
+                                                        "minutes, or \"cancel\".")
             return reply(msisdn, "Couldn't validate that meter. Check the number and try "
                                  "again, or \"cancel\".")
         # The owner's name and address, each on its own line, before any money
@@ -1773,18 +1777,28 @@ def _electricity_next(pa: PendingAction, user, msisdn: str) -> None:
     return _electricity_confirm(pa, user, msisdn, note)
 
 
-def electricity_verify_meter(p: dict) -> bool:
+#: Said when the provider could not be asked at all: an outage, not a wrong
+#: number. "Check the number" sent customers hunting for a typo that wasn't there.
+METER_CHECK_DOWN = "Meter checks are unavailable right now. Nothing was charged."
+SMARTCARD_CHECK_DOWN = "Smartcard checks are unavailable right now. Nothing was charged."
+
+
+def electricity_verify_meter(p: dict) -> bool | None:
     """Verify the payload's meter with the provider; the ONE check both the chat
     ladder and the secure bill form (release2) run, so they cannot disagree on
     what a valid meter is. On success the provider's name and address are stored
-    on the payload; on failure the meter is dropped."""
+    on the payload; on failure the meter is dropped.
+
+    True when verified, False when the provider refused the number, and None
+    when the provider could not be reached - so the caller can say the service
+    is down instead of blaming the number."""
     disco = DISCO_NAMES[p["disco"]].lower()
     res = vtu_verify_customer(f"{disco}-electric", p["meter"], p["meter_type"])
     if not res.get("success"):
         # Drop the number that failed. Keeping it would re-verify the same bad
         # meter on the next message and never let the customer past it.
         p.pop("meter", None)
-        return False
+        return None if res.get("unreachable") else False
     p.update({"customer": res.get("customer_name", ""),
               "customer_address": res.get("customer_address", ""),
               "meter_verified": True})
@@ -2000,6 +2014,9 @@ def _advance_cable(pa: PendingAction, user, msisdn: str, text: str) -> None:
         prov = CABLE_NAMES[pa.payload["prov"]].lower()
         res = vtu_verify_customer(prov, iuc, pa.payload["plan_code"])
         if not res.get("success"):
+            if res.get("unreachable"):
+                return reply(msisdn, SMARTCARD_CHECK_DOWN + " Send the card number again in a "
+                                                            "few minutes, or \"cancel\".")
             return _reroute_or_reprompt(pa, msisdn, text,
                                        "Couldn't validate that smartcard. Check the number and try again, or \"cancel\".")
         price = Decimal(pa.payload["price"])
