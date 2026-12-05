@@ -273,6 +273,8 @@ def process_inbound_message(pk: int, *, raise_errors=False) -> str:
                 handle_inbound(row.msisdn, said)
             else:
                 reply(row.msisdn, instead)
+        elif payload.get("silent"):
+            pass
         elif not payload.get("is_text"):
             reply(row.msisdn, media.CANNOT_READ["other"])
         elif payload.get("list_reply"):

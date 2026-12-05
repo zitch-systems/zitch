@@ -250,7 +250,26 @@ def chat_wants_link(user, msisdn, low: str) -> bool:
         return bool(_unfinished(user) or getattr(user, "onboarded_via_whatsapp", False))
     if low in ("hi", "hello", "menu", "start", "link"):
         return _unfinished(user)
+    if low in _FINISH_WORDS or _menu_word(low) in _FINISH_WORDS:
+        # 5 Dec 2026 audit: the spend refusal and "set pin" both say "reply 8",
+        # and 8 opened the old chat verification - a second, different route to
+        # the same thing, which also cannot set the PIN at the end. For an
+        # account whose identity is not verified yet, the link is that route.
+        if user.bvn_verified or user.nin_verified:
+            return False
+        return bool(_unfinished(user) or getattr(user, "onboarded_via_whatsapp", False))
     return False
+
+
+#: Words that mean "finish setting up" to an account that has no PIN yet.
+_FINISH_WORDS = ("verify", "verify me", "kyc", "upgrade", "limits", "pin", "set pin",
+                 "reset pin", "change pin", "forgot pin", "new pin", "create pin")
+
+
+def _menu_word(low: str) -> str:
+    from .router import menu_keyword
+
+    return menu_keyword(low)
 
 
 def resend(user, msisdn) -> None:
