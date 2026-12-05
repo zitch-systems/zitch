@@ -1,0 +1,146 @@
+"""Customer-journey fixes from the December 2026 audit.
+
+Each class is one thing a customer saw that was wrong:
+
+- typing beside an open PIN reset (or identity check) was answered as if a
+  payment were waiting.
+"""
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
+
+from whatsapp import router
+from whatsapp.models import PendingAction
+from whatsapp.test_chat_followups import _out
+from whatsapp.test_flows import MSISDN, _make_user
+
+
+def _said(before: int) -> str:
+    return "\n".join(_out()[before:])
+
+
+# --------------------------------------------------------------------------- #
+# 1-2. Messages typed beside an open PIN reset / identity check
+# --------------------------------------------------------------------------- #
+@override_settings(TESTING=False, DEBUG=False)
+class PinResetCardReplyTests(TestCase):
+    """The live reset opens on the SMS code page. Typing beside it used to get
+    the PAYMENT card's replies: "Your payment is still waiting. Tap *Use PIN*",
+    a "continue" that re-sent a payment card past the code page, and "I did not
+    get SMS" read as a new request ("leaving that payment unconfirmed")."""
+
+    def setUp(self):
+        self.user = _make_user()
+        self.cards = []
+        self.texts = []
+        for target, kw in (("flows_live", {"return_value": True}),
+                           ("send_flow", {"side_effect": self._card}),
+                           ("sms_live", {"return_value": True}),
+                           ("send_sms", {"side_effect": self._sms})):
+            p = patch(f"whatsapp.router.{target}", **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        router._start_pin_reset(self.user, MSISDN)
+        self.pa = PendingAction.objects.get(msisdn=MSISDN, action_type="setpin")
+
+    def _card(self, msisdn, token, **kw):
+        self.cards.append(kw)
+        return {"success": True}
+
+    def _sms(self, phone, text):
+        self.texts.append(text)
+        return {"success": True}
+
+    def say(self, text):
+        before = len(_out())
+        router.handle_inbound(MSISDN, text)
+        return _said(before)
+
+    def test_a_code_typed_in_the_chat_is_pointed_back_to_the_reset_card(self):
+        out = self.say("123456")
+        self.assertNotIn("payment", out.lower())
+        self.assertNotIn("Use PIN", out)
+        self.assertIn("SMS code on the secure screen", out)
+        self.assertIn("*Reset PIN*", out)                    # the card's real button
+        self.assertIn("*resend*", out)
+        self.assertTrue(PendingAction.objects.filter(pk=self.pa.pk).exists())
+
+    def test_continue_resends_the_reset_card_at_the_code_page(self):
+        from whatsapp.flows import CODE_SCREEN
+
+        out = self.say("continue")
+        self.assertIn("sent the secure screen again", out)
+        self.assertEqual(len(self.cards), 2)
+        again = self.cards[-1]
+        self.assertEqual(again["screen"], CODE_SCREEN)
+        self.assertEqual(again["cta"], "Reset PIN")
+        self.assertNotEqual(again.get("header"), "Confirm payment")
+        self.assertEqual(len(self.texts), 1)                 # no new code for "continue"
+        self.pa.refresh_from_db()
+        self.assertIn("pin_reset_otp_hash", self.pa.payload)
+
+    def test_i_did_not_get_the_sms_sends_a_new_code_through_the_reset(self):
+        for i, text in enumerate(("I did not get sms", "resend", "I haven't received the code",
+                                  "send me the code again")):
+            with self.subTest(text=text):
+                out = self.say(text)
+                self.assertNotIn("leaving that payment", out)
+                self.assertNotIn("Report a problem", out)
+                self.assertIn("We sent a code by SMS", out)
+                self.assertEqual(len(self.texts), 2 + i)     # one more code each time
+                live = PendingAction.objects.get(msisdn=MSISDN, action_type="setpin")
+                self.assertIn("pin_reset_otp_hash", live.payload)
+
+    def test_a_payment_typed_beside_the_reset_is_not_a_resend(self):
+        out = self.say("send 5k to Ada again")
+        self.assertIn("leaving the PIN reset", out)
+        self.assertEqual(len(self.texts), 1)                 # no second code
+
+    def test_no_cancels_the_reset_not_a_payment(self):
+        before = len(_out())
+        router._advance(self.pa, self.user, MSISDN, "no")
+        out = _said(before)
+        self.assertIn("cancelled the PIN reset", out)
+        self.assertNotIn("payment", out.lower())
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN).exists())
+
+    def test_after_the_code_the_reminder_is_about_choosing_the_pin(self):
+        self.pa.payload.pop("pin_reset_otp_hash")
+        self.pa.save(update_fields=["payload"])
+        out = self.say("246810")                             # a new PIN typed in chat
+        self.assertIn("PIN reset is still open", out)
+        self.assertIn("*Reset PIN*", out)
+        self.assertNotIn("payment", out.lower())
+
+
+class UnlockCardReplyTests(TestCase):
+    """The identity re-check ("unlock") card's button is *Verify identity*, and
+    there is no payment behind it."""
+
+    def setUp(self):
+        self.user = _make_user()
+        self.pa = router._new_flow(self.user, MSISDN, "unlock", router.FLOW_PIN_STATE, {})
+
+    def test_a_stray_message_names_the_identity_check(self):
+        before = len(_out())
+        router._advance(self.pa, self.user, MSISDN, "1234")    # the PIN, typed in chat
+        out = _said(before)
+        self.assertIn("*Verify identity*", out)
+        self.assertNotIn("payment", out.lower())
+        self.assertNotIn("Use PIN", out)
+
+    def test_continue_when_the_card_cannot_be_resent_names_the_right_button(self):
+        before = len(_out())
+        with patch.object(router, "_send_pin_flow", return_value=False):
+            router._advance(self.pa, self.user, MSISDN, "continue")
+        out = _said(before)
+        self.assertIn("*Verify identity*", out)
+        self.assertNotIn("Use PIN", out)
+
+    def test_cancel_does_not_mention_a_payment(self):
+        before = len(_out())
+        router._advance(self.pa, self.user, MSISDN, "no")
+        out = _said(before)
+        self.assertIn("Nothing was changed", out)
+        self.assertNotIn("payment", out.lower())
+        self.assertFalse(PendingAction.objects.filter(pk=self.pa.pk).exists())

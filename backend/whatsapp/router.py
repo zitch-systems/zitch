@@ -2948,28 +2948,10 @@ def _start_pin_reset(user, msisdn: str) -> None:
             "flow_screen": CODE_SCREEN,
         })
     pa = _new_flow(user, msisdn, "setpin", FLOW_PIN_STATE, payload)
-    if payload.get("pin_reset_otp_hash"):
-        masked = f"•••••{(user.phone or '')[-4:]}"
-        if flows_live() and send_flow(
-                msisdn, sign_flow_token(pa),
-                header="Reset your PIN", body="Confirm it's you, then choose your new PIN - "
-                                             "all on the secure screen.",
-                screen=CODE_SCREEN,
-                screen_data={"summary": f"Enter the code we sent by SMS to {masked}",
-                             "label": "PIN reset code", "error": ""},
-                cta="Reset PIN").get("success"):
+    if _send_pin_reset_card(pa, user, msisdn):
+        if payload.get("pin_reset_otp_hash"):
             return reply(msisdn, "🔐 We sent a code by SMS. Enter it on the secure screen above, "
                                  "then choose your new *6-digit PIN*.")
-        _clear_actions(msisdn)
-        return reply(msisdn, "🔐 Secure PIN entry isn't available right now. "
-                             "Reply *reset pin* to try again shortly, or contact Zitch support.")
-    if flows_live() and send_flow(
-            msisdn, sign_flow_token(pa),
-            header="Set your PIN", body="Choose the 6-digit PIN you'll use to authorise payments.",
-            screen=PIN_SCREEN,
-            screen_data=pin_screen_send_data(
-                "Create a 6-digit PIN", details="You'll enter it again to confirm"),
-            cta="Set PIN").get("success"):
         return reply(msisdn, "🔐 Tap the secure screen above to set your new *6-digit PIN*. "
                              "It never appears in this chat.")
     # No fail-open here: unlike a BVN, a PIN typed into a thread is the
@@ -2977,6 +2959,38 @@ def _start_pin_reset(user, msisdn: str) -> None:
     _clear_actions(msisdn)
     return reply(msisdn, "🔐 Secure PIN entry isn't available right now. "
                          "Reply *reset pin* to try again shortly, or contact Zitch support.")
+
+
+def _send_pin_reset_card(pa: PendingAction, user, msisdn: str) -> bool:
+    """Send this PIN reset's secure card at the step it is on - the SMS code page
+    while the code is unproven, otherwise the new-PIN page. True if it went.
+
+    Shared by the first send and by "continue" under an open reset. "continue"
+    used to re-send the PAYMENT card ("Confirm payment", opening on the PIN pad),
+    which skipped the code page the reset depends on.
+    """
+    if not flows_live():
+        return False
+    if pa.payload.get("pin_reset_otp_hash"):
+        masked = f"•••••{(user.phone or '')[-4:]}"
+        header, body, cta = ("Reset your PIN", "Confirm it's you, then choose your new PIN - "
+                                               "all on the secure screen.", "Reset PIN")
+        screen, data = CODE_SCREEN, {"summary": f"Enter the code we sent by SMS to {masked}",
+                                     "label": "PIN reset code", "error": ""}
+    else:
+        header, body, cta = ("Set your PIN", "Choose the 6-digit PIN you'll use to "
+                                             "authorise payments.", "Set PIN")
+        screen, data = PIN_SCREEN, pin_screen_send_data(
+            "Create a 6-digit PIN", details="You'll enter it again to confirm")
+        # A new card opens on the create page, so a first entry held from an
+        # earlier card must not be waiting to be "confirmed" by it.
+        pa.payload.pop("new_pin_hash", None)
+    # The session answers re-renders from the screen this card opens on.
+    pa.payload["flow_screen"] = screen
+    pa.payload["card_cta"] = cta        # what the chat names when it points at the card
+    _touch(pa, payload=pa.payload)
+    return bool(send_flow(msisdn, sign_flow_token(pa), header=header, body=body,
+                          screen=screen, screen_data=data, cta=cta).get("success"))
 
 
 def _do_ai_consent(link: WhatsAppLink, msisdn: str, low: str) -> None:
@@ -6133,6 +6147,60 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
                    "form above. Reply \"cancel\" to stop.")
 
 
+#: Asking for the PIN reset code again: "resend", "send me the code again", "I
+#: did not get SMS", "I haven't received the code", "no code". Not "send 5k to
+#: Ada again", which is a payment.
+_NEW_CODE_RE = re.compile(
+    r"\bre-?send\b|\bsend(?:\s+(?:it|me|the|a|new|that|code|sms|otp|text))*\s+again\b"
+    r"|\b(?:new|another)\s+code\b"
+    r"|(?:n[o']?t|never)\s+(?:yet\s+)?(?:get|got|gotten|receive|received)\b"
+    r"|\bno\s+(?:sms|code|text)\b|\bnot\s+(?:received|delivered)\b")
+
+
+#: Under the identity re-check card ("unlock"): there is no payment, and the
+#: card's button is "Verify identity" (see _send_pin_flow).
+_UNLOCK_WAITING = ("🔐 Please confirm it's you first. Tap *Verify identity* on the secure "
+                   "screen I sent to enter your PIN - it stays private and never appears in "
+                   "this chat.\n\nReply \"cancel\" to stop.")
+
+
+def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> None:
+    """A message typed while the PIN reset card is open.
+
+    This used to get the payment card's replies. A customer who typed the SMS
+    code into the chat was told "Your payment is still waiting. Tap *Use PIN*" -
+    there is no payment, and the card's button is "Reset PIN". "continue" re-sent
+    a payment card that skipped the code page, and "I did not get SMS" was read
+    as a new request: "leaving that payment unconfirmed", then Report a problem.
+    """
+    low = (text or "").strip().lower()
+    if _NEW_CODE_RE.search(low) or low in ("reset pin", "forgot pin", "change pin", "new pin"):
+        # A new code goes out the way the first one did: through the reset
+        # itself, with its identity and SMS checks - not a second sender.
+        return _start_pin_reset(user, msisdn)
+    intent = _pending_reply_kind(text)
+    if intent == "proceed":
+        if _send_pin_reset_card(pa, user, msisdn):
+            return reply(msisdn, "🔐 I've sent the secure screen again - tap it to carry on.")
+        return reply(msisdn, "🔐 I couldn't send the secure screen again just now. Use the one "
+                             "I sent earlier, or reply *reset pin* to start again.")
+    if intent == "cancel":
+        _clear_actions(msisdn)
+        return reply(msisdn, "Okay - I've cancelled the PIN reset. Nothing was changed.")
+    if intent == "new" or _is_new_command(text):
+        _clear_actions(msisdn)
+        reply(msisdn, "Okay - leaving the PIN reset. Nothing was changed.")
+        return handle_inbound(msisdn, text)
+    cta = pa.payload.get("card_cta") or "Reset PIN"
+    if pa.payload.get("pin_reset_otp_hash"):
+        return reply(msisdn, f"🔐 Enter the SMS code on the secure screen, not in this chat - "
+                             f"tap *{cta}* on the card I sent.\n\nReply *resend* if the code "
+                             "didn't arrive, or \"cancel\" to stop.")
+    return reply(msisdn, f"🔐 Your PIN reset is still open. Tap *{cta}* on the secure screen I "
+                         "sent to choose your new PIN - it never appears in this chat.\n\n"
+                         "Reply \"cancel\" to stop.")
+
+
 def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if is_retired_setup(pa):
         PendingAction.objects.filter(pk=pa.pk).delete()
@@ -6180,20 +6248,28 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         # payment was dropped ("leaving that payment unconfirmed") and the
         # customer was asked for the details they had just given. Only a cancel
         # or a correction, or a different payment, replaces the card.
+        if pa.action_type == "setpin":
+            return _typed_beside_pin_reset(pa, user, msisdn, text)
+        unlock = pa.action_type == "unlock"
         intent = _pending_reply_kind(text)
         if intent == "proceed":
             if _send_pin_flow(pa, user):
                 return None
-            return reply(msisdn, _confirm_prompt(pa))
+            return reply(msisdn, _UNLOCK_WAITING if unlock else _confirm_prompt(pa))
         if intent == "cancel":
             _clear_actions(msisdn)
+            if unlock:
+                return reply(msisdn, "Okay - cancelled. Nothing was changed.")
             return reply(msisdn, "Okay - I've cancelled that payment. Nothing was sent.")
         if intent == "new" or _is_new_command(text):
             # A different payment (another account number, amount or person),
             # or a different request altogether.
             _clear_actions(msisdn)
-            reply(msisdn, "Okay - leaving that payment unconfirmed.")
+            reply(msisdn, "Okay - leaving that." if unlock
+                  else "Okay - leaving that payment unconfirmed.")
             return handle_inbound(msisdn, text)
+        if unlock:
+            return reply(msisdn, _UNLOCK_WAITING)
         cta = "Use PIN"
         return reply(msisdn, f"🔐 Your payment is still waiting. Tap *{cta}* on the secure screen "
                              "I sent to enter your PIN - it stays private and never appears in "
