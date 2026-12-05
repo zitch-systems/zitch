@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from django.contrib.auth import get_user_model
@@ -1372,6 +1372,12 @@ def parse_amount(text: str) -> Decimal | None:
     except InvalidOperation:
         return None
     val *= {"k": 1000, "m": 1_000_000}.get(m.group(2), 1)
+    # Whole kobo only, rounded down, as common.http.parse_amount does for the app
+    # and the Flow form. "airtime 100.555" used to reach the ledger unrounded:
+    # the row was stored as 100.56 while the wallet moved by 100.555, the purchase
+    # was then refused as a mismatch and refunded, and each attempt left the
+    # customer a kobo ahead with the ledger out of step with the balance.
+    val = val.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
     return val if val > 0 else None
 
 
