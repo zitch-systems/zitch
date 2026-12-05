@@ -1,7 +1,7 @@
-"""Customer notices the chat promises, such as the account number once the bank
-opens it. They ride the transaction-alert outbox, so they are sent once,
-retried, and sent as the approved template when the customer's 24-hour
-WhatsApp window has closed."""
+"""Customer notices the chat promises: the account number once the bank opens
+it, and how a problem report was closed. They ride the transaction-alert outbox,
+so they are sent once, retried, and sent as the approved template when the
+customer's 24-hour WhatsApp window has closed."""
 import json
 from datetime import timedelta
 from io import StringIO
@@ -9,9 +9,12 @@ from unittest.mock import patch
 
 from django.contrib import admin
 from django.core.management import call_command
-from django.test import Client, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
+from accounts.models import PushDevice
+from compliance.models import Dispute
+from compliance.services import resolve_dispute
 from wallet.alerts import _dispatch_alert, whatsapp_alert_failed
 from wallet.models import CustomerNotice, TransactionAlertDelivery as Delivery, Wallet
 from wallet.tests import make_user
@@ -134,3 +137,85 @@ class AccountReadyNoticeTests(TestCase):
         out = StringIO()
         call_command("requeue_transaction_alerts", stdout=out)
         self.assertIn("notice account_ready", out.getvalue())
+
+
+class DisputeResolvedNoticeTests(TestCase):
+    def setUp(self):
+        self.user, _ = make_user(PHONE, "d@zitch.app")
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn=MSISDN, status=WhatsAppLink.ACTIVE)
+        self.staff, _ = make_user("08030000999", "ops@zitch.app")
+        self.dispute = Dispute.objects.create(user=self.user, reference="TXN-REF-42",
+                                              reason=Dispute.NOT_RECEIVED, detail="never arrived")
+        self.reply = self.enterContext(patch(
+            "whatsapp.router.reply", return_value={"success": True, "message_id": "wamid.D"}))
+        self.template = self.enterContext(patch(
+            "whatsapp.router.reply_template", return_value={"success": True, "message_id": "wamid.DT"}))
+
+    def test_the_customer_is_told_the_outcome_and_the_reference_in_the_chat(self):
+        wrote_today()
+        with self.captureOnCommitCallbacks(execute=True):
+            resolve_dispute(self.dispute, status=Dispute.UPHELD, actor=self.staff,
+                            resolution="Duplicate debit confirmed")
+        text = self.reply.call_args.args[1]
+        self.assertIn(f"support case #{self.dispute.pk} is closed", text)
+        self.assertIn("Transaction TXN-REF-42: we agreed with you.", text)
+        self.assertIn("you will get an alert when it arrives", text)
+        self.assertIn("Note from our team: Duplicate debit confirmed", text)
+
+    def test_after_the_window_closed_it_goes_as_the_template_and_to_the_app(self):
+        PushDevice.objects.create(user=self.user, token="ExponentPushToken[x]")
+        expo = {"data": [{"status": "ok"}]}
+        with patch("requests.post") as post, self.captureOnCommitCallbacks(execute=True):
+            post.return_value.json.return_value = expo
+            resolve_dispute(self.dispute, status=Dispute.DECLINED, actor=self.staff,
+                            resolution="The recipient bank confirmed the credit")
+        self.reply.assert_not_called()
+        summary, reference = self.template.call_args.args[2]
+        self.assertIn(f"Your support case #{self.dispute.pk} is closed: we could not confirm "
+                      "a problem with this transaction. No money will be returned", summary)
+        self.assertEqual(reference, "TXN-REF-42")
+        push = post.call_args.kwargs["json"][0]
+        self.assertEqual(push["title"], "Your support case is closed")
+        self.assertIn(f"Case #{self.dispute.pk}: we could not confirm", push["body"])
+        self.assertEqual(set(Delivery.objects.filter(notice__kind="dispute_resolved")
+                             .values_list("channel", "state")),
+                         {("whatsapp", "accepted"), ("push", "accepted")})
+
+    def test_a_customer_withdrawing_their_own_claim_is_not_messaged(self):
+        wrote_today()
+        with self.captureOnCommitCallbacks(execute=True):
+            resolve_dispute(self.dispute, status=Dispute.WITHDRAWN, actor=self.user,
+                            resolution="Withdrawn by the customer")
+        self.reply.assert_not_called()
+        self.assertFalse(CustomerNotice.objects.exists())
+
+    def test_a_case_reopened_before_the_message_went_is_not_announced_as_closed(self):
+        with self.captureOnCommitCallbacks(execute=False):
+            resolve_dispute(self.dispute, status=Dispute.UPHELD, actor=self.staff, resolution="ok")
+        Dispute.objects.filter(pk=self.dispute.pk).update(status=Dispute.INVESTIGATING)
+        row = Delivery.objects.get(notice__kind="dispute_resolved")
+        self.assertFalse(_dispatch_alert(row.pk))
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.error_code), (Delivery.SKIPPED, "no_longer_owed"))
+        self.template.assert_not_called()
+
+    def test_closing_a_case_in_django_admin_goes_through_resolve_dispute(self):
+        """The admin is where disputes are worked. Saving the status there used
+        to skip the resolution time, the audit entry and the customer."""
+        model_admin = admin.site._registry[Dispute]
+        type(self.staff).objects.filter(pk=self.staff.pk).update(is_staff=True, is_superuser=True)
+        self.staff.refresh_from_db()
+        request = RequestFactory().post("/")
+        request.user = self.staff
+        form_class = model_admin.get_form(request, self.dispute, change=True)
+        form = form_class({"status": Dispute.DECLINED, "resolution": ""}, instance=self.dispute)
+        self.assertFalse(form.is_valid())
+        self.assertIn("resolution", form.errors)
+        form = form_class({"status": Dispute.UPHELD, "resolution": "Refunded"}, instance=self.dispute)
+        self.assertTrue(form.is_valid(), form.errors)
+        with self.captureOnCommitCallbacks(execute=True):
+            model_admin.save_model(request, form.save(commit=False), form, change=True)
+        self.dispute.refresh_from_db()
+        self.assertEqual((self.dispute.status, self.dispute.resolved_by), (Dispute.UPHELD, self.staff))
+        self.assertIsNotNone(self.dispute.resolved)
+        self.template.assert_called_once()
