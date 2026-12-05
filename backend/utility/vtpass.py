@@ -198,7 +198,10 @@ def verify(service, identifier, variation=""):
     content = data.get("content")
     content = content if isinstance(content, dict) else {}
     name = str(content.get("Customer_Name") or content.get("customerName") or "").strip()
-    if str(data.get("code")) != "000" or not name:
+    # Some electricity providers (notably Jos in VTpass sandbox) return code
+    # 000 and a verified meter while leaving Customer_Name blank.  The meter
+    # verification itself is authoritative; cable/JAMB still require a name.
+    if str(data.get("code")) != "000" or (service not in ELECTRICITY and not name):
         return rejected("VTpass could not verify this customer.")
     return {"success": True, "customer_name": name,
             "customer_address": str(content.get("Address") or content.get("Customer_Address") or "")}
