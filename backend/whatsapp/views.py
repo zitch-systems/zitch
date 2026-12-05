@@ -394,11 +394,12 @@ def _apply_status(st: dict) -> None:
 # A bare 4-6 digit message is almost certainly a transaction PIN — redact it
 # from the log regardless of flow state (an out-of-band or mistimed PIN would
 # otherwise be persisted in clear and shown in the agent monitor).
-_PIN_RE = re.compile(r"^\s*\d{4,6}\s*$")
+# "123 456" too: a six-digit code read off an SMS is often typed in two halves.
+_PIN_RE = re.compile(r"^\s*(?:\d{4,6}|\d{3}[ -]\d{3})\s*$")
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
 _LOG_EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
-_LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|password|passcode|passwd|cvv|cvc|secret)\b")
+_LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
 _LOG_SHORT_CODE_RE = re.compile(r"(?<!\d)\d{3,6}(?!\d)")
 
 

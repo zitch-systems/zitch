@@ -449,8 +449,33 @@ def _log_out(msisdn: str, text: str, result: dict | None) -> None:
     """
     ok = bool((result or {}).get("success"))
     error = "" if ok else str((result or {}).get("error_code") or "send_failed")[:64]
-    WaMessageLog.objects.create(msisdn=msisdn, direction=WaMessageLog.OUT, text=text,
-                                processing_error=error)
+    WaMessageLog.objects.create(msisdn=msisdn, direction=WaMessageLog.OUT,
+                                text=redact_outbound_log(text), processing_error=error)
+
+
+# Paths whose last segment is a capability: approve a payment (/a, /wa/approve),
+# finish sign-up (/s), verify or face-check (/wa/verify, /wa/face), or scan (/scan).
+_OUT_LINK_RE = re.compile(r"(https?://[^\s]*?/(?:a|s|scan|wa/approve|wa/verify|wa/face)/)[^\s?#)>\]*_]+")
+# Electricity token: 20 digits, usually grouped in fours.
+_OUT_TOKEN_RE = re.compile(r"(Token:\*?\s*)(\d[\d -]{8,}\d)")
+# Exam PINs come back from the biller as "PIN <value>" (utility/vtpass._exam_pins).
+_OUT_EXAM_PIN_RE = re.compile(r"(\bPIN\s+)([0-9A-Za-z][0-9A-Za-z-]{5,})")
+
+
+def redact_outbound_log(text: str) -> str:
+    """The support-log copy of a message we sent: the customer still gets the
+    real one, but a link that can approve a payment, an electricity token or an
+    exam PIN is something anyone with monitor access could use. The last four
+    characters of a token stay so support can match it to a receipt."""
+    safe = str(text or "")
+    safe = _OUT_LINK_RE.sub(r"\g<1>[link]", safe)
+
+    def _token(m):
+        digits = re.sub(r"\D", "", m.group(2))
+        return f"{m.group(1)}[token …{digits[-4:]}]"
+
+    safe = _OUT_TOKEN_RE.sub(_token, safe)
+    return _OUT_EXAM_PIN_RE.sub(r"\g<1>[redacted]", safe)
 
 
 def reply_image(msisdn: str, image_url: str | None, caption: str) -> None:
