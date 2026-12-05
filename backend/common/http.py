@@ -148,7 +148,10 @@ _TRANSFER_PREFIXES = ("Transfer to", "Convert NGN")
 # All of them already enforce the per-txn tier ceiling + face gate; folding them
 # into one daily aggregate closes the gap where they escaped the daily cap entirely.
 # The ledger labels these flows write must start with one of these prefixes.
-_BILL_PREFIXES = ("Airtime", "Data", "Cable", "Electricity", "Betting", "Exam", "Card funding")
+# "Remita" (utility/views.py writes "Remita — <RRR>") was missing, so government
+# payments escaped the daily bill cap and earlier Remita spend was never counted.
+_BILL_PREFIXES = ("Airtime", "Data", "Cable", "Electricity", "Betting", "Exam", "Card funding",
+                  "Remita")
 
 
 def _daily_spent(user, prefixes) -> Decimal:
