@@ -912,12 +912,12 @@ class Release2FlowJsonTests(SimpleTestCase):
         self.assertEqual(details["title"], "Create your account")
         texts = [c.get("text") for c in details["layout"]["children"]]
         self.assertIn("Create your account", texts)
-        self.assertIn("Step 1 of 5", texts)
+        self.assertIn("Step 1", texts)       # no "of 5": most signups leave the form after step 2
         phone = next(c for c in details["layout"]["children"][-1]["children"]
                      if c.get("name") == "phone")
         self.assertEqual(phone["helper-text"], "11 digits — we'll text you a code")
         verify = _BY_ID["VERIFY_PASSWORD"]
-        self.assertIn("Step 2 of 5", [c.get("text") for c in verify["layout"]["children"]])
+        self.assertIn("Step 2", [c.get("text") for c in verify["layout"]["children"]])
         labels = [c.get("label") or c.get("text") for c in verify["layout"]["children"][-1]["children"]]
         self.assertEqual(labels[:4], ["Enter the code", "Resend code",
                                       "Create a password", "Confirm password"])

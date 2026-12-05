@@ -309,7 +309,7 @@
           },
           {
             "type": "TextBody",
-            "text": "We use your name, phone, email, BVN and address to open and secure your account, verify you and prevent fraud, under the Nigeria Data Protection Act 2023."
+            "text": "We use your name, phone, email, BVN, NIN, address and a face image to open and secure your account, verify you and prevent fraud, under the Nigeria Data Protection Act 2023."
           },
           {
             "type": "TextCaption",
@@ -377,7 +377,7 @@
           },
           {
             "type": "TextCaption",
-            "text": "Step 1 of 5"
+            "text": "Step 1"
           },
           {
             "type": "TextBody",
@@ -476,7 +476,7 @@
           },
           {
             "type": "TextCaption",
-            "text": "Step 1 of 5"
+            "text": "Step 1"
           },
           {
             "type": "TextBody",
@@ -787,7 +787,7 @@
           },
           {
             "type": "TextCaption",
-            "text": "Step 2 of 5"
+            "text": "Step 2"
           },
           {
             "type": "TextBody",

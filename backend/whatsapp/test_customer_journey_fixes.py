@@ -9,9 +9,13 @@ Each class is one thing a customer saw that was wrong:
 - a meter or smartcard check that never reached the provider blamed the number;
 - a new request typed at an airtime/data step was ignored;
 - the sign-in nudge, the timeout notice and a failed face-check link said the
-  wrong thing.
+  wrong thing;
+- the signup form counted steps that most people never see, and its privacy
+  notice left out the NIN and the face image.
 """
+import json
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -380,3 +384,28 @@ class FaceLinkSendFailureTests(TestCase):
         pa.refresh_from_db()
         self.assertEqual(pa.state, router.FACE_ID_STATE)
         self.assertFalse(WemaFaceSession.objects.filter(user=user).exists())
+
+
+# --------------------------------------------------------------------------- #
+# 10. Signup Flow copy (pin_flow.json - re-publish to Meta to go live)
+# --------------------------------------------------------------------------- #
+class SignupFlowCopyTests(TestCase):
+    FLOW = Path(__file__).resolve().parent / "flow_assets" / "pin_flow.json"
+
+    def setUp(self):
+        self.screens = {s["id"]: s for s in json.loads(self.FLOW.read_text())["screens"]}
+
+    def _texts(self, sid):
+        return [c.get("text") for c in self.screens[sid]["layout"]["children"]]
+
+    def test_the_first_steps_do_not_count_to_five(self):
+        # Most signups leave the form for the web page after step 2, so "of 5"
+        # promised three steps that never came.
+        for sid in ("SIGNUP_DETAILS", "SIGNUP_SCREEN", "VERIFY_PASSWORD"):
+            with self.subTest(sid=sid):
+                self.assertFalse([t for t in self._texts(sid) if t and "of 5" in t])
+
+    def test_the_privacy_notice_names_nin_and_the_face_image(self):
+        notice = " ".join(t for t in self._texts("PRIVACY_NOTICE") if t)
+        self.assertIn("NIN", notice)
+        self.assertIn("face image", notice)
