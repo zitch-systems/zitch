@@ -78,7 +78,7 @@
     .a-btn:focus-visible, .a-via:focus-visible, .a-key:focus-visible, .a-pill:focus-visible, .a-text:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
     .a-code-head { display: flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 600; color: var(--ink2); }
     .a-code-head span { flex: 1; }
-    .a-text { border: 0; background: none; color: var(--brand); font: 700 11.5px "Manrope", system-ui, sans-serif; cursor: pointer; padding: 0; min-height: 32px; }
+    .a-text { border: 0; background: none; color: var(--brand); font: 700 11.5px "Manrope", system-ui, sans-serif; cursor: pointer; padding: 0; min-height: 44px; }
     .a-text.dim, .a-text[disabled] { color: var(--ink3); font-weight: 600; cursor: default; }
     .a-text.gap { margin-left: 10px; }
     .a-code { position: relative; display: flex; gap: 8px; margin: 6px 0; }
@@ -87,7 +87,7 @@
     /* One real field over the six boxes: the keyboard, paste and the SMS autofill all work on it. */
     .a-code input { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; margin: 0; background: none; color: transparent; caret-color: transparent; outline: 0; font-size: 16px; letter-spacing: 2em; opacity: .01; }
     .a-code-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; font-weight: 400; color: var(--ink3); }
-    .a-pill { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border-radius: 999px; border: 1.5px solid var(--brand); background: none; color: var(--brand); font: 700 12px "Manrope", system-ui, sans-serif; cursor: pointer; flex: none; }
+    .a-pill { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 13px; border-radius: 999px; border: 1.5px solid var(--brand); background: none; color: var(--brand); font: 700 12px "Manrope", system-ui, sans-serif; cursor: pointer; flex: none; }
     .a-pill[disabled] { opacity: .45; cursor: default; }
     .a-line { font-size: 11px; font-weight: 400; color: var(--ink3); margin: 6px 0 0 32px; line-height: 18px; }
     .a-addr { display: flex; flex-direction: column; gap: 12px; }
@@ -96,6 +96,8 @@
     .a-addr .two > :last-child { flex: 1; min-width: 0; }
     .a-addr .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     @media (max-width: 360px) {
+      .a-addr .two { flex-direction: column; }
+      .a-addr .two > :first-child { width: auto; }
       .a-addr .pair { grid-template-columns: minmax(0, 1fr); }
       .a-code-foot { flex-wrap: wrap; }
       .a-top-row { flex-wrap: wrap; }
@@ -105,7 +107,8 @@
     .a-addr .pair .a-box input::placeholder { font-size: 12px; }
     .a-suggest { display: flex; flex-direction: column; max-height: 232px; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 5px; box-shadow: 0 8px 20px rgba(6, 55, 49, .10); }
     .a-opt { text-align: left; border: 0; background: none; font: 500 13px "Manrope", system-ui, sans-serif; color: var(--ink1); padding: 10px 12px; border-radius: 10px; cursor: pointer; }
-    .a-opt:hover, .a-opt:focus-visible { background: var(--surface2); outline: none; }
+    .a-opt { min-height: 44px; }
+    .a-opt[aria-selected="true"], .a-opt:hover, .a-opt:focus-visible { background: var(--surface2); outline: none; }
     .a-opt-none { margin: 0; padding: 10px 12px; font-size: 11.5px; font-weight: 400; color: var(--ink3); }
     .a-cont { margin-top: 16px; }
     .a-note { font-size: 11px; font-weight: 400; color: var(--ink3); text-align: center; margin: 8px 0 0; }
@@ -139,7 +142,7 @@
     /* the app's notice sheet and the face-check screen, drawn over the page */
     .over { position: fixed; inset: 0; z-index: 5; }
     .scrim { background: var(--scrim); display: flex; align-items: flex-end; justify-content: center; }
-    .sheet { width: 100%; max-width: 480px; background: var(--surface); border-radius: 28px 28px 0 0; padding: 12px 22px calc(26px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; }
+    .sheet { max-height: 100%; overflow-y: auto; width: 100%; max-width: 480px; background: var(--surface); border-radius: 28px 28px 0 0; padding: 12px 22px calc(26px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; }
     .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin-bottom: 22px; }
     .sheet .ring { width: 64px; height: 64px; border-radius: 50%; background: rgba(198,40,40,.12); display: grid; place-items: center; margin-bottom: 18px; }
     .sheet .ring > div { width: 46px; height: 46px; border-radius: 50%; background: var(--red); color: #fff; display: grid; place-items: center; }
@@ -1036,6 +1039,10 @@
       : !state ? 'Choose your state first.' : !pool.length ? 'Type your local government area.'
       : typed ? 'Not on the list. You can still type it in.' : '';
     var visible = !!(open && !exact && (items.length || note));
+    if (suggestFor) {
+      suggestFor.setAttribute('aria-expanded', 'false');
+      suggestFor.removeAttribute('aria-activedescendant');
+    }
     show(suggestBox, visible);
     input.setAttribute('aria-expanded', visible ? 'true' : 'false');
     suggestBox.textContent = '';
@@ -1045,6 +1052,8 @@
       items.forEach(function (name) {
         var option = document.createElement('button');
         option.type = 'button'; option.className = 'a-opt'; option.setAttribute('role', 'option');
+        option.id = 'address-option-' + suggestBox.children.length;
+        option.tabIndex = -1;
         option.textContent = name;
         suggestBox.appendChild(option);
       });
@@ -1061,18 +1070,50 @@
     var el = $(id);
     el.addEventListener('focus', function () { suggest(el, true); });
     el.addEventListener('input', function () { if (id === 'state') $('lga').value = ''; suggest(el, true); });
-    el.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== el && suggestFor === el) suggest(el, false); }, 180); });
+    el.addEventListener('blur', function (event) {
+      if (suggestFor === el && !suggestBox.contains(event.relatedTarget)) suggest(el, false);
+    });
+    el.addEventListener('keydown', function (event) {
+      if (event.isComposing) return;
+      var key = event.key;
+      if (key === 'Escape' && suggestFor === el) {
+        event.preventDefault();
+        suggest(el, false);
+        return;
+      }
+      var arrow = key === 'ArrowDown' || key === 'ArrowUp';
+      if (arrow && suggestFor !== el) suggest(el, true);
+      if (suggestFor !== el) return;
+      var active = suggestBox.querySelector('[aria-selected="true"]');
+      if (key === 'Enter' && active) {
+        event.preventDefault();
+        active.click();
+        return;
+      }
+      if (!arrow) return;
+      event.preventDefault();
+      var next = key === 'ArrowDown'
+        ? (active && active.nextElementSibling) || suggestBox.firstElementChild
+        : (active && active.previousElementSibling) || suggestBox.lastElementChild;
+      if (!next || !next.matches('.a-opt')) return;
+      if (active) active.setAttribute('aria-selected', 'false');
+      next.setAttribute('aria-selected', 'true');
+      el.setAttribute('aria-activedescendant', next.id);
+      next.scrollIntoView({block: 'nearest'});
+    });
   });
-  suggestBox.addEventListener('pointerdown', function (event) {
+  // Keep focus on the combobox. Commit only a completed tap, never a swipe.
+  suggestBox.addEventListener('mousedown', function (event) { event.preventDefault(); });
+  suggestBox.addEventListener('click', function (event) {
     var option = event.target.closest('.a-opt');
     if (!option || !suggestFor) return;
-    event.preventDefault();
     var el = suggestFor;
     el.value = option.textContent;
     suggest(el, false);
     mark(el.id, false);
+    if (el.id === 'state') $('lga').value = '';
     progress();
-    if (el.id === 'state') { $('lga').value = ''; $('lga').focus(); } else el.blur();
+    if (el.id === 'state') $('lga').focus(); else el.blur();
   });
   ['house', 'street', 'state', 'lga'].forEach(function (id) {
     $(id).addEventListener('input', function () { mark(id, false); progress(); });
