@@ -170,6 +170,17 @@ const SendMoney = () => {
   }, [acct, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sheetBanks = useMemo(() => searchBanks(banks, bankQuery), [banks, bankQuery]);
+  // The full list is several hundred banks. Mounting every row the moment the
+  // sheet opens stalled its slide-in, so the first screenful renders at once
+  // and the rest follows in chunks over the next frames.
+  const SHEET_FIRST = 30;
+  const [sheetLimit, setSheetLimit] = useState(SHEET_FIRST);
+  useEffect(() => { setSheetLimit(SHEET_FIRST); }, [bankSheet, bankQuery]);
+  useEffect(() => {
+    if (!bankSheet || sheetLimit >= sheetBanks.length) return undefined;
+    const timer = setTimeout(() => setSheetLimit((n) => n + 120), 60);
+    return () => clearTimeout(timer);
+  }, [bankSheet, sheetLimit, sheetBanks.length]);
 
   // Manual override: resolve at the specific bank the user picks from the sheet.
   const chooseBank = async (b: Bank) => {
@@ -545,7 +556,7 @@ const SendMoney = () => {
             autoCorrect={false}
             returnKeyType="search"
             placeholder={resolvingBank ? 'Loading bank…' : bankTyping === null ? 'Select bank' : bank ? `${bank.name} · type to change` : 'Type a bank name'}
-            prefix={bank && bankTyping === null ? <BankLogo name={bank.name} color={bank.color} logo={bank.logo} size={26} /> : <ZIcon name={bankTyping === null ? 'bank' : 'search'} size={18} color={c.ink3} />}
+            prefix={bank && bankTyping === null ? <BankLogo name={bank.name} color={bank.color} logo={bank.logo} code={bank.code} size={26} /> : <ZIcon name={bankTyping === null ? 'bank' : 'search'} size={18} color={c.ink3} />}
             suffix={(
               <Pressable accessibilityRole="button" accessibilityLabel="Select bank" hitSlop={12} onPress={() => { keepBankSuggestions(); Keyboard.dismiss(); setBankTyping(null); setBankQuery(''); setBankSheet(true); }} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
                 <ZIcon name="down" size={16} color={c.ink3} />
@@ -560,7 +571,7 @@ const SendMoney = () => {
                   <Text style={{ paddingVertical: 14, color: c.ink3, fontFamily: font.regular, fontSize: 13.5 }}>{banksLoading ? 'Loading banks…' : `No bank matches “${bankTyping.trim()}”.`}</Text>
                 ) : found.map((b, i) => (
                   <Pressable key={b.code} accessibilityRole="button" accessibilityLabel={b.name} onPress={() => chooseBank(b)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: c.line }}>
-                    <BankLogo name={b.name} color={b.color} logo={b.logo} size={32} />
+                    <BankLogo name={b.name} color={b.color} logo={b.logo} code={b.code} size={32} />
                     <Text style={{ flex: 1, fontFamily: font.semibold, color: c.ink1 }}>{b.name}</Text>
                   </Pressable>
                 ))}
@@ -720,9 +731,9 @@ const SendMoney = () => {
         {banks.length > 0 && sheetBanks.length === 0 ? (
           <Text style={{ color: c.ink3, fontFamily: font.regular, paddingVertical: 18, textAlign: 'center' }}>{`No bank matches “${bankQuery.trim()}”.`}</Text>
         ) : null}
-        {sheetBanks.map((b, i) => (
+        {sheetBanks.slice(0, sheetLimit).map((b, i) => (
           <Pressable key={b.code} accessibilityRole="button" accessibilityLabel={b.name} onPress={() => chooseBank(b)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: c.line }}>
-            <BankLogo name={b.name} color={b.color} logo={b.logo} size={36} />
+            <BankLogo name={b.name} color={b.color} logo={b.logo} code={b.code} size={36} />
             <Text style={{ flex: 1, fontFamily: font.semibold, color: c.ink1 }}>{b.name}</Text>
             {bank?.code === b.code && <ZIcon name="check" size={18} color={c.brand} />}
           </Pressable>

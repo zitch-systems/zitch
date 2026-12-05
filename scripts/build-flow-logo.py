@@ -34,7 +34,11 @@ def logo_base64() -> str:
     height = DISPLAY_HEIGHT * RENDER_SCALE
     width = round(image.width * height / image.height)
     buffer = io.BytesIO()
-    image.resize((width, height), Image.LANCZOS).save(buffer, "PNG", optimize=True)
+    # A 256-colour palette: the coil's shading is a smooth gradient, which as
+    # full-colour PNG is ~16 KB of base64, repeated on every screen of the Flow.
+    # Quantised it is ~4.6 KB and looks the same at 48dp.
+    resized = image.resize((width, height), Image.LANCZOS)
+    resized.quantize(256, method=Image.Quantize.FASTOCTREE).save(buffer, "PNG", optimize=True)
     return base64.b64encode(buffer.getvalue()).decode()
 
 
@@ -67,7 +71,7 @@ def main() -> int:
 
     current = TARGET.read_text()
     updated = json.dumps(with_logo(json.loads(current), logo_base64()),
-                         indent=2, ensure_ascii=False) + "\n"
+                         indent=2, ensure_ascii=True) + "\n"
     if args.check:
         if current != updated:
             print(f"{TARGET.relative_to(ROOT)} is stale — run scripts/build-flow-logo.py")
