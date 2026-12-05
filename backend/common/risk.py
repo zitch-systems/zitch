@@ -24,8 +24,19 @@ Three principles, in order of importance:
    look trustworthy.
 """
 import logging
+import re
 
 log = logging.getLogger("zitch.security")
+
+_LOG_UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _log_safe(value, limit: int = 64) -> str:
+    """A client-supplied device field as one log field: line breaks and other
+    control characters cannot start a forged log line. Line breaks are replaced
+    by name as well, the form static analysis recognises."""
+    text = str(value or "").replace("\r", " ").replace("\n", " ")
+    return _LOG_UNSAFE.sub(" ", text)[:limit]
 
 DEVICE_HEADER = "X-Zitch-Device"
 DEVICE_INFO_HEADER = "X-Zitch-Device-Info"
@@ -156,7 +167,8 @@ def remember_device(user, device: dict, enrolment: "str | None" = None) -> None:
         )
         if created:
             log.info("device_first_seen user=%s device=%s model=%r ip=%s enrolment=%s",
-                     user.pk, device["id"][:12], device.get("model"), device.get("ip"), enrolment)
+                     user.pk, _log_safe(device["id"], 12), _log_safe(device.get("model"), 48),
+                     _log_safe(device.get("ip")), _log_safe(enrolment, 16))
             return
         changed = {}
         if not known.trusted and enrolment != KnownDevice.CHECK_SUSPENDED:
@@ -259,6 +271,6 @@ def new_device_step_up_error(user, amount) -> "str | None":
         if settled or not devices.filter(first_seen__lt=current.first_seen).exists():
             return None
     log.warning("new_device_step_up user=%s device=%s amount=%s",
-                user.pk, device["id"][:12], amount)
+                user.pk, _log_safe(device["id"], 12), amount)
     return ("For your security, verify your face before sending this much from a new "
             "device.")

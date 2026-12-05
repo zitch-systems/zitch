@@ -117,6 +117,16 @@ class RememberDeviceTests(TestCase):
         remember_device(self.user, attach_device(_request(ip="41.58.2.2"), self.user))
         self.assertEqual(KnownDevice.objects.get(user=self.user).last_ip, "41.58.2.2")
 
+    def test_a_device_id_cannot_forge_a_log_line(self):
+        device = attach_device(_request(), self.user)
+        device["id"] = "abc\rdevice_first_seen user=1"
+        device["model"] = "Pixel\nforged"
+        with self.assertLogs("zitch.security", level="INFO") as logs:
+            remember_device(self.user, device)
+        line = next(m for m in logs.output if "device_first_seen" in m)
+        self.assertNotIn("\r", line)
+        self.assertNotIn("\n", line)
+
     def test_no_device_header_writes_nothing(self):
         remember_device(self.user, attach_device(_request(device_id=None), self.user))
         self.assertEqual(KnownDevice.objects.count(), 0)
