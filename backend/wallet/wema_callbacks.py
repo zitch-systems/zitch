@@ -475,6 +475,14 @@ def wema_account_callback(request):
     except Exception:  # noqa: BLE001 — the durable attempt remains retryable
         log.exception("wema_callback_identity_completion_failed user=%s", user.id)
 
+    if outcome == "provisioned":
+        # The chat told this customer "we'll message you here as soon as it's
+        # ready" and nothing else is listening when the bank sends the number.
+        # Queued once per account number, so a repeated callback adds nothing.
+        from .services import notify_funding_account_reconnected
+
+        notify_funding_account_reconnected(user)
+
     log.info("wema_account_cb user=%s nuban=%s outcome=%s bank_status=%s",
              user.id, mask_pii(nuban), outcome, status)
     return JsonResponse({"status": True}, status=200)

@@ -274,21 +274,35 @@ def _push_alert(txn, subject: str) -> dict:
     """
     if not _alerts_on("push"):
         return {"success": False, "not_dispatched": True, "code": "channel_disabled"}
+    return push_to_user(txn.user, subject, "Tap to view the transaction securely in Zitch.",
+                        {"screen": "notifications", "reference": txn.reference},
+                        log_ref=txn.reference)
+
+
+def push_to_user(user, title: str, body: str, data: dict, *, log_ref: str = "") -> dict:
+    """Send one app notification to every live install of ``user``.
+
+    Shared by transaction alerts and the customer notices in ``wallet.notices``.
+    The caller keeps the lock-screen text free of account numbers, balances and
+    names. Invalid Expo tokens are removed immediately so later sends do not
+    retry a handset that uninstalled the app.
+    """
     try:
         import requests
         from accounts.models import PushDevice
 
-        devices = list(txn.user.push_devices.filter(enabled=True).only("id", "token")[:100])
+        devices = list(user.push_devices.filter(enabled=True).only("id", "token")[:100])
         if not devices:
             return {"success": False, "not_dispatched": True, "code": "no_push_device"}
         payload = [{
             "to": device.token,
-            "title": subject,
-            "body": "Tap to view the transaction securely in Zitch.",
+            "title": title,
+            "body": body,
             "sound": "default",
             "priority": "high",
+            # The one Android channel the app creates (lib/notifications.ts).
             "channelId": "transactions",
-            "data": {"screen": "notifications", "reference": txn.reference},
+            "data": data,
         } for device in devices]
         response = requests.post("https://exp.host/--/api/v2/push/send",
                                  json=payload, timeout=5)
@@ -308,7 +322,7 @@ def _push_alert(txn, subject: str) -> dict:
                           for result in results))
         return {"success": passed, "uncertain": not passed, "code": "push_partial_or_unknown"}
     except Exception:  # noqa: BLE001 — an alert can never fail a settled payment
-        log.warning("txn_alert_push_failed ref=%s", txn.reference)
+        log.warning("txn_alert_push_failed ref=%s", log_ref)
         return {"success": False, "uncertain": True, "code": "push_dispatch_unknown"}
 
 
@@ -987,7 +1001,7 @@ def _prepare_alert(pk):
         # Enqueue takes ledger -> outbox locks. Lock only this outbox row while
         # reading the joined ledger/user, never acquire the inverse order.
         row = (TransactionAlertDelivery.objects.select_for_update(of=("self",))
-               .select_related("transaction__user").filter(pk=pk).first())
+               .select_related("transaction__user", "notice__user").filter(pk=pk).first())
         if row is None or row.state in (row.ACCEPTED, row.REVIEW, row.EXHAUSTED, row.SKIPPED):
             return None
         if row.state == row.DISPATCHING:
@@ -1020,12 +1034,23 @@ def _prepare_alert(pk):
         if row.next_attempt_at and row.next_attempt_at > now:
             return None
         txn = row.transaction
-        if (_silent_transaction(txn) or (row.reversal and txn.transaction_status != txn.FAILED)
+        if row.notice_id is not None:
+            # A customer notice, not a ledger movement (wallet.notices): its own
+            # route and "still owed?" check, then the same retry rules below.
+            from .notices import NOTICE_SKIP_REASONS, notice_unavailable
+
+            reason = notice_unavailable(row)
+            if reason in NOTICE_SKIP_REASONS:
+                row.state, row.error_code = row.SKIPPED, reason
+                row.save(update_fields=["state", "error_code", "updated"])
+                return None
+        elif (_silent_transaction(txn) or (row.reversal and txn.transaction_status != txn.FAILED)
                 or (not row.reversal and txn.transaction_status != txn.SUCCESS)):
             row.state, row.error_code = row.SKIPPED, "outcome_changed"
             row.save(update_fields=["state", "error_code", "updated"])
             return None
-        reason = _channel_available(txn, row.channel, reversal=row.reversal)
+        else:
+            reason = _channel_available(txn, row.channel, reversal=row.reversal)
         if (row.channel == "whatsapp" and row.error_code == "template_unconfigured"
                 and not (getattr(settings, "WHATSAPP", {}) or {}).get("TXN_ALERT_TEMPLATE")):
             reason = "template_unconfigured"
@@ -1073,6 +1098,10 @@ def _prepare_alert(pk):
 def _send_alert_channel(row):
     from utility.providers import send_email, send_sms
 
+    if row.notice_id is not None:
+        from .notices import send_notice
+
+        return send_notice(row)
     txn = row.transaction
     if row.channel == "whatsapp" and _whatsapp_template_due(txn.user_id, row.error_code):
         return _whatsapp_template_for_owner(txn, reversal=row.reversal)
@@ -1175,7 +1204,7 @@ def _dispatch_alert(pk):
         log.info("txn_alert_accepted delivery=%s channel=%s queue_ms=%d dispatch_ms=%d",
                  row.pk, row.channel, (now - row.created).total_seconds() * 1000,
                  (monotonic() - started) * 1000)
-    if accepted and row.channel == "whatsapp":
+    if accepted and row.channel == "whatsapp" and row.transaction_id is not None:
         _set_accepted_whatsapp_flag(row.transaction_id, row.reversal)
     return accepted
 

@@ -942,34 +942,24 @@ def _attach_verified_customer_account(user, kind, *, session_id=None) -> tuple:
 
 
 def notify_funding_account_reconnected(user) -> None:
-    """Send a chat customer the account number a background read-back attached.
+    """Tell a customer the account number that was attached with nobody in the chat.
 
-    The repair sweep and the face callback attach accounts with nobody in the
-    chat, so without this the customer keeps hearing the number is not ready.
-    Never raises: the account is already attached.
+    The bank's account callback, the repair sweep and the face callback attach
+    accounts while the customer waits on "we'll message you here as soon as
+    it's ready". The message goes through the notification outbox
+    (``wallet.notices``): once per account number however often this runs, and
+    as the approved template when the customer's 24-hour WhatsApp window has
+    closed. Never raises: the account is already attached.
     """
     try:
-        from whatsapp.models import PendingAction, WhatsAppLink
+        from whatsapp.models import PendingAction
+
+        from .notices import queue_account_ready
 
         # A setup action left open would read the customer's next message as
         # identity input for an account that now exists.
         PendingAction.objects.filter(user=user, action_type="add_account").delete()
-        msisdn = (WhatsAppLink.objects
-                  .filter(user=user, status=WhatsAppLink.ACTIVE)
-                  .exclude(wa_msisdn="")
-                  .values_list("wa_msisdn", flat=True).first())
-        if not msisdn:
-            return
-        from whatsapp.router import _send_account_details
-        _send_account_details(msisdn, get_or_create_wallet(user),
-                              intro="✅ *Your Zitch account number is ready*")
-        if not user.transaction_pin:
-            from whatsapp.router import reply
-
-            # Sign-up stops before the PIN when the account comes late, so the
-            # customer is told the one step left before they can pay.
-            reply(msisdn, "🔐 One step left: set your 6-digit transaction PIN to make "
-                          "payments. Reply *set pin* to set it now.")
+        queue_account_ready(user)
     except Exception:  # noqa: BLE001
         log.warning("funding_account_reconnect_notify_failed user=%s", user.pk, exc_info=True)
 

@@ -13,7 +13,7 @@ from django.utils import timezone
 from wallet.models import BankHistoryCheckpoint, Wallet, WemaFaceSession
 from wallet.services import attach_existing_bank_account, repair_missing_funding_accounts
 from wallet.tests import make_user
-from whatsapp.models import AuditLog, PendingAction, WhatsAppLink
+from whatsapp.models import AuditLog, PendingAction, WaMessageLog, WhatsAppLink
 
 
 def _found(name="EZE ADA CHIOMA", number="0123456789"):
@@ -85,12 +85,16 @@ class RepairSweepTellsTheCustomerTests(TestCase):
             Wallet.objects.filter(user=user).update(account_number="0452881679")
             return Wallet.objects.get(user=user), "attached"
 
+        WaMessageLog.objects.create(msisdn="2348011117005", direction=WaMessageLog.IN, text="hi")
         with patch("wallet.services.attach_existing_bank_account", side_effect=attach), \
-                patch("whatsapp.router._send_account_details") as sent:
+                patch("whatsapp.router.reply", return_value={"success": True}) as sent, \
+                self.captureOnCommitCallbacks(execute=True):
             result = repair_missing_funding_accounts()
         self.assertEqual(result["repaired"], 1)
         sent.assert_called_once()
         self.assertEqual(sent.call_args.args[0], "2348011117005")
+        self.assertIn("account number is ready", sent.call_args.args[1])
+        self.assertIn("0452881679", sent.call_args.args[1])
         self.assertFalse(PendingAction.objects.filter(user=self.user).exists())
 
     def test_nothing_is_sent_while_the_account_is_still_missing(self):

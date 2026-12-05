@@ -964,7 +964,29 @@ def _pin_set(request, pa, user, data):
         send_signup_welcome(locked, pa.msisdn)
     except Exception:  # noqa: BLE001 - the account is finished either way
         log.warning("wa_signup_link_welcome_failed user=%s", user.pk, exc_info=True)
-    return _json(200, ok=True, state={"stage": "done"}, first_name=_first_name(locked))
+    return _json(200, ok=True, state=_done_state(locked), first_name=_first_name(locked))
+
+
+def _done_state(user) -> dict:
+    """The Welcome page's state. ``account`` says whether the account number
+    exists yet ("ready"), the bank accepted the BVN and is still creating it
+    ("creating"), or there is none to wait for ("none"), so the page never
+    calls an account ready that the bank is still opening."""
+    from wallet.identity import accepted_identity_pending
+
+    from .router import customer_funding_account
+
+    try:
+        if customer_funding_account(user).get("account_number"):
+            account = "ready"
+        elif accepted_identity_pending(user):
+            account = "creating"
+        else:
+            account = "none"
+    except Exception:  # noqa: BLE001 - the page still opens, without the claim
+        log.warning("wa_signup_link_account_state_failed user=%s", user.pk, exc_info=True)
+        account = "none"
+    return {"stage": "done", "account": account}
 
 
 def _link_over_limit(pa) -> bool:
@@ -1040,7 +1062,7 @@ def _get(request, code):
         return _closed(request, status=403, message=OTHER_BROWSER_TEXT)
     proof = ""
     if pa.state == DONE:
-        state = {"stage": "done"}
+        state = _done_state(user)
     else:
         if _android_in_app(request) and request.GET.get("stay") != "1":
             # WhatsApp's in-app browser on Android often never opens the camera.
