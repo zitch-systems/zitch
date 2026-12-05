@@ -580,6 +580,14 @@ def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose") -> No
     the customer tap a row and then tap Send, while a button sends on the first
     tap. Button ids are the same row ids, so the router sees identical input."""
     rows = list(rows)
+    # Meta accepts ten rows per list, across all its sections. Keep every
+    # provider/plan reachable instead of letting send_list truncate the tail.
+    if len(rows) > 10:
+        pages = (len(rows) + 9) // 10
+        for offset in range(0, len(rows), 10):
+            reply_list(msisdn, f"{body} ({offset // 10 + 1}/{pages})",
+                       rows[offset:offset + 10], button_label=button_label)
+        return
     fallback = body + "\n" + "\n".join(
         f"{rid}  {title}" + (f" - {desc}" if desc else "") for rid, title, desc in rows)
     if 0 < len(rows) <= 3:

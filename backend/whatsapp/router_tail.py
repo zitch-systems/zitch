@@ -979,7 +979,8 @@ NETWORK_PROMPT = "Which network?\n" + "\n".join(f"{k}  {v}" for k, v in NETWORK_
 DISCO_PROMPT = "Which disco?\n" + "\n".join(f"{k}  {v}" for k, v in DISCO_NAMES.items())
 #: The disco list as designed: "Ikeja Electric" with its abbreviation under it.
 _DISCO_SHORT = {"1": "IKEDC", "2": "EKEDC", "3": "AEDC", "4": "KEDCO", "5": "PHED",
-                "6": "JED", "7": "KAEDCO", "8": "EEDC", "9": "IBEDC"}
+                "6": "JED", "7": "KAEDCO", "8": "EEDC", "9": "IBEDC",
+                "10": "APLE", "11": "BEDC", "12": "YEDC"}
 _DISCO_ROWS = [(k, f"{v} Electric", _DISCO_SHORT.get(k, "")) for k, v in DISCO_NAMES.items()]
 CABLE_PROMPT = "Which provider?\n" + "\n".join(f"{k}  {v}" for k, v in CABLE_NAMES.items())
 
@@ -1007,6 +1008,9 @@ DISCO_ALIASES = {
     "kaedco": "7", "kadunaelectric": "7", "kadunadisco": "7", "kadunaelectricity": "7",
     "eedc": "8", "enuguelectric": "8", "enugudisco": "8", "enuguelectricity": "8",
     "ibedc": "9", "ibadanelectric": "9", "ibadandisco": "9", "ibadanelectricity": "9",
+    "aple": "10", "abedc": "10", "abaelectric": "10", "abaelectricity": "10",
+    "bedc": "11", "beninelectric": "11", "beninelectricity": "11",
+    "yedc": "12", "yolaelectric": "12", "yolaelectricity": "12",
 }
 # The cable equivalents. "gotv"/"dstv" already match CABLE_NAMES exactly; these are
 # the spellings and parent-brand names that do not.

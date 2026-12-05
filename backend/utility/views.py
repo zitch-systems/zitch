@@ -34,6 +34,7 @@ CABLE_NAMES = {"1": "GoTV", "2": "DSTV", "3": "StarTimes"}
 DISCO_NAMES = {
     "1": "Ikeja", "2": "Eko", "3": "Abuja", "4": "Kano", "5": "Port Harcourt",
     "6": "Jos", "7": "Kaduna", "8": "Enugu", "9": "Ibadan",
+    "10": "Aba", "11": "Benin", "12": "Yola",
 }
 
 
