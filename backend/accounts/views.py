@@ -2783,6 +2783,28 @@ def saved_address_parts(saved: str):
     return house, street, lga, state
 
 
+def _bank_reason(message) -> str:
+    """A bank's refusal text for the log: control characters dropped, digit runs
+    of four or more masked, at most 200 characters."""
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", str(message or ""))
+    return re.sub(r"\d{4,}", lambda m: "#" * len(m.group(0)), text).strip()[:200]
+
+
+def _bank_status(raw) -> str:
+    """The status fields of a bank answer (status, code, successful...), never its
+    data: enough to tell a refusal from an unexpected envelope."""
+    if not isinstance(raw, dict):
+        return type(raw).__name__
+    keys = ("status", "statusCode", "code", "responseCode", "successful", "isSuccessful",
+            "hasError", "verificationStatus", "addressVerificationStatus")
+    found = {k: raw[k] for k in keys if k in raw and isinstance(raw[k], (str, int, bool, type(None)))}
+    inner = raw.get("result") if isinstance(raw.get("result"), dict) else raw.get("data")
+    if isinstance(inner, dict):
+        found.update({f"result.{k}": inner[k] for k in keys
+                      if k in inner and isinstance(inner[k], (str, int, bool, type(None)))})
+    return ",".join(f"{k}={_bank_reason(str(v))[:40]}" for k, v in found.items()) or "-"
+
+
 def send_tier3_address(user, house, street, state, lga):
     """Save the address and send it to the bank as its own Tier 3 request.
     Returns ``(sent, tier3_state, address)``. Used by the app (sign-up and the
@@ -2813,7 +2835,12 @@ def send_tier3_address(user, house, street, state, lga):
         log.info("kyc_tier3_sent user=%s account=%s", user.pk, wallet.account_number)
         return True, "processing", user.address
     User.objects.filter(pk=user.pk).update(tier3_review="rejected", tier3_review_at=now)
-    log.info("kyc_tier3_refused user=%s message=%s", user.pk, mask_pii(str(res.get("message") or ""))[:120])
+    # The bank's own reason, readable. mask_pii kept only the first four and last
+    # two characters ("Cust***ed"), which hid why every attempt failed (5 Dec
+    # 2026). It is the bank's status text, not an identifier: only runs of
+    # digits (an account or BVN it might echo) are masked.
+    log.warning("kyc_tier3_refused user=%s message=%r status=%s", user.pk,
+                _bank_reason(res.get("message")), _bank_status(res.get("raw")))
     return True, "not_confirmed", user.address
 
 

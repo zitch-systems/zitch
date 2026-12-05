@@ -603,10 +603,10 @@ describe('the email from sign-up (Verify me, 17 Nov 2026)', () => {
     mockApiJson.mockResolvedValue({ ...state, tier: 1, bvn_verified: true, email: 'ada@example.com', email_verified: true });
     let tree!: renderer.ReactTestRenderer;
     await act(async () => { tree = renderer.create(<Kyc />); });
-    const card = emailCard(tree);
-    expect(card.props.accessibilityLabel).toBe('Email address, ada@example.com · Verified');
-    expect(card.props.disabled).toBe(true);
-    await act(async () => { card.props.onPress(); });
+    // A verified step is a row in the Verified list, with nothing to tap (5 Dec 2026).
+    expect(emailCard(tree)).toBeUndefined();
+    const row = tree.root.findByProps({ accessibilityLabel: 'Email address, ada@example.com · Verified' });
+    expect(row.props.onPress).toBeUndefined();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Send email code' })).toHaveLength(0);
     act(() => tree.unmount());
   });
@@ -624,4 +624,26 @@ describe('the email from sign-up (Verify me, 17 Nov 2026)', () => {
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Send email code' })).toHaveLength(0);
     act(() => tree.unmount());
   });
+});
+
+it('never tells an account already on Tier 2 that Tier 2 is unavailable', async () => {
+  mockParams.verify_identity = '';
+  mockApiJson.mockResolvedValue({ ...state, tier: 2, bvn_verified: true, nin_verified: true, face_verified: true,
+    email_verified: true, account_provider: 'partnership', bank_upgrade_required: true, tier2_face_available: false });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Kyc />); });
+  const output = JSON.stringify(tree.toJSON());
+  expect(output).not.toContain('temporarily unavailable');
+  expect(tree.root.findByProps({ accessibilityLabel: 'Face verification, Verified' })).toBeTruthy();
+  act(() => tree.unmount());
+});
+
+it('still tells a Tier 1 account that Tier 2 is unavailable', async () => {
+  mockParams.verify_identity = '';
+  mockApiJson.mockResolvedValue({ ...state, tier: 1, bvn_verified: true, email_verified: true,
+    account_provider: 'partnership', bank_upgrade_required: true, tier2_face_available: false });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Kyc />); });
+  expect(JSON.stringify(tree.toJSON())).toContain('Tier 2 verification is temporarily unavailable');
+  act(() => tree.unmount());
 });

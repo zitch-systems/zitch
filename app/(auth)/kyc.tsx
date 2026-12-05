@@ -15,7 +15,7 @@ import ZIcon from '@/components/design/ZIcon';
 import { Screen, Header, Field, Btn, Tap } from '@/components/design/ui';
 import { EMPTY_ADDRESS as EMPTY_SIGNUP_ADDRESS, IdentityWaits, OnboardingHeading, OnboardingIdentity, StepTitle, ViaOption, type AddressValue, type SignupFace } from '@/components/kyc/Onboarding';
 import { useTheme, font } from '@/lib/theme';
-import { tierLadder, type LadderTier } from '@/lib/tierLadder';
+import { tierLadder, TIER_NEEDS, type LadderTier } from '@/lib/tierLadder';
 import { useTierClaim } from '@/components/kyc/TierClaim';
 
 type Status = {
@@ -726,7 +726,7 @@ const Kyc = () => {
     </View>
   );
 
-  const MethodCard = ({ id, icon, color, title, sub, badge, done, doneSub, onPress }: { id: Method; icon: string; color: string; title: string; sub: string; badge?: string; done?: boolean; doneSub?: string; onPress?: () => void }) => (
+  const MethodCard = ({ id, icon, color, title, sub, badge, badgeColor, done, doneSub, onPress }: { id: Method; icon: string; color: string; title: string; sub: string; badge?: string; badgeColor?: string; done?: boolean; doneSub?: string; onPress?: () => void }) => (
     <Tap accessibilityLabel={`${title}, ${done ? (doneSub || 'Verified') : sub}`} disabled={!!done || busy} onPress={() => { if (!done) { if (onPress) onPress(); else setMethod(id); } }} style={{ marginTop: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: 16, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, ...cardShadow }}>
         <View style={{ width: 46, height: 46, borderRadius: 13, backgroundColor: color + '22', alignItems: 'center', justifyContent: 'center' }}>
@@ -739,8 +739,11 @@ const Kyc = () => {
         {done ? (
           <ZIcon name="check" size={20} color={c.lime} stroke={2.6} />
         ) : badge ? (
-          <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: 'rgba(15,162,149,.14)' }}>
-            <Text style={{ fontSize: 10, fontFamily: font.bold, color: C_BVN }}>{badge}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: (badgeColor || C_BVN) + '1F' }}>
+              <Text style={{ fontSize: 11, fontFamily: font.bold, color: badgeColor || C_BVN }}>{badge}</Text>
+            </View>
+            <ZIcon name="right" size={16} color={c.ink3} />
           </View>
         ) : (
           <ZIcon name="right" size={18} color={c.ink3} />
@@ -748,6 +751,8 @@ const Kyc = () => {
       </View>
     </Tap>
   );
+
+  const sectionLabel = { fontSize: 11.5, letterSpacing: 0.8, color: c.ink3, fontFamily: font.bold, marginTop: 22 } as const;
 
   const Tier2Unavailable = () => <View style={{ marginTop: 16, padding: 16, borderRadius: 16, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
     <Text style={{ color: c.ink1, fontFamily: font.bold, fontSize: 16 }}>Tier 2 verification is temporarily unavailable</Text>
@@ -794,61 +799,127 @@ const Kyc = () => {
           address={signupAddress} onAddress={setSignupAddress} />
       )}
 
-      {method === 'menu' && !onboarding && (
-        <View>
-          <Text style={{ fontSize: 13.5, color: c.ink3, lineHeight: 20, marginBottom: 6, fontFamily: font.regular }}>
-            Verify your identity and check the services available to your account.
-          </Text>
+      {method === 'menu' && !onboarding && (() => {
+        // 5 Dec 2026 review: verified steps read as faded, disabled cards inside
+        // grey boxes, and the one thing left to do sat at the bottom. Now: where
+        // you stand, then what is left to do, then what is already done.
+        const tier = status.tier ?? 0;
+        const ladder = tierLadder(status.tier_ladder);
+        const now = ladder.find((step) => step.tier === tier);
+        const next = ladder.find((step) => step.tier === tier + 1);
+        const tierName = now ? `Tier ${tier} · ${now.name}` : `Tier ${tier}`;
+        const done: { key: string; icon: string; color: string; title: string; sub: string }[] = [];
+        const todo: React.ReactNode[] = [];
 
-          {status && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: c.surface3, borderRadius: 16, padding: 16, marginTop: 12 }}>
-              <View>
-                <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.regular }}>Current tier</Text>
-                <Text style={{ fontSize: 20, fontFamily: font.extrabold, color: c.ink1 }}>Tier {status.tier}</Text>
+        if (status.email_verified) done.push({ key: 'email', icon: 'remita', color: C_NIN, title: 'Email address', sub: status.email || 'Verified' });
+        else todo.push(
+          // The email from sign-up (17 Nov 2026): verify it here, and change it first if it is wrong.
+          <MethodCard key="email" id="email" icon="remita" color={C_NIN} title="Email address"
+            sub={status.email ? `${status.email} · Tap to verify` : 'Add your email and verify it'} />);
+
+        if (needsUpgrade && !hasTier1Identity) {
+          todo.push(
+            <View key="finish-note" style={{ flexDirection: 'row', gap: 10, padding: 14, borderRadius: 14, backgroundColor: 'rgba(45,127,249,.10)', marginTop: 12 }}>
+              <ZIcon name="help" size={16} color={C_NIN} />
+              <Text style={{ flex: 1, fontSize: 12.5, color: c.ink2, lineHeight: 19, fontFamily: font.regular }}>
+                Your bank has already opened an account number. Confirm your identity details together to finish verification on this account.
+              </Text>
+            </View>,
+            tier2Unavailable ? <Tier2Unavailable key="t2-off" /> : <MethodCard key="finish" id="upgrade" icon="insurance" color={C_BVN} title="Finish account verification" sub="BVN, NIN and face verification" badge="Finish" />,
+          );
+        } else {
+          if (!hasTier1Identity) todo.push(<Text key="t1-note" style={{ color: c.ink2, fontFamily: font.regular, marginTop: 12, lineHeight: 20 }}>Tier 1: choose BVN or NIN. Verify with an SMS code or face verification.</Text>);
+          if (status.bvn_verified) done.push({ key: 'bvn', icon: 'insurance', color: C_BVN, title: 'BVN verification', sub: 'Verified' });
+          else if (!hasTier1Identity) todo.push(<MethodCard key="bvn" id="bvn" icon="insurance" color={C_BVN} title="BVN verification" sub="Tier 1 · SMS code or face verification" />);
+          if (status.nin_verified) done.push({ key: 'nin', icon: 'card', color: C_NIN, title: 'NIN verification', sub: 'Verified' });
+          else if (!hasTier1Identity) todo.push(<MethodCard key="nin" id="nin" icon="card" color={C_NIN} title="NIN verification" sub="Tier 1 · SMS code or face verification" />);
+        }
+
+        if (hasTier1Identity) {
+          // "Tier 2 is temporarily unavailable" only matters to someone who still
+          // needs Tier 2. An account already on Tier 2 or above was shown it for
+          // nothing whenever the face-check service was off (5 Dec 2026).
+          if (tier2Unavailable && tier >= 2) { if (status.face_verified) done.push({ key: 'face', icon: 'user', color: C_SELFIE, title: 'Face verification', sub: 'Verified' }); }
+          else if (tier2Unavailable && (needsBankUpgrade || !status.face_verified)) todo.push(<Tier2Unavailable key="t2-off" />);
+          else if (needsBankUpgrade) todo.push(<MethodCard key="t2" id="upgrade" icon="user" color={C_SELFIE} title="Tier 2 · Face verification" sub="Your BVN and NIN, then a live face check" badge="Next" />);
+          // Zitch's own limiter (17 Nov 2026): the tap asks where it stands
+          // (useTierClaim): confirmed applies now, refused opens "Details need review".
+          else if (tier >= 2) done.push({ key: 'face', icon: 'user', color: C_SELFIE, title: 'Face verification', sub: 'Verified' });
+          else todo.push(<MethodCard key="t2" id="upgrade" icon="user" color={C_SELFIE} title="Face verification" sub={claimBusy === 2 ? 'Checking…' : 'Tier 2'} badge="Next" onPress={() => void claim(2)} />);
+        }
+
+        if (addressVerificationAvailable && tier >= 2) {
+          if (tier >= 3) done.push({ key: 'address', icon: 'home', color: C_BVN, title: 'Home address', sub: 'Verified' });
+          // Zitch's own limiter (17 Nov 2026): what sign-up sent the bank is not
+          // shown here; the tap asks where it stands.
+          else todo.push(
+            <MethodCard key="address" id="address" icon="home" color={C_BVN} title="Home address"
+              sub={claimBusy === 3 ? 'Checking…' : 'Tier 3'} badge="Next" onPress={() => void claim(3)} />);
+        }
+
+        return (
+          <View>
+            {/* Where you stand */}
+            <View style={{ backgroundColor: c.surface, borderRadius: 20, borderWidth: 1, borderColor: c.line, padding: 18, marginTop: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                <View style={{ width: 48, height: 48, borderRadius: 15, backgroundColor: 'rgba(15,162,149,.12)', alignItems: 'center', justifyContent: 'center' }}>
+                  <ZIcon name="shield" size={24} color={C_BVN} stroke={1.9} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.medium }}>Current tier</Text>
+                  <Text numberOfLines={1} style={{ fontSize: 20, fontFamily: font.extrabold, color: c.ink1, marginTop: 1 }}>{tierName}</Text>
+                </View>
+                <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: c.surface3 }}>
+                  <Text style={{ fontSize: 12, fontFamily: font.bold, color: c.ink2 }}>{Math.min(tier, 3)} of 3</Text>
+                </View>
               </View>
-            </View>
-          )}
-
-          {/* The email from sign-up (17 Nov 2026): verify it here, and change it
-              first if it is wrong. Once verified it is fixed, so the card is
-              done and cannot be opened again. */}
-          <MethodCard id="email" icon="remita" color={C_NIN} title="Email address"
-            sub={status.email ? `${status.email} · Tap to verify` : 'Add your email and verify it'}
-            done={!!status.email_verified} doneSub={status.email ? `${status.email} · Verified` : 'Verified'} />
-
-          {needsUpgrade && !hasTier1Identity ? (
-            <>
-              <View style={{ flexDirection: 'row', gap: 10, padding: 14, borderRadius: 14, backgroundColor: 'rgba(45,127,249,.10)', marginTop: 14 }}>
-                <ZIcon name="help" size={16} color={C_NIN} />
-                <Text style={{ flex: 1, fontSize: 12.5, color: c.ink2, lineHeight: 19, fontFamily: font.regular }}>
-                  Your bank has already opened an account number. Confirm your identity details together to finish verification on this account.
+              <View accessibilityLabel={`Tier ${tier} of 3`} style={{ flexDirection: 'row', gap: 6, marginTop: 16 }}>
+                {[1, 2, 3].map((step) => (
+                  <View key={step} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: step <= tier ? C_BVN : c.surface3 }} />
+                ))}
+              </View>
+              {next ? (
+                <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.regular, marginTop: 14, lineHeight: 18 }}>
+                  {`Next: Tier ${next.tier} · ${TIER_NEEDS[next.tier] || next.name}`}
                 </Text>
-              </View>
-              {tier2Unavailable ? <Tier2Unavailable /> : <MethodCard id="upgrade" icon="insurance" color={C_BVN} title="Finish account verification" sub="BVN, NIN and face verification" badge="Finish" />}
-            </>
-          ) : (
-            <>
-              {!hasTier1Identity && <Text style={{ color: c.ink2, fontFamily: font.regular, marginTop: 14 }}>Tier 1: choose BVN or NIN. Verify with an SMS code or face verification.</Text>}
-              {(!hasTier1Identity || status.bvn_verified) && <MethodCard id="bvn" icon="insurance" color={C_BVN} title="BVN verification" sub="Tier 1 · SMS code or face verification" done={!!status.bvn_verified} />}
-              {(!hasTier1Identity || status.nin_verified) && <MethodCard id="nin" icon="card" color={C_NIN} title="NIN verification" sub="Tier 1 · SMS code or face verification" done={!!status.nin_verified} />}
-            </>
-          )}
-          {hasTier1Identity && (tier2Unavailable && (needsBankUpgrade || !status.face_verified)
-            ? <Tier2Unavailable /> : needsBankUpgrade
-            ? <MethodCard id="upgrade" icon="user" color={C_SELFIE} title="Tier 2 · Face verification"
-                sub="Your BVN and NIN, then a live face check" />
-            // Zitch's own limiter (17 Nov 2026): what sign-up sent the bank is not
-            // shown here. The tap asks where it stands (useTierClaim): confirmed
-            // applies now, refused opens "Details need review".
-            : <MethodCard id="upgrade" icon="user" color={C_SELFIE} title="Face verification"
-                sub={claimBusy === 2 ? 'Checking…' : 'Tier 2'}
-                done={(status.tier ?? 0) >= 2} onPress={() => { if ((status.tier ?? 0) < 2) void claim(2); }} />)}
-          {addressVerificationAvailable && status?.tier !== undefined && status.tier >= 2 && (
-            <MethodCard id="address" icon="home" color={C_BVN} title="Home address" sub={claimBusy === 3 ? 'Checking…' : 'Tier 3'}
-              done={status.tier >= 3} onPress={() => { if (status.tier < 3) void claim(3); }} />)}
-          <Footer />
-        </View>
-      )}
+              ) : tier >= 3 ? (
+                <Text style={{ fontSize: 12.5, color: c.lime, fontFamily: font.medium, marginTop: 14 }}>You have the highest tier.</Text>
+              ) : null}
+            </View>
+
+            {todo.length > 0 && (
+              <>
+                <Text style={sectionLabel}>{done.length ? 'NEXT STEP' : 'GET VERIFIED'}</Text>
+                {todo}
+              </>
+            )}
+
+            {done.length > 0 && (
+              <>
+                <Text style={sectionLabel}>VERIFIED</Text>
+                <View style={{ backgroundColor: c.surface, borderRadius: 18, borderWidth: 1, borderColor: c.line, paddingHorizontal: 14, marginTop: 10 }}>
+                  {done.map((row, i) => (
+                    <View key={row.key} accessible accessibilityLabel={`${row.title}, ${row.sub === 'Verified' ? 'Verified' : `${row.sub} · Verified`}`}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: c.line }}>
+                      <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: row.color + '1A', alignItems: 'center', justifyContent: 'center' }}>
+                        <ZIcon name={row.icon} size={18} color={row.color} stroke={1.9} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 14.5, fontFamily: font.semibold, color: c.ink1 }}>{row.title}</Text>
+                        <Text numberOfLines={1} style={{ fontSize: 12.5, color: row.sub === 'Verified' ? c.lime : c.ink3, marginTop: 1, fontFamily: font.regular }}>{row.sub}</Text>
+                      </View>
+                      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: c.lime, alignItems: 'center', justifyContent: 'center' }}>
+                        <ZIcon name="check" size={13} color="#FFFFFF" stroke={3} />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+            <Footer />
+          </View>
+        );
+      })()}
 
       {method === 'email' && (
         <View>

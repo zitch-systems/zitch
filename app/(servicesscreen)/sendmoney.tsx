@@ -544,7 +544,7 @@ const SendMoney = () => {
             autoCapitalize="words"
             autoCorrect={false}
             returnKeyType="search"
-            placeholder={resolvingBank ? 'Detecting…' : bankTyping === null ? 'Select bank' : bank ? `${bank.name} · type to change` : 'Type a bank name'}
+            placeholder={resolvingBank ? 'Loading bank…' : bankTyping === null ? 'Select bank' : bank ? `${bank.name} · type to change` : 'Type a bank name'}
             prefix={bank && bankTyping === null ? <BankLogo name={bank.name} color={bank.color} logo={bank.logo} size={26} /> : <ZIcon name={bankTyping === null ? 'bank' : 'search'} size={18} color={c.ink3} />}
             suffix={(
               <Pressable accessibilityRole="button" accessibilityLabel="Select bank" hitSlop={12} onPress={() => { keepBankSuggestions(); Keyboard.dismiss(); setBankTyping(null); setBankQuery(''); setBankSheet(true); }} style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
@@ -568,7 +568,7 @@ const SendMoney = () => {
             );
           })() : null}
           {resolvingBank ? (
-            <Text style={{ color: c.ink3, fontFamily: font.medium, fontSize: 12.5, marginTop: 8 }}>Detecting bank…</Text>
+            <Text style={{ color: c.ink3, fontFamily: font.medium, fontSize: 12.5, marginTop: 8 }}>Loading bank…</Text>
           ) : matches.length > 1 ? (
             <View style={{ marginTop: 8 }}>
               <Text style={{ color: c.ink3, fontFamily: font.regular, fontSize: 12, marginBottom: 4 }}>Found at more than one bank — pick the right one:</Text>

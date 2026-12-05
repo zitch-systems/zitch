@@ -197,6 +197,10 @@ def apply_bank_codes(differ: list[dict]) -> int:
     return updated
 
 
+#: Seconds the bank auto-detection waits for the banks to answer.
+DETECT_DEADLINE = 12
+
+
 def detect_account_banks(account_number: str) -> list[dict]:
     """Auto-detect which bank(s) a 10-digit NUBAN belongs to.
 
@@ -209,7 +213,7 @@ def detect_account_banks(account_number: str) -> list[dict]:
     MOCK mode (no payout keys) returns a single deterministic match — fanning out
     there would make every bank "match" the stub — so the flow stays testable.
     """
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, wait
 
     from django.core.cache import cache
 
@@ -245,11 +249,27 @@ def detect_account_banks(account_number: str) -> list[dict]:
             return {"bank": b.code, "bank_name": b.name, "name": res["name"]}
         return None
 
-    matches = []
+    # Answer within DETECT_DEADLINE whatever the slowest bank does. One bank
+    # that never answers held every customer on "Loading bank…" until its read
+    # timed out (55 s on 5 Dec 2026, Access Bank). Banks still out at the
+    # deadline are left running and ignored; the customer can still pick their
+    # bank by hand, which asks that one bank.
+    matches, complete = [], True
     if banks:
-        with ThreadPoolExecutor(max_workers=min(8, len(banks))) as ex:
-            matches = [r for r in ex.map(probe, banks) if r]
-    cache.set(ckey, matches, 600)
+        ex = ThreadPoolExecutor(max_workers=min(8, len(banks)))
+        futures = {ex.submit(probe, b): i for i, b in enumerate(banks)}
+        try:
+            done, pending = wait(futures, timeout=DETECT_DEADLINE)
+            complete = not pending
+            found = sorted(((futures[f], f.result()) for f in done if f.exception() is None), key=lambda x: x[0])
+            matches = [r for _, r in found if r]
+            if pending:
+                log.warning("account_detect_partial answered=%s waiting=%s found=%s",
+                            len(done), len(pending), len(matches))
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+    # A partial sweep is kept briefly, so a retry a minute later asks again.
+    cache.set(ckey, matches, 600 if complete else 60)
     return matches
 
 
