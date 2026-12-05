@@ -953,6 +953,59 @@ class UserLoginLockoutTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertNotIn("access_token", response.json())
 
+    def in_session(self, path, payload):
+        token = AccessToken.issue(self.user).key
+        return self.client.post(path, data=json.dumps({"access_token": token, **payload}),
+                                content_type="application/json")
+
+    def test_wrong_current_passwords_in_a_session_count_toward_the_sign_in_lockout(self):
+        # A session token alone must not buy password guesses beyond the account's
+        # sign-in allowance: they used to be limited per IP only.
+        for _ in range(3):
+            r = self.in_session("/api/set-password/", {"current_password": "wrong-password",
+                                                        "password": "New#pass123"})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.signin("Correct#pass1").status_code, 429)
+        r = self.in_session("/api/set-password/", {"current_password": "Correct#pass1",
+                                                    "password": "New#pass123"})
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(User.objects.get(pk=self.user.pk).check_password("Correct#pass1"))
+
+    def test_the_forgotten_pin_password_fallback_counts_toward_it_too(self):
+        self.user.set_transaction_pin("482613")
+        self.user.save()
+        for _ in range(3):
+            r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "wrong-password"})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.signin("Correct#pass1").status_code, 429)
+        r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "Correct#pass1"})
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(User.objects.get(pk=self.user.pk).check_transaction_pin("482613"))
+
+    def test_a_sign_in_lockout_also_stops_password_checks_in_a_session(self):
+        for _ in range(3):
+            self.signin("wrong-password")
+        r = self.in_session("/api/set-password/", {"current_password": "Correct#pass1",
+                                                    "password": "New#pass123"})
+        self.assertEqual(r.status_code, 429)
+
+    def test_the_email_change_password_check_counts_toward_it_too(self):
+        for _ in range(3):
+            r = self.in_session("/api/update_info/", {"email": "new@zitch.test", "password": "wrong-password"})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.signin("Correct#pass1").status_code, 429)
+        r = self.in_session("/api/update_info/", {"email": "new@zitch.test", "password": "Correct#pass1"})
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(User.objects.get(pk=self.user.pk).email, "ada@zitch.test")
+
+    def test_the_old_pin_route_is_unaffected_by_the_password_lockout(self):
+        self.user.set_transaction_pin("482613")
+        self.user.save()
+        for _ in range(3):
+            self.signin("wrong-password")
+        r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "old_pin": "482613"})
+        self.assertEqual(r.status_code, 200, r.content)
+
 
 @override_settings(RATELIMIT_ENABLE=True)
 class RateLimitTests(TestCase):

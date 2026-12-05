@@ -888,6 +888,29 @@ def push_register(request):
     return ok(message="Notifications enabled")
 
 
+def _session_password_check(request, user, password: str):
+    """(accepted, refusal) for the account password presented inside a session.
+
+    Each check is a password guess like a sign-in, so it shares the account's
+    sign-in lockout: per-IP limits alone let one session token keep guessing from
+    many addresses. Refused (429) while the account is locked, and a wrong password
+    counts. The sign-in lockout is kept per identifier typed, so the check reads
+    and counts every identifier the sign-in form finds this account by.
+    """
+    identifiers = {value.strip().lower() for value in (user.phone, user.email, user.username)
+                   if value and value.strip()}
+    if any(login_locked("user", ident, settings.USER_LOGIN_MAX_FAILS) for ident in identifiers):
+        log.warning("session_password_locked user=%s ip=%s", user.pk, client_ip(request))
+        return False, fail("Too many failed attempts. Please wait before trying again.", status=429)
+    if password and user.check_password(password):
+        return True, None
+    if password:
+        for ident in identifiers:
+            note_login_failure("user", ident, settings.USER_LOGIN_LOCKOUT_SECONDS)
+        log.warning("session_password_failed user=%s ip=%s", user.pk, client_ip(request))
+    return False, None
+
+
 @api
 # Rate-limited because this endpoint CHECKS the current password, which makes it
 # a password-guessing oracle for anyone holding a session token — and one that
@@ -929,7 +952,10 @@ def set_password(request):
         if not user.is_active:
             return fail("Your session has expired. Please sign in again.", status=401)
         if user.password and user.has_usable_password():
-            if not (current and user.check_password(current)):
+            accepted, refusal = _session_password_check(request, user, current)
+            if refusal is not None:
+                return refusal
+            if not accepted:
                 return fail("Enter your current password to change it",
                             status=403, code="current_password_required")
         weak = _weak_password(password, user)
@@ -976,7 +1002,12 @@ def set_transaction_pin(request):
         # guess the 4-digit PIN unlimited times and overwrite it. The password
         # fallback keeps forgot-PIN recovery working.
         if user.transaction_pin:
-            ok_pwd = bool(password) and user.check_password(password)
+            ok_pwd = False
+            if password:
+                # A password guess like any sign-in: it shares the sign-in lockout.
+                ok_pwd, refusal = _session_password_check(request, user, password)
+                if refusal is not None:
+                    return refusal
             ok_old = False
             if not ok_pwd and old_pin:
                 ok_old, code, message = evaluate_transaction_pin(user, old_pin)
@@ -1021,14 +1052,18 @@ def verify_pin(request):
     return ok(success=True)
 
 
-def _email_change_reauth(user, data):
+def _email_change_reauth(request, user, data):
     from common.http import evaluate_transaction_pin
 
     password = data.get("password") or data.get("current_password") or ""
     raw_pin = data.get("transaction_pin") or data.get("pin") or ""
     if isinstance(password, str) and isinstance(raw_pin, str):
-        if password and user.check_password(password):
-            return None
+        if password:
+            accepted, refusal = _session_password_check(request, user, password)
+            if refusal is not None:
+                return refusal
+            if accepted:
+                return None
         if raw_pin.strip():
             accepted, code, message = evaluate_transaction_pin(user, raw_pin.strip())
             if accepted:
@@ -1117,7 +1152,7 @@ def update_info(request):
             if changing_email and User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
                 return fail("That email is already in use")
             if changing_email:
-                error = _email_change_reauth(user, data)
+                error = _email_change_reauth(request, user, data)
                 if error is not None:
                     return error
             fields = []
@@ -1437,7 +1472,7 @@ def email_verify_start(request):
             return fail("Wait a few seconds before requesting a new email code or changing the address.",
                         status=429, code="otp_cooldown")
         if target != (user.email or "").strip().lower():
-            error = _email_change_reauth(user, request.data)
+            error = _email_change_reauth(request, user, request.data)
             if error is not None:
                 return error
             user.email = target
