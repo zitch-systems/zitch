@@ -71,10 +71,13 @@ export const CoilRefreshScrollView = ({ refreshing, onRefresh, children, onScrol
   return (
     <GestureDetector gesture={pan}>
       <View style={{ flex: 1 }} collapsable={false}>
-        <TopPart top={top} onHeight={(h) => { topH.current = h; }} />
-        <View style={{ flex: 1 }}>
-          {p.coil ? <PullCoil pull={p.pull} /> : null}
-          <Animated.View style={{ flex: 1, transform: [{ translateY: p.pull }] }}>
+        {/* The whole screen slides down, the still top with it, and the coil
+            shows in the gap at the very top (5 Dec 2026: it used to open
+            between the still top and the list, mid-screen). */}
+        {p.coil ? <PullCoil pull={p.pull} /> : null}
+        <Animated.View style={{ flex: 1, transform: [{ translateY: p.pull }] }}>
+          <TopPart top={top} onHeight={(h) => { topH.current = h; }} />
+          <View style={{ flex: 1 }}>
             <GestureDetector gesture={native}>
               <ScrollView {...scroll} scrollEventThrottle={16} onScroll={track}
                 // The pull is the coil's: no stretch at the top on top of it.
@@ -82,8 +85,8 @@ export const CoilRefreshScrollView = ({ refreshing, onRefresh, children, onScrol
                 {children}
               </ScrollView>
             </GestureDetector>
-          </Animated.View>
-        </View>
+          </View>
+        </Animated.View>
       </View>
     </GestureDetector>
   );
