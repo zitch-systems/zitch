@@ -962,10 +962,13 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 _PROD = not DEBUG and not TESTING
 BLOCK_RENDER_ORIGIN = env_bool("DJANGO_BLOCK_RENDER_ORIGIN", _PROD)
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", _PROD)
-# Keep the "/healthz" liveness probe answering 200 over plain HTTP so a platform
-# health check never trips on the HTTPS redirect (it returns booleans only, no
-# secrets). The marketing landing at "/" redirects to HTTPS like everything else.
-SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
+# Keep the "/healthz" liveness and "/readyz" readiness probes answering over
+# plain HTTP so a platform health check never trips on the HTTPS redirect (both
+# return booleans only, no secrets). Render's probe (render.yaml healthCheckPath)
+# is /readyz and a 3xx counts as healthy there, so while /readyz was redirected
+# the probe passed without ever touching the database or Redis. The marketing
+# landing at "/" redirects to HTTPS like everything else.
+SECURE_REDIRECT_EXEMPT = [r"^healthz$", r"^readyz$"]
 SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE", _PROD)
 CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE", _PROD)
 SESSION_COOKIE_AGE = int(os.environ.get("DJANGO_SESSION_COOKIE_AGE", "7200"))
