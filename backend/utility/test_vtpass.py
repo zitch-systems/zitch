@@ -28,6 +28,16 @@ class VTpassTests(TestCase):
         self.assertEqual(actual, expected)
         self.assertTrue(all(vtpass.supported(service) for service in vtpass.ELECTRICITY))
 
+    def test_electricity_meter_can_verify_when_provider_omits_customer_name(self):
+        response = {"code": "000", "content": {
+            "Customer_Name": "", "MeterNumber": "1111111111111", "Meter_Type": "prepaid",
+        }}
+        with patch("utility.vtpass._request", return_value=response):
+            result = vtpass.verify("jos-electric", "1111111111111", "prepaid")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["customer_name"], "")
+
+
     @override_settings(DEBUG=False, TESTING=False, ALLOW_PRODUCTION_SIMULATION=True)
     def test_hosted_sandbox_requires_simulation_and_never_uses_live_wema(self):
         with patch("utility.wema.wema_simulation", return_value=False), patch(
