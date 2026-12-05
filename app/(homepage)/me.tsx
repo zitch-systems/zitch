@@ -12,7 +12,7 @@ import { WhatsAppGlyph } from '@/components/design/WhatsAppGlyph';
 import { notify } from '@/components/design/Notify';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
-import { clearSession, getSessionGeneration, getToken } from '@/lib/secureStore';
+import { clearSession, getRefreshToken, getSessionGeneration, getToken } from '@/lib/secureStore';
 
 const RowBadge = ({ label, hot }: { label: string; hot?: boolean }) => {
   const { c, theme } = useTheme();
@@ -71,9 +71,13 @@ const Me = () => {
     logoutLock.current = true;
     setLoggingOut(true);
     // Revoke the token server-side first so a leaked copy can't be replayed;
-    // best-effort — a network error must not block signing out locally.
+    // best-effort — a network error must not block signing out locally. The
+    // refresh token goes too: without it the server cannot end that chain.
     try {
-      try { await apiPost(EP.auth.logout, {}, 5000); } catch { /* fall through to local clear */ }
+      try {
+        const refreshToken = await getRefreshToken().catch(() => null);
+        await apiPost(EP.auth.logout, refreshToken ? { refresh_token: refreshToken } : {}, 5000);
+      } catch { /* fall through to local clear */ }
       if (!current()) return;
       // clearSession advances the generation synchronously. Track that specific
       // cleared session so a later login during storage cleanup is not redirected.

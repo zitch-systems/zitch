@@ -7,7 +7,7 @@ import { notify } from '@/components/design/Notify';
 import ZIcon from '@/components/design/ZIcon';
 import { WhatsAppGlyph } from '@/components/design/WhatsAppGlyph';
 import { useTheme, font } from '@/lib/theme';
-import { clearSession, getSessionGeneration } from '@/lib/secureStore';
+import { clearSession, getRefreshToken, getSessionGeneration } from '@/lib/secureStore';
 import { apiPost } from '@/lib/api';
 import { EP } from '@/lib/endpoints';
 import { TERMS_URL, PRIVACY_URL } from '@/components/configFiles/links';
@@ -85,7 +85,12 @@ const Settings = () => {
     logoutLock.current = true;
     setLoggingOut(true);
     try {
-      try { await apiPost(EP.auth.logout, {}, 5000); } catch { /* clear only the session that requested logout */ }
+      // The refresh token lets the server end that whole chain, not just the
+      // access token this request carries.
+      try {
+        const refreshToken = await getRefreshToken().catch(() => null);
+        await apiPost(EP.auth.logout, refreshToken ? { refresh_token: refreshToken } : {}, 5000);
+      } catch { /* clear only the session that requested logout */ }
       if (!current()) return;
       const clearing = clearSession();
       // clearSession advances the generation synchronously. A later login

@@ -34,13 +34,14 @@ const mockApiPost = jest.fn();
 const mockRegisterNotifications = jest.fn();
 const mockPushAvailability = jest.fn(() => 'available');
 let mockSessionGeneration = 1;
+const mockGetRefreshToken = jest.fn();
 jest.mock('@/lib/notifications', () => ({
   registerForPushNotifications: (...args: unknown[]) => mockRegisterNotifications(...args),
   getPushAvailability: () => mockPushAvailability(),
 }));
 jest.mock('@/lib/api', () => ({ apiJson: (...args: unknown[]) => mockApiJson(...args), apiPost: (...args: unknown[]) => mockApiPost(...args) }));
 jest.mock('@/lib/biometrics', () => ({ isBiometricAvailable: jest.fn(async () => true), isBiometricEnabled: jest.fn(async () => false), setBiometricEnabled: jest.fn(async () => {}), authenticate: jest.fn(async () => true) }));
-jest.mock('@/lib/secureStore', () => ({ clearSession: jest.fn(async () => { mockSessionGeneration += 1; }), getSessionGeneration: () => mockSessionGeneration }));
+jest.mock('@/lib/secureStore', () => ({ clearSession: jest.fn(async () => { mockSessionGeneration += 1; }), getSessionGeneration: () => mockSessionGeneration, getRefreshToken: () => mockGetRefreshToken() }));
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn() },
   useFocusEffect: (callback: () => void) => {
@@ -100,6 +101,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockPushAvailability.mockReturnValue('available');
   mockSessionGeneration = 1;
+  mockGetRefreshToken.mockReset().mockResolvedValue('refresh-1');
   (clearSession as jest.Mock).mockReset().mockImplementation(async () => { mockSessionGeneration += 1; });
   AppState.currentState = 'active';
 });
@@ -353,7 +355,19 @@ it('clears the local session even when logout cannot reach the server, with dupl
   const logout = tree!.root.findAllByType(Pressable).find((p) => p.props.accessibilityRole === 'button' && !p.props.accessibilityLabel)!;
   await act(async () => { logout.props.onPress(); logout.props.onPress(); });
   expect(mockApiPost).toHaveBeenCalledTimes(1);
+  expect(mockApiPost).toHaveBeenCalledWith('/api/logout/', { refresh_token: 'refresh-1' }, 5000);
   await act(async () => { rejectLogout(new Error('Network unavailable')); });
+  expect(clearSession).toHaveBeenCalledTimes(1);
+  expect(router.replace).toHaveBeenCalledWith('/signin');
+});
+
+it('still signs out on the server and the device when the refresh token cannot be read', async () => {
+  mockGetRefreshToken.mockRejectedValue(new Error('Keychain unavailable'));
+  mockApiPost.mockResolvedValue({ ok: true });
+  await render(<Settings />);
+  const logout = tree!.root.findAllByType(Pressable).find((p) => p.props.accessibilityRole === 'button' && !p.props.accessibilityLabel)!;
+  await act(async () => { logout.props.onPress(); });
+  expect(mockApiPost).toHaveBeenCalledWith('/api/logout/', {}, 5000);
   expect(clearSession).toHaveBeenCalledTimes(1);
   expect(router.replace).toHaveBeenCalledWith('/signin');
 });

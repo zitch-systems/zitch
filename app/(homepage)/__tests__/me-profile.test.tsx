@@ -26,7 +26,8 @@ jest.mock('@/lib/wallet', () => ({ useWallet: () => ({
 }) }));
 jest.mock('@/lib/api', () => ({ apiPost: jest.fn() }));
 jest.mock('@/lib/services/kyc', () => ({ kycService: { getStatus: () => mockGetStatus() } }));
-jest.mock('@/lib/secureStore', () => ({ getToken: async () => 'session', getSessionGeneration: () => mockGeneration, clearSession: jest.fn() }));
+const mockGetRefreshToken = jest.fn();
+jest.mock('@/lib/secureStore', () => ({ getToken: async () => 'session', getSessionGeneration: () => mockGeneration, clearSession: jest.fn(), getRefreshToken: () => mockGetRefreshToken() }));
 jest.mock('@/lib/biometrics', () => ({
   isBiometricEnabled: async () => false,
   isBiometricAvailable: async () => true,
@@ -57,6 +58,7 @@ jest.mock('@/components/design/ui', () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockGeneration = 0;
+  mockGetRefreshToken.mockReset().mockResolvedValue('refresh-1');
   mockAuthenticate.mockReset().mockResolvedValue(true);
   mockSetBiometricEnabled.mockReset().mockResolvedValue(undefined);
   (apiPost as jest.Mock).mockReset();
@@ -132,7 +134,7 @@ it('bounds profile logout and clears the device after an offline response with d
   const logout = tree.root.findByProps({ accessibilityLabel: 'Log out' });
   await act(async () => { void logout.props.onPress(); void logout.props.onPress(); });
   expect(apiPost).toHaveBeenCalledTimes(1);
-  expect(apiPost).toHaveBeenCalledWith('/api/logout/', {}, 5000);
+  expect(apiPost).toHaveBeenCalledWith('/api/logout/', { refresh_token: 'refresh-1' }, 5000);
   await act(async () => { reject(new Error('offline')); });
   expect(clearSession).toHaveBeenCalledTimes(1);
   expect(mockReplace).toHaveBeenCalledWith('/signin');
