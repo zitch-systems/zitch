@@ -579,6 +579,10 @@ def verify_otp(request):
         user.save(update_fields=fields)
         get_or_create_wallet(user)
         payload = _session_payload(user, request)
+    # The phone that proved the number is the account's first known device.
+    # Remembering nothing here let whoever signed in next become that device.
+    from common.risk import evaluate_login
+    evaluate_login(request, user)
     return ok(**payload, message="Verified")
 
 
@@ -735,6 +739,9 @@ def password_reset(request):
                       face_provider="prembly",
                       message="Your password is reset. You're on a new device, so confirm it's you with a quick face check.")
         payload = _session_payload(user, request)
+    # A session issued here is a sign-in like any other: score and remember the device.
+    from common.risk import evaluate_login
+    evaluate_login(request, user)
     return ok(**payload, message="Password reset")
 
 

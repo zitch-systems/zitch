@@ -176,3 +176,58 @@ class NewDeviceSigninTests(TestCase):
     def test_a_password_reset_on_a_known_device_signs_in_as_before(self):
         self.assertTrue(self.reset(OLD).json()["access_token"])
 
+    def test_a_reset_that_signs_in_remembers_the_device(self):
+        # An account with no device yet: the reset's phone becomes its first, so
+        # the next sign-in from anywhere else is the one that is challenged.
+        KnownDevice.objects.filter(user=self.user).delete()
+        self.assertTrue(self.reset(NEW).json()["access_token"])
+        self.assertTrue(KnownDevice.objects.filter(user=self.user, device_id=NEW).exists())
+        r = self.post("/api/sigin/", {"email_or_phone": "08011112222", "password": "Another-test-pass2!"},
+                      "someone-else-0003")
+        self.assertEqual(r.json()["code"], "new_device_face_required")
+
+
+@override_settings(PREMBLY=CONFIG, RATELIMIT_ENABLE=False, NEW_DEVICE_SIGNIN_FACE_CHECK=True,
+                   TEST_OTP={"PHONE": "", "CODE": ""})
+class SignupDeviceTests(TestCase):
+    """The phone that creates the account is its first known device. Before, sign-up
+    remembered nothing, so whoever signed in first afterwards (with a stolen
+    password, say) became "the" known device and the owner was the one challenged."""
+
+    PHONE = "08041112222"
+
+    def setUp(self):
+        self.enterContext(patch("requests.sessions.Session.request", side_effect=AssertionError("Unexpected network")))
+
+    def post(self, path, body, device):
+        return self.client.post(path, body, content_type="application/json", HTTP_X_ZITCH_DEVICE=device)
+
+    def signin(self, device):
+        return self.post("/api/sigin/", {"email_or_phone": self.PHONE, "password": PASSWORD}, device)
+
+    def test_sign_up_remembers_the_phone_that_created_the_account(self):
+        from accounts.models import OTP
+
+        OTP.issue(phone=self.PHONE, code="135790", email="owner@example.test")
+        r = self.post("/api/verify_otp/", {"phone": self.PHONE, "otp": "135790", "first_name": "Ada",
+                                           "last_name": "Eze", "password": PASSWORD}, OLD)
+        self.assertTrue(r.json()["access_token"])
+        user = User.objects.get(phone=self.PHONE)
+        self.assertTrue(KnownDevice.objects.filter(user=user, device_id=OLD).exists())
+        user.bvn_verified = True
+        user.set_bvn("12345678901")
+        user.save()
+        record_identity_proof(user, "bvn", "12345678901", source=IdentityProof.WEMA_FACE)
+        # Someone else with the password, on their own phone, is challenged...
+        self.assertEqual(self.signin(NEW).json()["code"], "new_device_face_required")
+        # ...and the owner's own phone signs in as before.
+        self.assertTrue(self.signin(OLD).json()["access_token"])
+
+    def test_a_code_check_alone_remembers_nothing(self):
+        from accounts.models import OTP
+
+        OTP.issue(phone=self.PHONE, code="135790", email="owner@example.test")
+        r = self.post("/api/verify_otp/", {"phone": self.PHONE, "otp": "135790", "check_only": True}, OLD)
+        self.assertTrue(r.json()["verified"])
+        self.assertFalse(KnownDevice.objects.exists())
+
