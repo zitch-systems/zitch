@@ -3000,6 +3000,17 @@ def run_flow_execution(pa: PendingAction, user) -> str:
             live.delete()
             return Outcome(_UNLINKED_CHANNEL, OUTCOME_FAILED)
 
+        # Claim it before the lock is released. The app hand-off (and inline
+        # mode) arrives here still armed, and the bank call below takes seconds:
+        # a chat message handled meanwhile by the worker must see an authorised
+        # payment, not an unconfirmed action that "cancel" may delete and answer
+        # "cancelled", or a timeout may announce as "nothing was charged".
+        was_executing = live.state == EXECUTING_STATE
+        if not was_executing:
+            live.state = EXECUTING_STATE
+            live.expires_at = timezone.now() + EXECUTION_TTL
+            live.save(update_fields=["state", "expires_at"])
+
         proof = getattr(pa, "_unlock_proof", None)
         if proof is not None:
             live._unlock_proof = proof
@@ -3011,7 +3022,7 @@ def run_flow_execution(pa: PendingAction, user) -> str:
     # Unlock also binds the proof to the exact active WhatsApp link
     # and credential snapshot. Its executor marks the session only after those
     # checks, so a revoked old link cannot authenticate a replacement link.
-    if (pa.action_type != "unlock" and pa.state != EXECUTING_STATE
+    if (pa.action_type != "unlock" and not was_executing
             and _channel_linked(user, pa.msisdn)):
         _mark_verified(pa.msisdn)
     executors = {
