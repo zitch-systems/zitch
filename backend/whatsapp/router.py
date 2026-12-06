@@ -3539,26 +3539,61 @@ def _kyc_outstanding(user) -> list:
 
 
 def _tier_ladder_lines(user) -> str:
-    """Each tier with its daily transfer limit, so the customer sees what the
-    next step unlocks. The limits are read from the same table the payment
-    guards enforce, so this card can never promise a different number."""
-    from accounts.models import User
+    """Each tier with where it stands and its daily transfer limit. The limits
+    are read from the same table the payment guards enforce, so this card can
+    never promise a different number.
 
-    mark = lambda ok: "✅" if ok else "⬜"  # noqa: E731
+    6 Dec 2026: the sign-up link sends Tier 1, 2 and 3 together, but the card
+    showed only ✅ or ⬜, so a Tier 2 or Tier 3 that was with the bank, or that
+    the bank turned down, looked as if it had never been sent. Each tier now
+    says Verified, Processing, Not approved or Not started."""
+    from accounts.models import User
+    from accounts.views import tier2_claim_state, tier3_claim_state
+
     limits = User.DAILY_TRANSFER_LIMITS
     # The address saved at sign-up is what Tier 3 will check, so the card names
     # its area. Only the area: the street and house number stay out of the chat.
-    saved = (getattr(user, "address", "") or "").strip()
-    if saved and not user.address_verified:
-        parts = [p.strip() for p in saved.split(",") if p.strip()]
-        saved = ", ".join(parts[-2:]) if len(parts) > 2 else ""
+    # A verified address is not repeated at all (it showed in full before).
+    saved = "" if user.address_verified else (getattr(user, "address", "") or "").strip()
+    parts = [p.strip() for p in saved.split(",") if p.strip()]
+    saved = ", ".join(parts[-2:]) if len(parts) > 2 else ""
     rows = (
-        (1, "Tier 1 · Phone number and BVN or NIN"),
-        (2, "Tier 2 · BVN, NIN and face check"),
-        (3, f"Tier 3 · Address (saved: {saved})" if saved and user.tier < 3 else "Tier 3 · Address"),
+        (1, "Tier 1 · Phone number and BVN or NIN",
+         ("done" if user.tier >= 1 else "not_sent")),
+        (2, "Tier 2 · BVN, NIN and face check", _tier_state(user, 2, tier2_claim_state(user))),
+        (3, f"Tier 3 · Address (saved: {saved})" if saved and user.tier < 3 else "Tier 3 · Address",
+         _tier_state(user, 3, tier3_claim_state(user))),
     )
-    return "\n".join(f"{mark(user.tier >= tier)} {label}\n      _Up to {_money(limits[tier])} a day_"
-                     for tier, label in rows)
+    lines = []
+    for tier, label, state in rows:
+        mark, said = _TIER_STATES[state]
+        if state == "not_sent" and tier == 3 and saved:
+            said = "Address saved, not sent yet"
+        lines.append(f"{mark} {label}\n      _{said} · up to {_money(limits[tier])} a day_")
+    return "\n".join(lines)
+
+
+#: How each tier reads on the card: its mark and its status.
+_TIER_STATES = {
+    "done": ("✅", "Verified"),
+    "processing": ("⏳", "Processing with your bank"),
+    "rejected": ("❌", "Not approved"),
+    "not_sent": ("⬜", "Not started"),
+}
+
+
+def _tier_state(user, tier: int, claim: str) -> str:
+    """One of _TIER_STATES for a tier's claim state (accounts.views)."""
+    if claim in ("done", "ready"):
+        # "ready": the bank confirmed it. It applies once the tier below is in.
+        return "done"
+    if claim == "processing":
+        return "processing"
+    review = user.tier2_review if tier == 2 else user.tier3_review
+    if claim == "not_confirmed" and review in ("rejected", "pending"):
+        # A refusal, or a check the bank never answered in time.
+        return "rejected"
+    return "not_sent"
 
 
 def _kyc_status_lines(user) -> str:
@@ -3735,15 +3770,21 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
         "tier", "phone_verified", "email_verified", "bvn_verified", "nin_verified",
         "face_verified", "address_verified", "address_verification_pending", "id_document_verified",
     ])
-    if user.tier >= 2:
+    if user.address_verification_pending:
         from wallet.address_verification import refresh_address_verification
 
-        if user.address_verification_pending:
-            refresh_address_verification(user)
+        refresh_address_verification(user)
         user.refresh_from_db(fields=["tier", "address_verified"])
+    from accounts.views import apply_confirmed_tier, tier2_claim_state, tier3_claim_state
     from wallet.views import refresh_tier2_face
 
     refresh_tier2_face(user)
+    # Asking for the card is asking for the tiers the bank has confirmed: the
+    # sign-up link sent them together, so the card shows them as they are.
+    if user.tier < 2 and tier2_claim_state(user) == "ready":
+        apply_confirmed_tier(user, 2)
+    if user.tier == 2 and tier3_claim_state(user) == "ready":
+        apply_confirmed_tier(user, 3)
     # The approved card: the three tiers with their limits. The phone / email /
     # BVN checklist stays for a customer who still has a Tier 1 check to finish.
     status = "🪪 *Your verification*\n\n" + (
@@ -3765,6 +3806,13 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
             send_address_page(user, msisdn, status + "\n\n*Upgrade to Tier 3*\n"
                               "Enter your home address. Your bank verifies it.")
             return None
+    # A tier already with the bank has nothing to tap: say so, not "Upgrade".
+    if user.tier < 2 and tier2_claim_state(user) == "processing":
+        return reply(msisdn, status + "\n\nTier 2 is with your bank. You don't need to send "
+                     "anything again. Reply *8* to check again.")
+    if user.tier == 2 and tier3_claim_state(user) == "processing":
+        return reply(msisdn, status + "\n\nTier 3 is with your bank. You don't need to send "
+                     "anything again. Reply *8* to check again.")
     pa = PendingAction.objects.create(
         user=user, msisdn=msisdn, action_type="kyc", state=KYC_UPGRADE_STATE,
         payload={}, expires_at=_flow_deadline("idle"),

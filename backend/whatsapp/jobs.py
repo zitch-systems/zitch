@@ -247,7 +247,13 @@ def process_inbound_message(pk: int, *, raise_errors=False) -> str:
         if payload.get("execute_action"):
             _execute_authorised_action(int(payload["execute_action"]), payload.get("user_id"))
         elif payload.get("flow_reply"):
-            pass
+            # The money in a PIN form already moved through the data-exchange
+            # endpoint; only a finished sign-up form has something to add: its
+            # link button again, under the form's own reply.
+            from .signup_web import follow_up_after_form, live
+
+            if live():
+                follow_up_after_form(row.msisdn)
         elif payload.get("retired_setup_input") or payload.get("vas_private_input"):
             from .retired_setup import RETIRED_SETUP_MESSAGE
             from .router import _DELETE_TIP

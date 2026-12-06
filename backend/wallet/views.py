@@ -1013,6 +1013,15 @@ def upgrade_wema_identity(user, data, *, checked=None):
             _keep_signup_marker(user)
             return _signup_tier2_sent(user, "pending")
         return response
+    if not res.get("success") and _never_reached_bank(res):
+        # 6 Dec 2026: an SSL error on the way to the bank was recorded as the
+        # bank refusing Tier 2, so the sign-up never sent it and Tier 3 after it
+        # failed with "Customer record not found". Nothing reached the bank:
+        # nothing is marked, and the customer sends the same photo again.
+        log.warning("wema_tier2_unreachable user=%s error_type=%s", user.pk,
+                    (res.get("diagnostic") or {}).get("error_type", ""))
+        return fail("We couldn't reach your bank just now. Please try again in a moment.",
+                    status=503, code="bank_unavailable")
     if not res.get("success"):
         # The bank's own reason was never recorded, so a refusal could not be told
         # apart from an outage. Status and message only: no identity or photo.
@@ -1037,6 +1046,18 @@ def upgrade_wema_identity(user, data, *, checked=None):
         _keep_signup_marker(user)
         return _signup_tier2_sent(user, "pending")
     return response
+
+
+def _never_reached_bank(res) -> bool:
+    """A provider result for a request that never got an answer from the bank:
+    a connection, TLS or DNS failure, or the gateway's own 502/503 in front of
+    the bank (``utility.wema._unreachable`` without ``pending``). A read timeout
+    is ``pending`` and is not this; neither is any other HTTP answer, which is
+    the bank's own."""
+    diagnostic = res.get("diagnostic") or {}
+    status = diagnostic.get("http_status") or res.get("http_status")
+    return bool(not res.get("pending") and diagnostic.get("error_type")
+                and status in (None, 502, 503))
 
 
 def _set_tier2_review(user, state):
