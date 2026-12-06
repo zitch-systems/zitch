@@ -262,8 +262,24 @@ def wema_callback(kind: str, token_required: bool = True):
                 request.wema_face_browser_origin = _face_browser_origin(request)
             if not allowed:
                 log.warning("wema_cb_bad_ip kind=%s ip=%s", kind, ip)
-                alert("Wema callback from unexpected source IP", level="warning",
-                      kind=kind, ip=ip)
+                if token_required:
+                    # The secret token was right, so this is almost certainly the bank
+                    # calling from an address not yet allowed. The bank does not resend:
+                    # on 2 Dec 2026 a transaction callback from its new gateway was
+                    # refused this way and the purchase it settled stayed Pending for
+                    # days, while a warning nobody was emailed sat in the log. Email
+                    # it at once, once per address.
+                    alert("Wema callback refused: right token, unlisted source IP. The bank "
+                          "does not resend, so whatever it reported is lost",
+                          level="error", kind=kind, ip=ip, dedupe=f"wema-callback-ip:{ip}",
+                          next_step="Confirm the address with Wema and add it to "
+                                    "WEMA_CALLBACK_IPS. A purchase left Pending by it: "
+                                    "python manage.py resolve_vas_purchase --reference <ref>")
+                else:
+                    # Anyone can reach an untokened route, so its refusals stay out of
+                    # the operator's inbox.
+                    alert("Wema callback from unexpected source IP", level="warning",
+                          kind=kind, ip=ip)
                 record_webhook(source, outcome=WebhookEvent.REJECTED_IP,
                                http_status=403, remote_ip=ip)
                 return JsonResponse({"message": "Forbidden"}, status=403)

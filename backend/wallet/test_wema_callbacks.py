@@ -68,6 +68,40 @@ class WemaCallbackAuthTests(TestCase):
                        REMOTE_ADDR="10.30.1.250")
         self.assertEqual(r.status_code, 403, "an address that is not Wema's stays refused")
 
+    # The same day showed the cost of a quiet refusal: a transaction callback from
+    # that gateway came in with the right token before the address was allowed,
+    # was refused at warning level (logged, never emailed), the bank did not
+    # resend, and the purchase it settled stayed Pending for days.
+    @override_settings(DEBUG=False, TESTING=False,
+                       WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
+                       RATELIMIT_TRUSTED_PROXY_HOPS=1)
+    def test_a_right_token_from_an_unlisted_address_is_emailed_as_an_error(self):
+        with patch("wallet.wema_callbacks.alert") as raised:
+            r = self._post(f"/webhooks/wema/transaction/{TOKEN}", {"data": {}},
+                           HTTP_X_FORWARDED_FOR="51.124.2.108, 10.30.28.8",
+                           REMOTE_ADDR="10.30.1.250")
+        self.assertEqual(r.status_code, 403)
+        raised.assert_called_once()
+        message, context = raised.call_args.args[0], raised.call_args.kwargs
+        self.assertIn("does not resend", message)
+        self.assertEqual(context["level"], "error")
+        self.assertEqual((context["kind"], context["ip"]), ("txn", "51.124.2.108"))
+        # One email per address: a second gateway is a second incident.
+        self.assertEqual(context["dedupe"], "wema-callback-ip:51.124.2.108")
+        self.assertIn("WEMA_CALLBACK_IPS", context["next_step"])
+        self.assertIn("resolve_vas_purchase", context["next_step"])
+
+    @override_settings(DEBUG=False, TESTING=False,
+                       WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
+                       RATELIMIT_TRUSTED_PROXY_HOPS=1)
+    def test_a_wrong_token_is_refused_before_the_address_and_emails_nobody(self):
+        with patch("wallet.wema_callbacks.alert") as raised:
+            r = self._post("/webhooks/wema/transaction/wrong-token", {"data": {}},
+                           HTTP_X_FORWARDED_FOR="51.124.2.108, 10.30.28.8",
+                           REMOTE_ADDR="10.30.1.250")
+        self.assertEqual(r.status_code, 403)
+        raised.assert_not_called()
+
     @override_settings(DEBUG=False, TESTING=False,
                        WEMA={**WEMA_CB, "CALLBACK_ENFORCE_IPS": True},
                        RATELIMIT_TRUSTED_PROXY_HOPS=1)
