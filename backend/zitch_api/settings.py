@@ -54,11 +54,7 @@ RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
 if RENDER_HOST:
     ALLOWED_HOSTS.append(RENDER_HOST)
 
-CSRF_TRUSTED_ORIGINS = [
-    o.strip() for o in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()
-]
-if RENDER_HOST:
-    CSRF_TRUSTED_ORIGINS.append(f"https://{RENDER_HOST}")
+# CSRF_TRUSTED_ORIGINS is set below, next to BLOCK_RENDER_ORIGIN, which it uses.
 
 INSTALLED_APPS = [
     "accounts.admin_config.ZitchAdminConfig",
@@ -135,12 +131,29 @@ _derived_face_origin = _url_origin(_face_verify_url)
 if _derived_face_origin:
     _face_callback_origins.add(_derived_face_origin)
 
+# Production allows only first-party web origins (zitch_api/origins.py), the
+# face verifier origin(s) above and exact HTTPS extras an operator lists in the
+# comma-separated CORS_ALLOWED_ORIGINS env var. No wildcard or regex is ever
+# used, and plain-HTTP entries (localhost dev servers) are ignored unless DEBUG
+# is on, where every origin is allowed anyway. The native mobile app sends no
+# Origin header and the operator portal/console are same-origin, so neither
+# depends on this list.
+from zitch_api.origins import cors_allowed_origins, csrf_trusted_origins  # noqa: E402
+
+
+def _warn_ignored_origins(variable: str, rejected: list[str]) -> None:
+    if rejected:
+        sys.stderr.write(
+            f"WARNING: ignoring {variable} entries that are not exact "
+            f"{'http(s)' if DEBUG else 'https'} origins: {', '.join(rejected)}\n")
+
+
 CORS_ALLOW_ALL_ORIGINS = DEBUG
-CORS_ALLOWED_ORIGINS = sorted({
-    *[o.strip().rstrip("/") for o in
-      os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()],
-    *_face_callback_origins,
-})
+CORS_ALLOWED_ORIGINS, _rejected_cors = cors_allowed_origins(
+    os.environ.get("CORS_ALLOWED_ORIGINS", ""), debug=DEBUG,
+    face_origins=_face_callback_origins)
+_warn_ignored_origins("CORS_ALLOWED_ORIGINS", _rejected_cors)
+CORS_ALLOWED_ORIGIN_REGEXES: list[str] = []
 CORS_ALLOW_CREDENTIALS = False
 
 ROOT_URLCONF = "zitch_api.urls"
@@ -969,6 +982,13 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # tripping the fail-fast guards while still hardening every real deploy.
 _PROD = not DEBUG and not TESTING
 BLOCK_RENDER_ORIGIN = env_bool("DJANGO_BLOCK_RENDER_ORIGIN", _PROD)
+# Exact origins from the comma-separated CSRF_TRUSTED_ORIGINS env var (HTTPS
+# only unless DEBUG; no wildcards). The Render hostname is added only while the
+# origin guard above lets requests reach it.
+CSRF_TRUSTED_ORIGINS, _rejected_csrf = csrf_trusted_origins(
+    os.environ.get("CSRF_TRUSTED_ORIGINS", ""), debug=DEBUG,
+    render_host=RENDER_HOST, block_render_origin=BLOCK_RENDER_ORIGIN)
+_warn_ignored_origins("CSRF_TRUSTED_ORIGINS", _rejected_csrf)
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", _PROD)
 # Keep the "/healthz" liveness and "/readyz" readiness probes answering over
 # plain HTTP so a platform health check never trips on the HTTPS redirect (both
