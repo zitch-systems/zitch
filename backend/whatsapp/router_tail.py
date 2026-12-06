@@ -462,7 +462,7 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
     if charged:
         rows.append(("Bank fee", _money(Decimal(str(charged)))))
         rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
-    rows += [("Reference", txn.reference), ("Date", txn.created.strftime("%d %b %Y, %H:%M"))]
+    rows += [("Reference", txn.reference), ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
     reply_receipt(msisdn, "Transfer receipt", _with_narration(pa, rows),
                   ref=txn.reference, user=user, balance_after=wallet.balance,
                   caption=f"*Transfer receipt*\n{_money(amount)} to {who}")
@@ -1596,7 +1596,7 @@ def _exec_airtime(pa: PendingAction, user, msisdn: str) -> str:
                                  {"amount": str(amount), "phone": phone}, reference=ref),
         lambda txn, res: ("Airtime receipt", [
             ("Network", net), ("Phone", phone), ("Amount", _money(amount)),
-            ("Reference", txn.reference), ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+            ("Reference", txn.reference), ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
     )
 
 
@@ -1700,7 +1700,7 @@ def _exec_data(pa: PendingAction, user, msisdn: str) -> str:
         lambda txn, res: ("Data receipt", [
             ("Network", net), ("Plan", pa.payload["plan_name"]), ("Phone", phone),
             ("Amount", _money(price)), ("Reference", txn.reference),
-            ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+            ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
     )
 
 
@@ -1948,7 +1948,7 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
                 *_fee_rows(pa, amount)]
         if token:
             rows.append(("Token", token))
-        rows += [("Reference", txn.reference), ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]
+        rows += [("Reference", txn.reference), ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]
         return ("Electricity receipt", rows)
 
     return _run_vtu(
@@ -2078,7 +2078,7 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
         lambda txn, res: ("Cable receipt", [
             ("Provider", prov_name), ("Package", pa.payload["plan_name"]), ("Smartcard", iuc),
             *_fee_rows(pa, price), ("Reference", txn.reference),
-            ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+            ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
         current_total=plan.price + plan.wema_charge if plan is not None else None,
     )
 
@@ -2193,7 +2193,7 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
             ("Quantity", str(quantity)), ("Phone", phone),
             ("PIN", pin_text), ("Amount", _money(amount)),
             ("Reference", txn.reference),
-            ("Date", timezone.now().strftime("%d %b %Y, %H:%M")),
+            ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M")),
         ])
 
     return _run_vtu(

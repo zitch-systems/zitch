@@ -1,6 +1,8 @@
 """Fixed Save endpoints: rates, quote, lock, list."""
 from decimal import Decimal
 
+from django.utils import timezone
+
 from common.http import (
     api, fail, idempotent_replay, ok, parse_amount, require_user, spend_key, verify_transaction_pin,
 )
@@ -31,14 +33,15 @@ def _plan_dict(p: FixedSave) -> dict:
         "duration_days": p.duration_days,
         "maturity_value": str(p.maturity_value),
         "status": p.status,
-        "matures_at": p.matures_at.strftime("%Y-%m-%d"),
+        "matures_at": timezone.localtime(p.matures_at).strftime("%Y-%m-%d"),
     }
 
 
 @api
 def savings_rates(request):
-    """POST /api/savings/rates/ -> {rates: [{days, rate}], min}"""
+    """POST /api/savings/rates/ -> {success, rates: [{days, rate}], min}"""
     return ok(
+        success=True,
         rates=([{"days": d, "rate": str(r)} for d, r in sorted(FixedSave.RATES.items())]
                if product_available("savings") else []),
         min=str(FixedSave.MIN_PRINCIPAL),
@@ -62,6 +65,7 @@ def savings_quote(request):
         return fail("Invalid lock period")
     interest = FixedSave.quote(principal, days)
     return ok(
+        success=True,
         principal=str(principal),
         interest=str(interest),
         maturity_value=str(principal + interest),
@@ -127,5 +131,5 @@ def savings_list(request):
         settle_user_maturities(user)
     plans = user.savings.all()
     total = sum((p.principal for p in plans if p.status == FixedSave.ACTIVE), Decimal("0"))
-    return ok(total_locked=str(total), plans=[_plan_dict(p) for p in plans],
+    return ok(success=True, total_locked=str(total), plans=[_plan_dict(p) for p in plans],
               **product_state("savings"))

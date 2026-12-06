@@ -1716,6 +1716,39 @@ def _historical_reversal_reference(user, tx: dict) -> str | None:
     return None
 
 
+def _own_bank_debit_purchase_reference(user, tx: dict) -> str | None:
+    """This customer's own bill or partner-bank VAS purchase that ``tx`` quotes, or None.
+
+    Bills and partner-bank airtime/data are paid from the customer's own account
+    at the bank, like a transfer, so a purchase that fails can come back as a
+    credit on the bank statement quoting its reference. The ledger has its own
+    refund for a failed purchase (``settle_or_refund``), so such a credit must not
+    also be paid out as new funding: that credited the same refund twice. Only
+    payouts were recognised as returns before. Bounded like
+    :func:`_historical_reversal_reference`: exact references taken from this row
+    only, owned by this customer, outbound, and not a payout (payouts have their
+    own matching above).
+    """
+    candidates = _reference_candidates(tx)
+    if not candidates:
+        return None
+    rows = list(Transaction.objects
+                .filter(user=user, direction=Transaction.OUT, reference__in=candidates)
+                .exclude(BANK_PAYOUT_META_FILTER)
+                .only("pk", "reference", "meta", "service"))
+    if not rows:
+        return None
+    funded = set(BillFundingBinding.objects.filter(transaction__in=rows).values_list(
+        "transaction_id", flat=True))
+    for row in rows:
+        meta = row.meta if isinstance(row.meta, dict) else {}
+        if meta.get(INTERNAL_EVIDENCE_META_KEY) or meta.get("internal_movement"):
+            continue
+        if row.pk in funded or is_vas_purchase(row):
+            return row.reference
+    return None
+
+
 _WEMA_REVERSAL_MARKER = re.compile(
     r"\b(?:REVERSAL|REVERSED|BOUNCED)\b|BOUNCE\s+BACK|RETURN\s+OF\s+FUNDS|RETURNED\s+TRANSFER",
     re.IGNORECASE,
@@ -2769,6 +2802,32 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
             "wema_credit_payout_reversal ref=%s payout=%s outcome=%s account=%s",
             norm["reference"], matched, result.get("outcome"),
             _masked_account(wallet.account_number),
+        )
+        return None
+
+    purchase = _own_bank_debit_purchase_reference(wallet.user, tx)
+    if purchase:
+        # The bank returning a bill or VAS debit. The purchase settles its own
+        # refund exactly once (settle_or_refund / the reconcile requery), so this
+        # row is claimed as evidence and held for an operator, never credited.
+        case, changed = _record_unmatched_reversal(
+            wallet,
+            inbound_reference=norm["reference"],
+            received_amount=norm["amount_naira"],
+        )
+        if changed:
+            from utility.alerts import alert
+
+            alert("wema_credit_purchase_return_held: a credit quoting this customer's own "
+                  "bill or VAS purchase was held, not credited; the purchase refunds itself "
+                  "once - reconcile by provenance", level="error",
+                  reference=norm["reference"], purchase=purchase,
+                  account=_masked_account(wallet.account_number),
+                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
+        log.error(
+            "wema_credit_purchase_return_held ref=%s purchase=%s account=%s amount=%s",
+            norm["reference"], purchase, _masked_account(wallet.account_number),
+            norm["amount_naira"],
         )
         return None
 

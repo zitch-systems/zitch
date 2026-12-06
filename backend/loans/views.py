@@ -3,6 +3,7 @@ import hmac
 from decimal import Decimal
 
 from django.db import IntegrityError
+from django.utils import timezone
 
 from common.http import (
     api, fail, idempotent_replay, ok, parse_amount, require_user, spend_key, verify_transaction_pin,
@@ -39,7 +40,7 @@ def _loan_dict(loan: Loan) -> dict:
         "outstanding": str(loan.outstanding),
         "amount_repaid": str(loan.amount_repaid),
         "status": loan.status,
-        "due_date": loan.due_date.strftime("%Y-%m-%d"),
+        "due_date": timezone.localtime(loan.due_date).strftime("%Y-%m-%d"),
     }
 
 
@@ -67,12 +68,16 @@ def _stale_repayment_replay(prior):
 @require_user
 def loan_status(request):
     """POST /api/loans/status/ {access_token}
-    -> {limit, available, active_loan, quote_rate}
+    -> {success, limit, available, active_loan, quote_rate}
+
+    `success` is what the Loans screens wait for: without it they reported
+    "could not load your loan details" on every visit.
     """
     user = request.user_obj
     active = user.loans.filter(status=Loan.ACTIVE).first()
     available = product_available("loans")
     return ok(
+        success=True,
         limit=str(Loan.DEFAULT_LIMIT) if available else "0.00",
         available=str(credit_limit(user)) if available else "0.00",
         quote_rate=str(Loan.RATE) if available else "0.00",
@@ -98,6 +103,7 @@ def loan_quote(request):
         return fail("Tenure must be 15, 30 or 60 days")
     interest = Loan.quote(principal, tenure)
     return ok(
+        success=True,
         principal=str(principal),
         interest=str(interest),
         total_repayment=str(principal + interest),

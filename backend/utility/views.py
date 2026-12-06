@@ -241,7 +241,9 @@ def validate_iuc(request):
         return fail("Enter a valid smartcard number")
     res = vtu_verify_customer(CABLE_NAMES[prov].lower(), iuc)
     if res.get("success"):
-        return ok(customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""))
+        # `success` is what the Cable TV screen waits for. Without it a verified
+        # smartcard showed "Could not verify this IUC number" and could not be paid.
+        return ok(success=True, customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""))
     return fail(res.get("message", "Could not verify IUC number"), status=400)
 
 
@@ -314,7 +316,9 @@ def validate_meter(request):
         address = res.get("customer_address", "")
         fee = bill_charge(f"{DISCO_NAMES[disco].lower()}-electric",
                           {"variation_code": meter_type, "amount": "1"})
-        return ok(customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""),
+        # `success` is what the Electricity screen waits for. Without it a verified
+        # meter showed "Could not verify meter number" and could not be paid.
+        return ok(success=True, customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""),
                   customer_address=address, address=address, bank_fee=str(fee))
     return fail(res.get("message", "Could not verify meter number"), status=400)
 
