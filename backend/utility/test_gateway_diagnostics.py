@@ -137,6 +137,28 @@ class PurchaseOutcomeIsRecordedTests(SimpleTestCase):
         self.assertIn("Your transaction is processing.", line)
 
     @override_settings(WEMA=WEMA_LIVE)
+    def test_a_refused_purchase_logs_the_whole_reply_and_request_id(self):
+        # 6 Dec 2026: airtime answered 400 "Something went wrong" and the log kept
+        # only that sentence, leaving nothing to raise with the bank.
+        refused = {"hasError": True, "errorCode": "VAS-117",
+                   "message": "Something went wrong. Please try again",
+                   "result": {"transactionReference": "ZTCH-AIR-9",
+                              "detail": "Biller timeout for 08166938327"}}
+        resp = self._json(400, refused)
+        resp.headers = {"apim-request-id": "0f8c2d4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f"}
+        with mock.patch.object(wema, "_post", return_value=resp), \
+             self.assertLogs("zitch", level="ERROR") as logs:
+            res = wema.purchase_airtime(70, "ZTCH-AIR-9", "08166938327", "MTN",
+                                        source_account="0100000001")
+        self.assertEqual((res["success"], res["pending"]), (False, False))
+        line = "\n".join(logs.output)
+        self.assertIn("wema_vas_failed_detail ref=ZTCH-AIR-9 product=airtime status=REFUSED_400", line)
+        self.assertIn("0f8c2d4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f", line)
+        self.assertIn("VAS-117", line)
+        self.assertIn("Biller timeout", line)
+        self.assertNotIn("08166938327", line)
+
+    @override_settings(WEMA=WEMA_LIVE)
     def test_a_purchase_answered_with_a_page_is_held_and_logged(self):
         session = mock.Mock()
         session.post.return_value = _http(403, b"<html>blocked</html>")

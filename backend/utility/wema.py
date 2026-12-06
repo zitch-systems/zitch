@@ -2926,6 +2926,15 @@ def _vas_submitted(product: str, reference: str, resp, data, out: dict) -> dict:
         log.warning("wema_vas_purchase_pending ref=%s product=%s status=%s meta=%s raw=%s",
                     _log_safe(reference), product, _log_safe(out.get("status") or ""),
                     _response_meta(resp, data), _trim(data))
+    elif not out.get("success"):
+        # 6 Dec 2026: two airtime purchases were authorised by our callback and then
+        # answered HTTP 400 "Something went wrong. Please try again". The log held
+        # only that one line, which gave Wema nothing to trace. Keep the whole
+        # (redacted) reply and the gateway's request id so the failure can be raised
+        # with the bank by reference.
+        log.error("wema_vas_failed_detail ref=%s product=%s status=%s meta=%s raw=%s",
+                  _log_safe(reference), product, _log_safe(out.get("status") or ""),
+                  _response_meta(resp, data), _trim(data, 2000))
     return out
 
 
@@ -2944,6 +2953,8 @@ def _vas_unanswered(product: str, reference: str, exc: Exception) -> dict:
         log.error("wema_vas_refused ref=%s product=%s http_status=409 by=conflict message=%r "
                   "(definitive failure — refunding, not left pending)",
                   _log_safe(reference), product, _log_safe(refusal))
+        log.error("wema_vas_failed_detail ref=%s product=%s status=REFUSED_409 meta=%s raw=%s",
+                  _log_safe(reference), product, *_unanswered_evidence(response, 2000))
         return {"success": False, "pending": False, "status": "REFUSED_409",
                 "reference": reference, "message": refusal}
     log.warning("wema_vas_purchase_unanswered ref=%s product=%s error_type=%s http_status=%s "
@@ -2977,7 +2988,7 @@ def _conflict_refusal(response) -> str:
     return ""
 
 
-def _unanswered_evidence(response) -> tuple:
+def _unanswered_evidence(response, limit: int = 300) -> tuple:
     """What an ambiguous reply (408/409/425/429/5xx) said, redacted, for the log.
 
     On 16 November 2026 an Ikeja prepaid PayBill came back HTTP 409 and the log
@@ -2991,8 +3002,8 @@ def _unanswered_evidence(response) -> tuple:
     try:
         data = response.json()
     except ValueError:
-        return {"http_status": response.status_code}, _trim(getattr(response, "text", "") or "", 300)
-    return _response_meta(response, data), _trim(data, 300)
+        return {"http_status": response.status_code}, _trim(getattr(response, "text", "") or "", limit)
+    return _response_meta(response, data), _trim(data, limit)
 
 
 @_new_biller_instruction
