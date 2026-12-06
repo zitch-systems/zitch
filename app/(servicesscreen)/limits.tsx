@@ -36,6 +36,7 @@ const Limits = () => {
   const [limits, setLimits] = useState<LimitState | null>(null);
   const [draft, setDraft] = useState('');
   const [pinOpen, setPinOpen] = useState(false);
+  const [pinError, setPinError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pendingClear, setPendingClear] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -81,11 +82,18 @@ const Limits = () => {
     if (saving.current || !limits || (!pendingClear && !canSave)) return;
     saving.current = true;
     setBusy(true);
+    let retryPin = false;
     try {
       const res = await apiJson<any>('/api/limits/transaction/', {
         limit: pendingClear ? 'off' : cleaned.replace(/,/g, ''),
         pin,
       });
+      // A mistyped PIN keeps the sheet open on a cleared pad, as payments do.
+      if (res?.code === 'pin_incorrect' || res?.code === 'pin_locked') {
+        retryPin = true;
+        setPinError(res.message || 'Incorrect PIN');
+        return;
+      }
       setPinOpen(false);
       if (!res?.success) {
         notify('Not changed', res?.message || 'Could not update your limit.');
@@ -99,7 +107,8 @@ const Limits = () => {
     } finally {
       saving.current = false;
       setBusy(false);
-      setPendingClear(false);
+      // Still open for another try: keep what the PIN is confirming.
+      if (!retryPin) setPendingClear(false);
     }
   };
 
@@ -146,7 +155,7 @@ const Limits = () => {
             label="Save limit"
             size="md"
             disabled={busy || !canSave}
-            onPress={() => { setPendingClear(false); setPinOpen(true); }}
+            onPress={() => { setPendingClear(false); setPinError(''); setPinOpen(true); }}
           />
           {limits && limits.self_txn_limit != null ? (
             <>
@@ -159,7 +168,7 @@ const Limits = () => {
                 size="md"
                 variant="outline"
                 disabled={busy || loading}
-                onPress={() => { setPendingClear(true); setPinOpen(true); }}
+                onPress={() => { setPendingClear(true); setPinError(''); setPinOpen(true); }}
               />
             </>
           ) : null}
@@ -170,6 +179,7 @@ const Limits = () => {
           onClose={() => { if (!busy) { setPinOpen(false); setPendingClear(false); } }}
           onComplete={apply}
           busy={busy}
+          error={pinError}
           title="Confirm it's you"
           subtitle={pendingClear
             ? 'Enter your 6-digit PIN to remove your own limit.'

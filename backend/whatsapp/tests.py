@@ -79,6 +79,7 @@ class WebhookTests(TestCase):
                               {"hub.mode": "subscribe", "hub.verify_token": "v-tok", "hub.challenge": "42"})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.content.decode(), "42")
+        self.assertTrue(res["Content-Type"].startswith("text/plain"))
         bad = self.client.get("/webhooks/whatsapp",
                               {"hub.mode": "subscribe", "hub.verify_token": "nope", "hub.challenge": "42"})
         self.assertEqual(bad.status_code, 403)

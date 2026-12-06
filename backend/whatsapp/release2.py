@@ -276,7 +276,7 @@ def submit_bill(pa, data: dict) -> dict:
 def _submit_bill_details(pa, data: dict) -> dict:
     """Disco, meter type and meter number - then the SAME provider verification
     the chat ladder runs, before an amount is even asked for."""
-    from .router import _disco_id, _meter_type, _touch, electricity_verify_meter
+    from .router import METER_CHECK_DOWN, _disco_id, _meter_type, _touch, electricity_verify_meter
 
     here = F._flow_screen(pa, F.BILL_SCREEN)
     disco = _disco_id(str(data.get("disco", "")).strip())
@@ -290,8 +290,11 @@ def _submit_bill_details(pa, data: dict) -> dict:
         return bill_screen("Enter a valid meter number.", here)
     pa.payload.update({"disco": disco, "meter_type": meter_type, "meter": meter,
                        "meter_verified": False})
-    if not electricity_verify_meter(pa.payload):
+    verified = electricity_verify_meter(pa.payload)
+    if not verified:
         _touch(pa, payload=pa.payload)
+        if verified is None:
+            return bill_screen(METER_CHECK_DOWN + " Try again in a few minutes.", here)
         return bill_screen("Couldn't validate that meter. Check the number and try again.", here)
     pa.payload["bill_step"] = BILL_AMOUNT_STEP
     _touch(pa, payload=pa.payload)

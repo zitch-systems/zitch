@@ -329,12 +329,57 @@ class BillFundingRefund(models.Model):
         return super().save(*args, **kwargs)
 
 
+class CustomerNotice(models.Model):
+    """A message the customer is owed that is not about a ledger movement.
+
+    "Your account number is ready", "your support case is closed": things the
+    chat promised to tell them later, when nobody is in the conversation. One row
+    per event, unique on (user, kind, subject), so a bank callback delivered three
+    times still produces one message. Its per-channel deliveries ride the same
+    outbox, retries and WhatsApp template fallback as transaction alerts
+    (``TransactionAlertDelivery.notice``).
+
+    Holds no message text, contact address or identity number. The text is built
+    from current state when it is sent; ``context`` carries only the few
+    non-sensitive values that state no longer holds (which identity a face check
+    was for).
+    """
+
+    ACCOUNT_READY = "account_ready"
+    DISPUTE_RESOLVED = "dispute_resolved"
+    TIER3_REFUSED = "tier3_refused"
+    FACE_RETRY = "face_retry"
+    KINDS = [(kind, kind) for kind in (ACCOUNT_READY, DISPUTE_RESOLVED, TIER3_REFUSED, FACE_RETRY)]
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                             related_name="customer_notices")
+    kind = models.CharField(max_length=24, choices=KINDS)
+    #: What the notice is about: the account number, the dispute id, the face
+    #: session. Part of the uniqueness key.
+    subject = models.CharField(max_length=100)
+    context = models.JSONField(default=dict, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["user", "kind", "subject"], name="uniq_customer_notice",
+        )]
+
+    def __str__(self):
+        return f"{self.kind} u_{self.user_id}"
+
+
 class TransactionAlertDelivery(models.Model):
     """One durable notification attempt per movement, outcome and channel.
 
     The outbox is separate from mutable ledger metadata. It retains no message
     body, contact address, token or provider response. A dispatch whose outcome
     is unknown requires review; it is never automatically replayed.
+
+    A row belongs to exactly one of a ledger ``transaction`` or a
+    ``CustomerNotice``. Notices share the outbox so they get the same worker,
+    retries, lease recovery, watchdog and WhatsApp template fallback rather
+    than a second, weaker path.
     """
 
     READY, PREPARING, DISPATCHING = "ready", "preparing", "dispatching"
@@ -348,6 +393,11 @@ class TransactionAlertDelivery(models.Model):
 
     transaction = models.ForeignKey(
         Transaction, on_delete=models.PROTECT, related_name="alert_deliveries",
+        null=True, blank=True,
+    )
+    notice = models.ForeignKey(
+        CustomerNotice, on_delete=models.PROTECT, related_name="deliveries",
+        null=True, blank=True,
     )
     reversal = models.BooleanField(default=False)
     channel = models.CharField(max_length=12, choices=CHANNELS)
@@ -362,9 +412,17 @@ class TransactionAlertDelivery(models.Model):
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(
-            fields=["transaction", "reversal", "channel"], name="uniq_txn_alert_channel",
-        )]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["transaction", "reversal", "channel"], name="uniq_txn_alert_channel",
+            ),
+            models.UniqueConstraint(fields=["notice", "channel"], name="uniq_notice_channel"),
+            models.CheckConstraint(
+                condition=(models.Q(transaction__isnull=False, notice__isnull=True)
+                           | models.Q(transaction__isnull=True, notice__isnull=False)),
+                name="alert_delivery_one_subject",
+            ),
+        ]
         indexes = [models.Index(fields=["state", "next_attempt_at"], name="txn_alert_ready_idx")]
 
 

@@ -161,7 +161,7 @@ def _submit_type(pa, data: dict) -> dict:
 def _submit_cable(pa, data: dict) -> dict:
     """Provider and smartcard - checked with the provider before a package is
     even shown, so the customer sees whose card it is before choosing."""
-    from .router import CABLE_NAMES, _cable_id, _touch, vtu_verify_customer
+    from .router import CABLE_NAMES, SMARTCARD_CHECK_DOWN, _cable_id, _touch, vtu_verify_customer
 
     prov = _cable_id(str(data.get("provider", "") or "").strip())
     if prov is None:
@@ -171,6 +171,8 @@ def _submit_cable(pa, data: dict) -> dict:
         return cable_screen(pa, "Enter a valid smartcard / IUC number.")
     res = vtu_verify_customer(CABLE_NAMES[prov].lower(), iuc)
     if not res.get("success"):
+        if res.get("unreachable"):
+            return cable_screen(pa, SMARTCARD_CHECK_DOWN + " Try again in a few minutes.")
         return cable_screen(pa, "Couldn't validate that smartcard. Check the number and try again.")
     for stale in ("plan_code", "price", "plan_name", "meta"):
         pa.payload.pop(stale, None)
@@ -191,12 +193,15 @@ def cable_check_package(pa, user) -> tuple[str, bool]:
     the limits. ("", False) when payable (and the payload is armed), else (why,
     is_limit). A limit ends the flow; the other refusals keep the page open so
     the customer can pick another package."""
-    from .router import (CABLE_NAMES, _fresh_wallet_balance, _insufficient, _money,
-                         daily_limit_error, send_limit_error, vtu_verify_customer)
+    from .router import (CABLE_NAMES, SMARTCARD_CHECK_DOWN, _fresh_wallet_balance,
+                         _insufficient, _money, daily_limit_error, send_limit_error,
+                         vtu_verify_customer)
 
     p = pa.payload
     res = vtu_verify_customer(CABLE_NAMES[p["prov"]].lower(), p["iuc"], p["plan_code"])
     if not res.get("success"):
+        if res.get("unreachable"):
+            return SMARTCARD_CHECK_DOWN + " Try again in a few minutes.", False
         return "Couldn't validate that smartcard for this package. Pick another package or try again.", False
     from .router import bill_charge
 

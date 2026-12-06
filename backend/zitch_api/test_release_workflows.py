@@ -31,6 +31,11 @@ class AndroidProductionWorkflowTests(SimpleTestCase):
             self.assertIn(check, self.workflow)
         self.assertIn(".conclusion", self.workflow)
 
+    def test_signed_build_counts_only_checks_from_github_actions(self):
+        # Any GitHub App with checks permission can post a run with these names;
+        # only the repository's own Actions runs may open the signing gate.
+        self.assertIn('.app.slug == \\"github-actions\\"', self.workflow)
+
     def test_artifact_signer_is_compared_to_upload_keystore(self):
         self.assertIn("scripts/verify-android-signing.sh", self.workflow)
         self.assertIn("keytool -printcert -jarfile", self.verifier)

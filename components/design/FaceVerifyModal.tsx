@@ -117,7 +117,7 @@ const FaceVerifyModal = ({
           paddingHorizontal: 16, paddingVertical: 12,
           borderBottomWidth: 1, borderBottomColor: c.line,
         }}>
-          <Pressable onPress={close} hitSlop={12} accessibilityLabel="Close face verification">
+          <Pressable onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close face verification">
             <ZIcon name="x" size={22} color={c.ink1} stroke={2.2} />
           </Pressable>
           <View style={{ flex: 1 }}>

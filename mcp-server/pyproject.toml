@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Zitch MCP server — operate a Zitch wallet from an AI assistant (read + PIN-gated money tools)."
 requires-python = ">=3.10"
 dependencies = [
-    "mcp>=1.2.0",
+    # 1.28.1 fixes PYSEC-2026-1616/1617/1618/3482/3483 in earlier releases.
+    "mcp>=1.28.1",
     "httpx>=0.27",
 ]
 

@@ -76,7 +76,10 @@ def webhook(request):
             str(p.get("hub.verify_token") or "").encode("utf-8"), expected.encode("utf-8"),
         )
         if p.get("hub.mode") == "subscribe" and token_ok:
-            return HttpResponse(p.get("hub.challenge", ""))
+            # Echo as plain text: Meta reads the body as a string, and a browser
+            # must never render a query parameter as HTML.
+            return HttpResponse(p.get("hub.challenge", ""),
+                                content_type="text/plain; charset=utf-8")
         return HttpResponse("forbidden", status=403)
 
     if request.method != "POST":
@@ -391,11 +394,12 @@ def _apply_status(st: dict) -> None:
 # A bare 4-6 digit message is almost certainly a transaction PIN — redact it
 # from the log regardless of flow state (an out-of-band or mistimed PIN would
 # otherwise be persisted in clear and shown in the agent monitor).
-_PIN_RE = re.compile(r"^\s*\d{4,6}\s*$")
+# "123 456" too: a six-digit code read off an SMS is often typed in two halves.
+_PIN_RE = re.compile(r"^\s*(?:\d{4,6}|\d{3}[ -]\d{3})\s*$")
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
 _LOG_EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
-_LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|password|passcode|passwd|cvv|cvc|secret)\b")
+_LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
 _LOG_SHORT_CODE_RE = re.compile(r"(?<!\d)\d{3,6}(?!\d)")
 
 
@@ -824,13 +828,17 @@ text-align:center}.card{padding:40px 28px;max-width:340px}p{color:#93a5aa;font-s
 and start again.</p></div></body></html>"""
 
 
+@ratelimit("whatsapp_approve_short", limit=30, window=300)
 def approve_short(request, code: str):
     """GET /a/<code> - the short approve link (zitch.ng/a/<code> forwards here).
 
     The code only points at a pending action; this rebuilds that action's signed
     hand-off and serves the same blank bounce page as /wa/approve/<...>. A code
     that is unknown, used or expired gets a page that says so and nothing else,
-    so the short link reveals no more than the long one did."""
+    so the short link reveals no more than the long one did.
+
+    Rate limited per IP like the approve endpoints it leads to: the code is six
+    characters, so without a limit the space could be swept for live codes."""
     from .flows import resolve_approve_token, sign_approve_token
     from .models import PendingAction
 

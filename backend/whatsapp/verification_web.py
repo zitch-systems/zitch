@@ -817,6 +817,14 @@ ADDRESS_PAGE_DOWN_TEXT = "Please try again later: reply *8*, then tap *Upgrade t
 def send_address_page(user, msisdn, body: str) -> bool:
     """Send `body` with an "Enter address" button that opens the Tier 3 page,
     where a refused address is entered again (17 Nov 2026). Never raises."""
+    sent = send_address_page_result(user, msisdn, body)
+    return bool(sent.get("success")) and sent.get("address_page") is not False
+
+
+def send_address_page_result(user, msisdn, body: str) -> dict:
+    """`send_address_page`, returning Meta's answer for the message that went
+    out (the button, or the plain fallback text), so the notification outbox
+    can tell a refused send from a delivered one."""
     from .providers import send_cta_url
     from .router import reply
 
@@ -824,11 +832,11 @@ def send_address_page(user, msisdn, body: str) -> bool:
         url = start_verification(user, msisdn, 3)
     except Exception:  # noqa: BLE001 - account not eligible or origin misconfigured
         log.warning("wa_tier3_address_page_unavailable user=%s", getattr(user, "pk", None))
-        reply(msisdn, body.split("\n\n")[0] + "\n\n" + ADDRESS_PAGE_DOWN_TEXT)
-        return False
+        sent = reply(msisdn, body.split("\n\n")[0] + "\n\n" + ADDRESS_PAGE_DOWN_TEXT)
+        return {**sent, "address_page": False} if isinstance(sent, dict) else {"success": False}
     sent = send_cta_url(msisdn, body, url, cta="Enter address",
                         footer="The link expires in 15 minutes")
-    return bool(sent.get("success"))
+    return sent if isinstance(sent, dict) else {"success": False}
 
 
 def notify_tier3_refused(user, msisdn: str = "") -> bool:

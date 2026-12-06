@@ -641,7 +641,7 @@ class AddressAndPinTests(_LinkBase):
         self.post("address", **ADDRESS)
         done = self.post("pin", pin=GOOD_PIN, confirm=GOOD_PIN).json()
         self.assertEqual((done["ok"], done["state"], done["first_name"]),
-                         (True, {"stage": "done"}, "Ngozi"))
+                         (True, {"stage": "done", "account": "ready"}, "Ngozi"))
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_transaction_pin(GOOD_PIN))
         pa = self.action()
@@ -653,13 +653,29 @@ class AddressAndPinTests(_LinkBase):
         # The same browser still sees the welcome; nobody else sees anything.
         again = self.tap()
         self.assertIn("Welcome to Zitch, Ngozi!", again.content.decode())
-        self.assertEqual(self.state(again), {"stage": "done"})
+        self.assertEqual(self.state(again), {"stage": "done", "account": "ready"})
         self.assertEqual(self.tap(client=Client()).status_code, 403)
         # And the link does nothing more.
         self.assertEqual(self.post("pin", pin="593716", confirm="593716").status_code, 410)
         self.assertEqual(self.post("status").status_code, 410)
         with self.assertRaises(ValueError):
             signup_web.start(self.user, MSISDN)
+
+    def test_the_welcome_page_does_not_call_an_account_ready_that_the_bank_is_still_opening(self):
+        """The bank accepted the BVN but has not sent the number yet. The page
+        used to say "Your account is ready to use" while the chat said "we'll
+        message you here as soon as it's ready"."""
+        self.verified(account=False)
+        self.face()
+        self.post("address", **ADDRESS)
+        with patch("wallet.identity.accepted_identity_pending", return_value=True):
+            done = self.post("pin", pin=GOOD_PIN, confirm=GOOD_PIN).json()
+            self.assertEqual(done["state"], {"stage": "done", "account": "creating"})
+            page = self.tap()
+        self.assertEqual(self.state(page), {"stage": "done", "account": "creating"})
+        html = page.content.decode()
+        self.assertIn("still creating your account number", html)
+        self.assertNotIn("Your account is ready to use", html.split("var DONE_TEXT")[0])
 
     def test_a_welcome_that_fails_to_send_does_not_undo_the_pin(self):
         self.ready()

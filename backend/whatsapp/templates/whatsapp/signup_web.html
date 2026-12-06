@@ -294,7 +294,7 @@
 <main class="app fill hidden" id="done">
   <div class="a-ok-ring"><div><svg class="ic" width="40" height="40" viewBox="0 0 24 24" stroke-width="3" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div></div>
   <h1 class="a-welcome" id="welcome">Welcome to Zitch{% if first_name %}, {{ first_name }}{% endif %}!</h1>
-  <p class="a-welcome-sub">Your sign-up is complete. Your account is ready to use, and you can raise your limits at any time.</p>
+  <p class="a-welcome-sub" id="welcome-sub">Your sign-up is complete.</p>
   <div class="a-end"><a class="a-btn" href="{{ return_to }}" rel="noreferrer">Back to WhatsApp</a></div>
 </main>
 
@@ -432,11 +432,20 @@
   }
   function setNum(id, done) { $('num-' + id).classList.toggle('done', !!done); }
 
+  // Only "ready" means the account number exists; while the bank is still
+  // creating it, the chat sends the number when it arrives.
+  var DONE_TEXT = {
+    ready: 'Your sign-up is complete. Your account is ready to use, and you can raise your limits at any time.',
+    creating: "Your sign-up is complete. Your bank is still creating your account number. We'll send it to you on WhatsApp as soon as it's ready.",
+    none: 'Your sign-up is complete. Go back to WhatsApp to see what you can do next.'
+  };
+
   function render() {
     if (isClosed) return;
     show($('page'), st.stage === 'identity'); show($('pin'), st.stage === 'pin'); show($('done'), st.stage === 'done');
     if (st.stage === 'identity') renderIdentity();
     if (st.stage === 'pin') renderPin();
+    if (st.stage === 'done') $('welcome-sub').textContent = DONE_TEXT[st.account] || DONE_TEXT.none;
   }
 
   function renderIdentity() {

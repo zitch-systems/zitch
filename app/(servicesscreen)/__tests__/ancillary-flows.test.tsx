@@ -34,13 +34,14 @@ const mockApiPost = jest.fn();
 const mockRegisterNotifications = jest.fn();
 const mockPushAvailability = jest.fn(() => 'available');
 let mockSessionGeneration = 1;
+const mockGetRefreshToken = jest.fn();
 jest.mock('@/lib/notifications', () => ({
   registerForPushNotifications: (...args: unknown[]) => mockRegisterNotifications(...args),
   getPushAvailability: () => mockPushAvailability(),
 }));
 jest.mock('@/lib/api', () => ({ apiJson: (...args: unknown[]) => mockApiJson(...args), apiPost: (...args: unknown[]) => mockApiPost(...args) }));
 jest.mock('@/lib/biometrics', () => ({ isBiometricAvailable: jest.fn(async () => true), isBiometricEnabled: jest.fn(async () => false), setBiometricEnabled: jest.fn(async () => {}), authenticate: jest.fn(async () => true) }));
-jest.mock('@/lib/secureStore', () => ({ clearSession: jest.fn(async () => { mockSessionGeneration += 1; }), getSessionGeneration: () => mockSessionGeneration }));
+jest.mock('@/lib/secureStore', () => ({ clearSession: jest.fn(async () => { mockSessionGeneration += 1; }), getSessionGeneration: () => mockSessionGeneration, getRefreshToken: () => mockGetRefreshToken() }));
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn() },
   useFocusEffect: (callback: () => void) => {
@@ -100,6 +101,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockPushAvailability.mockReturnValue('available');
   mockSessionGeneration = 1;
+  mockGetRefreshToken.mockReset().mockResolvedValue('refresh-1');
   (clearSession as jest.Mock).mockReset().mockImplementation(async () => { mockSessionGeneration += 1; });
   AppState.currentState = 'active';
 });
@@ -260,6 +262,41 @@ it('retains a zero freeze and decimal limits without rounding, and sends a canon
   expect(mockApiJson).toHaveBeenCalledWith('/api/limits/transaction/', { limit: '1234.56', pin: '246810' });
 });
 
+it('keeps the PIN sheet open with the message after a mistyped PIN, then saves on the right one', async () => {
+  mockApiJson.mockResolvedValue(limitState);
+  await render(<Limits />);
+  await act(async () => { tree!.root.findByType(Field).props.onChangeText('20000'); });
+  await press('Save limit');
+  mockApiJson.mockResolvedValueOnce({ success: false, code: 'pin_incorrect', message: 'Incorrect PIN. 2 attempts left.' });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('111111'); });
+  expect(tree!.root.findByType(PinSheet).props.open).toBe(true);
+  expect(tree!.root.findByType(PinSheet).props.error).toBe('Incorrect PIN. 2 attempts left.');
+  expect(tree!.root.findByType(PinSheet).props.busy).toBe(false);
+  expect(notify).not.toHaveBeenCalled();
+
+  mockApiJson.mockResolvedValueOnce({ success: true, message: 'Transaction limit updated' });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('246810'); });
+  expect(mockApiJson).toHaveBeenLastCalledWith('/api/limits/', {}, 10000);
+  expect(mockApiJson).toHaveBeenCalledWith('/api/limits/transaction/', { limit: '20000', pin: '246810' });
+  expect(tree!.root.findByType(PinSheet).props.open).toBe(false);
+  expect(notify).toHaveBeenCalledWith('Saved', 'Transaction limit updated');
+});
+
+it('still removes the limit on the retry after a wrong PIN, and opens a fresh sheet without the old error', async () => {
+  mockApiJson.mockResolvedValue({ ...limitState, self_txn_limit: '10000.00', transaction_limit: '10000.00' });
+  await render(<Limits />);
+  await press('Remove my limit');
+  mockApiJson.mockResolvedValueOnce({ success: false, code: 'pin_incorrect', message: 'Incorrect PIN' });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('111111'); });
+  expect(tree!.root.findByType(PinSheet).props.subtitle).toContain('remove your own limit');
+  mockApiJson.mockResolvedValueOnce({ success: true });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('246810'); });
+  expect(mockApiJson).toHaveBeenCalledWith('/api/limits/transaction/', { limit: 'off', pin: '246810' });
+
+  await press('Remove my limit');
+  expect(tree!.root.findByType(PinSheet).props.error).toBe('');
+});
+
 it('disables limit edits after a failed fetch and provides a retry', async () => {
   mockApiJson.mockResolvedValueOnce({ success: false, message: 'No connection' });
   await render(<Limits />);
@@ -353,7 +390,19 @@ it('clears the local session even when logout cannot reach the server, with dupl
   const logout = tree!.root.findAllByType(Pressable).find((p) => p.props.accessibilityRole === 'button' && !p.props.accessibilityLabel)!;
   await act(async () => { logout.props.onPress(); logout.props.onPress(); });
   expect(mockApiPost).toHaveBeenCalledTimes(1);
+  expect(mockApiPost).toHaveBeenCalledWith('/api/logout/', { refresh_token: 'refresh-1' }, 5000);
   await act(async () => { rejectLogout(new Error('Network unavailable')); });
+  expect(clearSession).toHaveBeenCalledTimes(1);
+  expect(router.replace).toHaveBeenCalledWith('/signin');
+});
+
+it('still signs out on the server and the device when the refresh token cannot be read', async () => {
+  mockGetRefreshToken.mockRejectedValue(new Error('Keychain unavailable'));
+  mockApiPost.mockResolvedValue({ ok: true });
+  await render(<Settings />);
+  const logout = tree!.root.findAllByType(Pressable).find((p) => p.props.accessibilityRole === 'button' && !p.props.accessibilityLabel)!;
+  await act(async () => { logout.props.onPress(); });
+  expect(mockApiPost).toHaveBeenCalledWith('/api/logout/', {}, 5000);
   expect(clearSession).toHaveBeenCalledTimes(1);
   expect(router.replace).toHaveBeenCalledWith('/signin');
 });

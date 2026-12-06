@@ -287,6 +287,97 @@ class OtpTakeoverTests(TestCase):
         self.assertIn("access_token", body)
 
 
+@override_settings(RATELIMIT_ENABLE=False, TEST_OTP=NO_TEST_OTP)
+class SignupEmailSwapTests(TestCase):
+    """Someone who knows only a phone number that is in the middle of signing up
+    must not be able to put their own email on the account it creates.
+
+    The chain this pins: the customer starts sign-up; a stranger asks for another
+    code for that number with their own email; the customer types the newest SMS
+    code (the app sends no email with it); the account is created with the
+    stranger's email; the stranger has the reset code emailed to them, resets the
+    password, and uses the password to replace the PIN.
+    """
+
+    PHONE = "08031112222"
+    PASSWORD = "Test-only-password1!"
+
+    def post(self, path, payload):
+        res = self.client.post(path, data=json.dumps(payload), content_type="application/json")
+        return res, res.json()
+
+    def request_code(self, path, code, email=None):
+        payload = {"phone": self.PHONE} if email is None else {"phone": self.PHONE, "email": email}
+        OTP.objects.update(created=timezone.now() - timedelta(seconds=OTP.RESEND_COOLDOWN_SECONDS + 5))
+        with patch("accounts.views._otp_code", return_value=code):
+            res, body = self.post(path, payload)
+        self.assertEqual(res.status_code, 200, body)
+
+    def create_account(self, code, **extra):
+        # Exactly what the app sends: phone, the newest code, name and password.
+        return self.post("/api/verify_otp/", {"phone": self.PHONE, "otp": code, "first_name": "Ada",
+                                              "last_name": "Eze", "password": self.PASSWORD, **extra})
+
+    def account_email(self):
+        return User.objects.get(phone=self.PHONE).email
+
+    def test_resend_keeps_the_email_the_sign_up_started_with(self):
+        self.request_code("/api/phone_verification/", "111111", "owner@example.test")
+        self.request_code("/api/resend_verify_otp/", "222222", "stranger@example.test")
+        res, body = self.create_account("222222")
+        self.assertEqual(res.status_code, 200, body)
+        self.assertEqual(self.account_email(), "owner@example.test")
+
+    def test_a_second_sign_up_request_with_another_email_does_not_take_over_the_sign_up(self):
+        self.request_code("/api/phone_verification/", "111111", "owner@example.test")
+        self.request_code("/api/phone_verification/", "222222", "stranger@example.test")
+        res, body = self.create_account("222222")
+        self.assertEqual(res.status_code, 200, body)
+        # Two emails for one number: neither is trusted. The customer adds and
+        # proves their email in the app instead.
+        self.assertEqual(self.account_email(), "")
+
+    def test_a_stranger_who_asks_first_does_not_get_the_sign_up_either(self):
+        self.request_code("/api/phone_verification/", "111111", "stranger@example.test")
+        self.request_code("/api/phone_verification/", "222222", "owner@example.test")
+        self.request_code("/api/resend_verify_otp/", "333333")
+        res, body = self.create_account("333333")
+        self.assertEqual(res.status_code, 200, body)
+        self.assertEqual(self.account_email(), "")
+
+    def test_asking_again_with_the_same_email_keeps_it(self):
+        self.request_code("/api/phone_verification/", "111111", "owner@example.test")
+        self.request_code("/api/phone_verification/", "222222", "Owner@Example.test")
+        self.request_code("/api/resend_verify_otp/", "333333")
+        res, body = self.create_account("333333")
+        self.assertEqual(res.status_code, 200, body)
+        self.assertEqual(self.account_email().lower(), "owner@example.test")
+
+    def test_an_email_sent_with_the_code_must_be_the_one_the_code_was_sent_for(self):
+        OTP.issue(phone=self.PHONE, code="444444", email="stranger@example.test")
+        res, body = self.create_account("444444", email="owner@example.test")
+        self.assertEqual(res.status_code, 409, body)
+        self.assertEqual(body["code"], "signup_email_mismatch")
+        self.assertFalse(User.objects.filter(phone=self.PHONE).exists())
+        # The code is not used up: the right email goes straight through.
+        res, body = self.create_account("444444", email="STRANGER@example.test")
+        self.assertEqual(res.status_code, 200, body)
+
+    def test_the_whole_takeover_chain_is_closed(self):
+        self.request_code("/api/phone_verification/", "111111", "owner@example.test")
+        self.request_code("/api/resend_verify_otp/", "222222", "stranger@example.test")
+        self.create_account("222222")
+        OTP.objects.update(created=timezone.now() - timedelta(minutes=1))
+        with patch("accounts.views.send_email") as email, patch("accounts.views.send_sms") as sms:
+            self.post("/api/password/forgot/", {"email_or_phone": "stranger@example.test"})
+            self.post("/api/password/forgot/", {"email_or_phone": "owner@example.test"})
+        sent_to = [call.args[0] for call in email.call_args_list]
+        self.assertNotIn("stranger@example.test", sent_to)
+        # The email was never proven, so the code goes to the verified phone only.
+        self.assertEqual([to for to in sent_to if to], [])
+        self.assertEqual({call.args[0] for call in sms.call_args_list}, {self.PHONE})
+
+
 class CredentialSecurityTests(TestCase):
     """The set-password / set-PIN endpoints must act on the authenticated user
     only — never on an arbitrary account identified by a body field."""
@@ -861,6 +952,59 @@ class UserLoginLockoutTests(TestCase):
         response = self.signin("Correct#pass1")
         self.assertEqual(response.status_code, 401)
         self.assertNotIn("access_token", response.json())
+
+    def in_session(self, path, payload):
+        token = AccessToken.issue(self.user).key
+        return self.client.post(path, data=json.dumps({"access_token": token, **payload}),
+                                content_type="application/json")
+
+    def test_wrong_current_passwords_in_a_session_count_toward_the_sign_in_lockout(self):
+        # A session token alone must not buy password guesses beyond the account's
+        # sign-in allowance: they used to be limited per IP only.
+        for _ in range(3):
+            r = self.in_session("/api/set-password/", {"current_password": "wrong-password",
+                                                        "password": "New#pass123"})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.signin("Correct#pass1").status_code, 429)
+        r = self.in_session("/api/set-password/", {"current_password": "Correct#pass1",
+                                                    "password": "New#pass123"})
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(User.objects.get(pk=self.user.pk).check_password("Correct#pass1"))
+
+    def test_the_forgotten_pin_password_fallback_counts_toward_it_too(self):
+        self.user.set_transaction_pin("482613")
+        self.user.save()
+        for _ in range(3):
+            r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "wrong-password"})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.signin("Correct#pass1").status_code, 429)
+        r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "Correct#pass1"})
+        self.assertEqual(r.status_code, 429)
+        self.assertTrue(User.objects.get(pk=self.user.pk).check_transaction_pin("482613"))
+
+    def test_a_sign_in_lockout_also_stops_password_checks_in_a_session(self):
+        for _ in range(3):
+            self.signin("wrong-password")
+        r = self.in_session("/api/set-password/", {"current_password": "Correct#pass1",
+                                                    "password": "New#pass123"})
+        self.assertEqual(r.status_code, 429)
+
+    def test_the_email_change_password_check_counts_toward_it_too(self):
+        for _ in range(3):
+            r = self.in_session("/api/update_info/", {"email": "new@zitch.test", "password": "wrong-password"})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.signin("Correct#pass1").status_code, 429)
+        r = self.in_session("/api/update_info/", {"email": "new@zitch.test", "password": "Correct#pass1"})
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(User.objects.get(pk=self.user.pk).email, "ada@zitch.test")
+
+    def test_the_old_pin_route_is_unaffected_by_the_password_lockout(self):
+        self.user.set_transaction_pin("482613")
+        self.user.save()
+        for _ in range(3):
+            self.signin("wrong-password")
+        r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "old_pin": "482613"})
+        self.assertEqual(r.status_code, 200, r.content)
 
 
 @override_settings(RATELIMIT_ENABLE=True)
@@ -1625,9 +1769,12 @@ class ChatOnboardedUpgradeTests(TestCase):
                              content_type="application/json")
         self.assertEqual(email.call_args[0][0], "chidi@zitch.test")
 
-    def test_app_signup_accounts_are_untouched_by_the_gate(self):
-        """The gate is scoped to chat onboarding — an app-signup account keeps
-        today's behaviour on both KYC and recovery."""
+    def test_app_signup_accounts_follow_the_same_recovery_rule(self):
+        """KYC never waits on the email, for app sign-ups either. Recovery does
+        not trust an app sign-up's email any more than a chat one's: app sign-up
+        never proves the inbox, and a stranger who knew the number could put their
+        own address on a sign-up in progress. Until the email is verified, the
+        reset code goes to the verified phone alone."""
         plain = User.objects.create(username="08155550002", phone="08155550002",
                                     email="plain@zitch.test")
         tok = AccessToken.issue(plain).key
@@ -1635,6 +1782,17 @@ class ChatOnboardedUpgradeTests(TestCase):
                                data=json.dumps({"access_token": tok, "bvn": "12345678901"}),
                                content_type="application/json")
         self.assertEqual(res.status_code, 200)
+        with patch("accounts.views.send_email") as email, \
+             patch("accounts.views.send_sms") as sms, \
+             patch("accounts.views._otp_code", return_value="424242"):
+            self.client.post("/api/password/forgot/",
+                             data=json.dumps({"email_or_phone": "08155550002"}),
+                             content_type="application/json")
+        self.assertEqual(sms.call_args[0][0], "08155550002")
+        self.assertEqual(email.call_args[0][0], "")
+        plain.email_verified = True
+        plain.save(update_fields=["email_verified"])
+        OTP.objects.update(created=timezone.now() - timedelta(minutes=1))
         with patch("accounts.views.send_email") as email, \
              patch("accounts.views._otp_code", return_value="424242"):
             self.client.post("/api/password/forgot/",

@@ -261,6 +261,12 @@ class BillTypeTests(_MoneyBase):
         with patch("whatsapp.router.vtu_verify_customer", return_value={"success": False}):
             refused = self.submit(pa, flows.CABLE_SCREEN, provider="1", smartcard="1234567890")
         self.assertIn("Couldn't validate that smartcard", refused["data"]["error"])
+        with patch("whatsapp.router.vtu_verify_customer",
+                   return_value={"success": False, "unreachable": True}):
+            down = self.submit(pa, flows.CABLE_SCREEN, provider="1", smartcard="1234567890")
+        self.assertEqual(down["screen"], flows.CABLE_SCREEN)
+        self.assertIn("Smartcard checks are unavailable right now", down["data"]["error"])
+        self.assertNotIn("Check the number", down["data"]["error"])
 
     def test_verified_card_package_pin_pays_with_the_chat_executor(self):
         pa = self.open()

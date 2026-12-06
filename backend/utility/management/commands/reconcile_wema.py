@@ -492,7 +492,10 @@ class Command(BaseCommand):
                         if settle_payout(txn.reference) is not None:
                             settled += 1
                     elif not st.get("pending") and outcome == "failed" and status:
-                        if reverse_transfer(txn.reference) is not None:
+                        # The status was read before the row lock; a success
+                        # callback may have settled it since. Refund only a
+                        # payout that is still pending.
+                        if reverse_transfer(txn.reference, only_if_pending=True) is not None:
                             reversed_ += 1
                     elif not st.get("pending") and not status:
                         status_failures += 1

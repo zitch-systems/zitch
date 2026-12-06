@@ -27,6 +27,8 @@ class DailyKindForTests(TestCase):
         self.assertEqual(daily_kind_for("Card funding"), "bill")
         self.assertEqual(daily_kind_for("Exam PIN · WAEC x1"), "bill")
         self.assertEqual(daily_kind_for("Betting funding · Bet9ja"), "bill")
+        # utility/views.py labels Remita payments "Remita — <RRR>".
+        self.assertEqual(daily_kind_for("Remita — 280007021192"), "bill")
 
     def test_an_unrecognised_label_is_not_invented_into_a_bucket(self):
         # Must stay '' — guessing would apply a cap the flow never had.
@@ -58,6 +60,14 @@ class DebitEnforcesCapsUnderTheLockTests(TestCase):
         self._spend(cap, "Airtime · MTN")
         with self.assertRaises(LimitExceeded):
             debit(self.user, Decimal("100"), "Data · MTN")
+
+    def test_remita_payments_count_toward_and_are_held_to_the_bill_cap(self):
+        cap = self.user.daily_bill_limit
+        self._spend(cap, "Remita — 280007021192")
+        with self.assertRaises(LimitExceeded):
+            debit(self.user, Decimal("100"), "Airtime · MTN")
+        with self.assertRaises(LimitExceeded):
+            debit(self.user, Decimal("100"), "Remita — 280007021193")
 
     def test_the_two_buckets_stay_independent(self):
         # Exhausting bills must not block a transfer, or the fix would be a new bug.

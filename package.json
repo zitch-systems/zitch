@@ -17,7 +17,8 @@
   "jest": {
     "preset": "jest-expo",
     "testPathIgnorePatterns": [
-      "<rootDir>/zitch-meta-connector/"
+      "<rootDir>/zitch-meta-connector/",
+      "<rootDir>/.claude/"
     ],
     "moduleNameMapper": {
       "^@/(.*)$": "<rootDir>/$1"

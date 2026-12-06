@@ -84,6 +84,73 @@ describe('enforceIdleTimeout', () => {
   });
 });
 
+describe('cold start', () => {
+  // A fresh JS process: the module-level unlock marker starts empty, exactly as
+  // it does when a link or the app icon launches a killed app.
+  const coldProcess = (): typeof import('@/lib/session') => {
+    let fresh!: typeof import('@/lib/session');
+    jest.isolateModules(() => { fresh = require('@/lib/session'); });
+    return fresh;
+  };
+
+  it('asks to unlock a stored session even with no activity or background stamps', async () => {
+    // An iOS reinstall keeps the Keychain session but wipes AsyncStorage.
+    mockGetToken.mockResolvedValue('tok');
+    const s = coldProcess();
+    expect(await s.enforceHardExpiry()).toBe(false);
+    expect(await s.lockIfAwayTooLong()).toBe(false);
+    expect(await s.enforceIdleTimeout()).toBe(false);
+    expect(await s.isSessionLocked()).toBe(true);
+    // Nothing is purged: the stored session is kept for the normal unlock.
+    expect(mockClearSession).not.toHaveBeenCalled();
+  });
+
+  it('asks to unlock even when the last activity stamp is recent', async () => {
+    mockGetToken.mockResolvedValue('tok');
+    mem.lastActiveAt = String(Date.now());
+    expect(await coldProcess().isSessionLocked()).toBe(true);
+  });
+
+  it('opens once this process unlocks it, and a fresh sign-in with no stamp yet stays open', async () => {
+    mockGetToken.mockResolvedValue('tok');
+    const s = coldProcess();
+    await s.unlockSession();
+    expect(await s.isSessionLocked()).toBe(false);
+    delete mem.lastActiveAt; // "just signed in, no stamp yet"
+    expect(await s.isSessionIdleExpired()).toBe(false);
+    expect(await s.enforceIdleTimeout()).toBe(false);
+    expect(await s.isSessionLocked()).toBe(false);
+  });
+
+  it('keeps a later idle lock in force after an earlier unlock', async () => {
+    mockGetToken.mockResolvedValue('tok');
+    const s = coldProcess();
+    await s.unlockSession();
+    mem.lastActiveAt = String(Date.now() - IDLE_LIMIT_MS - 1000);
+    expect(await s.enforceIdleTimeout()).toBe(true);
+    expect(await s.isSessionLocked()).toBe(true);
+  });
+
+  it('does not carry an unlock over to a replaced or signed-out session', async () => {
+    mockGetToken.mockResolvedValue('tok');
+    const s = coldProcess();
+    await s.unlockSession();
+    mockGeneration += 1; // sign-out / another account stored without an unlock
+    expect(await s.isSessionLocked()).toBe(true);
+  });
+
+  it('has nothing to unlock without a stored session, so onboarding is not redirected', async () => {
+    mockGetToken.mockResolvedValue(null);
+    expect(await coldProcess().isSessionLocked()).toBe(false);
+  });
+
+  it('lets an unlock that lands during the keychain read win', async () => {
+    const s = coldProcess();
+    mockGetToken.mockImplementationOnce(async () => { await s.unlockSession(); return 'tok'; });
+    expect(await s.isSessionLocked()).toBe(false);
+  });
+});
+
 describe('lockIfAwayTooLong', () => {
   it('does not lock for a brief background excursion', async () => {
     mockGetToken.mockResolvedValue('tok');

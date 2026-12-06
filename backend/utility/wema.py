@@ -3233,9 +3233,13 @@ def validate_bill_customer(identifier: str, package_id: str) -> dict:
                 "address": address,
                 "raw": data}
     except requests.RequestException as exc:
-        return _unreachable(exc)
+        # Flagged like the name enquiry: the meter/smartcard was never checked,
+        # so the chat must not tell the customer to check their number.
+        return {**_unreachable(exc), "unreachable": True}
     except ValueError:
-        return {"success": False, "message": "The biller returned an unreadable validation response."}
+        # An unreadable body (a gateway error page) is no answer either.
+        return {"success": False, "unreachable": True,
+                "message": "The biller returned an unreadable validation response."}
 
 
 #: Field names a prepaid-meter token could arrive under. A PREPAID electricity

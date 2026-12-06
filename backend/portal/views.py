@@ -50,8 +50,9 @@ PAGE = 100  # hard cap on list sizes; the SPA paginates client-side
 def login(request):
     """POST /api/ops/login/ {identifier, password} -> {token, role, caps, name}
 
-    Staff-only: a valid password on a non-staff account is still a 403, and the
-    failure is audited so brute-force attempts on operator accounts are visible.
+    Staff-only: a valid password on a non-staff account gets the same 401 as a
+    wrong one, and the failure is audited so brute-force attempts on operator
+    accounts are visible.
     """
     from common.http import mask_pii
     from common.ratelimit import clear_login_failures, login_locked, note_login_failure
@@ -75,8 +76,12 @@ def login(request):
         record_audit("ops.login_failed", target=mask_pii(ident), actor_type="system")
         return fail("Invalid credentials", status=401)
     if not (user.is_staff and user.is_active):
+        # Answered and counted exactly like a wrong password. A distinct reply
+        # told anyone with a customer's phone whether they had guessed that
+        # customer's password, on a budget apart from the customer lockout.
+        note_login_failure("ops", ident)
         record_audit("ops.login_denied", actor=user, target=mask_pii(ident))
-        return fail("Staff access required", status=403)
+        return fail("Invalid credentials", status=401)
     # Second factor, shared with /api/admin/ so the two operator surfaces cannot
     # diverge — an MFA gate on one login form and not the other is no gate at all.
     from admin_api.views import _mfa_login_error

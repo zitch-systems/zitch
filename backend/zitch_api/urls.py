@@ -461,14 +461,9 @@ def wema_diagnose(request):
     supplied = (authorization[7:] if authorization.lower().startswith("bearer ")
                 else "").strip()
     if not any(hmac.compare_digest(supplied, t) for t in diag_tokens):
-        # Length-only hint (no token content) — pinpoints paste truncation/typos.
-        return JsonResponse(
-            {"detail": "forbidden",
-             "hint": f"supplied token has {len(supplied)} chars; the configured "
-                     f"token(s) have {sorted({len(t) for t in diag_tokens})}. "
-                     f"They must match exactly."},
-            status=403,
-        )
+        # A bare refusal. It used to give the configured token's length, which
+        # tells anyone probing this public URL how long a token to guess.
+        return JsonResponse({"detail": "forbidden"}, status=403)
     if int(request.META.get("CONTENT_LENGTH") or 0) > 64 * 1024:
         return JsonResponse({"detail": "request too large"}, status=413)
     raw_body = request.body
