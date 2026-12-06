@@ -388,6 +388,13 @@ def resolve_dispute(dispute, *, status, actor=None, resolution=""):
     record_audit(f"dispute.{status}", actor=actor, target=dispute.reference,
                  after={"dispute": dispute.pk, "resolution": dispute.resolution,
                         "on_time": dispute.resolved <= dispute.due})
+    # The chat promised "you'll get an update here" when the problem was
+    # reported. A customer withdrawing their own claim needs no message.
+    if not (status == Dispute.WITHDRAWN and actor is not None
+            and getattr(actor, "pk", None) == dispute.user_id):
+        from wallet.notices import queue_dispute_resolved
+
+        queue_dispute_resolved(dispute)
     return dispute
 
 

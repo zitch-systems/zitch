@@ -942,34 +942,24 @@ def _attach_verified_customer_account(user, kind, *, session_id=None) -> tuple:
 
 
 def notify_funding_account_reconnected(user) -> None:
-    """Send a chat customer the account number a background read-back attached.
+    """Tell a customer the account number that was attached with nobody in the chat.
 
-    The repair sweep and the face callback attach accounts with nobody in the
-    chat, so without this the customer keeps hearing the number is not ready.
-    Never raises: the account is already attached.
+    The bank's account callback, the repair sweep and the face callback attach
+    accounts while the customer waits on "we'll message you here as soon as
+    it's ready". The message goes through the notification outbox
+    (``wallet.notices``): once per account number however often this runs, and
+    as the approved template when the customer's 24-hour WhatsApp window has
+    closed. Never raises: the account is already attached.
     """
     try:
-        from whatsapp.models import PendingAction, WhatsAppLink
+        from whatsapp.models import PendingAction
+
+        from .notices import queue_account_ready
 
         # A setup action left open would read the customer's next message as
         # identity input for an account that now exists.
         PendingAction.objects.filter(user=user, action_type="add_account").delete()
-        msisdn = (WhatsAppLink.objects
-                  .filter(user=user, status=WhatsAppLink.ACTIVE)
-                  .exclude(wa_msisdn="")
-                  .values_list("wa_msisdn", flat=True).first())
-        if not msisdn:
-            return
-        from whatsapp.router import _send_account_details
-        _send_account_details(msisdn, get_or_create_wallet(user),
-                              intro="✅ *Your Zitch account number is ready*")
-        if not user.transaction_pin:
-            from whatsapp.router import reply
-
-            # Sign-up stops before the PIN when the account comes late, so the
-            # customer is told the one step left before they can pay.
-            reply(msisdn, "🔐 One step left: set your 6-digit transaction PIN to make "
-                          "payments. Reply *set pin* to set it now.")
+        queue_account_ready(user)
     except Exception:  # noqa: BLE001
         log.warning("funding_account_reconnect_notify_failed user=%s", user.pk, exc_info=True)
 
@@ -1119,7 +1109,7 @@ def pending_card_fundings(cutoff):
 
 
 @db_transaction.atomic
-def reverse_transfer(reference: str) -> Transaction | None:
+def reverse_transfer(reference: str, *, only_if_pending: bool = False) -> Transaction | None:
     """Refund a settled outbound transfer the provider later failed/reversed.
 
     Bank payouts are settled optimistically on send, so the disbursement webhook
@@ -1127,6 +1117,12 @@ def reverse_transfer(reference: str) -> Transaction | None:
     call (while the row is still Successful/Pending) credits the money back and
     marks it Failed — duplicate webhooks can't double-refund. Returns the row if
     this call performed the reversal, else None.
+
+    `only_if_pending` is for callers acting on a status they read BEFORE taking
+    this lock (the reconcile cron). Between its read and this lock a verified
+    success callback may have settled the row; refunding it then would pay the
+    customer back for money that did reach the recipient. Such a row is left as
+    it is and logged for review instead.
     """
     txn = (
         Transaction.objects.select_for_update()
@@ -1135,6 +1131,10 @@ def reverse_transfer(reference: str) -> Transaction | None:
     )
     if (txn is None or txn.transaction_status == Transaction.FAILED
             or _active_reversal_quarantine(txn)):
+        return None
+    if only_if_pending and txn.transaction_status != Transaction.PENDING:
+        log.warning("payout_failure_after_settlement_held reference=%s status=%s",
+                    reference, txn.transaction_status)
         return None
     wallet = Wallet.objects.select_for_update().get(user=txn.user)
     wallet.balance += txn.amount
@@ -1716,23 +1716,36 @@ def _historical_reversal_reference(user, tx: dict) -> str | None:
     return None
 
 
-def _own_vas_purchase_reference(user, tx: dict) -> str | None:
-    """The reference of this customer's own bill/airtime purchase that a credit row
-    quotes, or None.
+def _own_bank_debit_purchase_reference(user, tx: dict) -> str | None:
+    """This customer's own bill or partner-bank VAS purchase that ``tx`` quotes, or None.
 
-    Same bounded, indexed lookup as _historical_reversal_reference, but for VAS
-    purchases: ownership and direction keep another customer's purchase reference
-    from turning a real incoming transfer into a held one.
+    Bills and partner-bank airtime/data are paid from the customer's own account
+    at the bank, like a transfer, so a purchase that fails can come back as a
+    credit on the bank statement quoting its reference. The ledger has its own
+    refund for a failed purchase (``settle_or_refund``), so such a credit must not
+    also be paid out as new funding: that credited the same refund twice. Only
+    payouts were recognised as returns before. Bounded like
+    :func:`_historical_reversal_reference`: exact references taken from this row
+    only, owned by this customer, outbound, and not a payout (payouts have their
+    own matching above).
     """
     candidates = _reference_candidates(tx)
     if not candidates:
         return None
-    purchases = (Transaction.objects
-                 .filter(user=user, direction=Transaction.OUT, reference__in=candidates)
-                 .only("reference", "meta", "service"))
-    for purchase in purchases:
-        if purchase.reference and is_vas_purchase(purchase) and not is_bank_payout(purchase):
-            return purchase.reference
+    rows = list(Transaction.objects
+                .filter(user=user, direction=Transaction.OUT, reference__in=candidates)
+                .exclude(BANK_PAYOUT_META_FILTER)
+                .only("pk", "reference", "meta", "service"))
+    if not rows:
+        return None
+    funded = set(BillFundingBinding.objects.filter(transaction__in=rows).values_list(
+        "transaction_id", flat=True))
+    for row in rows:
+        meta = row.meta if isinstance(row.meta, dict) else {}
+        if meta.get(INTERNAL_EVIDENCE_META_KEY) or meta.get("internal_movement"):
+            continue
+        if row.pk in funded or is_vas_purchase(row):
+            return row.reference
     return None
 
 
@@ -2792,16 +2805,34 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
         )
         return None
 
+    purchase = _own_bank_debit_purchase_reference(wallet.user, tx)
+    if purchase:
+        # The bank returning a bill or VAS debit. The purchase settles its own
+        # refund exactly once (settle_or_refund / the reconcile requery), so this
+        # row is claimed as evidence and held for an operator, never credited.
+        case, changed = _record_unmatched_reversal(
+            wallet,
+            inbound_reference=norm["reference"],
+            received_amount=norm["amount_naira"],
+        )
+        if changed:
+            from utility.alerts import alert
+
+            alert("wema_credit_purchase_return_held: a credit quoting this customer's own "
+                  "bill or VAS purchase was held, not credited; the purchase refunds itself "
+                  "once - reconcile by provenance", level="error",
+                  reference=norm["reference"], purchase=purchase,
+                  account=_masked_account(wallet.account_number),
+                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
+        log.error(
+            "wema_credit_purchase_return_held ref=%s purchase=%s account=%s amount=%s",
+            norm["reference"], purchase, _masked_account(wallet.account_number),
+            norm["amount_naira"],
+        )
+        return None
+
     ledger_ref = _reversal_ledger_reference(norm["reference"])
-    # A credit quoting one of this customer's OWN bill/airtime purchases is the bank
-    # returning that purchase, not a deposit. The purchase is refunded through its
-    # own callback/requery path (settle_or_refund), so crediting this row as funding
-    # as well paid the customer twice: a N1,000 airtime the bank reversed with
-    # narration "REV-ZTCH..." took the wallet from 5,000 to 6,000. The payout
-    # reversal matching above only ever considers bank transfers, and the keyword
-    # rule below misses "REV-"/"RVSL/" shapes. Hold it for review instead.
-    vas_reference = _own_vas_purchase_reference(wallet.user, tx)
-    if vas_reference or _looks_like_unmatched_reversal(tx):
+    if _looks_like_unmatched_reversal(tx):
         # Claim the row in the durable ledger and case queue.  Re-polls increment
         # observation sightings but do not create another row or another alert.
         case, changed = _record_unmatched_reversal(
@@ -2812,21 +2843,12 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
         if changed:
             from utility.alerts import alert
 
-            if vas_reference:
-                alert("wema_credit_vas_reversal_quarantined: a credit quoting one of this "
-                      "customer's own bill/airtime purchases was held, not credited — the "
-                      "purchase is refunded through its own status, so crediting this row "
-                      "too would pay twice. Reconcile it against the purchase", level="error",
-                      reference=norm["reference"], purchase=vas_reference,
-                      account=_masked_account(wallet.account_number),
-                      amount=str(norm["amount_naira"]), evidence_id=case.pk)
-            else:
-                alert("wema_credit_unmatched_reversal_quarantined: a payout-shaped credit could "
-                      "not be matched to any of this customer's own payout references — money is "
-                      "held in the operator review queue", level="error",
-                      reference=norm["reference"],
-                      account=_masked_account(wallet.account_number),
-                      amount=str(norm["amount_naira"]), evidence_id=case.pk)
+            alert("wema_credit_unmatched_reversal_quarantined: a payout-shaped credit could "
+                  "not be matched to any of this customer's own payout references — money is "
+                  "held in the operator review queue", level="error",
+                  reference=norm["reference"],
+                  account=_masked_account(wallet.account_number),
+                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
         log.error(
             "wema_credit_unmatched_reversal_quarantined ref=%s account=%s amount=%s",
             norm["reference"], _masked_account(wallet.account_number), norm["amount_naira"],

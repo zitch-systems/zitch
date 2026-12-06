@@ -203,7 +203,9 @@ class AccountRecoveryTests(TestCase):
                 mock.patch("wallet.wema_callbacks._tell_whatsapp_face_retry") as tell, \
                 self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.callback().status_code, 200)
-        tell.assert_called_once_with(self.user.id, "bvn")
+        tell.assert_called_once()
+        self.assertEqual(tell.call_args.args, (self.user.id, "bvn"))
+        self.assertEqual(tell.call_args.kwargs["session_id"], session.pk)
         # The bank never judged the check, so the same link must still work.
         session.refresh_from_db()
         self.assertEqual(session.status, "pending")

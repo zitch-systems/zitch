@@ -5,9 +5,12 @@ be answered, and until the portal SPA grows screens this is where that happens. 
 read-only is the EVIDENCE — the detection facts, the deadline and who the subject is —
 because a case whose evidence can be edited before it is dismissed proves nothing.
 """
+from django import forms
 from django.contrib import admin
 
 from .models import AmlCase, DataSubjectRequest, Dispute
+
+_CLOSED = (Dispute.UPHELD, Dispute.DECLINED, Dispute.WITHDRAWN)
 
 
 @admin.register(AmlCase)
@@ -51,8 +54,22 @@ class DataSubjectRequestAdmin(admin.ModelAdmin):
         return False
 
 
+class DisputeForm(forms.ModelForm):
+    class Meta:
+        model = Dispute
+        fields = "__all__"
+
+    def clean(self):
+        data = super().clean()
+        if ("status" in self.changed_data and data.get("status") in _CLOSED
+                and not str(data.get("resolution") or "").strip()):
+            self.add_error("resolution", "Say how the case was resolved: the customer is sent this.")
+        return data
+
+
 @admin.register(Dispute)
 class DisputeAdmin(admin.ModelAdmin):
+    form = DisputeForm
     list_display = ("created", "user", "reference", "reason", "status", "due", "resolved")
     list_filter = ("status", "reason")
     search_fields = ("reference", "user__username", "user__email", "detail")
@@ -64,3 +81,17 @@ class DisputeAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def save_model(self, request, obj, form, change):
+        """Closing a dispute here goes through `resolve_dispute`, like every
+        other close: it stamps the time and decider, writes the audit entry and
+        tells the customer. Saving the status alone did none of that."""
+        from .services import resolve_dispute
+
+        closing = change and "status" in form.changed_data and obj.status in _CLOSED
+        if not closing:
+            return super().save_model(request, obj, form, change)
+        status = obj.status
+        obj.status = form.initial.get("status", obj.status)
+        super().save_model(request, obj, form, change)   # any other edited fields
+        resolve_dispute(obj, status=status, actor=request.user, resolution=obj.resolution)

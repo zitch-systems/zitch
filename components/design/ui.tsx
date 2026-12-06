@@ -1346,6 +1346,10 @@ export const TxnRow = React.memo((
   // stays for callers that need something bespoke per row.
   const handlePress = onPress ?? (onSelect ? () => onSelect(txn) : undefined);
   const inflow = txn.dir === 'in';
+  // A failed transaction moved no money (a failed debit is refunded), so its
+  // amount carries no +/- and is struck through: "-₦1,000 · Failed" read as a
+  // debit that had happened.
+  const failed = txnState(txn.status) === 'failed';
   // Credits stay green; debits take their service's accent colour (airtime
   // teal, data blue, …) so transaction lists read colourful instead of flat
   // grey. Unmapped icons fall back to the neutral ink tone.
@@ -1365,8 +1369,8 @@ export const TxnRow = React.memo((
         <Text numberOfLines={1} style={{ fontSize: 12.5, color: c.ink3, marginTop: 2, fontFamily: font.regular }}>{when ?? txn.detail}</Text>
       </View>
       <View style={{ alignItems: 'flex-end', gap: 4, maxWidth: '47%', flexShrink: 0 }}>
-        <NText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ fontSize: 14.5, fontFamily: font.bold, color: inflow ? c.lime : c.ink1, fontVariant: ['tabular-nums'] }}>
-          {(inflow ? '+' : '-') + money(Math.abs(txn.amount))}
+        <NText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ fontSize: 14.5, fontFamily: font.bold, color: failed ? c.ink3 : inflow ? c.lime : c.ink1, fontVariant: ['tabular-nums'], textDecorationLine: failed ? 'line-through' : 'none' }}>
+          {(failed ? '' : inflow ? '+' : '-') + money(Math.abs(txn.amount))}
         </NText>
         <StatusPill status={txn.status} small />
       </View>

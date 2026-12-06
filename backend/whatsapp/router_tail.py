@@ -107,6 +107,9 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return reply(msisdn, "Something went wrong picking that bank. Reply \"menu\" to start over.")
         return _resolve_and_confirm(pa, user, msisdn, bank)
 
+    if state == NAME_RETRY_STATE:
+        return _retry_name_check(pa, user, msisdn, text)
+
     if state == "pin":
         return _try_pin(pa, user, msisdn, text)
 
@@ -238,10 +241,7 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
         if res.get("unreachable"):
-            # Retire this draft only, in case another action has started meanwhile.
-            PendingAction.objects.filter(pk=pa.pk, state=pa.state).delete()
-            return reply(msisdn, "The bank name check is temporarily unavailable. "
-                                 "Nothing was sent. Try sending the transfer request again shortly.")
+            return _name_check_unavailable(pa, msisdn, bank)
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
@@ -261,6 +261,53 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
                   "Confirm transfer\n"
                   f"{_money(amount)} -> {name.upper()}\n"
                   f"{bank.name} • {acct}{cost}")
+
+
+#: A transfer waiting to ask the bank for the account name again, after the
+#: bank's name check was unavailable.
+NAME_RETRY_STATE = "name_retry"
+
+_NAME_CHECK_DOWN = ("The bank name check is temporarily unavailable. Nothing was sent - "
+                    "your transfer details are saved.")
+
+
+def _name_check_unavailable(pa: PendingAction, msisdn: str, bank) -> None:
+    """The bank could not be asked whose account this is. Keep the transfer and
+    offer to ask again, as the send-money form does ("Tap Continue to try
+    again"). Deleting it made the customer type every detail again once the
+    bank was back.
+
+    Kept only while it is still the draft this check started from: the check
+    can take seconds, and a message handled meanwhile may have replaced it.
+    """
+    pa.payload["retry_bank"] = bank.code
+    kept = PendingAction.objects.filter(pk=pa.pk, state=pa.state).update(
+        state=NAME_RETRY_STATE, payload=pa.payload,
+        expires_at=_flow_deadline(NAME_RETRY_STATE, pa.payload))
+    if not kept:
+        return reply(msisdn, "The bank name check is temporarily unavailable. "
+                             "Nothing was sent. Try sending the transfer request again shortly.")
+    pa.state = NAME_RETRY_STATE
+    return reply_buttons(
+        msisdn, f"{_NAME_CHECK_DOWN}\n\nTap *Try again* in a minute, or reply \"cancel\".",
+        [("continue", "Try again")],
+        fallback=f"{_NAME_CHECK_DOWN}\n\nReply *continue* in a minute to try again, "
+                 "or \"cancel\".")
+
+
+def _retry_name_check(pa: PendingAction, user, msisdn: str, text: str) -> None:
+    """The NAME_RETRY_STATE step: "continue" (or the Try again button) asks the
+    bank again with the saved details; a new request starts that instead."""
+    low = (text or "").strip().lower()
+    if low in ("try again", "retry", "again") or _pending_reply_kind(text) == "proceed":
+        bank = Bank.objects.filter(code=pa.payload.pop("retry_bank", ""), active=True).first()
+        if bank is not None:
+            return _resolve_and_confirm(pa, user, msisdn, bank)
+        _touch(pa, state="bank", payload=pa.payload)
+        return reply(msisdn, "Which bank? Type the bank name (e.g. GTBank, Access, Opay).")
+    return _reroute_or_reprompt(pa, msisdn, text,
+                                "Reply *continue* to check the account name with the bank "
+                                "again, or \"cancel\".")
 
 
 def _flow_pin_ok(pa: PendingAction, user, msisdn: str, text: str) -> bool:
@@ -415,7 +462,7 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
     if charged:
         rows.append(("Bank fee", _money(Decimal(str(charged)))))
         rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
-    rows += [("Reference", txn.reference), ("Date", txn.created.strftime("%d %b %Y, %H:%M"))]
+    rows += [("Reference", txn.reference), ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
     reply_receipt(msisdn, "Transfer receipt", _with_narration(pa, rows),
                   ref=txn.reference, user=user, balance_after=wallet.balance,
                   caption=f"*Transfer receipt*\n{_money(amount)} to {who}")
@@ -429,6 +476,35 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
 
 
 _ENQUIRY_RETRY_WAIT = 1.0
+
+
+def _bank_down_after_pin(pa: PendingAction, user, msisdn: str, bank) -> Outcome:
+    """The PIN was right but the bank could not be asked whose account this is,
+    so nothing was paid. Said as an outage - "check the account details" blamed
+    the customer for the bank being down - and the details are kept for a retry.
+
+    Kept as a NEW draft waiting on the name check (NAME_RETRY_STATE), never as
+    this action: "continue" asks the bank again, shows the confirm card and takes
+    a fresh PIN. This approval is spent; a later attempt cannot ride on it.
+    """
+    amount = Decimal(pa.payload["amount"])
+    who = pa.payload["name"].upper()
+    keep = {"pin_attempts": 0, "amount": str(amount), "account": pa.payload["account"],
+            "retry_bank": bank.code}
+    if pa.payload.get("narration"):
+        keep["narration"] = pa.payload["narration"]
+    _new_flow(user, msisdn, "transfer", NAME_RETRY_STATE, keep)
+    line = (f"⚠️ The bank is unavailable right now, so your {_money(amount)} transfer to {who} "
+            "was not sent and you were not charged.")
+    reply_buttons(
+        msisdn, f"{line}\n\nYour details are saved - tap *Try again* in a minute and confirm "
+                "with your PIN.",
+        [("continue", "Try again")],
+        fallback=f"{line}\n\nYour details are saved - reply *continue* in a minute to try "
+                 "again (you'll confirm with your PIN), or \"cancel\".")
+    return Outcome("The bank is unavailable right now. Your transfer was not sent and you "
+                   "were not charged. Your details are saved in the chat to try again.",
+                   OUTCOME_FAILED)
 
 
 def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
@@ -470,6 +546,8 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
         fresh = payout_resolve_account(pa.payload["account"], bank.bank_code)
     if not fresh.get("success") or not str(fresh.get("name") or "").strip():
         _clear_actions(msisdn)
+        if fresh.get("unreachable"):
+            return _bank_down_after_pin(pa, user, msisdn, bank)
         msg = ("We couldn't verify the recipient with the bank. Your transfer was not sent "
                "and you were not charged. Check the account details and try again shortly.")
         reply(msisdn, msg)
@@ -1389,13 +1467,29 @@ def _advance_pick_service(pa: PendingAction, user, msisdn: str, text: str) -> No
         if choice in ("2", "data"):
             return _start_data(user, msisdn)
         _, rows = SERVICE_MENUS["airtime_data"]
-        return reply_list(msisdn, "Reply 1 for Airtime or 2 for Data.", rows, button_label="Choose")
+        return _reroute_or_reprompt(pa, msisdn, text, lambda: reply_list(
+            msisdn, "Reply 1 for Airtime or 2 for Data.", rows, button_label="Choose"))
     if choice in ("1", "electricity", "light", "nepa", "power"):
         return _start_electricity(user, msisdn)
     if choice in ("2", "cable", "tv", "dstv", "gotv", "startimes"):
         return _start_cable(user, msisdn)
     _, rows = SERVICE_MENUS["bill"]
-    return reply_list(msisdn, "Reply 1 for Electricity or 2 for Cable TV.", rows, button_label="Choose")
+    return _reroute_or_reprompt(pa, msisdn, text, lambda: reply_list(
+        msisdn, "Reply 1 for Electricity or 2 for Cable TV.", rows, button_label="Choose"))
+
+
+#: A network named in a reply to an airtime/data question is still about this
+#: purchase, though "mtn" and "glo" also start one from scratch.
+_NETWORK_WORD_RE = re.compile(r"\b(?:mtn|glo|airtel|9mobile|etisalat)\b")
+
+
+def _vtu_reprompt(pa: PendingAction, msisdn: str, text: str, prompt) -> None:
+    """An airtime/data step that didn't get its answer. A different request
+    ("send 5000 to 0123456789 gtb") starts that request, as the transfer steps
+    do; a reply naming a network is asked again."""
+    if _NETWORK_WORD_RE.search((text or "").lower()):
+        return prompt() if callable(prompt) else reply(msisdn, prompt)
+    return _reroute_or_reprompt(pa, msisdn, text, prompt)
 
 
 def _choice_id(text: str, names: dict) -> str | None:
@@ -1428,7 +1522,7 @@ def _advance_airtime(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "network":
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
-            return _ask_network(msisdn)
+            return _vtu_reprompt(pa, msisdn, text, lambda: _ask_network(msisdn))
         pa.payload["net"] = net
         # The number may already be known (the AI path collects it first when the
         # message named a person). Asking for it again reads as not listening.
@@ -1443,7 +1537,7 @@ def _advance_airtime(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "phone":
         phone = _phone_from(text, user)
         if not phone:
-            return reply(msisdn, "Enter a valid phone number (or \"me\").")
+            return _vtu_reprompt(pa, msisdn, text, "Enter a valid phone number (or \"me\").")
         pa.payload["phone"] = phone
         # A number reached this rung from "recharge tobi 2k" - the amount was in
         # the message and the prefix names the network, so asking for either
@@ -1504,7 +1598,7 @@ def _exec_airtime(pa: PendingAction, user, msisdn: str) -> str:
                                  {"amount": str(amount), "phone": phone}, reference=ref),
         lambda txn, res: ("Airtime receipt", [
             ("Network", net), ("Phone", phone), ("Amount", _money(amount)),
-            ("Reference", txn.reference), ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+            ("Reference", txn.reference), ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
     )
 
 
@@ -1536,7 +1630,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "network":
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
-            return _ask_network(msisdn)
+            return _vtu_reprompt(pa, msisdn, text, lambda: _ask_network(msisdn))
         plans = list(DataPlan.available(network=net)[:8])
         if not plans:
             _clear_actions(msisdn)
@@ -1564,7 +1658,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if st == "phone":
         phone = _phone_from(text, user)
         if not phone:
-            return reply(msisdn, "Enter a valid phone number (or \"me\").")
+            return _vtu_reprompt(pa, msisdn, text, "Enter a valid phone number (or \"me\").")
         price = Decimal(pa.payload["price"])
         if _insufficient(user, price):
             _clear_actions(msisdn)
@@ -1608,7 +1702,7 @@ def _exec_data(pa: PendingAction, user, msisdn: str) -> str:
         lambda txn, res: ("Data receipt", [
             ("Network", net), ("Plan", pa.payload["plan_name"]), ("Phone", phone),
             ("Amount", _money(price)), ("Reference", txn.reference),
-            ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+            ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
     )
 
 
@@ -1678,11 +1772,15 @@ def _electricity_next(pa: PendingAction, user, msisdn: str) -> None:
 
     note = ""
     if not p.get("meter_verified"):
-        if not electricity_verify_meter(p):
+        verified = electricity_verify_meter(p)
+        if not verified:
             _touch(pa, state="meter", payload=p)
             # Plain re-prompt: this branch runs from _electricity_next, which has no
             # customer message in scope - the meter came from an earlier turn, so
             # there is nothing here that could be a new instruction.
+            if verified is None:
+                return reply(msisdn, METER_CHECK_DOWN + " Send the meter number again in a few "
+                                                        "minutes, or \"cancel\".")
             return reply(msisdn, "Couldn't validate that meter. Check the number and try "
                                  "again, or \"cancel\".")
         # The owner's name and address, each on its own line, before any money
@@ -1697,18 +1795,28 @@ def _electricity_next(pa: PendingAction, user, msisdn: str) -> None:
     return _electricity_confirm(pa, user, msisdn, note)
 
 
-def electricity_verify_meter(p: dict) -> bool:
+#: Said when the provider could not be asked at all: an outage, not a wrong
+#: number. "Check the number" sent customers hunting for a typo that wasn't there.
+METER_CHECK_DOWN = "Meter checks are unavailable right now. Nothing was charged."
+SMARTCARD_CHECK_DOWN = "Smartcard checks are unavailable right now. Nothing was charged."
+
+
+def electricity_verify_meter(p: dict) -> bool | None:
     """Verify the payload's meter with the provider; the ONE check both the chat
     ladder and the secure bill form (release2) run, so they cannot disagree on
     what a valid meter is. On success the provider's name and address are stored
-    on the payload; on failure the meter is dropped."""
+    on the payload; on failure the meter is dropped.
+
+    True when verified, False when the provider refused the number, and None
+    when the provider could not be reached - so the caller can say the service
+    is down instead of blaming the number."""
     disco = DISCO_NAMES[p["disco"]].lower()
     res = vtu_verify_customer(f"{disco}-electric", p["meter"], p["meter_type"])
     if not res.get("success"):
         # Drop the number that failed. Keeping it would re-verify the same bad
         # meter on the next message and never let the customer past it.
         p.pop("meter", None)
-        return False
+        return None if res.get("unreachable") else False
     p.update({"customer": res.get("customer_name", ""),
               "customer_address": res.get("customer_address", ""),
               "meter_verified": True})
@@ -1842,7 +1950,7 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
                 *_fee_rows(pa, amount)]
         if token:
             rows.append(("Token", token))
-        rows += [("Reference", txn.reference), ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]
+        rows += [("Reference", txn.reference), ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]
         return ("Electricity receipt", rows)
 
     return _run_vtu(
@@ -1924,6 +2032,9 @@ def _advance_cable(pa: PendingAction, user, msisdn: str, text: str) -> None:
         prov = CABLE_NAMES[pa.payload["prov"]].lower()
         res = vtu_verify_customer(prov, iuc, pa.payload["plan_code"])
         if not res.get("success"):
+            if res.get("unreachable"):
+                return reply(msisdn, SMARTCARD_CHECK_DOWN + " Send the card number again in a "
+                                                            "few minutes, or \"cancel\".")
             return _reroute_or_reprompt(pa, msisdn, text,
                                        "Couldn't validate that smartcard. Check the number and try again, or \"cancel\".")
         price = Decimal(pa.payload["price"])
@@ -1969,7 +2080,7 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
         lambda txn, res: ("Cable receipt", [
             ("Provider", prov_name), ("Package", pa.payload["plan_name"]), ("Smartcard", iuc),
             *_fee_rows(pa, price), ("Reference", txn.reference),
-            ("Date", timezone.now().strftime("%d %b %Y, %H:%M"))]),
+            ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
         current_total=plan.price + plan.wema_charge if plan is not None else None,
     )
 
@@ -2084,7 +2195,7 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
             ("Quantity", str(quantity)), ("Phone", phone),
             ("PIN", pin_text), ("Amount", _money(amount)),
             ("Reference", txn.reference),
-            ("Date", timezone.now().strftime("%d %b %Y, %H:%M")),
+            ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M")),
         ])
 
     return _run_vtu(

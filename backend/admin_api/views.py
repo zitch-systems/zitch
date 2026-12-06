@@ -161,7 +161,7 @@ def _user_row(u, wallets, wa) -> dict:
         "kyc": _kyc_label(u),
         "tier": u.tier,
         "status": "active" if u.is_active else "frozen",
-        "joined": u.date_joined.strftime("%b %Y") if u.date_joined else "—",
+        "joined": timezone.localtime(u.date_joined).strftime("%b %Y") if u.date_joined else "—",
         "wa": w.get("wa", "none"),
         "aiEnabled": w.get("aiEnabled", False),
         "marketingOptIn": w.get("marketingOptIn", False),
@@ -273,7 +273,7 @@ def _loan_row(l, name) -> dict:
         "id": f"ln_{l.id}", "ref": l.reference, "user": name, "amt": _num(l.principal),
         "tenor": f"{l.tenure_days} days", "rate": "4.5%/mo",
         "status": ("overdue" if overdue else l.status),
-        "due": l.due_date.strftime("%b %d, %Y") if l.due_date else "—",
+        "due": timezone.localtime(l.due_date).strftime("%b %d, %Y") if l.due_date else "—",
         "outstanding": _num(l.outstanding),
     }
 
@@ -281,8 +281,8 @@ def _loan_row(l, name) -> dict:
 def _saving_row(s, name) -> dict:
     return {
         "id": f"sv_{s.id}", "user": name, "principal": _num(s.principal),
-        "rate": f"{_num(s.rate) * 100:.0f}% p.a.", "start": s.created.strftime("%b %d, %Y"),
-        "maturity": s.matures_at.strftime("%b %d, %Y") if s.matures_at else "—",
+        "rate": f"{_num(s.rate) * 100:.0f}% p.a.", "start": timezone.localtime(s.created).strftime("%b %d, %Y"),
+        "maturity": timezone.localtime(s.matures_at).strftime("%b %d, %Y") if s.matures_at else "—",
         "status": ("paid" if s.paid_out else s.status), "payout": _num(s.maturity_value),
     }
 
@@ -353,7 +353,7 @@ def _recon_rows(limit=20) -> list:
         fixed = int(after.get("settled") or after.get("paid_out") or 0)
         rows.append({
             "run": _RECON_RUNS.get(a.action, a.action),
-            "time": a.created.strftime("%b %d, %H:%M"),
+            "time": timezone.localtime(a.created).strftime("%b %d, %H:%M"),
             "checked": int(after.get("checked", fixed)), "mismatches": fixed,
             "fixed": fixed, "status": "done",
             "note": f"by {a.actor_id}" if a.actor_type == "admin" and a.actor_id else "",
@@ -374,8 +374,8 @@ def login(request):
     """POST /api/admin/login {username|email, password} -> {token, role, name, email}
 
     Requires ``is_staff``. Reuses the app's AccessToken so the same TTL/expiry
-    rules apply. Generic error on bad credentials; a clear (but non-enumerating)
-    403 when valid creds belong to a non-staff account.
+    rules apply. One generic 401 for bad credentials and for a non-staff account's
+    right password alike (see below).
     """
     if request.method != "POST":
         return fail("Method not allowed", status=405)
@@ -405,8 +405,12 @@ def login(request):
         record_audit("admin.login_failed", target=mask_pii(ident), actor_type="system")
         return fail("Incorrect credentials", status=401)
     if not (user.is_staff and user.is_active):
+        # Answered and counted exactly like a wrong password. A distinct reply
+        # told anyone with a customer's email whether they had guessed that
+        # customer's password, on a budget apart from the customer lockout.
+        note_login_failure("admin", ident)
         record_audit("admin.login_denied", actor=user, target=mask_pii(ident))
-        return fail("This account does not have operator access", status=403)
+        return fail("Incorrect credentials", status=401)
     # Second factor. Checked AFTER the password and the staff gate, so a wrong
     # password and a missing code are indistinguishable from outside — otherwise this
     # endpoint would confirm which identifiers are real operator accounts.
@@ -495,7 +499,7 @@ def bootstrap(request):
 
     broadcasts = [{
         "id": f"bc_{b.id}", "template": b.template_name, "category": b.category, "status": b.status,
-        "created": b.created.strftime("%b %d, %Y"), "by": (b.created_by.email if b.created_by else "system"),
+        "created": timezone.localtime(b.created).strftime("%b %d, %Y"), "by": (b.created_by.email if b.created_by else "system"),
         "queued": b.count_queued, "sent": b.count_sent, "delivered": b.count_delivered,
         "read": b.count_read, "failed": b.count_failed, "unknown": b.count_unknown,
     } for b in Broadcast.objects.all()[:50]]
@@ -1097,7 +1101,7 @@ def wa_broadcast_detail(request):
     } for r in b.recipients.select_related("user").order_by("-created")[:300]]
     return ok(broadcast={
         "id": f"bc_{b.id}", "template": b.template_name, "category": b.category,
-        "status": b.status, "created": b.created.strftime("%b %d, %Y"),
+        "status": b.status, "created": timezone.localtime(b.created).strftime("%b %d, %Y"),
         "by": (b.created_by.email if b.created_by else "system"),
         "queued": b.count_queued, "sent": b.count_sent, "delivered": b.count_delivered,
         "read": b.count_read, "failed": b.count_failed, "unknown": b.count_unknown,

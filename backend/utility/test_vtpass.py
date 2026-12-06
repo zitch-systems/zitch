@@ -186,6 +186,18 @@ class VTpassTests(TestCase):
             request.assert_called_once_with("POST", "requery", json={"request_id": submitted["request_id"]})
 
 
+    def test_verify_says_when_vtpass_was_not_reached(self):
+        # No answer is an outage, not a refused number: the chat words the two
+        # differently ("checks are unavailable" vs "check the number").
+        with patch("utility.vtpass._request", return_value={}):
+            down = vtpass.verify("dstv", "1234567890")
+        self.assertFalse(down["success"])
+        self.assertTrue(down["unreachable"])
+        with patch("utility.vtpass._request", return_value={"code": "011", "content": {}}):
+            refused = vtpass.verify("dstv", "1234567890")
+        self.assertFalse(refused["success"])
+        self.assertNotIn("unreachable", refused)
+
     def test_app_purchases_use_catalogue_and_return_real_token(self):
         _, token = make_user("08010000002", "vtpassbills@zitch.test", balance="20000")
         sync_service("9mobile-data", "4", [{"variation_code": "one", "name": "1 GB",

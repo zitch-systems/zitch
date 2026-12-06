@@ -15,6 +15,7 @@ import { FONT_WAIT_MS, splashReady } from "@/lib/boot";
 import { reconcileCachedPin } from "@/lib/biometrics";
 import { rememberWhatsAppApprovalUrl } from "@/lib/pendingApproval";
 import { subscribeToNotificationOpens, takePendingNotificationOpen } from "@/lib/notifications";
+import { protectAppSwitcher } from "@/lib/screenCapture";
 
 // Default every Text/TextInput to Manrope so nothing can fall back to the
 // platform font. An explicit fontFamily on a component still wins, since the
@@ -75,6 +76,7 @@ const RootLayout = () => {
   }, [ready]);
   useEffect(() => {
     reconcileCachedPin().catch(() => {});
+    protectAppSwitcher();
     Linking.getInitialURL().then(rememberWhatsAppApprovalUrl).catch(() => {});
     const subscription = Linking.addEventListener('url', ({ url }) => {
       rememberWhatsAppApprovalUrl(url).catch(() => {});

@@ -962,10 +962,13 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 _PROD = not DEBUG and not TESTING
 BLOCK_RENDER_ORIGIN = env_bool("DJANGO_BLOCK_RENDER_ORIGIN", _PROD)
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", _PROD)
-# Keep the "/healthz" liveness probe answering 200 over plain HTTP so a platform
-# health check never trips on the HTTPS redirect (it returns booleans only, no
-# secrets). The marketing landing at "/" redirects to HTTPS like everything else.
-SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
+# Keep the "/healthz" liveness and "/readyz" readiness probes answering over
+# plain HTTP so a platform health check never trips on the HTTPS redirect (both
+# return booleans only, no secrets). Render's probe (render.yaml healthCheckPath)
+# is /readyz and a 3xx counts as healthy there, so while /readyz was redirected
+# the probe passed without ever touching the database or Redis. The marketing
+# landing at "/" redirects to HTTPS like everything else.
+SECURE_REDIRECT_EXEMPT = [r"^healthz$", r"^readyz$"]
 SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE", _PROD)
 CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE", _PROD)
 SESSION_COOKIE_AGE = int(os.environ.get("DJANGO_SESSION_COOKIE_AGE", "7200"))
@@ -1236,6 +1239,8 @@ if SENTRY_DSN and not TESTING:
         import sentry_sdk
         from sentry_sdk.integrations.django import DjangoIntegration
 
+        from common.telemetry import scrub_event as _scrub_sentry_event
+
         sentry_sdk.init(
             dsn=SENTRY_DSN,
             integrations=[DjangoIntegration()],
@@ -1245,6 +1250,9 @@ if SENTRY_DSN and not TESTING:
             # Identity enrollment and bank callbacks must not enter error telemetry.
             max_request_body_size="never",
             include_local_variables=False,
+            # The bank callback token rides in the URL path; strip it from events.
+            before_send=_scrub_sentry_event,
+            before_send_transaction=_scrub_sentry_event,
         )
     except Exception:  # noqa: BLE001 — observability must never break boot
         pass

@@ -63,8 +63,30 @@ class LoginTests(PortalTestCase):
         u.set_password("op-pass-123")
         u.save()
         res = self.post("login", {"identifier": "customer", "password": "op-pass-123"})
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn("token", res.json())
         self.assertTrue(AuditLog.objects.filter(action="ops.login_denied").exists())
+
+    @override_settings(RATELIMIT_ENABLE=True)
+    def test_a_customers_right_password_looks_exactly_like_a_wrong_one(self):
+        """Otherwise this form tells anyone whether they have guessed a customer's
+        password, on a budget separate from the customer sign-in lockout."""
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        u = User.objects.create(username="customer", phone="08011112222")
+        u.set_password("op-pass-123")
+        u.save()
+
+        def login(password):
+            res = self.post("login", {"identifier": "08011112222", "password": password})
+            return res.status_code, res.json()
+
+        self.assertEqual(login("op-pass-123"), login("not-it"))
+        for _ in range(5):
+            login("op-pass-123")
+        self.assertEqual(login("op-pass-123")[0], 429)
 
     def test_wrong_password_is_401_and_audited(self):
         make_staff("amara")

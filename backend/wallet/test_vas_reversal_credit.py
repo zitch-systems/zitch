@@ -56,7 +56,7 @@ class VasReturnIsNotFundingTests(TestCase):
         self.assertIsNone(credited)
         self.assertEqual(self.balance(), Decimal("5000.00"))
         self.assertTrue(ReversalEvidence.objects.filter(user=self.user).exists())
-        self.assertIn("vas_reversal_quarantined", alert.call_args[0][0])
+        self.assertIn("purchase_return_held", alert.call_args[0][0])
 
     def test_return_before_the_callback_refund_is_held_then_refunded_once(self):
         with patch("utility.alerts.alert"):

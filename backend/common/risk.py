@@ -24,8 +24,19 @@ Three principles, in order of importance:
    look trustworthy.
 """
 import logging
+import re
 
 log = logging.getLogger("zitch.security")
+
+_LOG_UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _log_safe(value, limit: int = 64) -> str:
+    """A client-supplied device field as one log field: line breaks and other
+    control characters cannot start a forged log line. Line breaks are replaced
+    by name as well, the form static analysis recognises."""
+    text = str(value or "").replace("\r", " ").replace("\n", " ")
+    return _LOG_UNSAFE.sub(" ", text)[:limit]
 
 DEVICE_HEADER = "X-Zitch-Device"
 DEVICE_INFO_HEADER = "X-Zitch-Device-Info"
@@ -128,8 +139,13 @@ def score_device(user, device: dict) -> tuple:
     return score, reasons
 
 
-def remember_device(user, device: dict) -> None:
+def remember_device(user, device: dict, enrolment: "str | None" = None) -> None:
     """Record this device against the user. Never raises.
+
+    `enrolment` says how the device earned its place (KnownDevice.enrolment;
+    NOT_REQUIRED when not given). A device let in only because the new-device
+    check was suspended is upgraded by a later trusted sign-in, and a trusted
+    device is never downgraded.
 
     Only writes when something actually changed, because this sits on the path of
     every authenticated request and an unconditional UPDATE per call would be a write
@@ -141,17 +157,22 @@ def remember_device(user, device: dict) -> None:
 
     if not device.get("id"):
         return
+    enrolment = KnownDevice.NOT_REQUIRED if enrolment is None else enrolment
     try:
         known, created = KnownDevice.objects.get_or_create(
             user=user, device_id=device["id"],
             defaults={"os": device.get("os", ""), "model": device.get("model", ""),
-                      "brand": device.get("brand", ""), "last_ip": device.get("ip", "")},
+                      "brand": device.get("brand", ""), "last_ip": device.get("ip", ""),
+                      "enrolment": enrolment},
         )
         if created:
-            log.info("device_first_seen user=%s device=%s model=%r ip=%s",
-                     user.pk, device["id"][:12], device.get("model"), device.get("ip"))
+            log.info("device_first_seen user=%s device=%s model=%r ip=%s enrolment=%s",
+                     user.pk, _log_safe(device["id"], 12), _log_safe(device.get("model"), 48),
+                     _log_safe(device.get("ip")), _log_safe(enrolment, 16))
             return
         changed = {}
+        if not known.trusted and enrolment != KnownDevice.CHECK_SUSPENDED:
+            changed["enrolment"] = enrolment
         if device.get("ip") and device["ip"] != known.last_ip:
             changed["last_ip"] = device["ip"]
         # `last_seen` is refreshed at most hourly: it exists so an operator can tell a
@@ -167,7 +188,7 @@ def remember_device(user, device: dict) -> None:
         log.exception("remember_device_failed user=%s", getattr(user, "pk", "?"))
 
 
-def evaluate_login(request, user) -> tuple:
+def evaluate_login(request, user, enrolment: "str | None" = None) -> tuple:
     """Score a successful sign-in, record the device, and alert when it looks wrong.
 
     Deliberately does NOT change the login contract: a high score does not refuse the
@@ -175,10 +196,12 @@ def evaluate_login(request, user) -> tuple:
     heuristic into a login block would lock out real customers who bought a new phone.
     What it buys is that a takeover leaves a durable, queryable trail from the first
     minute rather than being reconstructed afterwards from rotated logs.
+
+    `enrolment` is how this sign-in earned the device its place (see remember_device).
     """
     device = attach_device(request, user)
     score, reasons = score_device(user, device)
-    remember_device(user, device)
+    remember_device(user, device, enrolment)
 
     if score >= HIGH_RISK:
         from utility.alerts import alert
@@ -248,6 +271,6 @@ def new_device_step_up_error(user, amount) -> "str | None":
         if settled or not devices.filter(first_seen__lt=current.first_seen).exists():
             return None
     log.warning("new_device_step_up user=%s device=%s amount=%s",
-                user.pk, device["id"][:12], amount)
+                user.pk, _log_safe(device["id"], 12), amount)
     return ("For your security, verify your face before sending this much from a new "
             "device.")

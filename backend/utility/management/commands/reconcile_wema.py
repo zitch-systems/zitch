@@ -492,7 +492,10 @@ class Command(BaseCommand):
                         if settle_payout(txn.reference) is not None:
                             settled += 1
                     elif not st.get("pending") and outcome == "failed" and status:
-                        if reverse_transfer(txn.reference) is not None:
+                        # The status was read before the row lock; a success
+                        # callback may have settled it since. Refund only a
+                        # payout that is still pending.
+                        if reverse_transfer(txn.reference, only_if_pending=True) is not None:
                             reversed_ += 1
                     elif not st.get("pending") and not status:
                         status_failures += 1
@@ -637,7 +640,11 @@ class Command(BaseCommand):
                   f"{vas_stuck_after} - final delivery/payment outcome remains "
                   f"unconfirmed; reconciliation needs review",
                   level="error", purchases=len(vas_stuck),
-                  references=[t.reference for t in vas_stuck[:10]])
+                  references=[t.reference for t in vas_stuck[:10]],
+                  # Only the bank's callback settles these. When it was lost, the
+                  # operator settles the row on the customer's live bank balance.
+                  next_step="python manage.py resolve_vas_purchase --reference <ref> "
+                            "(dry run: shows the bank balance and any refused callback)")
 
         # A paid prepaid meter with no token is money spent on nothing the customer
         # can use: the token is what they type into the meter. The bank sends the

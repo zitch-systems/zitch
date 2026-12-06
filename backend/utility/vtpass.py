@@ -272,6 +272,10 @@ def verify(service, identifier, variation=""):
         # JAMB verifies a candidate's Profile ID against the PIN type.
         payload["type"] = variation or _exam(service)[1]
     data = _request("POST", "merchant-verify", json=payload)
+    if not data:
+        # No answer at all (timeout, 5xx, unreadable body): the number was never
+        # checked, so this must not read as VTpass refusing it.
+        return {**rejected("VTpass is unavailable right now."), "unreachable": True}
     content = data.get("content")
     content = content if isinstance(content, dict) else {}
     name = str(content.get("Customer_Name") or content.get("customerName") or "").strip()

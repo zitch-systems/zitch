@@ -2973,9 +2973,48 @@ def _submit_new_pin(pa, user, pin: str) -> dict:
     # documented way out of the 24-hour lock, so it has to actually let the
     # customer pay afterwards. Omitting the lockout fields here left them locked
     # with a PIN they had just chosen.
+    replaced = bool(user.transaction_pin)
     user.set_transaction_pin(pin)
     user.save(update_fields=list(user.PIN_UPDATE_FIELDS))
     _clear_actions(pa.msisdn)
     reply(pa.msisdn, "✅ *Your new 6-digit PIN is set.* Use it to authorise payments here "
                      "and in the Zitch app - it's one PIN for both.")
+    if replaced:
+        _email_pin_changed_notice(user)
     return _success_screen("PIN set ✅ — see the chat.")
+
+
+def _email_pin_changed_notice(user) -> None:
+    """Tell the owner, by email, that their PIN was replaced from WhatsApp.
+
+    The chat reset proves possession of the linked phone number and nothing
+    else, so a SIM swap (or an unlocked handset) is enough to replace the PIN.
+    The verified email is a channel the attacker does not get with the SIM: the
+    owner learns of it at once instead of from their next statement. Sent only to
+    a verified address, and never raises - the reset itself has already happened.
+    """
+    from django.conf import settings
+    from django.utils import timezone
+
+    from common.emails import branded_message
+    from utility.providers import send_email
+
+    email = (getattr(user, "email", "") or "").strip()
+    if not email or not getattr(user, "email_verified", False):
+        return
+    when = timezone.localtime().strftime("%d %b %Y, %H:%M")
+    support = (getattr(settings, "ZITCH_LINKS", {}) or {}).get("SUPPORT_EMAIL", "")
+    help_line = (f"If this wasn't you, email {support} right away so we can freeze "
+                 "your account." if support else
+                 "If this wasn't you, contact Zitch support right away so we can freeze "
+                 "your account.")
+    intro = f"Your Zitch payment PIN was changed on WhatsApp on {when}."
+    try:
+        send_email(email, "Your Zitch PIN was changed",
+                   f"{intro}\n\n{help_line}\n\nIf it was you, you don't need to do anything.",
+                   html=branded_message("Your PIN was changed", intro,
+                                        note=f"{help_line} If it was you, you don't need "
+                                             "to do anything."))
+    except Exception:  # noqa: BLE001 - a notice must never undo a completed reset
+        log.warning("wa_pin_changed_notice_failed user=%s", getattr(user, "pk", None),
+                    exc_info=True)

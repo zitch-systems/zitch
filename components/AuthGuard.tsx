@@ -46,7 +46,9 @@ const AuthGuard = ({ children }: { children: React.ReactNode; fresh?: boolean })
     check();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') void check();
-      else if (s === 'background' && !isExternalActivityActive()) setObscured(true);
+      // iOS passes through 'inactive' before 'background', and the app-switcher
+      // snapshot is taken then, so hide on any state that is not 'active'.
+      else if (!isExternalActivityActive()) setObscured(true);
     });
     // Catches a session that locks while a screen is already open. The root
     // layout also enforces the idle lock (every 30s + on foreground), so this is

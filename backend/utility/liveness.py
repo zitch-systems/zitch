@@ -22,7 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
-from accounts.models import IdentityProof, PremblyFaceSession, User, hash_identifier
+from accounts.models import IdentityProof, LoginChallenge, PremblyFaceSession, User, hash_identifier
 
 TIER2_LIVENESS_UNAVAILABLE = (
     "Live face verification is temporarily unavailable. Your verified identity "
@@ -83,7 +83,10 @@ def _public(session):
                 "session": session.provider_session_id, "has_callback": "false"})}
 
 
-def start_tier2_liveness(user, purpose=TIER2_PURPOSE):
+def start_tier2_liveness(user, purpose=TIER2_PURPOSE, challenge=None):
+    """Start (or resume) a face session. `challenge` is the LoginChallenge a
+    sign-in check is for: the session is created for that challenge alone and only
+    it resumes the session, so one face check can never open another sign-in."""
     if purpose == TIER2_PURPOSE:
         return _tier2_moved()
     if not tier2_face_available():
@@ -96,9 +99,11 @@ def start_tier2_liveness(user, purpose=TIER2_PURPOSE):
         if identity[0] != "bvn":
             return {"success": False, "message": "The live face workflow currently supports verified BVN. "
                     "Your NIN verification is saved; contact support for the NIN face option."}
-        current = PremblyFaceSession.objects.filter(
-            user=user, purpose=purpose, status__in=["starting", "pending"], expires_at__gt=timezone.now()
-        ).order_by("-created").first()
+        sessions = PremblyFaceSession.objects.filter(
+            user=user, purpose=purpose, status__in=["starting", "pending"], expires_at__gt=timezone.now())
+        sessions = (sessions.filter(login_challenges=challenge) if challenge is not None
+                    else sessions.filter(login_challenges__isnull=True))
+        current = sessions.order_by("-created").first()
         if current and _bound(current, user):
             if current.provider_session_id and current.status == "pending":
                 return _public(current)
@@ -108,6 +113,10 @@ def start_tier2_liveness(user, purpose=TIER2_PURPOSE):
             user=user, widget_id=settings.PREMBLY["FACE_WIDGET_ID"],
             identity_type=identity[0], identity_hash=identity[1], credential_stamp=_stamp(user),
             expires_at=timezone.now() + timedelta(minutes=20), purpose=purpose)
+        if challenge is not None:
+            # Linked as it is created, so a retry after an unconfirmed start
+            # resumes this session instead of paying for another.
+            LoginChallenge.objects.filter(pk=challenge.pk).update(face_session=session)
     try:
         response = requests.post(
             "https://backend.prembly.com/api/v1/checker-widget/sdk/sessions/initiate/",

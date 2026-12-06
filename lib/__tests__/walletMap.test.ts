@@ -26,6 +26,20 @@ describe('mapTxn', () => {
     expect(mapTxn({ service: 'Mystery' }, 0).icon).toBe('wallet');
   });
 
+  it('files savings, loans, betting, exams and Remita under their own categories', () => {
+    expect(mapTxn({ service: 'Fixed Save locked', direction: 'out' }, 0).icon).toBe('fixed');
+    expect(mapTxn({ service: 'Fixed Save matured', direction: 'in' }, 0).icon).toBe('fixed');
+    expect(mapTxn({ service: 'Loan repayment', direction: 'out' }, 0).icon).toBe('loan');
+    expect(mapTxn({ service: 'Loan disbursed', direction: 'in' }, 0).icon).toBe('loan');
+    // a betting top-up is a spend, not wallet funding, though its label says "funding"
+    const bet = mapTxn({ service: 'Betting funding · Bet9ja', direction: 'out' }, 0);
+    expect(bet.icon).toBe('dice');
+    expect(bet.dir).toBe('out');
+    expect(mapTxn({ service: 'Exam PIN · WAEC Result Checker PIN x1', direction: 'out' }, 0).icon).toBe('jamb');
+    expect(mapTxn({ service: 'Remita — 123456789012', direction: 'out' }, 0).icon).toBe('remita');
+    expect(mapTxn({ service: 'Wallet funding', direction: 'in' }, 0).icon).toBe('deposit');
+  });
+
   it('coerces amount to a number and carries a stable id', () => {
     const t = mapTxn({ service: 'X', amount: '1500', reference: 'REF-1' }, 3);
     expect(t.amount).toBe(1500);

@@ -42,7 +42,7 @@ from wallet.services import (attach_existing_bank_account, get_or_create_wallet,
                              wema_account_reference)
 
 from .models import (
-    IdentityProof, LoginChallenge, OTP, AccessToken, PremblyFaceSession, PushDevice, RefreshToken, User, hash_identifier,
+    IdentityProof, LoginChallenge, OTP, AccessToken, PushDevice, RefreshToken, User, hash_identifier,
     password_rejection, record_identity_proof, rehydrate_verified_identity_flags,
 )
 
@@ -231,13 +231,44 @@ def _signup_contacts(data):
     return phone, email, None
 
 
+def _signup_email(phone: str, supplied: str = "", *, resend: bool = False) -> str:
+    """The email a new sign-up code for `phone` carries into the account it creates.
+
+    The code goes to the phone, but the email beside it is whatever the caller
+    typed, and the caller need not own the phone. Taking it from the latest request
+    let anyone who knew a number in mid-sign-up put their own address on the
+    account (and the email is a recovery channel). So the requests for this number
+    over the last day, the window the code allowance counts, settle it:
+      * a resend continues the sign-up in progress and never takes an email from
+        the request;
+      * requests that all name one email keep it;
+      * two different emails mean someone else asked too, so the code carries no
+        email: the account is created without one, and the customer adds and
+        proves it in the app.
+    """
+    signup = OTP.objects.filter(phone=phone, purpose=OTP.SIGNUP).order_by("-created", "-pk")
+    recent = list(signup.filter(created__gte=timezone.now() - timedelta(hours=24))
+                  .values_list("email", flat=True))
+    if resend:
+        if not recent:
+            prior = signup.first()
+            return prior.email if prior else supplied
+        supplied = recent[0]
+    if any((email or "").strip().lower() != supplied.strip().lower() for email in recent):
+        log.warning("signup_email_contested phone=%r", mask_pii(phone))
+        return ""
+    return supplied
+
+
 def _challenge_hash(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _new_device_challenge(user, request) -> str:
-    """A one-time challenge when this sign-in comes from a device the account has
-    never used and a face check can actually be run for it; "" otherwise.
+def _new_device_challenge(user, request) -> tuple[str, str]:
+    """(challenge, enrolment): a one-time challenge when this sign-in comes from a
+    device the account has never used and a face check can actually be run for it,
+    "" otherwise; and, when there is no challenge, how the device is enrolled by the
+    session about to be issued (KnownDevice.enrolment).
 
     Not challenged, and signed in as before:
       * an account with no remembered device yet (the device it signs in from now
@@ -247,7 +278,10 @@ def _new_device_challenge(user, request) -> str:
         or unverified contact details), or when the face provider is switched off.
         Each of those is logged, so the gap is visible rather than silent.
       * any account while the check is suspended (settings.NEW_DEVICE_SIGNIN_FACE_CHECK),
-        which is logged for each new-device sign-in it lets through.
+        which is logged for each new-device sign-in it lets through. Those devices
+        are enrolled as CHECK_SUSPENDED and count as new once the check is back,
+        first devices included: the suspension must not leave behind devices that
+        nobody checked but that the check would then trust.
     An HTTP sign-in without the device header counts as a new device: stripping
     one attacker-controlled header must not skip the check.
     """
@@ -256,21 +290,23 @@ def _new_device_challenge(user, request) -> str:
     from utility.liveness import _identity, tier2_face_available
 
     devices = KnownDevice.objects.filter(user=user)
-    if not devices.exists():
-        return ""
     device_id = parse_device(request)["id"]
-    if device_id and devices.filter(device_id=device_id).exists():
-        return ""
+    known = devices.filter(device_id=device_id).first() if device_id else None
+    if known is not None and known.trusted:
+        return "", known.enrolment
     if not settings.NEW_DEVICE_SIGNIN_FACE_CHECK:
-        log.warning("new_device_signin_unchallenged user=%s reason=check_suspended", user.pk)
-        return ""
+        if known is None:
+            log.warning("new_device_signin_unchallenged user=%s reason=check_suspended", user.pk)
+        return "", KnownDevice.CHECK_SUSPENDED
+    if not devices.exists():
+        return "", KnownDevice.NOT_REQUIRED
     identity = _identity(user)
     if not (identity and identity[0] == "bvn" and user.phone_verified):
         log.warning("new_device_signin_unchallengeable user=%s reason=no_bvn_face_reference", user.pk)
-        return ""
+        return "", KnownDevice.NOT_REQUIRED
     if not tier2_face_available():
         log.warning("new_device_signin_unchallengeable user=%s reason=face_provider_off", user.pk)
-        return ""
+        return "", KnownDevice.NOT_REQUIRED
     raw = secrets.token_urlsafe(32)
     LoginChallenge.objects.create(
         user=user, key=_challenge_hash(raw), device_id=device_id,
@@ -279,7 +315,7 @@ def _new_device_challenge(user, request) -> str:
     # raw text, so a crafted header cannot write into the log.
     device_tag = hashlib.sha256(device_id.encode()).hexdigest()[:12] if device_id else "-"
     log.warning("new_device_signin_challenged user=%s device=%s", user.pk, device_tag)
-    return raw
+    return raw, ""
 
 
 def _open_challenge(request):
@@ -309,11 +345,8 @@ def signin_face_start(request):
     row, refusal = _open_challenge(request)
     if refusal:
         return refusal
-    result = start_tier2_liveness(row.user, purpose="login")
-    if result.get("success") and result.get("session"):
-        session = PremblyFaceSession.objects.filter(
-            user=row.user, state=result["session"], purpose="login").first()
-        LoginChallenge.objects.filter(pk=row.pk).update(face_session=session)
+    # Each challenge gets its own session, linked to it as it is created.
+    result = start_tier2_liveness(row.user, purpose="login", challenge=row)
     return JsonResponse(result, status=503 if result.get("unavailable") else
                         202 if result.get("pending") else 200 if result.get("success") else 409)
 
@@ -330,7 +363,10 @@ def signin_face_status(request):
     if refusal:
         return refusal
     session = str(request.data.get("session") or "")
-    if row.face_session_id is None or str(row.face_session.state) != session:
+    # The session must be this challenge's own: one linked to another sign-in as
+    # well (as sessions were before each challenge got its own) opens neither.
+    if (row.face_session_id is None or str(row.face_session.state) != session
+            or LoginChallenge.objects.filter(face_session_id=row.face_session_id).exclude(pk=row.pk).exists()):
         return fail("Start the face check again.", status=409, code="face_session_mismatch")
     result = verify_tier2_liveness(row.user, {"session": session}, purpose="login")
     if not result.get("success"):
@@ -345,7 +381,8 @@ def signin_face_status(request):
         current.consumed_at = timezone.now()
         current.save(update_fields=["consumed_at"])
     # Now the device is the customer's: score and remember it as any sign-in does.
-    evaluate_login(request, row.user)
+    from accounts.models import KnownDevice
+    evaluate_login(request, row.user, enrolment=KnownDevice.FACE_CHECK)
     log.warning("new_device_signin_confirmed user=%s", row.user.pk)
     return ok(**_session_payload(row.user, request), message="Signed in")
 
@@ -376,7 +413,7 @@ def signin(request):
     # A device this account has never used gets no session until a face check
     # proves it is the customer (decided Nov 2026: every new-device sign-in).
     # Checked before evaluate_login, which would otherwise remember the device.
-    challenge = _new_device_challenge(user, request)
+    challenge, enrolment = _new_device_challenge(user, request)
     if challenge:
         return ok(success=False, code="new_device_face_required", challenge=challenge,
                   face_provider="prembly",
@@ -387,7 +424,7 @@ def signin(request):
     # the first minute of a takeover instead of a reconstruction from rotated logs —
     # and it is what makes the new-device step-up on a large spend meaningful.
     from common.risk import evaluate_login
-    evaluate_login(request, user)
+    evaluate_login(request, user, enrolment=enrolment)
     return ok(**_session_payload(user, request), message="Signed in")
 
 
@@ -420,7 +457,7 @@ def phone_verification(request):
                                            note="If this wasn't you, you can safely ignore this email."))
         else:
             code = _otp_code()
-            OTP.issue(phone=phone, code=code, email=email)
+            OTP.issue(phone=phone, code=code, email=_signup_email(phone, email))
             # SMS ONLY: the signup OTP proves control of the PHONE (the identity
             # being registered). Emailing it to the caller-supplied, unverified
             # `email` would let an attacker receive the code for someone else's
@@ -454,6 +491,12 @@ def verify_otp(request):
     if raw_password is not None and not isinstance(raw_password, str):
         return fail("Enter a valid password")
     password = raw_password or ""
+    # Optional: the email this sign-up was started with. The app sends none today;
+    # a client that does gets a refusal when the code was asked for with another.
+    raw_email = request.data.get("email")
+    if raw_email is not None and not isinstance(raw_email, str):
+        return fail("Enter a valid email address")
+    submitted_email = (raw_email or "").strip().lower()
     if not isinstance(raw_phone, str) or not isinstance(raw_code, str):
         return fail("Phone and OTP are required")
     phone, code = raw_phone.strip(), raw_code.strip()
@@ -491,6 +534,12 @@ def verify_otp(request):
             OTP.objects.filter(pk=otp.pk, used=False, attempts__lt=OTP.MAX_ATTEMPTS).update(
                 attempts=F("attempts") + 1)
             return fail("Invalid OTP", status=400)
+        # Checked only after the code: whoever holds it holds the phone, and only
+        # they may learn that the code was asked for with a different email.
+        if submitted_email and otp.email and submitted_email != otp.email.strip().lower():
+            log.warning("signup_email_mismatch phone=%r ip=%s", mask_pii(phone), client_ip(request))
+            return fail("This code was sent for a sign-up with a different email. Go back and start again.",
+                        status=409, code="signup_email_mismatch")
         if user is not None and (not user.is_active or user.has_usable_password()
                                  or (user.email or "").strip().lower()
                                  != (otp.email or "").strip().lower()):
@@ -538,6 +587,11 @@ def verify_otp(request):
         user.save(update_fields=fields)
         get_or_create_wallet(user)
         payload = _session_payload(user, request)
+    # The phone that proved the number is the account's first known device.
+    # Remembering nothing here let whoever signed in next become that device.
+    from accounts.models import KnownDevice
+    from common.risk import evaluate_login
+    evaluate_login(request, user, enrolment=KnownDevice.SIGNUP)
     return ok(**payload, message="Verified")
 
 
@@ -548,7 +602,9 @@ def resend_verify_otp(request):
 
     Carries the email from the original phone_verification forward so the
     verified user is created with the right email and set-password works.
-    The client may also pass `email` explicitly to override.
+    A supplied `email` is used only when this number has no sign-up to continue:
+    anyone can ask for a resend, so it must never change the email of a sign-up
+    someone else started (see _signup_email).
     """
     phone, supplied_email, contact_error = _signup_contacts(request.data)
     if contact_error is not None:
@@ -572,11 +628,7 @@ def resend_verify_otp(request):
     if existing is not None:
         email = existing.email or ""
     else:
-        email = supplied_email
-        if not email:
-            prior = (OTP.objects.filter(phone=phone, purpose=OTP.SIGNUP)
-                     .order_by("-created", "-pk").first())
-            email = prior.email if prior else ""
+        email = _signup_email(phone, supplied_email, resend=True)
     code = _otp_code()
     OTP.issue(phone=phone, code=code, email=email)
     # SMS ONLY, same reason as phone_verification: a signup OTP authenticates into
@@ -623,10 +675,10 @@ def password_forgot(request):
         OTP.issue(phone=user.phone, code=code, email=user.email or "", purpose=OTP.RESET)
         message = f"Your Zitch password reset code is {code}"
         send_sms(user.phone, message)
-        # A chat-onboarded account's email was typed into WhatsApp and never
-        # proven — one typo from being someone else's inbox. Until the in-app
-        # round-trip verifies it, the reset code goes to the phone alone, which
-        # is the identity these accounts actually authenticated with.
+        # An email nobody has proven (typed into WhatsApp, or at app sign-up,
+        # where only the phone is verified) is not a recovery channel. Until the
+        # in-app round-trip verifies it, the reset code goes to the phone alone,
+        # which is the identity every account actually authenticated with.
         reset_email = "" if _email_unproven_for_recovery(user) else (user.email or "")
         send_email(reset_email, "Your Zitch password reset code", message,
                    html=_branded_email("Reset your password",
@@ -690,12 +742,15 @@ def password_reset(request):
         # The new-device rule covers recovery too: a reset code alone must not
         # open a session on a phone this account has never used. The password
         # is changed either way; only the session waits for the face check.
-        challenge = _new_device_challenge(user, request)
+        challenge, enrolment = _new_device_challenge(user, request)
         if challenge:
             return ok(success=True, code="new_device_face_required", challenge=challenge,
                       face_provider="prembly",
                       message="Your password is reset. You're on a new device, so confirm it's you with a quick face check.")
         payload = _session_payload(user, request)
+    # A session issued here is a sign-in like any other: score and remember the device.
+    from common.risk import evaluate_login
+    evaluate_login(request, user, enrolment=enrolment)
     return ok(**payload, message="Password reset")
 
 
@@ -833,6 +888,29 @@ def push_register(request):
     return ok(message="Notifications enabled")
 
 
+def _session_password_check(request, user, password: str):
+    """(accepted, refusal) for the account password presented inside a session.
+
+    Each check is a password guess like a sign-in, so it shares the account's
+    sign-in lockout: per-IP limits alone let one session token keep guessing from
+    many addresses. Refused (429) while the account is locked, and a wrong password
+    counts. The sign-in lockout is kept per identifier typed, so the check reads
+    and counts every identifier the sign-in form finds this account by.
+    """
+    identifiers = {value.strip().lower() for value in (user.phone, user.email, user.username)
+                   if value and value.strip()}
+    if any(login_locked("user", ident, settings.USER_LOGIN_MAX_FAILS) for ident in identifiers):
+        log.warning("session_password_locked user=%s ip=%s", user.pk, client_ip(request))
+        return False, fail("Too many failed attempts. Please wait before trying again.", status=429)
+    if password and user.check_password(password):
+        return True, None
+    if password:
+        for ident in identifiers:
+            note_login_failure("user", ident, settings.USER_LOGIN_LOCKOUT_SECONDS)
+        log.warning("session_password_failed user=%s ip=%s", user.pk, client_ip(request))
+    return False, None
+
+
 @api
 # Rate-limited because this endpoint CHECKS the current password, which makes it
 # a password-guessing oracle for anyone holding a session token — and one that
@@ -874,7 +952,10 @@ def set_password(request):
         if not user.is_active:
             return fail("Your session has expired. Please sign in again.", status=401)
         if user.password and user.has_usable_password():
-            if not (current and user.check_password(current)):
+            accepted, refusal = _session_password_check(request, user, current)
+            if refusal is not None:
+                return refusal
+            if not accepted:
                 return fail("Enter your current password to change it",
                             status=403, code="current_password_required")
         weak = _weak_password(password, user)
@@ -921,7 +1002,12 @@ def set_transaction_pin(request):
         # guess the 4-digit PIN unlimited times and overwrite it. The password
         # fallback keeps forgot-PIN recovery working.
         if user.transaction_pin:
-            ok_pwd = bool(password) and user.check_password(password)
+            ok_pwd = False
+            if password:
+                # A password guess like any sign-in: it shares the sign-in lockout.
+                ok_pwd, refusal = _session_password_check(request, user, password)
+                if refusal is not None:
+                    return refusal
             ok_old = False
             if not ok_pwd and old_pin:
                 ok_old, code, message = evaluate_transaction_pin(user, old_pin)
@@ -966,14 +1052,18 @@ def verify_pin(request):
     return ok(success=True)
 
 
-def _email_change_reauth(user, data):
+def _email_change_reauth(request, user, data):
     from common.http import evaluate_transaction_pin
 
     password = data.get("password") or data.get("current_password") or ""
     raw_pin = data.get("transaction_pin") or data.get("pin") or ""
     if isinstance(password, str) and isinstance(raw_pin, str):
-        if password and user.check_password(password):
-            return None
+        if password:
+            accepted, refusal = _session_password_check(request, user, password)
+            if refusal is not None:
+                return refusal
+            if accepted:
+                return None
         if raw_pin.strip():
             accepted, code, message = evaluate_transaction_pin(user, raw_pin.strip())
             if accepted:
@@ -1062,7 +1152,7 @@ def update_info(request):
             if changing_email and User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
                 return fail("That email is already in use")
             if changing_email:
-                error = _email_change_reauth(user, data)
+                error = _email_change_reauth(request, user, data)
                 if error is not None:
                     return error
             fields = []
@@ -1320,10 +1410,15 @@ def _email_unproven_for_recovery(user) -> bool:
     began going to unverified chat-typed addresses. Splitting them is what lets
     the KYC decision stand without giving that away.
 
+    App sign-up is no different (Dec 2026): it verifies the phone, never the
+    inbox, and the email is whatever the sign-up request said. A stranger who
+    knew a number in mid-sign-up could put their own address there and then be
+    emailed the reset code. So only a verified email is a recovery channel.
+
     The phone still gets the code either way, and it is the identity these
     accounts actually authenticated with — so nobody is locked out by this.
     """
-    return bool(getattr(user, "onboarded_via_whatsapp", False) and not user.email_verified)
+    return not user.email_verified
 
 
 def _email_gate(user):
@@ -1377,7 +1472,7 @@ def email_verify_start(request):
             return fail("Wait a few seconds before requesting a new email code or changing the address.",
                         status=429, code="otp_cooldown")
         if target != (user.email or "").strip().lower():
-            error = _email_change_reauth(user, request.data)
+            error = _email_change_reauth(request, user, request.data)
             if error is not None:
                 return error
             user.email = target

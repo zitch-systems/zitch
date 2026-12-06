@@ -45,6 +45,9 @@ const SendMoney = () => {
   const [banksLoading, setBanksLoading] = useState(true);
   const [bankRevision, setBankRevision] = useState(0);
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
+  // A failed load is not an empty address book: say so, with a retry.
+  const [beneficiariesFailed, setBeneficiariesFailed] = useState(false);
+  const [beneficiariesRevision, setBeneficiariesRevision] = useState(0);
   const [query, setQuery] = useState('');
   const [listTab, setListTab] = useState<'recent' | 'saved'>('recent');
   const [searching, setSearching] = useState(false);
@@ -114,11 +117,13 @@ const SendMoney = () => {
     getToken().then(async (token) => {
       if (!token || !current || !isCurrentSession()) return;
       const response = await apiPost(EP.transfers.beneficiaries);
+      if (response.ok === false) throw new Error('Recipients unavailable');
       const result = await response.json();
-      if (current && isCurrentSession() && Array.isArray(result.beneficiaries)) setBeneficiaries(result.beneficiaries);
-    }).catch(() => {});
+      if (!Array.isArray(result?.beneficiaries)) throw new Error('Recipients unavailable');
+      if (current && isCurrentSession()) { setBeneficiaries(result.beneficiaries); setBeneficiariesFailed(false); }
+    }).catch(() => { if (current && isCurrentSession()) setBeneficiariesFailed(true); });
     return () => { current = false; };
-  }, []);
+  }, [beneficiariesRevision]);
 
   const amount = Number(amt || 0);
   // Bank mode: type a 10-digit account and we AUTO-DETECT the bank — the server
@@ -525,7 +530,7 @@ const SendMoney = () => {
             <Text style={{ fontFamily: font.bold, color: c.ink1 }}>{picked.name}</Text>
             <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.regular }}>{picked.account_number} · {picked.bank_name}</Text>
           </View>
-          <Pressable onPress={() => setPicked(null)}><Text style={{ fontSize: 13, fontFamily: font.bold, color: c.brand }}>Change</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setPicked(null)}><Text style={{ fontSize: 13, fontFamily: font.bold, color: c.brand }}>Change</Text></Pressable>
         </View>
       ) : mode === 'bank' ? (
         <>
@@ -589,6 +594,7 @@ const SendMoney = () => {
               {matches.map((m) => (
                 <Pressable
                   key={m.bank}
+                  accessibilityRole="button"
                   onPress={() => {
                     bankResolveGeneration.current += 1;
                     setResolvingBank(false);
@@ -686,7 +692,17 @@ const SendMoney = () => {
               <Field value={query} onChangeText={setQuery} placeholder="Search by name or account" prefix={<ZIcon name="search" size={18} color={c.ink3} />} />
             </View>
           ) : null}
-          {shownBens.length === 0 ? (
+          {shownBens.length === 0 && beneficiariesFailed ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, marginBottom: 14 }}>
+              <Text style={{ flex: 1, fontSize: 13, color: c.red, fontFamily: font.semibold }}>
+                We could not load your recipients. Check your connection and try again.
+              </Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Retry loading recipients" hitSlop={10}
+                onPress={() => setBeneficiariesRevision((n) => n + 1)}>
+                <Text style={{ color: c.brand, fontFamily: font.bold, fontSize: 13 }}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : shownBens.length === 0 ? (
             <Text style={{ fontSize: 13, color: c.ink3, marginTop: 14, marginBottom: 14, fontFamily: font.regular }}>
               {query ? 'No matching recipient' : listTab === 'saved' ? 'No saved beneficiaries yet' : 'No recent transfers yet'}
             </Text>

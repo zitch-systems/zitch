@@ -56,11 +56,15 @@ class ChatTestCase(TestCase):
 
 class ScreenshotTests(ChatTestCase):
 
-    def test_bank_timeout_retires_the_unconfirmed_chat_transfer(self):
+    def test_bank_timeout_keeps_the_unconfirmed_chat_transfer_for_a_retry(self):
+        # It used to be deleted, so the customer typed every detail again once
+        # the bank was back. It now waits for "continue", unconfirmed.
         self.enquiry.return_value = {"success": False, "unreachable": True}
         output = self.say(f"Send 1800 to Access Bank {ACCOUNT}")
         self.assertIn("Nothing was sent", output)
-        self.assertFalse(PendingAction.objects.filter(user=self.user, action_type="transfer").exists())
+        draft = PendingAction.objects.get(user=self.user, action_type="transfer")
+        self.assertEqual(draft.state, router.NAME_RETRY_STATE)
+        self.assertNotIn("name", draft.payload)
 
     def test_the_amount_question_is_remembered_and_1800_is_the_amount(self):
         asked = self.say("Transfer to access 1668720613 centrac enterprise")

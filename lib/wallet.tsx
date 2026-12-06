@@ -54,6 +54,13 @@ export const mapTxn = (raw: any, i: number): Txn => {
   else if (/data/.test(s)) icon = 'data';
   else if (/cable|tv|dstv|gotv|startime/.test(s)) icon = 'tv';
   else if (/elect|power|disco/.test(s)) icon = 'bills';
+  // Before the "fund" rule below: "Betting funding · Bet9ja" is a spend, and
+  // Analysis was filing it under Wallet funding.
+  else if (/betting|\bbet9ja\b|sportybet/.test(s)) icon = 'dice';
+  else if (/fixed save|\bsavings?\b/.test(s)) icon = 'fixed';
+  else if (/\bloan\b/.test(s)) icon = 'loan';
+  else if (/\bexam\b|waec|neco|jamb/.test(s)) icon = 'jamb';
+  else if (/remita/.test(s)) icon = 'remita';
   else if (/transfer|send|withdraw/.test(s)) icon = 'send';
   else if (/card/.test(s)) icon = 'card';
   else if (/fund|deposit|add/.test(s)) icon = 'deposit';

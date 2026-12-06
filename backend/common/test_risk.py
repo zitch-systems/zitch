@@ -117,9 +117,38 @@ class RememberDeviceTests(TestCase):
         remember_device(self.user, attach_device(_request(ip="41.58.2.2"), self.user))
         self.assertEqual(KnownDevice.objects.get(user=self.user).last_ip, "41.58.2.2")
 
+    def test_a_device_id_cannot_forge_a_log_line(self):
+        device = attach_device(_request(), self.user)
+        device["id"] = "abc\rdevice_first_seen user=1"
+        device["model"] = "Pixel\nforged"
+        with self.assertLogs("zitch.security", level="INFO") as logs:
+            remember_device(self.user, device)
+        line = next(m for m in logs.output if "device_first_seen" in m)
+        self.assertNotIn("\r", line)
+        self.assertNotIn("\n", line)
+
     def test_no_device_header_writes_nothing(self):
         remember_device(self.user, attach_device(_request(device_id=None), self.user))
         self.assertEqual(KnownDevice.objects.count(), 0)
+
+    def test_an_unchecked_device_is_upgraded_by_a_check_and_a_known_one_never_downgraded(self):
+        def enrol(enrolment):
+            remember_device(self.user, attach_device(_request(), self.user), enrolment=enrolment)
+            return KnownDevice.objects.get(user=self.user).enrolment
+
+        self.assertEqual(enrol(KnownDevice.CHECK_SUSPENDED), KnownDevice.CHECK_SUSPENDED)
+        self.assertEqual(enrol(KnownDevice.FACE_CHECK), KnownDevice.FACE_CHECK)
+        self.assertEqual(enrol(KnownDevice.CHECK_SUSPENDED), KnownDevice.FACE_CHECK)
+        self.assertEqual(KnownDevice.objects.filter(user=self.user).count(), 1)
+
+    def test_a_device_remembered_before_enrolment_was_recorded_reads_as_known(self):
+        legacy = KnownDevice.objects.create(user=self.user, device_id="dev-aaa")
+        self.assertEqual(legacy.enrolment, KnownDevice.LEGACY)
+        self.assertTrue(legacy.trusted)
+        remember_device(self.user, attach_device(_request(), self.user),
+                        enrolment=KnownDevice.CHECK_SUSPENDED)
+        legacy.refresh_from_db()
+        self.assertTrue(legacy.trusted)
 
     def test_a_database_failure_does_not_propagate(self):
         # Risk telemetry must never be the reason a money request fails.

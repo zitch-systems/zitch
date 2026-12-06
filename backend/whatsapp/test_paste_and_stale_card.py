@@ -32,6 +32,19 @@ class AmountParsingTests(TestCase):
         for t in ("cravings", ".", "", "Moniepoint"):
             self.assertIsNone(router.parse_amount(t), t)
 
+    def test_amounts_are_whole_kobo_rounded_down(self):
+        # Sub-kobo amounts reached the ledger unrounded: the stored row (100.56)
+        # and the wallet movement (100.555) disagreed and every refund left the
+        # customer a kobo ahead. Same rule as the app's common.http.parse_amount.
+        amount = router.parse_amount("100.555")
+        self.assertEqual(amount, Decimal("100.55"))
+        self.assertEqual(amount.as_tuple().exponent, -2)
+        self.assertEqual(router.parse_amount("1.2345k"), Decimal("1234.50"))
+        self.assertEqual(router.parse_amount("2,500.999"), Decimal("2500.99"))
+
+    def test_an_amount_below_one_kobo_is_refused(self):
+        self.assertIsNone(router.parse_amount("0.009"))
+
 
 class PastedTransferTests(TestCase):
     """"12300. Moniepoint 01827364728 cravings" opened the guided form instead.

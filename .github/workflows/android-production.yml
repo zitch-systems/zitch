@@ -52,7 +52,7 @@ jobs:
         run: |
           for check in 'Backend (Django)' 'Backend (PostgreSQL)' 'App (Expo)' 'Meta connector'; do
             conclusion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_SHA/check-runs?per_page=100" \
-              --jq "[.check_runs[] | select(.name == \"$check\")] | sort_by(.started_at) | last | .conclusion // \"missing\"")"
+              --jq "[.check_runs[] | select(.name == \"$check\" and .app.slug == \"github-actions\")] | sort_by(.started_at) | last | .conclusion // \"missing\"")"
             if [ "$conclusion" != "success" ]; then
               echo "Required check '$check' is $conclusion for $RELEASE_SHA" >&2
               exit 1

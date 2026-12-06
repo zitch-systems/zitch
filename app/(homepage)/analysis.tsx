@@ -19,6 +19,9 @@ const CATEGORY_LABEL: Record<string, string> = {
   dice: 'Betting',
   loan: 'Loan',
   fixed: 'Savings',
+  jamb: 'Exams',
+  remita: 'Remita',
+  card: 'Cards',
   deposit: 'Wallet funding',
   wallet: 'Other',
 };

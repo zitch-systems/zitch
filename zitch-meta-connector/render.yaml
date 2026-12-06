@@ -18,6 +18,10 @@ services:
     region: frankfurt
     runtime: node
     rootDir: zitch-meta-connector
+    # Deploy only after this commit's CI passes (the "Meta connector" job runs
+    # its tests and npm audit), like the banking services in the root
+    # render.yaml. The default, "commit", deployed even when that job failed.
+    autoDeployTrigger: checksPass
     # `starter`, not `free`: the free plan sleeps after 15 minutes idle, and
     # this connector's clients (ChatGPT and Claude custom connectors) expect
     # an HTTPS endpoint to respond promptly rather

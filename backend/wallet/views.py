@@ -702,6 +702,30 @@ def start_wema_identity(user, *, bvn="", nin=""):
               message=_otp_prompt(using_bvn))
 
 
+# Wrong bank codes allowed on one account-opening attempt before it is closed.
+# The bank's own limit is not documented, and the app and WhatsApp routes both
+# reach this function, so the cap lives here rather than in either caller.
+BANK_OTP_MAX_REJECTIONS = 5
+
+
+def _bank_otp_rejections(attempt) -> int:
+    """Count one rejected code against this initiation and return the total.
+
+    The key carries the attempt's expiry so a restart that the bank answers with
+    the same tracking id (update_or_create keeps the row) starts a fresh count.
+    """
+    from django.core.cache import cache
+
+    key = f"wema-otp-reject:{attempt.pk}:{int(attempt.expires_at.timestamp())}"
+    ttl = int(WEMA_ATTEMPT_TTL.total_seconds()) + 3600
+    cache.add(key, 0, ttl)
+    try:
+        return cache.incr(key)
+    except ValueError:  # evicted between add and incr
+        cache.set(key, 1, ttl)
+        return 1
+
+
 def complete_wema_provisioning(user, otp: str, tracking_id: str,
                                echoed_identity: str = "") -> tuple[dict, int]:
     """Validate a Wema account-creation OTP and finish provisioning: fetch and
@@ -744,6 +768,14 @@ def complete_wema_provisioning(user, otp: str, tracking_id: str,
         if attempt.otp_verified_at is None:
             val = wema_provider.validate_wallet_otp(user.phone or "", otp, tracking_id, bvn=using_bvn)
             if not val.get("success"):
+                # Only a code the bank answered and turned down counts; a gateway
+                # outage ("raw" absent) is not the customer guessing.
+                if "raw" in val and _bank_otp_rejections(attempt) >= BANK_OTP_MAX_REJECTIONS:
+                    attempt.expires_at = submitted_at
+                    attempt.save(update_fields=["expires_at"])
+                    log.warning("wema_otp_attempts_exhausted user=%s attempt=%s", user.id, attempt.pk)
+                    return {"success": False,
+                            "message": "Too many incorrect codes. Start account setup again."}, 400
                 return {"success": False, "message": val.get("message", "OTP verification failed")}, 502
             # A slow accepted response retains the valid submission timestamp.
             attempt.otp_verified_at = submitted_at
@@ -1283,7 +1315,9 @@ def _txn_row(t, review_kind=_REVIEW_UNSET) -> dict:
         "review_kind": review_kind,
         "status_message": ("We are confirming the provider's final outcome. Do not retry."
                            if under_review else ""),
-        "date": t.created.strftime("%Y-%m-%d %H:%M"),
+        # Lagos time, as every customer reads it. The stored time is UTC, so a raw
+        # strftime put every row an hour early (a 9:37 pm transfer read 8:37 pm).
+        "date": timezone.localtime(t.created).strftime("%Y-%m-%d %H:%M"),
         "reference": t.reference,
         "direction": t.direction,
         # The customer's own note. `note` is what a bank transfer stores

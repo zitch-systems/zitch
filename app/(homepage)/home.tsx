@@ -166,7 +166,9 @@ const ActivityRow = React.memo(({ txn, first, onSelect }: { txn: Txn; first: boo
   const tint = inflow ? 'rgba(0,181,29,.12)' : (ICON_COLORS[txn.icon] ? iconTint(ICON_COLORS[txn.icon], theme === 'dark') : c.surface3);
   const { state, label } = transactionStatusPresentation(txn.status);
   const tone = state === 'failed' ? c.red : state === 'pending' ? c.amber : c.ink3;
-  const amount = (inflow ? '+' : '-') + money(Math.abs(txn.amount));
+  // A failed transaction moved no money, so no +/- and the amount struck through.
+  const failed = state === 'failed';
+  const amount = (failed ? '' : inflow ? '+' : '-') + money(Math.abs(txn.amount));
   // "Today · 9:14am", not the server's raw "2026-11-15 08:14".
   const when = txn.ts != null ? whenLabel(txn.ts) : txn.detail;
   return (
@@ -181,7 +183,7 @@ const ActivityRow = React.memo(({ txn, first, onSelect }: { txn: Txn; first: boo
       </View>
       <View style={{ alignItems: 'flex-end', maxWidth: '45%' }}>
         <NText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
-          style={{ fontSize: 13.5, fontFamily: fontA.display, color: inflow ? c.lime : c.ink1, fontVariant: ['tabular-nums'] }}>{amount}</NText>
+          style={{ fontSize: 13.5, fontFamily: fontA.display, color: failed ? c.ink3 : inflow ? c.lime : c.ink1, fontVariant: ['tabular-nums'], textDecorationLine: failed ? 'line-through' : 'none' }}>{amount}</NText>
         <Text style={{ fontSize: 10.5, fontFamily: fontA.body, color: tone, marginTop: 2 }}>{label}</Text>
       </View>
       <ZIcon name="right" size={15} color={c.ink3} />

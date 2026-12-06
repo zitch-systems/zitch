@@ -55,7 +55,7 @@ class Command(BaseCommand):
             state__in=(Delivery.REVIEW, Delivery.EXHAUSTED),
             error_code__in=reasons,
             created__gte=timezone.now() - timedelta(hours=hours),
-        ).select_related("transaction").order_by("pk")
+        ).select_related("transaction", "notice").order_by("pk")
         if ids:
             rows = rows.filter(pk__in=ids)
         if options["channel"]:
@@ -64,6 +64,13 @@ class Command(BaseCommand):
         found = list(rows)
         for d in found:
             t = d.transaction
+            if t is None:
+                # A customer notice (wallet.notices), not a ledger movement.
+                self.stdout.write(
+                    f"delivery {d.pk}: {d.channel:<8} {d.state:<9} {d.error_code:<24} "
+                    f"notice {d.notice.kind} "
+                    f"queued {timezone.localtime(d.notice.created):%d %b %H:%M}")
+                continue
             self.stdout.write(
                 f"delivery {d.pk}: {d.channel:<8} {d.state:<9} {d.error_code:<24} "
                 f"{t.direction} N{t.amount} ref ...{t.reference[-6:]} "

@@ -50,8 +50,9 @@ PAGE = 100  # hard cap on list sizes; the SPA paginates client-side
 def login(request):
     """POST /api/ops/login/ {identifier, password} -> {token, role, caps, name}
 
-    Staff-only: a valid password on a non-staff account is still a 403, and the
-    failure is audited so brute-force attempts on operator accounts are visible.
+    Staff-only: a valid password on a non-staff account gets the same 401 as a
+    wrong one, and the failure is audited so brute-force attempts on operator
+    accounts are visible.
     """
     from common.http import mask_pii
     from common.ratelimit import clear_login_failures, login_locked, note_login_failure
@@ -75,8 +76,12 @@ def login(request):
         record_audit("ops.login_failed", target=mask_pii(ident), actor_type="system")
         return fail("Invalid credentials", status=401)
     if not (user.is_staff and user.is_active):
+        # Answered and counted exactly like a wrong password. A distinct reply
+        # told anyone with a customer's phone whether they had guessed that
+        # customer's password, on a budget apart from the customer lockout.
+        note_login_failure("ops", ident)
         record_audit("ops.login_denied", actor=user, target=mask_pii(ident))
-        return fail("Staff access required", status=403)
+        return fail("Invalid credentials", status=401)
     # Second factor, shared with /api/admin/ so the two operator surfaces cannot
     # diverge — an MFA gate on one login form and not the other is no gate at all.
     from admin_api.views import _mfa_login_error
@@ -139,7 +144,7 @@ def _user_row(u, links_by_user, wallets_by_user, cw_by_user) -> dict:
         "kyc": _kyc_level(u),
         "tier": u.tier,
         "status": "active" if u.is_active else "frozen",
-        "joined": u.date_joined.strftime("%b %Y"),
+        "joined": timezone.localtime(u.date_joined).strftime("%b %Y"),
         "wa": (link.status if link else "none"),
         "aiEnabled": bool(link and link.ai_enabled),
         "marketingOptIn": bool(link and link.marketing_opt_in),
@@ -559,7 +564,7 @@ def products(request):
             "rate": "",
             "outstanding": float(max(l.principal + l.interest - l.amount_repaid, 0)),
             "status": ("overdue" if l.status == Loan.ACTIVE and l.due_date < now else l.status),
-            "due": l.due_date.strftime("%b %d, %Y"),
+            "due": timezone.localtime(l.due_date).strftime("%b %d, %Y"),
             "user_id": l.user_id,
         }
         for l in Loan.objects.select_related("user").order_by("-created")[:PAGE]
@@ -570,7 +575,7 @@ def products(request):
             "user": (f"{s.user.first_name} {s.user.last_name}".strip() or s.user.username),
             "principal": float(s.principal),
             "rate": f"{s.rate * 100:.1f}% p.a.",
-            "maturity": s.matures_at.strftime("%b %d, %Y"),
+            "maturity": timezone.localtime(s.matures_at).strftime("%b %d, %Y"),
             "payout": float(s.principal + s.interest),
             "status": ("paid" if s.paid_out else ("matured" if s.matures_at <= now else "active")),
         }
@@ -736,7 +741,7 @@ def broadcasts(request):
             "template": b.template_name,
             "category": b.category,
             "status": b.status,
-            "created": b.created.strftime("%b %d, %Y"),
+            "created": timezone.localtime(b.created).strftime("%b %d, %Y"),
             "by": (b.created_by.email or b.created_by.username) if b.created_by else "system",
             "queued": b.count_queued, "sent": b.count_sent, "delivered": b.count_delivered,
             "read": b.count_read, "failed": b.count_failed, "unknown": b.count_unknown,

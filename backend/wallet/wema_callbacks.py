@@ -262,8 +262,24 @@ def wema_callback(kind: str, token_required: bool = True):
                 request.wema_face_browser_origin = _face_browser_origin(request)
             if not allowed:
                 log.warning("wema_cb_bad_ip kind=%s ip=%s", kind, ip)
-                alert("Wema callback from unexpected source IP", level="warning",
-                      kind=kind, ip=ip)
+                if token_required:
+                    # The secret token was right, so this is almost certainly the bank
+                    # calling from an address not yet allowed. The bank does not resend:
+                    # on 2 Dec 2026 a transaction callback from its new gateway was
+                    # refused this way and the purchase it settled stayed Pending for
+                    # days, while a warning nobody was emailed sat in the log. Email
+                    # it at once, once per address.
+                    alert("Wema callback refused: right token, unlisted source IP. The bank "
+                          "does not resend, so whatever it reported is lost",
+                          level="error", kind=kind, ip=ip, dedupe=f"wema-callback-ip:{ip}",
+                          next_step="Confirm the address with Wema and add it to "
+                                    "WEMA_CALLBACK_IPS. A purchase left Pending by it: "
+                                    "python manage.py resolve_vas_purchase --reference <ref>")
+                else:
+                    # Anyone can reach an untokened route, so its refusals stay out of
+                    # the operator's inbox.
+                    alert("Wema callback from unexpected source IP", level="warning",
+                          kind=kind, ip=ip)
                 record_webhook(source, outcome=WebhookEvent.REJECTED_IP,
                                http_status=403, remote_ip=ip)
                 return JsonResponse({"message": "Forbidden"}, status=403)
@@ -474,6 +490,14 @@ def wema_account_callback(request):
         finish_pending_identities(user)
     except Exception:  # noqa: BLE001 — the durable attempt remains retryable
         log.exception("wema_callback_identity_completion_failed user=%s", user.id)
+
+    if outcome == "provisioned":
+        # The chat told this customer "we'll message you here as soon as it's
+        # ready" and nothing else is listening when the bank sends the number.
+        # Queued once per account number, so a repeated callback adds nothing.
+        from .services import notify_funding_account_reconnected
+
+        notify_funding_account_reconnected(user)
 
     log.info("wema_account_cb user=%s nuban=%s outcome=%s bank_status=%s",
              user.id, mask_pii(nuban), outcome, status)
@@ -1182,8 +1206,9 @@ def wema_face_callback(request, state=""):
                     request.wema_action = "deferred:provider_unreachable"
                     log.warning("wema_face_browser_correlation_unconfirmed user=%s kind=%s",
                                 user.id, kind)
-                    user_id = user.id
-                    db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(user_id, kind))
+                    user_id, session_id = user.id, session.pk
+                    db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(
+                        user_id, kind, correlation=correlation, session_id=session_id))
                     return JsonResponse({"status": True}, status=200)
                 session.status = WemaFaceSession.FAILED
                 session.save(update_fields=["status", "updated"])
@@ -1329,27 +1354,22 @@ def _reconnect_existing_customer(user_id: int, kind: str) -> None:
         log.warning("wema_face_existing_notify_failed user=%s", user_id, exc_info=True)
 
 
-def _tell_whatsapp_face_retry(user_id: int, kind: str) -> None:
+def _tell_whatsapp_face_retry(user_id: int, kind: str, *, correlation: str = "",
+                              session_id=None) -> None:
     """The face check finished but the bank could not be reached to confirm it.
 
     Without this the customer, who did everything right, hears nothing: the
     callback answers 200 either way. Their session is left open, so the link they
-    already have works again once the bank answers."""
+    already have works again once the bank answers. Sent through the outbox
+    (``wallet.notices``): once per face check, retried on a Meta error, and
+    dropped if the bank confirms the check before it goes out."""
     from accounts.models import User
-    from whatsapp.models import WhatsAppLink
+
+    from .notices import queue_face_retry
 
     try:
         user = User.objects.get(pk=user_id)
-        msisdn = (WhatsAppLink.objects
-                  .filter(user=user, status=WhatsAppLink.ACTIVE)
-                  .exclude(wa_msisdn="")
-                  .values_list("wa_msisdn", flat=True).first())
-        if not msisdn:
-            return
-        from whatsapp.router import reply
-        reply(msisdn, f"⚠️ Our partner bank could not confirm your {kind.upper()} face check just now. "
-                      "Nothing was lost - open the same face check link again in a few minutes. "
-                      "If the link has expired, reply *6* for a new one.")
+        queue_face_retry(user, kind, correlation=correlation, session_id=session_id)
     except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
         log.warning("wa_face_retry_notify_failed user=%s", user_id, exc_info=True)
 
@@ -1495,13 +1515,16 @@ def settle_address_verification(account: str, outcome: str) -> str:
         log.warning("wema_address_cb_no_request user=%s outcome=%s", user.pk, outcome)
         return "no_pending_request"
     if outcome == "rejected":
+        refused_at = timezone.now()
         User.objects.filter(pk=user.pk).update(
             address_verification_pending=False, tier3_review="rejected",
-            tier3_review_at=timezone.now())
+            tier3_review_at=refused_at)
         # A refusal is the one result the customer is told about; a pass is
-        # silent and Tier 3 applies when they tap it (17 Nov 2026).
-        from whatsapp.verification_web import notify_tier3_refused
-        notify_tier3_refused(user)
+        # silent and Tier 3 applies when they tap it (17 Nov 2026). It arrives
+        # long after they last wrote, so it goes through the outbox, which
+        # sends the approved template once their 24-hour window has closed.
+        from .notices import queue_tier3_refused
+        queue_tier3_refused(user, refused_at)
         return "rejected"
     if outcome != "verified":
         return "unclear"

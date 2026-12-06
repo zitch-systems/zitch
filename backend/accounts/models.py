@@ -950,7 +950,22 @@ class KnownDevice(models.Model):
 
     Rows are written by `common.risk.remember_device` on first sight and refreshed at
     most hourly, so this does not become a write per API call.
+
+    `enrolment` records how the device came to be remembered. A device let in
+    without a face check only because the new-device check was suspended
+    (settings.NEW_DEVICE_SIGNIN_FACE_CHECK off) is not trusted once the check is
+    back: it is checked like a new device, and passing makes it trusted. Rows from
+    before this was recorded are LEGACY and stay trusted, as they always were.
     """
+
+    LEGACY = ""                          # remembered before enrolment was recorded
+    SIGNUP = "signup"                    # the phone whose SMS code created the account
+    FACE_CHECK = "face_check"            # passed the new-device face check
+    NOT_REQUIRED = "not_required"        # no check was due: first device, or none can run
+    CHECK_SUSPENDED = "check_suspended"  # let in unchecked because the check was off
+    ENROLMENT_CHOICES = [(LEGACY, "Before enrolment was recorded"), (SIGNUP, "Sign-up"),
+                         (FACE_CHECK, "Face check"), (NOT_REQUIRED, "No check due"),
+                         (CHECK_SUSPENDED, "Check suspended")]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                              related_name="known_devices")
@@ -963,12 +978,21 @@ class KnownDevice(models.Model):
     last_ip = models.CharField(max_length=64, blank=True, default="")
     first_seen = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(auto_now_add=True)
+    # db_default too: the release still serving during a deploy inserts rows
+    # without this column, and they must land as LEGACY, as they would have.
+    enrolment = models.CharField(max_length=16, blank=True, default=LEGACY, db_default=LEGACY,
+                                 choices=ENROLMENT_CHOICES)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["user", "device_id"], name="uniq_user_device"),
         ]
         indexes = [models.Index(fields=["user", "-last_seen"], name="device_user_seen_idx")]
+
+    @property
+    def trusted(self) -> bool:
+        """Known for the new-device sign-in check (see `enrolment`)."""
+        return self.enrolment != self.CHECK_SUSPENDED
 
     def __str__(self):
         return f"u_{self.user_id} {self.device_id[:12]} {self.model}"

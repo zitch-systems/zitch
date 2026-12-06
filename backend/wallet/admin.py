@@ -159,6 +159,9 @@ class TransactionAlertDeliveryAdmin(_ReadOnlyMoneyAdmin):
 
     @admin.display(description="Reference")
     def ledger_reference(self, obj):
+        if obj.transaction_id is None:
+            # A customer notice (wallet.notices), not a ledger movement.
+            return f"notice {obj.notice_id}: {obj.notice.kind}" if obj.notice_id else "-"
         return obj.transaction.reference
 
 

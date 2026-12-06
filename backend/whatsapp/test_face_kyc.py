@@ -17,7 +17,7 @@ from wallet.models import WemaFaceSession
 from wallet.services import get_or_create_wallet
 
 from . import router
-from .models import PendingAction, WhatsAppLink
+from .models import PendingAction, WaMessageLog, WhatsAppLink
 
 User = get_user_model()
 MSISDN = "2348011113333"
@@ -259,6 +259,45 @@ class FaceCallbackNotifiesChatTests(TestCase):
         self.assertIn("needs review", message)
         self.assertNotIn("account is being created", message)
         self.assertNotIn("SMS code already sent", message)
+
+    def test_the_retry_message_names_the_reply_that_sends_a_new_face_link(self):
+        """Menu option 6 is Add money. The word that gets a new face check is
+        *verify*: it opens identity verification, which offers the face check."""
+        from wallet.wema_callbacks import _tell_whatsapp_face_retry
+        user = _user()
+        user.bvn_verified = user.nin_verified = False
+        user.bvn_hash = ""
+        user.tier = 0
+        user.save(update_fields=["bvn_verified", "nin_verified", "bvn_hash", "tier"])
+        WaMessageLog.objects.create(msisdn=MSISDN, direction=WaMessageLog.IN, text="hi")
+        with patch("whatsapp.router.reply") as reply, self.captureOnCommitCallbacks(execute=True):
+            _tell_whatsapp_face_retry(user.id, "bvn", correlation="c-1")
+        text = reply.call_args.args[1]
+        self.assertIn("reply *verify* for a new one", text)
+        self.assertNotIn("*6*", text)
+        with patch.object(router, "_face_step_available", return_value=True), \
+                patch.object(router, "reply"), \
+                patch.object(router, "reply_buttons") as buttons:
+            router.handle_inbound(MSISDN, "verify")
+        self.assertIn("bvn_face", [choice for choice, _label in buttons.call_args.args[2]])
+
+    def test_the_retry_message_is_sent_once_per_check_and_as_the_template_once_the_window_closed(self):
+        """The bank's answer can come after the customer's 24-hour window, and a
+        repeated callback must not repeat the message."""
+        from wallet.wema_callbacks import _tell_whatsapp_face_retry
+        user = _user()
+        with patch("whatsapp.router.reply") as reply, \
+                patch("whatsapp.router.reply_template",
+                      return_value={"success": True, "message_id": "wamid.F"}) as template, \
+                self.captureOnCommitCallbacks(execute=True):
+            _tell_whatsapp_face_retry(user.id, "bvn", correlation="c-2")
+            _tell_whatsapp_face_retry(user.id, "bvn", correlation="c-2")
+        reply.assert_not_called()
+        template.assert_called_once()
+        summary, reference = template.call_args.args[2]
+        self.assertIn("could not confirm your BVN face check", summary)
+        self.assertIn("reply verify", summary)
+        self.assertEqual(reference, "BVN face check")
 
     def test_verified_face_without_account_does_not_restart_identity_flow(self):
         from datetime import timedelta

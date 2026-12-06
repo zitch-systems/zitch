@@ -63,7 +63,7 @@ def verify_exam(request):
     res = vtu_verify_customer(_service(product), profile)
     if not res.get("success"):
         return fail(res.get("message") or "Could not verify this JAMB Profile ID")
-    return ok(customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""))
+    return ok(success=True, customer_name=res.get("customer_name", ""), name=res.get("customer_name", ""))
 
 
 @api

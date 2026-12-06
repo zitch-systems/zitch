@@ -5,10 +5,16 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel superseded runs so a burst of pushes doesn't stack up Actions minutes.
+# Cancel superseded runs on pull requests so a burst of pushes doesn't stack up
+# Actions minutes. On main every commit gets its own group, so its run starts at
+# once and is never cancelled. Render deploys a main commit when its checks pass:
+# - a cancelled run leaves that commit undeployed (when #829 and #828 merged 9
+#   seconds apart, #829's run was cancelled and neither deployed);
+# - a run queued behind another has no checks yet, and Render deployed #831's
+#   merge commit 23 seconds after the push, before CI had started.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

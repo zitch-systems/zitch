@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 
 
 class ReadinessTests(TestCase):
@@ -37,3 +37,27 @@ class ReadinessTests(TestCase):
         response = self.client.get("/readyz")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"status": False, "db": False, "cache": None})
+
+
+class ProbesSkipHttpsRedirectTests(TestCase):
+    """Render probes over plain HTTP and counts a 3xx as healthy, so a probe that
+    is redirected to HTTPS passes without running any check at all."""
+
+    @override_settings(SECURE_SSL_REDIRECT=True, REQUIRE_SHARED_CACHE=False)
+    def test_readyz_answers_over_plain_http(self):
+        response = Client().get("/readyz")
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()["db"], True)
+
+    @override_settings(SECURE_SSL_REDIRECT=True, REQUIRE_SHARED_CACHE=False)
+    @patch("zitch_api.urls._database_ready", return_value=False)
+    def test_readyz_failure_reaches_the_probe_over_plain_http(self, _database):
+        self.assertEqual(Client().get("/readyz").status_code, 503)
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_healthz_answers_over_plain_http(self):
+        self.assertEqual(Client().get("/healthz").status_code, 200)
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_other_paths_still_redirect(self):
+        self.assertEqual(Client().get("/api/").status_code, 301)

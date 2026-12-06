@@ -79,7 +79,30 @@ class AdminApiTests(TestCase):
         self.customer.set_password("pw12345"); self.customer.save()
         res = self.client.post("/api/admin/login", data=json.dumps(
             {"username": "ada", "password": "pw12345"}), content_type="application/json")
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 401)
+        self.assertNotIn("token", res.json())
+        self.assertTrue(AuditLog.objects.filter(action="admin.login_denied").exists())
+
+    @override_settings(RATELIMIT_ENABLE=True)
+    def test_a_customers_right_password_looks_exactly_like_a_wrong_one(self):
+        """Otherwise this form tells anyone whether they have guessed a customer's
+        password, on a budget separate from the customer sign-in lockout."""
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.customer.set_password("pw12345"); self.customer.save()
+
+        def login(password):
+            res = self.client.post("/api/admin/login", data=json.dumps(
+                {"username": "ada@x.test", "password": password}), content_type="application/json")
+            return res.status_code, res.json()
+
+        self.assertEqual(login("pw12345"), login("not-it"))
+        # It also counts toward the lockout, as a wrong password does.
+        for _ in range(5):
+            login("pw12345")
+        self.assertEqual(login("pw12345")[0], 429)
 
     def test_operator_json_boundary_rejects_wrong_type_and_oversize(self):
         self.admin.set_password("pw12345"); self.admin.save()

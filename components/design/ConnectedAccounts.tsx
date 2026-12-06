@@ -113,7 +113,8 @@ const LinkedBankCard = ({ a, onRefresh, refreshing, onOpen }: { a: Linked; onRef
           <Text numberOfLines={1} style={{ fontSize: 13.5, fontFamily: font.bold, color: c.ink1 }}>{a.bank_name || 'Bank'}</Text>
           <Text numberOfLines={1} style={{ fontSize: 11.5, color: c.ink3, fontFamily: font.medium, fontVariant: ['tabular-nums'] }}>{a.account_number}</Text>
         </Pressable>
-        <Pressable onPress={onRefresh} hitSlop={8} style={{ width: 28, height: 28, borderRadius: 9, backgroundColor: c.surface3, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={onRefresh} hitSlop={8} accessibilityRole="button" accessibilityLabel="Refresh linked accounts" accessibilityState={{ busy: refreshing }}
+          style={{ width: 28, height: 28, borderRadius: 9, backgroundColor: c.surface3, alignItems: 'center', justifyContent: 'center' }}>
           {refreshing ? <LoadingMark size={18} /> : <ZIcon name="convert" size={15} color={c.ink2} />}
         </Pressable>
       </View>
