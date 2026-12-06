@@ -97,10 +97,13 @@ if [ -n "${DJANGO_SUPERUSER_PASSWORD:-}" ]; then
     PASSWORD_MODE=""
     echo "==> WARNING: Explicit operator password recovery reset requested. Set DJANGO_SUPERUSER_RESET_PASSWORD=false immediately after this deploy."
   fi
+  # The password is passed by variable NAME and read from the environment by
+  # seed_ops. Never pass "$DJANGO_SUPERUSER_PASSWORD" as an argument: argv is
+  # visible to every other process on the instance (ps, /proc/<pid>/cmdline).
   python manage.py seed_ops \
     --username "$ADMIN_USERNAME" \
     --role super_admin \
-    --password "$DJANGO_SUPERUSER_PASSWORD" \
+    --password-env DJANGO_SUPERUSER_PASSWORD \
     --email "${DJANGO_SUPERUSER_EMAIL:-admin@zitch.ng}" \
     $PASSWORD_MODE
   echo "==> Operator bootstrap OK. Sign in at /portal/ as '$ADMIN_USERNAME' (or its email) with DJANGO_SUPERUSER_PASSWORD."

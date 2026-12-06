@@ -643,6 +643,83 @@ class SeedOpsCommandTests(TestCase):
             call_command("seed_ops", username="zoe", role="finance")
         self.assertFalse(User.objects.filter(username="zoe").exists())
 
+    def test_password_is_read_from_the_named_environment_variable(self):
+        import os
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        with mock.patch.dict(os.environ, {"DJANGO_SUPERUSER_PASSWORD": "Env#bootstrap1"}):
+            call_command("seed_ops", username="zoe", role="super_admin",
+                         password_env="DJANGO_SUPERUSER_PASSWORD")
+        user = User.objects.get(username="zoe")
+        self.assertTrue(user.is_superuser and user.check_password("Env#bootstrap1"))
+
+    def test_password_env_through_argv_never_carries_the_password(self):
+        """The deploy script's exact argv: the variable NAME, not its value."""
+        import os
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        argv = ["--username", "admin", "--role", "super_admin",
+                "--password-env", "DJANGO_SUPERUSER_PASSWORD",
+                "--email", "owner@zitch.ng", "--preserve-existing-password"]
+        with mock.patch.dict(os.environ, {"DJANGO_SUPERUSER_PASSWORD": "Env#bootstrap1"}):
+            call_command("seed_ops", *argv)
+        self.assertNotIn("Env#bootstrap1", " ".join(argv))
+        self.assertTrue(User.objects.get(username="admin").check_password("Env#bootstrap1"))
+
+    def test_password_env_unset_or_empty_is_refused_without_creating(self):
+        import os
+        from unittest import mock
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        for env in ({}, {"OPS_BOOTSTRAP_PW": ""}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                if not env:
+                    os.environ.pop("OPS_BOOTSTRAP_PW", None)  # restored by patch.dict
+                with self.assertRaisesMessage(CommandError, "OPS_BOOTSTRAP_PW is unset or empty"):
+                    call_command("seed_ops", username="zoe", role="finance",
+                                 password_env="OPS_BOOTSTRAP_PW")
+        self.assertFalse(User.objects.filter(username="zoe").exists())
+
+    def test_password_and_password_env_are_exclusive(self):
+        import os
+        from unittest import mock
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with mock.patch.dict(os.environ, {"OPS_BOOTSTRAP_PW": "Env#bootstrap1"}), \
+                self.assertRaises(CommandError):
+            call_command("seed_ops", username="zoe", role="finance",
+                         password="Arg#pass1", password_env="OPS_BOOTSTRAP_PW")
+        self.assertFalse(User.objects.filter(username="zoe").exists())
+
+    def test_preserve_existing_password_applies_to_password_env(self):
+        import os
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        call_command("seed_ops", username="zoe", role="super_admin", password="First#pass1")
+        with mock.patch.dict(os.environ, {"DJANGO_SUPERUSER_PASSWORD": "Stale#bootstrap2"}):
+            call_command("seed_ops", username="zoe", role="super_admin",
+                         password_env="DJANGO_SUPERUSER_PASSWORD",
+                         preserve_existing_password=True)
+        self.assertTrue(User.objects.get(username="zoe").check_password("First#pass1"))
+
+    def test_deploy_script_passes_the_bootstrap_password_by_name_only(self):
+        from pathlib import Path
+
+        predeploy = (Path(__file__).resolve().parents[1] / "predeploy.sh").read_text()
+        self.assertIn("--password-env DJANGO_SUPERUSER_PASSWORD", predeploy)
+        self.assertNotIn('--password "$DJANGO_SUPERUSER_PASSWORD"', predeploy)
+        self.assertNotRegex(predeploy, r"--password\s+\"?\$")
+
     def test_role_update_removes_stale_superuser_and_group_privileges(self):
         from django.core.management import call_command
 
