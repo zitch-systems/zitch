@@ -1148,6 +1148,9 @@ def _handle_flow_request(payload: dict) -> dict:
         from .router import _onboard_to
         _onboard_to(ob, ob.step)
         if action == "data_exchange":
+            reopened = _reopened_signup_card(ob, payload.get("screen"), data)
+            if reopened is not None:
+                return reopened
             # Which page submitted is the onboarding's STEP, not the shape of
             # the posted data - same rule as the money session's dispatch.
             if ob.step == FLOW_PRIVACY_STATE:
@@ -1393,6 +1396,34 @@ def _privacy_screen() -> dict:
     return {"screen": PRIVACY_NOTICE,
             "data": {"privacy_url": links.get("PRIVACY", ""),
                      "terms_url": links.get("TERMS", "")}}
+
+
+def _reopened_signup_card(ob, source, data: dict) -> dict | None:
+    """Answer a signup card reopened after the signup moved past its first page.
+
+    Signup cards open with flow_action=navigate: WhatsApp renders the first page
+    from the message itself, so an old card always reopens on it, whatever step
+    the signup has since reached. Dispatching that submit by the STEP answered
+    PRIVACY_NOTICE with VERIFY_PASSWORD - a route the published Flow refuses -
+    and the customer who came back to finish was shown "Something went wrong"
+    on every tap (6 Dec 2026). Returns None for an ordinary submit.
+    """
+    entry_steps = {PRIVACY_NOTICE: FLOW_PRIVACY_STATE,
+                   SIGNUP_SCREEN: FLOW_SIGNUP_STATE, SIGNUP_DETAILS: FLOW_SIGNUP_STATE}
+    owner = entry_steps.get(source)
+    if owner is None or owner == ob.step:
+        return None
+    if source == PRIVACY_NOTICE and ob.step == FLOW_SIGNUP_STATE:
+        # Consent given, form not yet sent: the notice routes to the form, so
+        # this card can simply carry on.
+        return _submit_privacy_consent(ob, data)
+    log.info("wa_signup_card_reopened from=%s", _screen_label(source))
+    from .router import send_signup_resume
+    if send_signup_resume(ob):
+        return _success_screen("Your sign-up is already further along. Close this form and "
+                               "tap *Continue sign-up* in the chat to pick up where you left off.")
+    return _success_screen("Your sign-up is saved. Close this form and send any message in "
+                           "the chat to continue where you left off.")
 
 
 def _submit_privacy_consent(ob, data: dict) -> dict:
