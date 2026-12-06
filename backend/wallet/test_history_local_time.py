@@ -6,6 +6,7 @@ receipt said 9:37 pm.
 """
 from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import TestCase
 
@@ -19,11 +20,14 @@ class HistoryLocalTimeTests(TestCase):
         self.user, _ = make_user("08015550002", "localtime@zitch.test")
 
     def txn(self, at):
-        txn = Transaction.objects.create(
-            user=self.user, service="Transfer to ADA EZE", amount=Decimal("289.00"),
-            direction=Transaction.OUT, transaction_status=Transaction.SUCCESS, reference="ZTCHTIME1")
-        Transaction.objects.filter(pk=txn.pk).update(created=at)
+        # Ledger rows are immutable on PostgreSQL (a trigger refuses updates to
+        # `created`), so the row is written with the clock set to `at`.
+        with patch("django.utils.timezone.now", return_value=at):
+            txn = Transaction.objects.create(
+                user=self.user, service="Transfer to ADA EZE", amount=Decimal("289.00"),
+                direction=Transaction.OUT, transaction_status=Transaction.SUCCESS, reference="ZTCHTIME1")
         txn.refresh_from_db()
+        self.assertEqual(txn.created, at)
         return txn
 
     def test_an_evening_transfer_reads_lagos_time(self):
