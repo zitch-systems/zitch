@@ -1318,14 +1318,18 @@ def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
     the outcome. On success `receipt(txn, result)` returns ``(title, rows)`` and we
     send a branded, downloadable receipt JPEG. Returns the outcome text (also used
     verbatim on the secure Flow's success screen)."""
-    if current_total is not None and current_total != amount:
-        from wallet.models import Transaction
+    from wallet.models import Transaction
 
-        prior = Transaction.objects.filter(user=user, idempotency_key=f"wa-{pa.id}").first()
-        if prior is not None:
-            return _vtu_outcome(
-                pa, user, msisdn, amount, label, prior,
-                _stored_provider_result(prior), receipt, replay=True)
+    # Replay the ledger before anything that can have changed since the first
+    # run, as _exec_transfer does. A retried job's own completed purchase now
+    # counts toward the daily cap and the velocity brake; checking those first
+    # called airtime the customer had received a failure.
+    prior = Transaction.objects.filter(user=user, idempotency_key=f"wa-{pa.id}").first()
+    if prior is not None:
+        return _vtu_outcome(
+            pa, user, msisdn, amount, label, prior,
+            _stored_provider_result(prior), receipt, replay=True)
+    if current_total is not None and current_total != amount:
         _clear_actions(msisdn)
         line = "The bill total changed. Nothing was charged. Start again to review the new total."
         reply(msisdn, line)
@@ -1372,8 +1376,6 @@ def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
         reply(msisdn, line)
         return Outcome(line, OUTCOME_FAILED)
     except DuplicateTransaction:
-        from wallet.models import Transaction
-
         prior = Transaction.objects.filter(
             user=user, idempotency_key=f"wa-{pa.id}").first()
         if prior is not None:
@@ -3111,6 +3113,17 @@ def run_flow_execution(pa: PendingAction, user) -> str:
             live.delete()
             return Outcome(_UNLINKED_CHANNEL, OUTCOME_FAILED)
 
+        # Claim it before the lock is released. The app hand-off (and inline
+        # mode) arrives here still armed, and the bank call below takes seconds:
+        # a chat message handled meanwhile by the worker must see an authorised
+        # payment, not an unconfirmed action that "cancel" may delete and answer
+        # "cancelled", or a timeout may announce as "nothing was charged".
+        was_executing = live.state == EXECUTING_STATE
+        if not was_executing:
+            live.state = EXECUTING_STATE
+            live.expires_at = timezone.now() + EXECUTION_TTL
+            live.save(update_fields=["state", "expires_at"])
+
         proof = getattr(pa, "_unlock_proof", None)
         if proof is not None:
             live._unlock_proof = proof
@@ -3122,7 +3135,7 @@ def run_flow_execution(pa: PendingAction, user) -> str:
     # Unlock also binds the proof to the exact active WhatsApp link
     # and credential snapshot. Its executor marks the session only after those
     # checks, so a revoked old link cannot authenticate a replacement link.
-    if (pa.action_type != "unlock" and pa.state != EXECUTING_STATE
+    if (pa.action_type != "unlock" and not was_executing
             and _channel_linked(user, pa.msisdn)):
         _mark_verified(pa.msisdn)
     executors = {

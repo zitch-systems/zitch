@@ -182,3 +182,33 @@ class DuplicateMoneyOutcomeTests(TestCase):
         self.assertIn("do not pay again", outcome.lower())
         provider_call.assert_not_called()
         receipt.assert_not_called()
+
+    def test_a_retried_vtu_job_replays_its_purchase_before_any_limit_check(self):
+        """5 Dec 2026 audit: the worker retries a job whose purchase completed
+        but whose action was not retired (a crash before the receipt). The
+        purchase itself now counts toward the daily cap and the velocity brake,
+        so re-checking those first answered "limit exceeded" - a failure, for
+        airtime the customer had already received and paid for."""
+        gates = (
+            ("send_limit_error", "Above your per-transaction limit"),
+            ("daily_limit_error", "Daily bill limit reached"),
+            ("velocity_exceeded", True),
+        )
+        for index, (gate, refusal) in enumerate(gates):
+            with self.subTest(gate=gate):
+                pa = self._vtu_action()
+                pa.msisdn = f"{MSISDN[:-1]}{index + 6}"
+                pa.save(update_fields=["msisdn"])
+                self._ledger(pa, Transaction.SUCCESS, service="Airtime - MTN",
+                             meta={"phone": "08030000000"})
+                provider_call = Mock()
+                with patch.object(router, gate, return_value=refusal), \
+                        patch.object(router, "reply"), patch.object(router, "_limit_reply"), \
+                        patch.object(router, "reply_receipt") as receipt:
+                    outcome = router._run_vtu(
+                        pa, self.user, pa.msisdn, Decimal("500"), "Airtime - MTN",
+                        provider_call, Mock(return_value=("Airtime receipt", [])))
+                self.assertEqual(outcome.status, router.OUTCOME_SUCCESS)
+                self.assertIn("already completed", outcome.lower())
+                receipt.assert_called_once()
+                provider_call.assert_not_called()

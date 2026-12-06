@@ -383,7 +383,7 @@ class VerifyPasswordTests(FlowContractMixin, TestCase):
 
         with patch("whatsapp.router.reply") as reply:
             handle_inbound(NEW_MSISDN, self.code)
-        self.assertIn("secure screen", reply.call_args[0][1])
+        self.assertIn("Delete for everyone", reply.call_args[0][1])
         self.assertTrue(WaOnboarding.objects.filter(step=flows.FLOW_VERIFY_PW_STATE).exists())
 
 

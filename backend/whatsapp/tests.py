@@ -2659,7 +2659,7 @@ class ChatSignupEntryTests(TestCase):
         self.inbound("what now?", "nudge-1", msisdn=m)
 
         reply = self.last_reply(m)
-        self.assertIn("secure screen", reply)
+        self.assertIn("Continue sign-up", reply)
         self.assertIn("Where you are", reply)
         self.assertIn("✅ Your name", reply)
         self.assertIn("✅ Email address", reply)

@@ -23,6 +23,7 @@ from django.test import Client, TestCase, override_settings
 
 from accounts.models import AccessToken
 from transfers.models import Bank
+from wallet.models import Transaction
 from wallet.services import credit, get_or_create_wallet
 
 from .flows import FLOW_PIN_STATE, resolve_approve_token, sign_approve_token
@@ -458,3 +459,80 @@ class UnlinkRetiresArmedActionsTests(TestCase):
         self.assertEqual(link.status, WhatsAppLink.ACTIVE)
         self.assertFalse(WhatsAppLink.objects.filter(user=self.user, wa_msisdn=MSISDN).exists())
         self.assertIsNone(resolve_approve_token(handoff))
+
+
+@override_settings(WHATSAPP=_WA_ON)
+class ApprovalInFlightTests(TestCase):
+    """5 Dec 2026 audit: the app hand-off ran the payment while the action still
+    looked unconfirmed. The bank call takes seconds, and a chat message handled in
+    that window (by the worker, another process) saw an armed action: "cancel"
+    deleted it and answered "cancelled", and an expired window was announced as
+    "nothing was charged" - while the money left in the same moment."""
+
+    def setUp(self):
+        self.client = Client()
+        Bank.objects.create(code="gtb", name="GTBank", bank_code="058", color="#e30613", active=True)
+        self.user, self.token = _user()
+        self.pa = _armed_transfer(self.user)
+        self.handoff = sign_approve_token(self.pa)
+
+    def approve_while_chatting(self, text, *, expire_first=False):
+        from unittest.mock import patch
+
+        from . import router
+
+        chat, real = [], router.execute_payout
+
+        def payout(*args, **kwargs):
+            if expire_first:
+                PendingAction.objects.filter(pk=self.pa.pk).update(
+                    expires_at=timezone.now() - timedelta(seconds=1))
+            with patch("whatsapp.router.reply", side_effect=lambda m, t, **k: chat.append(t)):
+                router.handle_inbound(MSISDN, text)
+            return real(*args, **kwargs)
+
+        with patch("whatsapp.router.execute_payout", side_effect=payout):
+            res = self.client.post("/api/whatsapp/approve/execute/", data=json.dumps(
+                {"access_token": self.token, "token": self.handoff, "transaction_pin": "1234"}),
+                content_type="application/json")
+        return res, "\n".join(chat)
+
+    def ledger(self):
+        return Transaction.objects.get(user=self.user, idempotency_key=f"wa-{self.pa.pk}")
+
+    def test_cancel_while_the_bank_call_runs_does_not_claim_a_cancellation(self):
+        res, chat = self.approve_while_chatting("cancel")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.ledger().transaction_status, Transaction.SUCCESS)
+        self.assertNotIn("okay, cancelled", chat.lower())
+        self.assertIn("already processing", chat)
+
+    def test_a_window_that_closes_mid_payment_is_not_reported_as_nothing_charged(self):
+        _, chat = self.approve_while_chatting("balance", expire_first=True)
+        self.assertEqual(self.ledger().transaction_status, Transaction.SUCCESS)
+        self.assertNotIn("nothing was charged", chat)
+
+    def test_a_crash_after_the_debit_hands_the_payment_to_the_worker(self):
+        """Before, the action stayed armed: re-approvable, and once expired it was
+        announced as "nothing was charged" over a payment that had gone."""
+        from unittest.mock import patch
+
+        from .jobs import process_inbound_message
+        from .models import WaMessageLog
+        from .router import EXECUTING_STATE
+
+        with patch("whatsapp.router._transfer_outcome", side_effect=RuntimeError("receipt crashed")):
+            res = self.client.post("/api/whatsapp/approve/execute/", data=json.dumps(
+                {"access_token": self.token, "token": self.handoff, "transaction_pin": "1234"}),
+                content_type="application/json")
+        self.assertEqual(res.status_code, 502)
+        self.assertEqual(PendingAction.objects.get(pk=self.pa.pk).state, EXECUTING_STATE)
+        self.assertIsNone(resolve_approve_token(self.handoff))
+        job = WaMessageLog.objects.get(wa_message_id=f"flowexec-{self.pa.pk}")
+        sent = []
+        with patch("whatsapp.router.reply", side_effect=lambda m, t, **k: sent.append(t)), \
+             patch("whatsapp.router.reply_receipt", side_effect=lambda m, t, *a, **k: sent.append(t)):
+            self.assertEqual(process_inbound_message(job.pk), "processed")
+        self.assertFalse(PendingAction.objects.filter(pk=self.pa.pk).exists())
+        self.assertEqual(self.ledger().transaction_status, Transaction.SUCCESS)
+        self.assertEqual(get_or_create_wallet(self.user).balance, Decimal("45000") - BANK_FEE_5K)

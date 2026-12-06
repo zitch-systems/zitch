@@ -771,6 +771,38 @@ def approve_preview(request):
               return_to=f"https://wa.me/{number}" if number else "")
 
 
+def _finish_in_worker(action_id: int) -> None:
+    """An approval that raised after its PIN passed is an authorised action of
+    unknown outcome (run_flow_execution claimed it before running it). Hand it to
+    the durable worker, whose executors replay from the ledger by the action's
+    key, so the customer gets the real result in the chat instead of an action
+    that says "processing" until it is forgotten. An unlock moves no money and
+    has no proof the worker could re-check: it is dropped and can be repeated."""
+    import logging
+
+    from .jobs import enqueue_flow_execution
+    from .models import PendingAction
+    from .router import EXECUTING_STATE
+
+    try:
+        live = PendingAction.objects.filter(pk=action_id, state=EXECUTING_STATE).first()
+        if live is None:
+            return
+        if live.action_type == "unlock":
+            live.delete()
+            return
+        enqueue_flow_execution(live)
+        # The same safety net authorise_flow_execution uses for a worker that
+        # is not running; the suite drives the queue itself.
+        if not getattr(settings, "TESTING", False):
+            from django.db import transaction as db_transaction
+
+            from .jobs import drain_in_background
+            db_transaction.on_commit(drain_in_background)
+    except Exception:  # noqa: BLE001 — the 502 below must still reach the app
+        logging.getLogger("whatsapp").exception("approve_execute could not queue pa=%s", action_id)
+
+
 @api
 @ratelimit("whatsapp_approve", limit=30, window=300)
 @require_user
@@ -809,6 +841,7 @@ def approve_execute(request):
         import logging
 
         logging.getLogger("whatsapp").exception("approve_execute failed for pa=%s", pa.id)
+        _finish_in_worker(pa.pk)
         return fail("We couldn't confirm the outcome yet. Check your transaction history before trying again, or contact support.",
                     status=502)
     # `success` means the approval was accepted and the action ran; `outcome` is

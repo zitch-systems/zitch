@@ -90,8 +90,8 @@ class ExamTests(TestCase):
         res1, _ = self.post("/api/exams/buy/", payload)
         res2, body2 = self.post("/api/exams/buy/", payload)
         self.assertEqual(res1.status_code, 422)
-        self.assertEqual(res2.status_code, 409)
-        self.assertEqual(body2.get("code"), "duplicate")
+        self.assertEqual(res2.status_code, 422)
+        self.assertEqual(body2.get("code"), "previous_attempt_failed")
         self.assertEqual(self.balance(), Decimal("10000"))
 
     def test_success_replay_preserves_purchased_pins(self):
