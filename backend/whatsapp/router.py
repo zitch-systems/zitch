@@ -3576,6 +3576,7 @@ def _tier_ladder_lines(user) -> str:
 #: How each tier reads on the card: its mark and its status.
 _TIER_STATES = {
     "done": ("✅", "Verified"),
+    "ready": ("✅", "Verified · tap Upgrade to turn it on"),
     "processing": ("⏳", "Processing with your bank"),
     "rejected": ("❌", "Not approved"),
     "not_sent": ("⬜", "Not started"),
@@ -3584,9 +3585,12 @@ _TIER_STATES = {
 
 def _tier_state(user, tier: int, claim: str) -> str:
     """One of _TIER_STATES for a tier's claim state (accounts.views)."""
-    if claim in ("done", "ready"):
-        # "ready": the bank confirmed it. It applies once the tier below is in.
+    if claim == "done":
         return "done"
+    if claim == "ready":
+        # Confirmed at the bank. Zitch's own limit still applies it only on the
+        # customer's tap (17 Nov 2026), so the card says so.
+        return "ready"
     if claim == "processing":
         return "processing"
     review = user.tier2_review if tier == 2 else user.tier3_review
@@ -3770,21 +3774,15 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
         "tier", "phone_verified", "email_verified", "bvn_verified", "nin_verified",
         "face_verified", "address_verified", "address_verification_pending", "id_document_verified",
     ])
-    if user.address_verification_pending:
+    if user.tier >= 2:
         from wallet.address_verification import refresh_address_verification
 
-        refresh_address_verification(user)
+        if user.address_verification_pending:
+            refresh_address_verification(user)
         user.refresh_from_db(fields=["tier", "address_verified"])
-    from accounts.views import apply_confirmed_tier, tier2_claim_state, tier3_claim_state
     from wallet.views import refresh_tier2_face
 
     refresh_tier2_face(user)
-    # Asking for the card is asking for the tiers the bank has confirmed: the
-    # sign-up link sent them together, so the card shows them as they are.
-    if user.tier < 2 and tier2_claim_state(user) == "ready":
-        apply_confirmed_tier(user, 2)
-    if user.tier == 2 and tier3_claim_state(user) == "ready":
-        apply_confirmed_tier(user, 3)
     # The approved card: the three tiers with their limits. The phone / email /
     # BVN checklist stays for a customer who still has a Tier 1 check to finish.
     status = "🪪 *Your verification*\n\n" + (
@@ -3806,13 +3804,6 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
             send_address_page(user, msisdn, status + "\n\n*Upgrade to Tier 3*\n"
                               "Enter your home address. Your bank verifies it.")
             return None
-    # A tier already with the bank has nothing to tap: say so, not "Upgrade".
-    if user.tier < 2 and tier2_claim_state(user) == "processing":
-        return reply(msisdn, status + "\n\nTier 2 is with your bank. You don't need to send "
-                     "anything again. Reply *8* to check again.")
-    if user.tier == 2 and tier3_claim_state(user) == "processing":
-        return reply(msisdn, status + "\n\nTier 3 is with your bank. You don't need to send "
-                     "anything again. Reply *8* to check again.")
     pa = PendingAction.objects.create(
         user=user, msisdn=msisdn, action_type="kyc", state=KYC_UPGRADE_STATE,
         payload={}, expires_at=_flow_deadline("idle"),

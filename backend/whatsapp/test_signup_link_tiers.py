@@ -185,7 +185,8 @@ class TierCardTests(TestCase):
         self.assertIn("✅ Tier 3 · Address\n      _Verified", lines)
         self.assertNotIn("Ojo", lines)
 
-    def test_reply_8_applies_the_tiers_the_bank_confirmed(self):
+    def test_reply_8_shows_a_bank_confirmed_tier_as_verified_and_applies_it_on_the_tap(self):
+        """Zitch's own limit (17 Nov 2026) still applies a confirmed tier only on the tap."""
         User.objects.filter(pk=self.user.pk).update(face_verified=True, nin_verified=True)
         self.user.refresh_from_db()
         with patch("whatsapp.router.reply_buttons") as buttons, \
@@ -194,11 +195,12 @@ class TierCardTests(TestCase):
                 patch("whatsapp.router._kyc_outstanding", return_value=[]):
             router._offer_tier_upgrade(self.user, MSISDN)  # noqa: SLF001
         self.user.refresh_from_db()
-        self.assertEqual(self.user.tier, 2)
+        self.assertEqual(self.user.tier, 1, "nothing applies before the tap")
         sent = (buttons.call_args or reply.call_args).args[1]
-        self.assertIn("✅ Tier 2 · BVN, NIN and face check\n      _Verified", sent)
+        self.assertIn("✅ Tier 2 · BVN, NIN and face check\n      _Verified · tap Upgrade to turn it on",
+                      sent)
 
-    def test_reply_8_with_tier_2_at_the_bank_offers_no_upgrade_button(self):
+    def test_reply_8_with_tier_2_at_the_bank_says_processing(self):
         User.objects.filter(pk=self.user.pk).update(tier2_review="pending",
                                                     tier2_review_at=timezone.now())
         self.user.refresh_from_db()
@@ -207,5 +209,5 @@ class TierCardTests(TestCase):
                 patch("wallet.views.refresh_tier2_face"), \
                 patch("whatsapp.router._kyc_outstanding", return_value=[]):
             router._offer_tier_upgrade(self.user, MSISDN)  # noqa: SLF001
-        buttons.assert_not_called()
-        self.assertIn("Tier 2 is with your bank", reply.call_args.args[1])
+        sent = (buttons.call_args or reply.call_args).args[1]
+        self.assertIn("⏳ Tier 2 · BVN, NIN and face check\n      _Processing with your bank", sent)
