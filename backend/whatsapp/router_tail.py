@@ -1240,14 +1240,18 @@ def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
     the outcome. On success `receipt(txn, result)` returns ``(title, rows)`` and we
     send a branded, downloadable receipt JPEG. Returns the outcome text (also used
     verbatim on the secure Flow's success screen)."""
-    if current_total is not None and current_total != amount:
-        from wallet.models import Transaction
+    from wallet.models import Transaction
 
-        prior = Transaction.objects.filter(user=user, idempotency_key=f"wa-{pa.id}").first()
-        if prior is not None:
-            return _vtu_outcome(
-                pa, user, msisdn, amount, label, prior,
-                _stored_provider_result(prior), receipt, replay=True)
+    # Replay the ledger before anything that can have changed since the first
+    # run, as _exec_transfer does. A retried job's own completed purchase now
+    # counts toward the daily cap and the velocity brake; checking those first
+    # called airtime the customer had received a failure.
+    prior = Transaction.objects.filter(user=user, idempotency_key=f"wa-{pa.id}").first()
+    if prior is not None:
+        return _vtu_outcome(
+            pa, user, msisdn, amount, label, prior,
+            _stored_provider_result(prior), receipt, replay=True)
+    if current_total is not None and current_total != amount:
         _clear_actions(msisdn)
         line = "The bill total changed. Nothing was charged. Start again to review the new total."
         reply(msisdn, line)
@@ -1294,8 +1298,6 @@ def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
         reply(msisdn, line)
         return Outcome(line, OUTCOME_FAILED)
     except DuplicateTransaction:
-        from wallet.models import Transaction
-
         prior = Transaction.objects.filter(
             user=user, idempotency_key=f"wa-{pa.id}").first()
         if prior is not None:
