@@ -1716,6 +1716,26 @@ def _historical_reversal_reference(user, tx: dict) -> str | None:
     return None
 
 
+def _own_vas_purchase_reference(user, tx: dict) -> str | None:
+    """The reference of this customer's own bill/airtime purchase that a credit row
+    quotes, or None.
+
+    Same bounded, indexed lookup as _historical_reversal_reference, but for VAS
+    purchases: ownership and direction keep another customer's purchase reference
+    from turning a real incoming transfer into a held one.
+    """
+    candidates = _reference_candidates(tx)
+    if not candidates:
+        return None
+    purchases = (Transaction.objects
+                 .filter(user=user, direction=Transaction.OUT, reference__in=candidates)
+                 .only("reference", "meta", "service"))
+    for purchase in purchases:
+        if purchase.reference and is_vas_purchase(purchase) and not is_bank_payout(purchase):
+            return purchase.reference
+    return None
+
+
 _WEMA_REVERSAL_MARKER = re.compile(
     r"\b(?:REVERSAL|REVERSED|BOUNCED)\b|BOUNCE\s+BACK|RETURN\s+OF\s+FUNDS|RETURNED\s+TRANSFER",
     re.IGNORECASE,
@@ -2773,7 +2793,15 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
         return None
 
     ledger_ref = _reversal_ledger_reference(norm["reference"])
-    if _looks_like_unmatched_reversal(tx):
+    # A credit quoting one of this customer's OWN bill/airtime purchases is the bank
+    # returning that purchase, not a deposit. The purchase is refunded through its
+    # own callback/requery path (settle_or_refund), so crediting this row as funding
+    # as well paid the customer twice: a N1,000 airtime the bank reversed with
+    # narration "REV-ZTCH..." took the wallet from 5,000 to 6,000. The payout
+    # reversal matching above only ever considers bank transfers, and the keyword
+    # rule below misses "REV-"/"RVSL/" shapes. Hold it for review instead.
+    vas_reference = _own_vas_purchase_reference(wallet.user, tx)
+    if vas_reference or _looks_like_unmatched_reversal(tx):
         # Claim the row in the durable ledger and case queue.  Re-polls increment
         # observation sightings but do not create another row or another alert.
         case, changed = _record_unmatched_reversal(
@@ -2784,12 +2812,21 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
         if changed:
             from utility.alerts import alert
 
-            alert("wema_credit_unmatched_reversal_quarantined: a payout-shaped credit could "
-                  "not be matched to any of this customer's own payout references — money is "
-                  "held in the operator review queue", level="error",
-                  reference=norm["reference"],
-                  account=_masked_account(wallet.account_number),
-                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
+            if vas_reference:
+                alert("wema_credit_vas_reversal_quarantined: a credit quoting one of this "
+                      "customer's own bill/airtime purchases was held, not credited — the "
+                      "purchase is refunded through its own status, so crediting this row "
+                      "too would pay twice. Reconcile it against the purchase", level="error",
+                      reference=norm["reference"], purchase=vas_reference,
+                      account=_masked_account(wallet.account_number),
+                      amount=str(norm["amount_naira"]), evidence_id=case.pk)
+            else:
+                alert("wema_credit_unmatched_reversal_quarantined: a payout-shaped credit could "
+                      "not be matched to any of this customer's own payout references — money is "
+                      "held in the operator review queue", level="error",
+                      reference=norm["reference"],
+                      account=_masked_account(wallet.account_number),
+                      amount=str(norm["amount_naira"]), evidence_id=case.pk)
         log.error(
             "wema_credit_unmatched_reversal_quarantined ref=%s account=%s amount=%s",
             norm["reference"], _masked_account(wallet.account_number), norm["amount_naira"],
