@@ -408,6 +408,16 @@ class SmallCopyTests(TestCase):
         self.assertTrue(router._announce_timeout(MSISDN))
         return _said(before)
 
+    def test_a_form_that_expired_days_ago_is_cleared_without_a_notice(self):
+        user = _make_user()
+        pa = router._new_flow(user, MSISDN, "transfer", "amount", {})
+        PendingAction.objects.filter(pk=pa.pk).update(
+            expires_at=timezone.now() - timedelta(days=3))
+        before = len(_out())
+        self.assertFalse(router._announce_timeout(MSISDN))
+        self.assertEqual(_said(before), "")
+        self.assertFalse(PendingAction.objects.filter(pk=pa.pk).exists())
+
     def test_only_a_money_flow_timeout_says_nothing_was_charged(self):
         user = _make_user()
         self.assertIn("nothing was charged", self._expire(user, "transfer", "amount"))

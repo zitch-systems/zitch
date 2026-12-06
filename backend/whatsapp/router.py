@@ -1443,6 +1443,10 @@ _MONEY_FLOWS = frozenset((
 ))
 
 
+#: How long after an action expires its timeout is still worth announcing.
+TIMEOUT_NOTICE_WINDOW = timedelta(hours=1)
+
+
 def _announce_timeout(msisdn: str) -> bool:
     """Tell the customer their flow ran out of time, then clear it. Returns
     whether anything had in fact expired.
@@ -1466,6 +1470,12 @@ def _announce_timeout(msisdn: str) -> bool:
         return False
     armed = stale.state in _AWAITING_PIN_STATES
     expired.delete()
+    # Only news while the customer could still be expecting it. A form opened
+    # from the menu and never touched, or one left by a re-link, can expire days
+    # before the next message - and "that request timed out" then answers a
+    # question nobody asked, ahead of the one they did.
+    if stale.expires_at < timezone.now() - TIMEOUT_NOTICE_WINDOW:
+        return False
     if is_retired_setup(stale) or stale.action_type in ("kyc", "add_account", "unlock", "setpin"):
         purpose = "identity confirmation" if stale.action_type == "unlock" else "secure setup"
         restart = {
