@@ -168,7 +168,6 @@ class ReconciliationExitTests(TestCase):
         module = "utility.management.commands.reconcile_wema."
         rows = [SimpleNamespace(pk=n, reference=f"PAYOUT-{n}", meta={}) for n in (1, 2)]
         with patch(module + "wema_provisioned_wallets", return_value=[]), \
-             patch(module + "payout_provider", return_value="wema"), \
              patch(module + "pending_bank_payouts", side_effect=[rows, []]), \
              patch(module + "claim_status_lookup", return_value=True), \
              patch(module + "wema.confirm_transfer_status", side_effect=[
@@ -184,6 +183,28 @@ class ReconciliationExitTests(TestCase):
         report = AuditLog.objects.get(action="recon.wema_run").after
         self.assertEqual(report["status_failures"], 1)
         self.assertEqual(report["payouts_settled"], 1)
+
+    @override_settings(WEMA_RECONCILE_FAIL_INCOMPLETE=True, WEMA_PARTNERSHIP_MODE="archived")
+    def test_archived_partnership_still_settles_transfers_already_sent(self):
+        # Archive stops NEW payouts; a transfer sent before it still needs its
+        # status read, or its debit stays Pending for good.
+        from utility.providers import payout_provider
+        self.assertEqual(payout_provider(), "unavailable")
+        module = "utility.management.commands.reconcile_wema."
+        rows = [SimpleNamespace(pk=1, reference="PAYOUT-ARCH", meta={})]
+        with patch(module + "wema_provisioned_wallets", return_value=[]), \
+             patch(module + "pending_bank_payouts", side_effect=[rows, []]), \
+             patch(module + "claim_status_lookup", return_value=True), \
+             patch(module + "wema.confirm_transfer_status",
+                   return_value={"success": True, "status": "SUCCESS"}), \
+             patch(module + "settle_payout", return_value=object()) as settle, \
+             patch("utility.alerts.alert"):
+            try:
+                call_command("reconcile_wema", account_recovery_limit=0,
+                             stdout=StringIO(), stderr=StringIO())
+            except SystemExit:
+                pass
+        settle.assert_called_once_with("PAYOUT-ARCH")
 
     @override_settings(WEMA_RECONCILE_FAIL_INCOMPLETE=True)
     def test_failed_bill_lookup_does_not_refund_or_stop_later_bill(self):

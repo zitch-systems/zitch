@@ -37,7 +37,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from utility import wema
-from utility.providers import payout_provider, vas_requery
+from utility.providers import vas_requery
 from utility.reconciliation import alert_due, claim_status_lookup, recorded_vas_outcome
 from wallet.models import Wallet, WemaFaceSession, WemaProvisioningAttempt
 from wallet.reconciliation import reconcile_account_history
@@ -468,41 +468,43 @@ class Command(BaseCommand):
                 vas_status_failures += 1
                 log.exception("wema_bill_retry_failed transaction=%s", txn.pk)
 
-        # Phase 2 — settle PENDING payouts (only when Wema is the payout rail, so we
-        # payout_provider() is wema, the sole rail).
+        # Phase 2 — settle PENDING payouts. Always runs, like Phase 3: an archived
+        # or paused partnership stops NEW payouts (payout_provider() then answers
+        # "unavailable"), but transfers already sent still need their bank status
+        # read, or their debits sit as Pending for good. Status reads are allowed
+        # in archive mode (see providers.partnership_archived).
         settled = 0
         reversed_ = 0
         payouts_seen = 0
         status_failures = 0
-        if payout_provider() == "wema":
-            cutoff = timezone.now() - timedelta(minutes=max(0, options["payout_older_than_minutes"]))
-            for txn in pending_bank_payouts(cutoff):
-                try:
-                    if not claim_status_lookup(txn):
-                        continue
-                    payouts_seen += 1
-                    transfer_meta = (txn.meta or {}).get("wema_transfer") or {}
-                    platform_reference = str(
-                        transfer_meta.get("platform_reference") or "")
-                    st = wema.confirm_transfer_status(
-                        txn.reference, platform_reference=platform_reference)
-                    status = (st.get("status") or "").upper()
-                    outcome = wema.classify_transfer_status(status, envelope_ok=True)
-                    if st.get("success") and outcome == "success":
-                        if settle_payout(txn.reference) is not None:
-                            settled += 1
-                    elif not st.get("pending") and outcome == "failed" and status:
-                        # The status was read before the row lock; a success
-                        # callback may have settled it since. Refund only a
-                        # payout that is still pending.
-                        if reverse_transfer(txn.reference, only_if_pending=True) is not None:
-                            reversed_ += 1
-                    elif not st.get("pending") and not status:
-                        status_failures += 1
-                    # Unknown/in-flight/unreachable: leave PENDING for the next run.
-                except Exception:
+        cutoff = timezone.now() - timedelta(minutes=max(0, options["payout_older_than_minutes"]))
+        for txn in pending_bank_payouts(cutoff):
+            try:
+                if not claim_status_lookup(txn):
+                    continue
+                payouts_seen += 1
+                transfer_meta = (txn.meta or {}).get("wema_transfer") or {}
+                platform_reference = str(
+                    transfer_meta.get("platform_reference") or "")
+                st = wema.confirm_transfer_status(
+                    txn.reference, platform_reference=platform_reference)
+                status = (st.get("status") or "").upper()
+                outcome = wema.classify_transfer_status(status, envelope_ok=True)
+                if st.get("success") and outcome == "success":
+                    if settle_payout(txn.reference) is not None:
+                        settled += 1
+                elif not st.get("pending") and outcome == "failed" and status:
+                    # The status was read before the row lock; a success
+                    # callback may have settled it since. Refund only a
+                    # payout that is still pending.
+                    if reverse_transfer(txn.reference, only_if_pending=True) is not None:
+                        reversed_ += 1
+                elif not st.get("pending") and not status:
                     status_failures += 1
-                    log.exception("wema_payout_retry_failed transaction=%s", txn.pk)
+                # Unknown/in-flight/unreachable: leave PENDING for the next run.
+            except Exception:
+                status_failures += 1
+                log.exception("wema_payout_retry_failed transaction=%s", txn.pk)
 
         # Transfer fees follow their transfer. The payout state functions settle
         # them directly; this catches any route that resolved a transfer without
