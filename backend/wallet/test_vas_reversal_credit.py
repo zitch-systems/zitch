@@ -76,10 +76,18 @@ class VasReturnIsNotFundingTests(TestCase):
         self.assertEqual(self.balance(), Decimal("5000.00"))
 
     def test_another_customers_purchase_reference_is_still_a_deposit(self):
+        # The ledger's owner is immutable (a Postgres trigger refuses the
+        # change), so the other customer gets a purchase of their own.
         other, _ = make_user("08030009992", "other@zitch.app", balance="0")
-        Transaction.objects.filter(pk=self.purchase.pk).update(user=other)
+        other_ref = "ZTCHFEDCBA543210"
+        Transaction.objects.create(
+            user=other, service="Airtime — MTN", amount=Decimal("1000"),
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference=other_ref,
+            meta={"reconcile": True, "provider_purchase": True, "vas_rail": "wema",
+                  "vas_type": "airtime", "phone": "08031234568", "network": "1"})
         with patch("utility.alerts.alert"):
-            credited = apply_wema_credit(self.wallet, _row("ALAT-DEP-1", 1000, f"REV-{REF}"))
+            credited = apply_wema_credit(self.wallet, _row("ALAT-DEP-1", 1000, f"REV-{other_ref}"))
         self.assertIsNotNone(credited)
         self.assertEqual(self.balance(), Decimal("5000.00"))
 
