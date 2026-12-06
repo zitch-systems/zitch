@@ -1072,8 +1072,17 @@ def resend_wallet_otp(phone: str, tracking_id: str, *, bvn: bool = False) -> dic
         return {"success": not _mock_blocked(), "mock": True, "message": "OTP resent (demo)"}
     try:
         product = "wallet_bvn" if bvn else "wallet_nin"
-        resp = _post(product, "/api/CustomerAccount/ResendOtpRequest/ResendOtp",
-                     {"trackingId": tracking_id, "phoneNumber": phone})
+        path = "/api/CustomerAccount/ResendOtpRequest/ResendOtp"
+        body = {"trackingId": tracking_id, "phoneNumber": phone}
+        resp = _post(product, path, body)
+        # 6 Dec 2026: the BVN (account-creation) API answered this path with the
+        # gateway's own 404 "Resource not found" - the operation is not
+        # published there, only on the wallet-creation API that serves NIN.
+        # Ask that API once; the result is logged either way so it is known
+        # whether it accepts a BVN request's tracking id.
+        if bvn and resp.status_code == 404:
+            log.info("wema_wallet_otp_resend_bvn_unpublished retrying_on=wallet_nin")
+            resp = _post("wallet_nin", path, body)
         # The spec documents ResendOtp as 200 No-Content: a bare .json() on an empty
         # body raises ValueError (not a RequestException) and would crash a genuine
         # success. Only an empty 2xx body is the documented no-content response.
@@ -1091,6 +1100,13 @@ def resend_wallet_otp(phone: str, tracking_id: str, *, bvn: bool = False) -> dic
             "wema_wallet_otp_resend kind=%s status=%s success=%s empty_body=False",
             "bvn" if bvn else "nin", resp.status_code, _kyc_ok(data),
         )
+        if resp.status_code == 404:
+            # The gateway's "Resource not found" means nothing to a customer.
+            # The code cannot be sent again; the face check needs no code.
+            return {"success": False, "code": "resend_unavailable",
+                    "message": "We couldn't send a new code just now. Use Face check "
+                               "instead - it doesn't need a code - or enter the code "
+                               "you already received."}
         return {"success": 200 <= resp.status_code < 300 and _kyc_ok(data),
                 "message": _msg(data)}
     except requests.RequestException as exc:
