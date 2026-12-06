@@ -27,7 +27,7 @@ from django.utils.crypto import salted_hmac
 
 # One per-hour cap on PIN reset SMS codes, shared with the app's forgot-PIN
 # reset so switching channel does not double the allowance.
-from accounts.pin_reset import PIN_RESET_SMS_PER_HOUR  # noqa: F401
+from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
 from accounts.pin_reset import pin_reset_sms_allowed as _pin_reset_sms_allowed
 from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit_error,
                          evaluate_transaction_pin, mask_pii, send_limit_error,
@@ -1447,6 +1447,10 @@ _MONEY_FLOWS = frozenset((
 ))
 
 
+#: How long after an action expires its timeout is still worth announcing.
+TIMEOUT_NOTICE_WINDOW = timedelta(hours=1)
+
+
 def _announce_timeout(msisdn: str) -> bool:
     """Tell the customer their flow ran out of time, then clear it. Returns
     whether anything had in fact expired.
@@ -1470,6 +1474,12 @@ def _announce_timeout(msisdn: str) -> bool:
         return False
     armed = stale.state in _AWAITING_PIN_STATES
     expired.delete()
+    # Only news while the customer could still be expecting it. A form opened
+    # from the menu and never touched, or one left by a re-link, can expire days
+    # before the next message - and "that request timed out" then answers a
+    # question nobody asked, ahead of the one they did.
+    if stale.expires_at < timezone.now() - TIMEOUT_NOTICE_WINDOW:
+        return False
     if is_retired_setup(stale) or stale.action_type in ("kyc", "add_account", "unlock", "setpin"):
         purpose = "identity confirmation" if stale.action_type == "unlock" else "secure setup"
         restart = {
@@ -2186,8 +2196,11 @@ def _is_sensitive_read(low: str) -> bool:
     # are well inside the length it can carry.
     # Menu numbers are translated first, so the gate follows the menu's own
     # numbering instead of a second hard-coded copy of it.
+    # "report a problem" lists the recent transactions - names, amounts and
+    # times - exactly what "history" shows, so it is gated the same way.
     return menu_keyword(low.strip()) in _SENSITIVE_READS or low.startswith((
-        "bene:save:", "bene:no:", "savings page ", "savings history ", "savings plan "))
+        "bene:save:", "bene:no:", "savings page ", "savings history ", "savings plan ")) \
+        or bool(_REPORT_KEYWORD.fullmatch(low.strip()))
 
 
 def _needs_reauth(convo: ConversationState) -> bool:
@@ -2938,7 +2951,7 @@ def _start_pin_reset(user, msisdn: str) -> None:
         and not _kyc_test_code(user)
     if sends_sms and not _pin_reset_sms_allowed(user):
         log.warning("wa_pin_reset_sms_capped user=%s", user.pk)
-        return reply(msisdn, "🔐 We've already sent several PIN reset codes in the last hour. "
+        return reply(msisdn, "🔐 We've already sent several PIN reset codes recently. "
                              "Use the latest code on the secure screen, or try again later.")
     _clear_actions(msisdn)
     # The verified flags prove who the account belongs to; they do not prove who

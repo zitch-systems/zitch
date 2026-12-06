@@ -4301,6 +4301,23 @@ class HistoryAndCreditAlertTests(TestCase):
         for word in ("9", "history", "statement", "transactions"):
             self.assertTrue(_is_sensitive_read(word), word)
 
+    def test_report_a_problem_sits_behind_the_idle_gate_too(self):
+        """It lists the recent transactions - names, amounts, times - which is
+        a history read whichever way it is asked for."""
+        from whatsapp import router
+        from whatsapp.router import _is_sensitive_read
+
+        for words in ("report a problem", "report", "complain", "dispute this transaction"):
+            self.assertTrue(_is_sensitive_read(words), words)
+        ConversationState.objects.update_or_create(
+            msisdn=MSISDN, defaults={"last_verified": None})
+        with patch("whatsapp.router._send_unlock") as unlock, \
+             patch("whatsapp.router._dispatch_intent") as dispatched, \
+             patch("whatsapp.router._reauth_window", return_value=timedelta(minutes=5)):
+            router.dispatch_intent(self.user, MSISDN, {"name": "report_problem", "input": {}})
+        unlock.assert_called_once()
+        dispatched.assert_not_called()
+
     def test_a_credit_reaches_the_customer_on_whatsapp(self):
         """An email alert to someone who signed up on WhatsApp and has never
         opened the app is a notification nobody reads."""

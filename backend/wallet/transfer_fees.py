@@ -239,10 +239,25 @@ def reconcile_transfer_fees(limit: int = 500) -> dict:
     """Settle fee rows whose transfer was resolved by a route that did not settle them."""
     from wallet.models import Transaction
 
+    from django.db.models import Exists, OuterRef, Q
+    from django.db.models.fields.json import KeyTextTransform
+
     counts = {"confirmed": 0, "released": 0}
+    # Only fees that are out of step with their transfer: a Pending fee whose
+    # transfer has resolved, or a taken fee whose transfer failed. Selecting
+    # every Pending-or-Successful fee oldest first meant that, once 500 fees had
+    # settled normally, the window held only finished rows and no newer fee was
+    # ever reached again.
+    payouts = Transaction.objects.filter(
+        reference=KeyTextTransform(FEE_FOR_KEY, OuterRef("meta")),
+        user_id=OuterRef("user_id"), direction=Transaction.OUT)
     open_fees = (Transaction.objects
-                 .filter(meta__has_key=FEE_FOR_KEY, direction=Transaction.OUT,
-                         transaction_status__in=(Transaction.PENDING, Transaction.SUCCESS))
+                 .filter(meta__has_key=FEE_FOR_KEY, direction=Transaction.OUT)
+                 .filter(Q(Exists(payouts.filter(transaction_status__in=(
+                               Transaction.SUCCESS, Transaction.FAILED))),
+                           transaction_status=Transaction.PENDING)
+                         | Q(Exists(payouts.filter(transaction_status=Transaction.FAILED)),
+                             transaction_status=Transaction.SUCCESS))
                  .order_by("created")[:max(1, int(limit))])
     for fee_row in open_fees:
         payout = Transaction.objects.filter(

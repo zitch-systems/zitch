@@ -2002,3 +2002,34 @@ class CatalogueSyncFromAdminTests(TestCase):
         with patch("utility.admin.call_command"):
             self.data_admin.preview_wema_codes(None, None)
         self.assertIn("nothing matched", " ".join(self.messages))
+
+
+@override_settings(WEMA=WEMA_LIVE)
+class WemaResendOtpTests(SimpleTestCase):
+    """6 Dec 2026: a BVN resend came back as the gateway's 404 "Resource not
+    found", which the sign-up page showed the customer as the reason."""
+
+    def test_a_bvn_resend_the_account_api_does_not_serve_is_asked_of_the_wallet_api(self):
+        with patch("utility.wema._post", side_effect=[
+                _resp({"statusCode": 404, "message": "Resource not found"}, status=404),
+                _resp({"status": True, "message": "OTP resent", "code": "00"})]) as post:
+            res = wema.resend_wallet_otp("08000000000", "track-1", bvn=True)
+        self.assertEqual([c.args[0] for c in post.call_args_list], ["wallet_bvn", "wallet_nin"])
+        self.assertEqual(post.call_args_list[1].args[2], {"trackingId": "track-1",
+                                                          "phoneNumber": "08000000000"})
+        self.assertTrue(res["success"])
+
+    def test_a_resend_no_api_serves_says_what_to_do_not_resource_not_found(self):
+        missing = {"statusCode": 404, "message": "Resource not found"}
+        with patch("utility.wema._post", side_effect=[_resp(missing, 404), _resp(missing, 404)]):
+            res = wema.resend_wallet_otp("08000000000", "track-1", bvn=True)
+        self.assertFalse(res["success"])
+        self.assertEqual(res["code"], "resend_unavailable")
+        self.assertNotIn("Resource not found", res["message"])
+        self.assertIn("Face check", res["message"])
+
+    def test_a_nin_resend_is_asked_once(self):
+        with patch("utility.wema._post",
+                   return_value=_resp({"message": "Resource not found"}, 404)) as post:
+            wema.resend_wallet_otp("08000000000", "track-1", bvn=False)
+        post.assert_called_once()

@@ -161,6 +161,26 @@ class PinResetSmsCapTests(TestCase):
         self.assertTrue(PendingAction.objects.filter(pk=live.pk).exists())
 
 
+    def test_the_day_cap_holds_after_the_hour_resets(self):
+        from django.core.cache import cache
+
+        for _ in range(router.PIN_RESET_SMS_PER_DAY):
+            cache.delete(f"wa:pin-reset-sms:{self.user.pk}")   # a new hour
+            router._start_pin_reset(self.user, MSISDN)
+        cache.delete(f"wa:pin-reset-sms:{self.user.pk}")
+        before = len(_out())
+        router._start_pin_reset(self.user, MSISDN)
+        self.assertIn("several PIN reset codes", _said(before))
+        self.assertEqual(len(self.texts), router.PIN_RESET_SMS_PER_DAY)
+
+    def test_a_send_refused_by_the_hour_does_not_spend_the_day(self):
+        from django.core.cache import cache
+
+        for _ in range(router.PIN_RESET_SMS_PER_HOUR + 3):
+            router._start_pin_reset(self.user, MSISDN)
+        self.assertEqual(cache.get(f"wa:pin-reset-sms-day:{self.user.pk}"),
+                         router.PIN_RESET_SMS_PER_HOUR)
+
 class UnlockCardReplyTests(TestCase):
     """The identity re-check ("unlock") card's button is *Verify identity*, and
     there is no payment behind it."""
@@ -387,6 +407,16 @@ class SmallCopyTests(TestCase):
         before = len(_out())
         self.assertTrue(router._announce_timeout(MSISDN))
         return _said(before)
+
+    def test_a_form_that_expired_days_ago_is_cleared_without_a_notice(self):
+        user = _make_user()
+        pa = router._new_flow(user, MSISDN, "transfer", "amount", {})
+        PendingAction.objects.filter(pk=pa.pk).update(
+            expires_at=timezone.now() - timedelta(days=3))
+        before = len(_out())
+        self.assertFalse(router._announce_timeout(MSISDN))
+        self.assertEqual(_said(before), "")
+        self.assertFalse(PendingAction.objects.filter(pk=pa.pk).exists())
 
     def test_only_a_money_flow_timeout_says_nothing_was_charged(self):
         user = _make_user()

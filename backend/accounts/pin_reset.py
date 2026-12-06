@@ -16,6 +16,9 @@ log = logging.getLogger("zitch")
 #: app. Each request sends a new SMS, which costs money and buzzes the account
 #: owner's phone.
 PIN_RESET_SMS_PER_HOUR = 5
+#: And per day: each code allows 3 guesses, so the hourly cap alone still let a
+#: hijacked chat try 360 codes a day against the 6-digit space.
+PIN_RESET_SMS_PER_DAY = 10
 
 #: Wrong codes allowed against one app PIN reset code before it is burned.
 #: Matches the WhatsApp reset's three.
@@ -23,21 +26,29 @@ PIN_RESET_CODE_MAX_ATTEMPTS = 3
 
 
 def pin_reset_sms_allowed(user) -> bool:
-    """Count one PIN reset SMS for this account; False once the hour's cap is
-    used. Off with the rest of the rate limiting (RATELIMIT_ENABLE)."""
+    """Count one PIN reset SMS for this account; False once the hour's or the
+    day's cap is used. Off with the rest of the rate limiting (RATELIMIT_ENABLE)."""
     if not getattr(settings, "RATELIMIT_ENABLE", True):
         return True
     from django.core.cache import cache
 
-    # The key predates the app path; keeping it means both channels draw on
-    # the same counter.
-    key = f"wa:pin-reset-sms:{user.pk}"
-    cache.add(key, 0, 3600)
-    try:
-        return cache.incr(key) <= PIN_RESET_SMS_PER_HOUR
-    except ValueError:  # evicted between add and incr
-        cache.set(key, 1, 3600)
-        return True
+    def count(key: str, ttl: int) -> int:
+        cache.add(key, 0, ttl)
+        try:
+            return cache.incr(key)
+        except ValueError:  # evicted between add and incr
+            cache.set(key, 1, ttl)
+            return 1
+
+    # The keys predate the app path; keeping them means both channels draw on
+    # the same counters. The day is checked first, so a send refused by the
+    # hour cap does not also spend one of the day's sends.
+    day_key = f"wa:pin-reset-sms-day:{user.pk}"
+    if (cache.get(day_key) or 0) >= PIN_RESET_SMS_PER_DAY:
+        return False
+    if count(f"wa:pin-reset-sms:{user.pk}", 3600) > PIN_RESET_SMS_PER_HOUR:
+        return False
+    return count(day_key, 86400) <= PIN_RESET_SMS_PER_DAY
 
 
 def email_pin_changed_notice(user, *, channel: str = "on WhatsApp") -> None:

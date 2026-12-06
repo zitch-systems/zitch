@@ -1072,8 +1072,17 @@ def resend_wallet_otp(phone: str, tracking_id: str, *, bvn: bool = False) -> dic
         return {"success": not _mock_blocked(), "mock": True, "message": "OTP resent (demo)"}
     try:
         product = "wallet_bvn" if bvn else "wallet_nin"
-        resp = _post(product, "/api/CustomerAccount/ResendOtpRequest/ResendOtp",
-                     {"trackingId": tracking_id, "phoneNumber": phone})
+        path = "/api/CustomerAccount/ResendOtpRequest/ResendOtp"
+        body = {"trackingId": tracking_id, "phoneNumber": phone}
+        resp = _post(product, path, body)
+        # 6 Dec 2026: the BVN (account-creation) API answered this path with the
+        # gateway's own 404 "Resource not found" - the operation is not
+        # published there, only on the wallet-creation API that serves NIN.
+        # Ask that API once; the result is logged either way so it is known
+        # whether it accepts a BVN request's tracking id.
+        if bvn and resp.status_code == 404:
+            log.info("wema_wallet_otp_resend_bvn_unpublished retrying_on=wallet_nin")
+            resp = _post("wallet_nin", path, body)
         # The spec documents ResendOtp as 200 No-Content: a bare .json() on an empty
         # body raises ValueError (not a RequestException) and would crash a genuine
         # success. Only an empty 2xx body is the documented no-content response.
@@ -1091,6 +1100,13 @@ def resend_wallet_otp(phone: str, tracking_id: str, *, bvn: bool = False) -> dic
             "wema_wallet_otp_resend kind=%s status=%s success=%s empty_body=False",
             "bvn" if bvn else "nin", resp.status_code, _kyc_ok(data),
         )
+        if resp.status_code == 404:
+            # The gateway's "Resource not found" means nothing to a customer.
+            # The code cannot be sent again; the face check needs no code.
+            return {"success": False, "code": "resend_unavailable",
+                    "message": "We couldn't send a new code just now. Use Face check "
+                               "instead - it doesn't need a code - or enter the code "
+                               "you already received."}
         return {"success": 200 <= resp.status_code < 300 and _kyc_ok(data),
                 "message": _msg(data)}
     except requests.RequestException as exc:
@@ -2910,6 +2926,15 @@ def _vas_submitted(product: str, reference: str, resp, data, out: dict) -> dict:
         log.warning("wema_vas_purchase_pending ref=%s product=%s status=%s meta=%s raw=%s",
                     _log_safe(reference), product, _log_safe(out.get("status") or ""),
                     _response_meta(resp, data), _trim(data))
+    elif not out.get("success"):
+        # 6 Dec 2026: two airtime purchases were authorised by our callback and then
+        # answered HTTP 400 "Something went wrong. Please try again". The log held
+        # only that one line, which gave Wema nothing to trace. Keep the whole
+        # (redacted) reply and the gateway's request id so the failure can be raised
+        # with the bank by reference.
+        log.error("wema_vas_failed_detail ref=%s product=%s status=%s meta=%s raw=%s",
+                  _log_safe(reference), product, _log_safe(out.get("status") or ""),
+                  _response_meta(resp, data), _trim(data, 2000))
     return out
 
 
@@ -2928,6 +2953,8 @@ def _vas_unanswered(product: str, reference: str, exc: Exception) -> dict:
         log.error("wema_vas_refused ref=%s product=%s http_status=409 by=conflict message=%r "
                   "(definitive failure — refunding, not left pending)",
                   _log_safe(reference), product, _log_safe(refusal))
+        log.error("wema_vas_failed_detail ref=%s product=%s status=REFUSED_409 meta=%s raw=%s",
+                  _log_safe(reference), product, *_unanswered_evidence(response, 2000))
         return {"success": False, "pending": False, "status": "REFUSED_409",
                 "reference": reference, "message": refusal}
     log.warning("wema_vas_purchase_unanswered ref=%s product=%s error_type=%s http_status=%s "
@@ -2961,7 +2988,7 @@ def _conflict_refusal(response) -> str:
     return ""
 
 
-def _unanswered_evidence(response) -> tuple:
+def _unanswered_evidence(response, limit: int = 300) -> tuple:
     """What an ambiguous reply (408/409/425/429/5xx) said, redacted, for the log.
 
     On 16 November 2026 an Ikeja prepaid PayBill came back HTTP 409 and the log
@@ -2975,8 +3002,8 @@ def _unanswered_evidence(response) -> tuple:
     try:
         data = response.json()
     except ValueError:
-        return {"http_status": response.status_code}, _trim(getattr(response, "text", "") or "", 300)
-    return _response_meta(response, data), _trim(data, 300)
+        return {"http_status": response.status_code}, _trim(getattr(response, "text", "") or "", limit)
+    return _response_meta(response, data), _trim(data, limit)
 
 
 @_new_biller_instruction

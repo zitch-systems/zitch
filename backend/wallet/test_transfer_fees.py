@@ -226,6 +226,16 @@ class TransferFeeLedgerTests(TestCase):
         self._assert_ledger_agrees()
         self.assertEqual(reconcile_transfer_fees(), {"confirmed": 0, "released": 0})
 
+    def test_settled_fees_do_not_crowd_a_newer_one_out_of_the_sweep(self):
+        for n in range(3):
+            self._send(key=f"done-{n}", amount="100")  # sent: transfer and fee both settled
+        late = self._send(result=QUEUED, key="late", amount="100")
+        Transaction.objects.filter(pk=late.pk).update(transaction_status=Transaction.SUCCESS)
+
+        # A window smaller than the settled backlog still reaches the late fee.
+        self.assertEqual(reconcile_transfer_fees(limit=2), {"confirmed": 1, "released": 0})
+        self.assertEqual(self._fee_row(late).transaction_status, Transaction.SUCCESS)
+
     def test_a_transfer_held_for_review_keeps_its_fee_until_the_review_ends(self):
         payout = self._send(result=QUEUED)
         Transaction.objects.filter(pk=payout.pk).update(
