@@ -73,9 +73,10 @@ class ProductionSettingsOriginTests(SimpleTestCase):
         self.assertEqual(self.prod["csrf"], ["https://api.zitch.ng"])
 
     def test_ignored_entries_are_reported(self):
-        self.assertIn("ignoring CORS_ALLOWED_ORIGINS", self.prod["stderr"])
-        self.assertIn("http://localhost:8081", self.prod["stderr"])
-        self.assertIn("ignoring CSRF_TRUSTED_ORIGINS", self.prod["stderr"])
+        self.assertRegex(self.prod["stderr"], r"ignoring \d+ CORS_ALLOWED_ORIGINS entries")
+        self.assertRegex(self.prod["stderr"], r"ignoring \d+ CSRF_TRUSTED_ORIGINS entries")
+        # Only a count is logged, never the configured values themselves.
+        self.assertNotIn("http://localhost:8081", self.prod["stderr"])
 
     def test_operator_extra_https_origin_is_honoured_exactly(self):
         prod = _load_settings(debug=False, cors="https://ops.zitch.ng/", csrf="")

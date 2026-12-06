@@ -143,9 +143,11 @@ from zitch_api.origins import cors_allowed_origins, csrf_trusted_origins  # noqa
 
 def _warn_ignored_origins(variable: str, rejected: list[str]) -> None:
     if rejected:
+        # Report only how many entries were dropped, never their text: an
+        # operator may have pasted something sensitive into the variable.
         sys.stderr.write(
-            f"WARNING: ignoring {variable} entries that are not exact "
-            f"{'http(s)' if DEBUG else 'https'} origins: {', '.join(rejected)}\n")
+            f"WARNING: ignoring {len(rejected)} {variable} entries that are not "
+            f"exact {'http(s)' if DEBUG else 'https'} origins\n")
 
 
 CORS_ALLOW_ALL_ORIGINS = DEBUG
