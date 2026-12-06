@@ -2182,8 +2182,11 @@ def _is_sensitive_read(low: str) -> bool:
     # are well inside the length it can carry.
     # Menu numbers are translated first, so the gate follows the menu's own
     # numbering instead of a second hard-coded copy of it.
+    # "report a problem" lists the recent transactions - names, amounts and
+    # times - exactly what "history" shows, so it is gated the same way.
     return menu_keyword(low.strip()) in _SENSITIVE_READS or low.startswith((
-        "bene:save:", "bene:no:", "savings page ", "savings history ", "savings plan "))
+        "bene:save:", "bene:no:", "savings page ", "savings history ", "savings plan ")) \
+        or bool(_REPORT_KEYWORD.fullmatch(low.strip()))
 
 
 def _needs_reauth(convo: ConversationState) -> bool:
@@ -2900,6 +2903,9 @@ def _has_real_email(user) -> bool:
 #: PIN reset codes one account can be sent per hour. "reset pin" and "resend"
 #: each send a new SMS, which costs money and buzzes the account owner's phone.
 PIN_RESET_SMS_PER_HOUR = 5
+#: And per day: each code allows 3 guesses, so the hourly cap alone still let a
+#: hijacked chat try 360 codes a day against the 6-digit space.
+PIN_RESET_SMS_PER_DAY = 10
 
 
 def _pin_reset_sms_allowed(user) -> bool:
@@ -2909,13 +2915,22 @@ def _pin_reset_sms_allowed(user) -> bool:
         return True
     from django.core.cache import cache
 
-    key = f"wa:pin-reset-sms:{user.pk}"
-    cache.add(key, 0, 3600)
-    try:
-        return cache.incr(key) <= PIN_RESET_SMS_PER_HOUR
-    except ValueError:  # evicted between add and incr
-        cache.set(key, 1, 3600)
-        return True
+    def count(key: str, ttl: int) -> int:
+        cache.add(key, 0, ttl)
+        try:
+            return cache.incr(key)
+        except ValueError:  # evicted between add and incr
+            cache.set(key, 1, ttl)
+            return 1
+
+    # The day is checked first, so a send refused by the hour cap does not
+    # also spend one of the day's sends.
+    day_key = f"wa:pin-reset-sms-day:{user.pk}"
+    if (cache.get(day_key) or 0) >= PIN_RESET_SMS_PER_DAY:
+        return False
+    if count(f"wa:pin-reset-sms:{user.pk}", 3600) > PIN_RESET_SMS_PER_HOUR:
+        return False
+    return count(day_key, 86400) <= PIN_RESET_SMS_PER_DAY
 
 
 def _start_pin_reset(user, msisdn: str) -> None:
@@ -2955,7 +2970,7 @@ def _start_pin_reset(user, msisdn: str) -> None:
         and not _kyc_test_code(user)
     if sends_sms and not _pin_reset_sms_allowed(user):
         log.warning("wa_pin_reset_sms_capped user=%s", user.pk)
-        return reply(msisdn, "🔐 We've already sent several PIN reset codes in the last hour. "
+        return reply(msisdn, "🔐 We've already sent several PIN reset codes recently. "
                              "Use the latest code on the secure screen, or try again later.")
     _clear_actions(msisdn)
     # The verified flags prove who the account belongs to; they do not prove who

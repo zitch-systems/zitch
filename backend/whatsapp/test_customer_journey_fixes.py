@@ -161,6 +161,26 @@ class PinResetSmsCapTests(TestCase):
         self.assertTrue(PendingAction.objects.filter(pk=live.pk).exists())
 
 
+    def test_the_day_cap_holds_after_the_hour_resets(self):
+        from django.core.cache import cache
+
+        for _ in range(router.PIN_RESET_SMS_PER_DAY):
+            cache.delete(f"wa:pin-reset-sms:{self.user.pk}")   # a new hour
+            router._start_pin_reset(self.user, MSISDN)
+        cache.delete(f"wa:pin-reset-sms:{self.user.pk}")
+        before = len(_out())
+        router._start_pin_reset(self.user, MSISDN)
+        self.assertIn("several PIN reset codes", _said(before))
+        self.assertEqual(len(self.texts), router.PIN_RESET_SMS_PER_DAY)
+
+    def test_a_send_refused_by_the_hour_does_not_spend_the_day(self):
+        from django.core.cache import cache
+
+        for _ in range(router.PIN_RESET_SMS_PER_HOUR + 3):
+            router._start_pin_reset(self.user, MSISDN)
+        self.assertEqual(cache.get(f"wa:pin-reset-sms-day:{self.user.pk}"),
+                         router.PIN_RESET_SMS_PER_HOUR)
+
 class UnlockCardReplyTests(TestCase):
     """The identity re-check ("unlock") card's button is *Verify identity*, and
     there is no payment behind it."""

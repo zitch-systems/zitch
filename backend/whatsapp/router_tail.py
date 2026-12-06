@@ -2530,6 +2530,8 @@ _GATED_INTENTS = {
     "check_balance": "balance",
     "transaction_history": "history",
     "account_details": "account details",
+    # Lists recent transactions (or the matched ones) - a history read.
+    "report_problem": "report a problem",
 }
 
 
