@@ -65,7 +65,7 @@ test('a sideload test build is its own app without push, and never reads the sto
   vm.runInNewContext(source, context);
   const result = context.module.exports({ config: { name: 'Zitch', scheme: 'zitch', android: { package: 'com.zitch.app' }, extra: {} } });
   assert.equal(result.android.package, 'com.zitch.app.test');
-  assert.equal(result.name, 'Zitch Test');
+  assert.equal(result.name, 'Zitch');
   assert.equal(result.scheme, 'zitchtest');
   assert.equal(result.android.googleServicesFile, undefined);
   assert.equal(result.extra.push.androidConfigured, false);

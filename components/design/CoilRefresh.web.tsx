@@ -107,18 +107,19 @@ export const CoilRefreshScrollView = ({ refreshing, onRefresh, children, onScrol
 
   return (
     <View ref={root} style={{ flex: 1 }}>
-      {top ? <View ref={topRef}>{top}</View> : null}
-      <View style={{ flex: 1 }}>
-        {p.coil ? <PullCoil pull={p.pull} /> : null}
-        <Animated.View style={{ flex: 1, transform: [{ translateY: p.pull }] }}>
+      {/* The whole screen slides down with the coil at the very top (5 Dec 2026). */}
+      {p.coil ? <PullCoil pull={p.pull} /> : null}
+      <Animated.View style={{ flex: 1, transform: [{ translateY: p.pull }] }}>
+        {top ? <View ref={topRef}>{top}</View> : null}
+        <View style={{ flex: 1 }}>
           <ScrollView ref={scrollRef} {...scroll}
             onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => onScroll?.(e)} scrollEventThrottle={16}
             // the list's own overscroll stays inside it: no browser bounce or page reload on top of the coil
             style={[{ flex: 1 }, ({ overscrollBehaviorY: 'contain' } as object), scroll.style]}>
             {children}
           </ScrollView>
-        </Animated.View>
-      </View>
+        </View>
+      </Animated.View>
     </View>
   );
 };

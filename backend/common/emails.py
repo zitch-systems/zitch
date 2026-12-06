@@ -23,7 +23,7 @@ what a squatter turns into a phishing surface.
 """
 from django.conf import settings
 
-LOGO_URL = "https://zitch.ng/assets/brand/zitch-icon.png"
+LOGO_URL = "https://zitch.ng/assets/brand/zitch-icon.png?v=coil"
 
 # Palette — mirrors the app/receipt brand. Restated inline at every use because
 # email clients do not cascade.

@@ -201,7 +201,22 @@ def apply_bank_codes(differ: list[dict]) -> int:
 DETECT_DEADLINE = 12
 
 
-def detect_account_banks(account_number: str) -> list[dict]:
+class AccountMatches(list):
+    """The banks an account resolved at, and whether the sweep could ask them.
+
+    ``unreachable`` is True when nothing matched and at least one bank could not
+    be asked (the name-enquiry rail answered 502/503/504, refused the connection
+    or did not answer by the deadline). "No match" then means "unknown", not
+    "this account is at none of these banks".
+    """
+
+    unreachable = False
+
+
+_UNREACHABLE = object()
+
+
+def detect_account_banks(account_number: str) -> AccountMatches:
     """Auto-detect which bank(s) a 10-digit NUBAN belongs to.
 
     A NUBAN can't be mapped to a bank offline, so we run a name-enquiry across the
@@ -222,7 +237,7 @@ def detect_account_banks(account_number: str) -> list[dict]:
     ckey = f"acctdetect:{account_number}"
     cached = cache.get(ckey)
     if cached is not None:
-        return cached
+        return AccountMatches(cached)
 
     # Sweep only the `popular` banks (the high-volume set covering nearly all
     # transfer traffic): each probe is a paid provider name-enquiry, and the
@@ -237,9 +252,9 @@ def detect_account_banks(account_number: str) -> list[dict]:
     if not payout_live():
         # No live name-enquiry rail: this is a placeholder, NOT a real detection.
         # Flag it `mock` so callers don't present the stub bank/name as verified.
-        matches = ([{"bank": banks[0].code, "bank_name": banks[0].name,
-                     "name": "ADEYEMI WILLIAM", "mock": True}]
-                   if banks else [])
+        matches = AccountMatches([{"bank": banks[0].code, "bank_name": banks[0].name,
+                                   "name": "ADEYEMI WILLIAM", "mock": True}]
+                                 if banks else [])
         cache.set(ckey, matches, 60)
         return matches
 
@@ -247,29 +262,38 @@ def detect_account_banks(account_number: str) -> list[dict]:
         res = payout_resolve_account(account_number, b.bank_code)
         if res.get("success") and res.get("name"):
             return {"bank": b.code, "bank_name": b.name, "name": res["name"]}
-        return None
+        return _UNREACHABLE if res.get("unreachable") else None
 
     # Answer within DETECT_DEADLINE whatever the slowest bank does. One bank
     # that never answers held every customer on "Loading bank…" until its read
     # timed out (55 s on 5 Dec 2026, Access Bank). Banks still out at the
     # deadline are left running and ignored; the customer can still pick their
     # bank by hand, which asks that one bank.
-    matches, complete = [], True
+    matches, complete = AccountMatches(), True
     if banks:
         ex = ThreadPoolExecutor(max_workers=min(8, len(banks)))
         futures = {ex.submit(probe, b): i for i, b in enumerate(banks)}
         try:
             done, pending = wait(futures, timeout=DETECT_DEADLINE)
-            complete = not pending
             found = sorted(((futures[f], f.result()) for f in done if f.exception() is None), key=lambda x: x[0])
-            matches = [r for _, r in found if r]
-            if pending:
-                log.warning("account_detect_partial answered=%s waiting=%s found=%s",
-                            len(done), len(pending), len(matches))
+            unanswered = len(pending) + sum(1 for f in done if f.exception() is not None) \
+                + sum(1 for _, r in found if r is _UNREACHABLE)
+            complete = not unanswered
+            matches = AccountMatches(r for _, r in found if r and r is not _UNREACHABLE)
+            if unanswered:
+                log.warning("account_detect_partial answered=%s unanswered=%s found=%s",
+                            len(banks) - unanswered, unanswered, len(matches))
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
+    if not matches and not complete:
+        # Nothing matched, but some banks were never asked. On 5 Dec 2026 the
+        # rail answered every enquiry with 502 from 20:37 UTC, and this empty
+        # sweep was kept for ten minutes: the customer was told to pick the bank
+        # by hand, and still told so after the rail came back. Keep nothing.
+        matches.unreachable = True
+        return matches
     # A partial sweep is kept briefly, so a retry a minute later asks again.
-    cache.set(ckey, matches, 600 if complete else 60)
+    cache.set(ckey, list(matches), 600 if complete else 60)
     return matches
 
 

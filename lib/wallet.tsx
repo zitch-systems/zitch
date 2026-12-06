@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { getToken, getSessionGeneration, saveDisplayName, saveSpendAccountNamespace } from '@/lib/secureStore';
+import { getToken, getSessionGeneration, getWalletSnapshot, saveDisplayName, saveSpendAccountNamespace, saveWalletSnapshot } from '@/lib/secureStore';
 import { apiPost, apiJson } from '@/lib/api';
 import type { Txn } from '@/components/design/ui';
 import { isFundingAccountReady, walletBalances, walletCapabilities } from '@/lib/services/wallet';
@@ -217,6 +217,8 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
   // Coalesce them into one balance/history request pair so the API, JSON parser and
   // React tree do the work once rather than two or three times in parallel.
   const loadInFlight = useRef<Promise<void> | null>(null);
+  // Set once a live balance has arrived, so a late snapshot read never covers it.
+  const fresh = useRef(false);
 
   const load = useCallback((): Promise<void> => {
     if (loadInFlight.current) return loadInFlight.current;
@@ -233,6 +235,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
         ]);
 
         if (getSessionGeneration() !== generation) return;
+        let snapshot: WalletSnapshot | null = null;
         if (balRes.status === 'fulfilled' && balRes.value?.success === true) {
           const value = balRes.value;
           if (value.account_namespace) {
@@ -260,17 +263,31 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
           setPhoneNumber(String(value.user_phone_number ?? ''));
           setAccountName(fundable ? String(value.account_name ?? '') : '');
           setBankName(fundable ? String(value.bank_name ?? '') : '');
+          fresh.current = true;
+          snapshot = {
+            v: 1, balances: walletBalances(value), fundingProvider: value.provider === 'partnership' ? 'partnership' : undefined,
+            firstName: first || named, lastName: last,
+            accountNumber: fundable ? String(value.account_number) : '', accountName: fundable ? String(value.account_name ?? '') : '',
+            bankName: fundable ? String(value.bank_name ?? '') : '', phoneNumber: String(value.user_phone_number ?? ''),
+            capabilities: currentCapabilities, txns: [],
+          };
         } else {
           setBalanceError('Could not refresh your balance. Check your connection and try again.');
         }
+        let freshTxns: Txn[] | null = null;
         if (txRes.status === 'fulfilled' && txRes.value?.status === true) {
           setHistoryError('');
           const list = Array.isArray(txRes.value.all_site_transactions)
             ? txRes.value.all_site_transactions
             : [];
-          setTxns(list.map(mapTxn));
+          const mapped: Txn[] = list.map(mapTxn);
+          freshTxns = mapped;
+          setTxns(mapped);
         } else {
           setHistoryError('Could not refresh your transactions. Check your connection and try again.');
+        }
+        if (snapshot && freshTxns) {
+          void saveWalletSnapshot(writeWalletSnapshot(snapshot, freshTxns), generation).catch(() => {});
         }
       } catch {
         if (getSessionGeneration() !== generation) return;
@@ -293,6 +310,28 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
     return run;
   }, []);
 
+  // Open on the last known figures while the fresh copy loads (5 Dec 2026: Home,
+  // Wallet and Me showed "Loading…" on every launch). Only applied while nothing
+  // fresher has arrived, and only for the session that saved it.
+  useEffect(() => {
+    const generation = getSessionGeneration();
+    void (async () => {
+      const raw = await getWalletSnapshot();
+      const snap = readWalletSnapshot(raw);
+      if (!snap || fresh.current || getSessionGeneration() !== generation || !(await getToken())) return;
+      if (fresh.current || getSessionGeneration() !== generation) return;
+      setBalances(snap.balances);
+      setBalanceLoaded(true);
+      setFundingProvider(snap.fundingProvider);
+      setFirstName(snap.firstName); setLastName(snap.lastName);
+      setAccountNumber(snap.accountNumber); setAccountName(snap.accountName); setBankName(snap.bankName);
+      setPhoneNumber(snap.phoneNumber);
+      setCapabilities(snap.capabilities);
+      setSpendingAvailable(snap.capabilities.billPaymentsAvailable || snap.capabilities.transfersAvailable);
+      if (snap.txns.length) { setTxns(snap.txns); setHydrated(true); }
+    })().catch(() => {});
+  }, []);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       void load();
@@ -313,3 +352,37 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 };
 
 export const useWallet = () => useContext(WalletContext);
+
+/** What the wallet remembers between launches (see saveWalletSnapshot). */
+type WalletSnapshot = {
+  v: 1;
+  balances: ReturnType<typeof walletBalances>;
+  fundingProvider?: 'partnership';
+  firstName: string; lastName: string;
+  accountNumber: string; accountName: string; bankName: string; phoneNumber: string;
+  capabilities: { billPaymentsAvailable: boolean; transfersAvailable: boolean };
+  txns: Txn[];
+};
+
+/** At most this many characters: the keychain is for small values. */
+const SNAPSHOT_MAX = 1900;
+
+/** The snapshot as JSON with as many of the newest transactions as fit. */
+export function writeWalletSnapshot(snap: WalletSnapshot, txns: Txn[]): string {
+  for (let n = Math.min(5, txns.length); n >= 0; n -= 1) {
+    const json = JSON.stringify({ ...snap, txns: txns.slice(0, n) });
+    if (json.length <= SNAPSHOT_MAX || n === 0) return json;
+  }
+  return JSON.stringify(snap);
+}
+
+export function readWalletSnapshot(raw: string | null): WalletSnapshot | null {
+  if (!raw) return null;
+  try {
+    const snap = JSON.parse(raw);
+    if (snap?.v !== 1 || !snap.balances || !Array.isArray(snap.txns)) return null;
+    return snap as WalletSnapshot;
+  } catch {
+    return null;
+  }
+}
