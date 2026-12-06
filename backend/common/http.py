@@ -442,7 +442,13 @@ def idempotent_replay(prior):
             duplicate=True,
         )
     if prior.transaction_status == Transaction.FAILED:
-        return fail("This request already failed — please start a new one", status=409, code="duplicate")
+        # A definitive refusal, not an ambiguous duplicate: 422 so the app drops its
+        # stored retry key (lib/spendOutcome.ts treats every 409 as "unknown" and
+        # keeps the key). As a 409 "duplicate", a payment that came back pending and
+        # later failed made every identical payment after it replay this refusal and
+        # show "could not confirm" - for good, since nothing cleared the key.
+        return fail("This request already failed — please start a new one", status=422,
+                    code="previous_attempt_failed", duplicate=True)
     if prior.transaction_status == Transaction.PENDING:
         # A duplicate key proves only that we already accepted this ATTEMPT. It
         # does not prove that the provider delivered it. Reporting every

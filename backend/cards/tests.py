@@ -359,8 +359,8 @@ class CardTests(TestCase):
 
         with patch("cards.views.issuer_fund_card") as retry_fund:
             replay, replay_body = self.post("/api/cards/fund/", payload)
-        self.assertEqual(replay.status_code, 409)
-        self.assertEqual(replay_body["code"], "duplicate")
+        self.assertEqual(replay.status_code, 422)
+        self.assertEqual(replay_body["code"], "previous_attempt_failed")
         retry_fund.assert_not_called()
         self.assertEqual(self.balance(), Decimal("50000"))
 

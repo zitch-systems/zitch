@@ -354,9 +354,11 @@ class BankOutcomeSimulation(LiveSimulationCase):
                 self.assertEqual(self.row(reference).transaction_status, FAILED)
                 self.assertEqual(self.fee(reference).transaction_status, FAILED)
 
-                # The spent key cannot start a second transfer.
+                # The spent key cannot start a second transfer, and is refused as
+                # final (422) so the app drops it rather than holding it forever.
                 retry = self.send_bank(idempotency_key=key)
-                self.assertEqual(retry.status_code, 409, retry.json())
+                self.assertEqual(retry.status_code, 422, retry.json())
+                self.assertEqual(retry.json()["code"], "previous_attempt_failed")
         self.assertEqual(len(self.bank.transfers), 2)
         self.assertEqual(self.balance(), Decimal(self.opening))
 

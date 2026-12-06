@@ -52,10 +52,11 @@ class IdempotentReplayTests(SimpleTestCase):
             reference="ZTC-FAILED-1",
         ))
 
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.status_code, 422)
         self.assertEqual(self._body(response), {
             "message": "This request already failed — please start a new one",
-            "code": "duplicate",
+            "code": "previous_attempt_failed",
+            "duplicate": True,
         })
 
     def test_failed_row_with_active_bank_conflict_replays_as_review_not_retry(self):
