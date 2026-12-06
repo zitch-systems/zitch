@@ -3899,7 +3899,13 @@ def _tier2_from_chat(user, msisdn: str) -> None:
     (sign-up sent it), say Processing for one it is still checking, and only
     otherwise open the face check link."""
     from accounts.views import apply_confirmed_tier, tier2_claim_state
+    from wallet.views import refresh_tier2_face
 
+    # The sign-up link already sent Tier 2. Ask the bank for its answer before
+    # deciding, so a check it confirmed since the card was shown applies here
+    # with "You're now Tier 2" and never opens the face check link again.
+    refresh_tier2_face(user)
+    user.refresh_from_db()
     state = tier2_claim_state(user)
     if state == "ready":
         _clear_actions(msisdn)
