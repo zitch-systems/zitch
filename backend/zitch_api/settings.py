@@ -625,6 +625,14 @@ MONO = {
     # OFF for a live deployment; set MONO_SIMULATION=true to demo/test.
     "SIMULATION": env_bool("MONO_SIMULATION", False),
 }
+# Funding the wallet FROM a linked bank (Mono DirectPay). OFF by default, and it
+# must stay off until DirectPay money is settled into the customer's own partner-
+# bank account: DirectPay pays Zitch's Mono account, not the customer's NUBAN, so
+# crediting the ledger raises a balance that nothing at the bank backs, and a send
+# drawn from that NUBAN then fails or drifts settlement. Off, /api/banklink/fund/
+# refuses and any DirectPay success that still arrives is held for operator review
+# (funding-review queue), never credited. Linking and balances keep working.
+BANKLINK_DIRECTPAY_FUNDING_ENABLED = env_bool("BANKLINK_DIRECTPAY_FUNDING_ENABLED", False)
 # SMS / OTP — Termii, the sole SMS rail. Blank API_KEY => mock mode (send_sms returns
 # a silent success and nothing leaves the box). Sending is the easy part: the usual
 # reason OTPs stop arriving is SENDER-ID APPROVAL, a carrier decision we don't control,

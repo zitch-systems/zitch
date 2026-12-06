@@ -228,6 +228,15 @@ class RenderBlueprintSafetyTests(SimpleTestCase):
             # The scheduler decides per run whether findings fail it.
             self.assertNotIn("WEMA_RECONCILE_FAIL_INCOMPLETE", block)
 
+    def test_linked_bank_funding_ships_switched_off_on_both_blueprints(self):
+        """DirectPay money is not in the customer's NUBAN; it must not credit the wallet."""
+        for filename in ("render.yaml", "render.frankfurt.yaml"):
+            text = BLUEPRINT.with_name(filename).read_text(encoding="utf-8")
+            api = re.search(r"^    name: zitch-api-ry6y$.*?(?=^  - type:|\Z)", text, re.M | re.S).group(0)
+            self.assertIn('- key: BANKLINK_DIRECTPAY_FUNDING_ENABLED\n        value: "false"\n',
+                          api, filename)
+            self.assertEqual(text.count("- key: BANKLINK_DIRECTPAY_FUNDING_ENABLED"), 1, filename)
+
     def test_partnership_and_identity_configuration_cannot_diverge_between_consumers(self):
         """A worker must use the same active Partnership contract as the API."""
         keys = ("WEMA_PARTNERSHIP_MODE", "WEMA_BILLER_MODE", "WEMA_CUTOVER_APPROVED")

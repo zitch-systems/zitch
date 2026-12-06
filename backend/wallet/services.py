@@ -1303,6 +1303,31 @@ def _settle_funding_locked(intent: FundingIntent, *, verified_amount,
         log.warning("funding_settlement_held_for_review ref=%s", intent.reference)
         return None
 
+    meta_now = intent.meta if isinstance(intent.meta, dict) else {}
+    if str(meta_now.get("provider") or "") == "mono" and not allow_active_review:
+        # A linked-bank (DirectPay) payment settles into Zitch's Mono account, not
+        # the customer's partner-bank account, so it may credit spendable balance
+        # only while explicitly enabled on a real Mono rail; a simulated payment
+        # never does. Otherwise it is held for an operator to refund or confirm.
+        from utility import mono
+
+        reason = ("simulated_directpay" if meta_now.get("mock")
+                  else "" if mono.directpay_funding_enabled(intent.user)
+                  else "directpay_funding_disabled")
+        if reason:
+            _mark_funding_review_locked(
+                intent, reason=reason, observed_amount=verified_amount,
+                observed_currency=verified_currency, evidence=evidence,
+            )
+            from utility.alerts import alert
+
+            alert("banklink_directpay_held: a linked-bank payment was held for review, "
+                  "not credited; refund it through Mono or confirm it in the "
+                  "funding-review queue", level="error", reference=intent.reference,
+                  reason=reason, amount=str(intent.amount))
+            log.error("banklink_directpay_held ref=%s reason=%s", intent.reference, reason)
+            return None
+
     amount = _verified_funding_amount(verified_amount)
     currency = str(verified_currency or "").strip().upper()
     if amount is None:

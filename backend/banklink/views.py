@@ -20,6 +20,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, fail, ok, parse_amount, require_user, spend_key
+from common.http import fail as _fail
 from utility import mono
 from wallet.models import FundingIntent, Transaction
 from wallet.services import make_reference, settle_funding
@@ -98,8 +99,20 @@ def _funding_reference(user_id: int, key: str) -> str:
     return f"ZMONO{digest[:40]}"
 
 
-def _funding_replay(intent: FundingIntent):
-    """Replay a persisted DirectPay initialization without calling Mono again."""
+def _directpay_unavailable():
+    """DirectPay funding is switched off: say so, and point to the account number."""
+    return fail(mono.DIRECTPAY_FUNDING_UNAVAILABLE_MESSAGE, status=403,
+                code="directpay_funding_unavailable", directpay_funding=False,
+                success=False)
+
+
+def _funding_replay(intent: FundingIntent, *, allow_authorization: bool = True):
+    """Replay a persisted DirectPay initialization without calling Mono again.
+
+    ``allow_authorization`` False (funding switched off) never hands back a stored
+    authorization link: that would invite the customer to complete a debit whose
+    money could not be credited.
+    """
     meta = intent.meta if isinstance(intent.meta, dict) else {}
     state = str(meta.get("directpay_state") or "").lower()
     reference = intent.reference
@@ -137,6 +150,10 @@ def _funding_replay(intent: FundingIntent):
         return fail("This bank funding request already failed. Start a new request.",
                     status=409, code="duplicate", duplicate=True,
                     reference=reference)
+    if state == "started" and meta.get("authorization_url") and not allow_authorization:
+        return fail(mono.DIRECTPAY_FUNDING_UNAVAILABLE_MESSAGE, status=403,
+                    code="directpay_funding_unavailable", directpay_funding=False,
+                    success=False, reference=reference, duplicate=True)
     if state == "started" and meta.get("authorization_url"):
         return ok(success=True, reference=reference,
                   authorization_url=str(meta["authorization_url"]),
@@ -454,7 +471,10 @@ def connect(request):
 def list_accounts(request):
     """POST /api/banklink/list/ {access_token} -> {accounts: [...]}"""
     items = request.user_obj.linked_banks.filter(status=LinkedBankAccount.ACTIVE)
-    return ok(accounts=[_serialize(a) for a in items])
+    enabled = mono.directpay_funding_enabled(request.user_obj)
+    return ok(accounts=[_serialize(a) for a in items], directpay_funding=enabled,
+              directpay_funding_message=("" if enabled
+                                         else mono.DIRECTPAY_FUNDING_UNAVAILABLE_MESSAGE))
 
 
 @api
@@ -499,6 +519,16 @@ def fund(request):
     another provider debit.
     """
     user = request.user_obj
+    # Off unless explicitly enabled on a real Mono rail (see
+    # mono.directpay_funding_enabled). While off, a request is refused before any
+    # provider call; only a replay of an earlier attempt still reports its outcome.
+    enabled = mono.directpay_funding_enabled(user)
+
+    def fail(message, **kwargs):
+        if not enabled:
+            return _directpay_unavailable()
+        return _fail(message, **kwargs)
+
     amount = parse_amount(request.data.get("amount"))
     if amount is None:
         return fail("Enter a valid amount")
@@ -542,7 +572,10 @@ def fund(request):
         # Account state is intentionally not consulted on a replay: unlinking
         # after a lost response must not hide the durable result or invite a new
         # provider debit.
-        return _funding_replay(existing)
+        return _funding_replay(existing, allow_authorization=enabled)
+
+    if not enabled:
+        return _directpay_unavailable()
 
     # Mutable account state gates only a new provider attempt.  An existing
     # intent has already committed the customer's idempotency claim above.

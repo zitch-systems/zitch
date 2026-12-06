@@ -19,7 +19,9 @@ const linkedBank = {
   balance: 1000,
   balance_updated: null,
   status: 'active',
+  directpay_funding: true,
 };
+let mockLinked: Array<Record<string, unknown>> = [linkedBank];
 
 jest.mock('@/lib/api', () => ({
   apiJson: (...args: unknown[]) => mockApiJson(...args),
@@ -48,7 +50,7 @@ jest.mock('@/lib/wallet', () => ({
   useWallet: () => ({
     balance: 5000,
     totalBalance: 10000,
-    linked: [linkedBank],
+    linked: mockLinked,
     showBal: true,
     reload: mockReload,
     reloadLinked: mockReloadLinked,
@@ -131,6 +133,17 @@ describe('linked-bank funding durability', () => {
     mockOpenBrowser.mockResolvedValue({ type: 'dismiss' });
     mockReload.mockResolvedValue(undefined);
     mockReloadLinked.mockResolvedValue(undefined);
+  });
+
+  it('hides linked-bank funding and explains why when the server has it off', () => {
+    mockLinked = [{ ...linkedBank, directpay_funding: false }];
+    try {
+      const tree = mount(<ConnectedAccounts />);
+      expect(tree.root.findAllByProps({ accessibilityLabel: 'Fund Zitch from Test Bank' })).toHaveLength(0);
+      expect(JSON.stringify(tree.toJSON())).toContain('Funding by linked bank is not available yet.');
+    } finally {
+      mockLinked = [linkedBank];
+    }
   });
 
   it('does not expose the unsupported linked-bank payout action', () => {

@@ -363,6 +363,13 @@ services:
       # it. Every other provider flag is sync: false for the same reason.
       - key: MONO_SIMULATION
         sync: false
+      # Funding the wallet FROM a linked bank (Mono DirectPay). Keep "false":
+      # DirectPay money lands in Zitch's Mono account, not the customer's Wema
+      # NUBAN, so a credit is not backed at the bank. Off, /api/banklink/fund/
+      # refuses and a DirectPay success is held for review, never credited. See
+      # render.yaml for the full note.
+      - key: BANKLINK_DIRECTPAY_FUNDING_ENABLED
+        value: "false"
       # Optional pre-launch sign-in bypass. wema_preflight remains red until all
       # three are removed, so these cannot accidentally qualify as launch-ready.
       - key: TEST_OTP_PHONE

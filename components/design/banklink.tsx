@@ -85,6 +85,8 @@ export const LinkedBanksSummary = () => {
   );
 };
 
+const DIRECTPAY_UNAVAILABLE = 'Funding by linked bank is not available yet. Transfer to your Zitch account number instead.';
+
 // ---- Wallet: connected-accounts carousel + fund/refresh/unlink --------------
 export const ConnectedAccounts = () => {
   const { c } = useTheme();
@@ -269,12 +271,20 @@ export const ConnectedAccounts = () => {
                   ) : null}
                 </View>
 
+                {b.directpay_funding === true ? (
                 <View style={{ flexDirection: 'row', gap: 9, marginTop: 14 }}>
                   <Pressable onPress={() => openFund(b)} hitSlop={2} accessibilityRole="button" accessibilityLabel={`Fund Zitch from ${b.bank_name}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, height: 40, borderRadius: 12, backgroundColor: 'rgba(15,162,149,.12)' }}>
                     <ZIcon name="deposit" size={15} color={c.brand} />
                     <Text style={{ fontSize: 12.5, color: c.brand, fontFamily: font.bold }}>Fund Zitch</Text>
                   </Pressable>
                 </View>
+                ) : (
+                  // The server has funding by linked bank switched off: say so
+                  // rather than offer a debit it would refuse.
+                  <Text style={{ fontSize: 12, color: c.ink3, fontFamily: font.regular, marginTop: 14 }}>
+                    {DIRECTPAY_UNAVAILABLE}
+                  </Text>
+                )}
               </Pressable>
             );
           })}
