@@ -229,7 +229,7 @@ def main():
     r = post("/api/cards/fund/", {"amount": "1000", "transaction_pin": "1234",
                                   "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("card fund", j(r).get("success") is True, f"{r.status_code} {j(r)}")
-    r = post("/api/cards/freeze/", token=tok)
+    r = post("/api/cards/freeze/", {"transaction_pin": "1234"}, token=tok)
     check("card freeze toggle", j(r).get("success") is True, str(j(r)))
     r = post("/api/cards/details/", {"transaction_pin": "1234"}, token=tok)
     check("card details (PIN-gated reveal)", j(r).get("success") is True and j(r).get("pan"), str(j(r))[:120])

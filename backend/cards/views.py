@@ -209,7 +209,15 @@ def create_card(request):
 @api
 @require_user
 def toggle_freeze(request):
-    """POST /api/cards/freeze/ {access_token, card_id?} -> {success, card}"""
+    """POST /api/cards/freeze/ {access_token, card_id?, transaction_pin?} -> {success, card}
+
+    Freezing a reversible card is one tap with no PIN: it is the customer's
+    panic button and must never be slowed down.  Unfreezing, or a permanent
+    block (Wema hotlist), needs the transaction PIN: otherwise a stolen session
+    could re-open a card the customer froze after seeing fraud, or destroy the
+    customer's card outright.  The PIN goes through the same brute-force
+    lockout as the money endpoints.
+    """
     user = request.user_obj
     card_id = request.data.get("card_id")
     card = user.cards.filter(id=card_id).first() if card_id else user.cards.first()
@@ -226,6 +234,22 @@ def toggle_freeze(request):
             code="card_unfreeze_unsupported",
             card=_card_dict(card),
         )
+
+    if going_active or capabilities["permanent_block"]:
+        raw_pin = request.data.get("transaction_pin")
+        if not str(raw_pin or "").strip():
+            # Refuse before touching the PIN counter: an older app that sends
+            # no PIN must not burn the customer's money-PIN attempts.
+            return fail(
+                "Enter your transaction PIN to "
+                + ("unfreeze this card." if going_active else "block this card."),
+                status=403,
+                code="pin_required",
+                card=_card_dict(card),
+            )
+        pin_err = verify_transaction_pin(user, raw_pin)
+        if pin_err:
+            return pin_err
 
     try:
         result = card_set_status(

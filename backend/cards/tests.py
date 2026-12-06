@@ -480,8 +480,81 @@ class CardTests(TestCase):
         self._create()
         _, b1 = self.post("/api/cards/freeze/", {"access_token": self.token})
         self.assertTrue(b1["card"]["frozen"])
-        _, b2 = self.post("/api/cards/freeze/", {"access_token": self.token})
+        _, b2 = self.post("/api/cards/freeze/", {"access_token": self.token,
+                                                 "transaction_pin": "1234"})
         self.assertFalse(b2["card"]["frozen"])
+
+    def test_freeze_needs_no_pin(self):
+        self._create()
+        res, body = self.post("/api/cards/freeze/", {"access_token": self.token})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(body["card"]["frozen"])
+
+    def test_unfreeze_without_pin_is_refused_and_not_counted(self):
+        self._create()
+        self.post("/api/cards/freeze/", {"access_token": self.token})
+        with patch("cards.views.card_set_status") as status:
+            res, body = self.post("/api/cards/freeze/", {"access_token": self.token})
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(body["code"], "pin_required")
+        status.assert_not_called()
+        self.assertTrue(VirtualCard.objects.get(user=self.user).frozen)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.pin_failed_attempts, 0)
+
+    def test_unfreeze_wrong_pin_counts_toward_lockout(self):
+        from accounts.models import User
+        self._create()
+        self.post("/api/cards/freeze/", {"access_token": self.token})
+        with patch("cards.views.card_set_status") as status:
+            res, body = self.post("/api/cards/freeze/", {"access_token": self.token,
+                                                         "transaction_pin": "9999"})
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(body["code"], "pin_incorrect")
+            self.user.refresh_from_db()
+            self.assertEqual(self.user.pin_failed_attempts, 1)
+            for _ in range(User.PIN_MAX_ATTEMPTS - 1):
+                res, body = self.post("/api/cards/freeze/", {
+                    "access_token": self.token, "transaction_pin": "9999"})
+            self.assertEqual(res.status_code, 429)
+            self.assertEqual(body["code"], "pin_locked")
+            # Locked: even the right PIN is refused, and the lock is the same one
+            # that gates money movement.
+            res, body = self.post("/api/cards/freeze/", {"access_token": self.token,
+                                                         "transaction_pin": "1234"})
+            self.assertEqual(res.status_code, 429)
+            self.assertEqual(body["code"], "pin_locked")
+        status.assert_not_called()
+        self.assertTrue(VirtualCard.objects.get(user=self.user).frozen)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.pin_locked)
+
+    def test_unfreeze_with_right_pin_works(self):
+        self._create()
+        self.post("/api/cards/freeze/", {"access_token": self.token})
+        res, body = self.post("/api/cards/freeze/", {"access_token": self.token,
+                                                     "transaction_pin": "1234"})
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(body["card"]["frozen"])
+
+    @override_settings(CARD_PROVIDER="issuer")
+    def test_permanent_block_requires_pin(self):
+        card = self._provider_card("wema")
+        with patch("cards.views.card_set_status") as block:
+            res, body = self.post("/api/cards/freeze/", {"access_token": self.token,
+                                                         "card_id": card.id})
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(body["code"], "pin_required")
+            res, body = self.post("/api/cards/freeze/", {"access_token": self.token,
+                                                         "card_id": card.id,
+                                                         "transaction_pin": "0000"})
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(body["code"], "pin_incorrect")
+        block.assert_not_called()
+        card.refresh_from_db()
+        self.assertFalse(card.frozen)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.pin_failed_attempts, 1)
 
     @override_settings(CARD_PROVIDER="issuer")
     def test_wema_hotlist_is_permanent_and_never_offers_backend_unfreeze(self):
@@ -491,6 +564,7 @@ class CardTests(TestCase):
             response, body = self.post("/api/cards/freeze/", {
                 "access_token": self.token,
                 "card_id": card.id,
+                "transaction_pin": "1234",
             })
 
         self.assertEqual(response.status_code, 200)
@@ -522,6 +596,7 @@ class CardTests(TestCase):
             response, body = self.post("/api/cards/freeze/", {
                 "access_token": self.token,
                 "card_id": card.id,
+                "transaction_pin": "1234",
             })
 
         self.assertEqual(response.status_code, 409)
@@ -538,6 +613,7 @@ class CardTests(TestCase):
             response, body = self.post("/api/cards/freeze/", {
                 "access_token": self.token,
                 "card_id": card.id,
+                "transaction_pin": "1234",
             })
 
         self.assertEqual(response.status_code, 409)
