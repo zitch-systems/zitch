@@ -394,8 +394,9 @@ class CredentialWriteAtomicityTests(TestCase):
         stale = User.objects.get(pk=self.user.pk)
         self.user.set_password(self.replacement)
         self.user.save(update_fields=["password"])
+        OTP.issue(phone=self.user.phone, code="135792", purpose=OTP.PIN_RESET)
         self.assertEqual(self.call(views.set_transaction_pin, stale, pin="693704",
-                                   password=self.password).status_code, 403)
+                                   password=self.password, reset_code="135792").status_code, 403)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_transaction_pin("582619"))
 
@@ -427,8 +428,9 @@ class CredentialWriteAtomicityTests(TestCase):
             pin_failed_attempts=4, pin_lockout_strikes=2,
             pin_locked_until=timezone.now() + timedelta(hours=1), bvn_verified=True,
         )
+        OTP.issue(phone=self.user.phone, code="135792", purpose=OTP.PIN_RESET)
         self.assertEqual(self.call(views.set_transaction_pin, stale, pin="693704",
-                                   password=self.password).status_code, 200)
+                                   password=self.password, reset_code="135792").status_code, 200)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_transaction_pin("693704"))
         self.assertFalse(self.user.pin_locked)

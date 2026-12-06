@@ -15,6 +15,8 @@ export const EP = {
   auth: {
     setPassword: '/api/set-password/',
     setTransactionPin: '/api/set-transaction-pin/',
+    // Forgot-PIN step 1: SMS a reset code to the verified phone.
+    pinResetStart: '/api/pin/reset/start/',
     logout: '/api/logout/',
     updateInfo: '/api/update_info/',
     avatar: '/api/profile/avatar/',

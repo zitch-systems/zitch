@@ -52,7 +52,7 @@ curl -X POST localhost:8000/api/verify_otp/ -H 'Content-Type: application/json' 
 
 ## Endpoints (all POST, JSON)
 Auth: `/api/sigin/` · `/api/phone_verification/` · `/api/verify_otp/` ·
-`/api/resend_verify_otp/` · `/api/set-password/` · `/api/set-transaction-pin/` ·
+`/api/resend_verify_otp/` · `/api/set-password/` · `/api/set-transaction-pin/` · `/api/pin/reset/start/` ·
 `/api/update_info/`
 KYC: `/api/kyc/status/` · `/api/kyc/bvn/` · `/api/kyc/nin/` · `/api/kyc/face/`
 Wallet: `/api/wallet_balance/` · `/api/user-transaction-history/`

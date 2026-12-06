@@ -871,7 +871,8 @@ class OTP(models.Model):
     SIGNUP = "signup"
     RESET = "reset"
     EMAIL = "email"           # in-app verification of a chat-collected email
-    PURPOSES = [(SIGNUP, SIGNUP), (RESET, RESET), (EMAIL, EMAIL)]
+    PIN_RESET = "pin_reset"   # app forgot-PIN: replaces an existing PIN with the password
+    PURPOSES = [(SIGNUP, SIGNUP), (RESET, RESET), (EMAIL, EMAIL), (PIN_RESET, PIN_RESET)]
 
     phone = models.CharField(max_length=20, db_index=True)
     # The raw 6-digit code is NEVER stored — only its keyed hash. A 6-digit code

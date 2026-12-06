@@ -969,17 +969,121 @@ def set_password(request):
     return ok(message="Password set", refresh_token=fresh.key)
 
 
+def _masked_phone(phone: str) -> str:
+    return f"•••••{(phone or '')[-4:]}"
+
+
+@ratelimit("otp_send", limit=5, window=60)
+@api
+@require_user
+def pin_reset_start(request):
+    """POST /api/pin/reset/start/ {access_token} -> {success, phone_hint, expires_in}
+
+    Step one of the forgot-PIN reset: SMS a one-time code to the account's
+    verified phone. Step two is set-transaction-pin with {pin, password,
+    reset_code}. The password alone used to be enough to replace an existing
+    PIN, so a stolen password (which also buys a session on any device while
+    the new-device face check is suspended) reached the money. The SMS code is
+    the factor the password holder does not have.
+
+    Draws on the same caps as every other code: the per-phone resend cooldown
+    and daily allowance (_otp_on_cooldown), and the per-hour PIN reset SMS cap
+    shared with the WhatsApp reset.
+    """
+    from .pin_reset import pin_reset_sms_allowed
+
+    with db_transaction.atomic():
+        user = User.objects.select_for_update().get(pk=request.user_obj.pk)
+        if not user.is_active:
+            return fail("Your session has expired. Please sign in again.", status=401)
+        if not user.transaction_pin:
+            return fail("You don't have a transaction PIN yet. Set one directly.",
+                        status=400, code="no_pin")
+        if not user.phone or not user.phone_verified:
+            return fail("We can't reset your PIN by SMS because your phone number isn't "
+                        "verified. Contact Zitch support.",
+                        status=403, code="pin_reset_unavailable")
+        if _otp_undeliverable(user.phone):
+            return fail("We can't send SMS codes right now. Please try again shortly.",
+                        status=503, code="sms_unavailable")
+        if _otp_on_cooldown(user.phone, OTP.PIN_RESET):
+            return fail("Wait a little before requesting another code.",
+                        status=429, code="otp_cooldown")
+        if not pin_reset_sms_allowed(user):
+            log.warning("app_pin_reset_sms_capped user=%s", user.pk)
+            return fail("We've already sent several PIN reset codes in the last hour. "
+                        "Use the latest code, or try again later.",
+                        status=429, code="otp_cooldown")
+        # Only the newest code is ever live.
+        OTP.objects.filter(phone=user.phone, purpose=OTP.PIN_RESET, used=False).update(used=True)
+        code = _otp_code()
+        challenge = OTP.issue(phone=user.phone, code=code, email=user.email or "",
+                              purpose=OTP.PIN_RESET)
+        phone = user.phone
+    # SMS ONLY: the code proves possession of the account's verified phone.
+    # Sent outside the row lock, like the email code.
+    try:
+        delivery = send_sms(phone, f"Zitch: {code} is your PIN reset code. It expires in "
+                                   f"{OTP.EXPIRY_MINUTES} minutes. Never share it.")
+    except Exception:
+        delivery = {"success": False}
+    if not isinstance(delivery, dict) or delivery.get("success") is not True:
+        OTP.objects.filter(pk=challenge.pk, used=False).update(used=True)
+        return fail("We could not send your code. Please try again shortly.",
+                    status=503, code="sms_unavailable")
+    return ok(success=True, phone_hint=_masked_phone(phone),
+              expires_in=OTP.EXPIRY_MINUTES * 60,
+              message=f"We sent a code by SMS to {_masked_phone(phone)}")
+
+
+def _check_pin_reset_code(user, raw_code):
+    """Spend one PIN_RESET code. Returns None on a match (the code is then
+    used), else the refusal. A small allowance: PIN_RESET_CODE_MAX_ATTEMPTS
+    wrong codes burn it."""
+    from .pin_reset import PIN_RESET_CODE_MAX_ATTEMPTS
+
+    code = "".join(ch for ch in str(raw_code or "") if ch.isdigit())
+    otp = (OTP.objects.select_for_update().filter(phone=user.phone, purpose=OTP.PIN_RESET)
+           .order_by("-created", "-pk").first()) if user.phone else None
+    if otp is None or otp.used:
+        return fail("That code isn't valid. Request a new code.",
+                    status=403, code="pin_reset_code_invalid")
+    if otp.is_expired:
+        OTP.objects.filter(pk=otp.pk).update(used=True)
+        return fail("That code has expired. Request a new code.",
+                    status=403, code="pin_reset_code_expired")
+    if len(code) != 6 or not otp.verify_code(code):
+        attempts = otp.attempts + 1
+        burned = attempts >= PIN_RESET_CODE_MAX_ATTEMPTS
+        OTP.objects.filter(pk=otp.pk).update(attempts=attempts, used=burned)
+        if burned:
+            log.warning("app_pin_reset_code_exhausted user=%s", user.pk)
+            return fail("Too many incorrect codes. Request a new code.",
+                        status=429, code="pin_reset_code_exhausted")
+        left = PIN_RESET_CODE_MAX_ATTEMPTS - attempts
+        return fail(f"That code isn't right. {left} attempt(s) left.",
+                    status=403, code="pin_reset_code_invalid", attempts_left=left)
+    if not OTP.objects.filter(pk=otp.pk, used=False).update(used=True):
+        return fail("That code isn't valid. Request a new code.",
+                    status=403, code="pin_reset_code_invalid")
+    return None
+
+
 @api
 @ratelimit("set_pin", limit=10, window=300)
 @require_user
 def set_transaction_pin(request):
-    """POST /api/set-transaction-pin/ {access_token, pin, old_pin?, password?}
+    """POST /api/set-transaction-pin/ {access_token, pin, old_pin?, password?, reset_code?}
 
-    First-time set (onboarding) needs only the session token. CHANGING an
-    already-set PIN additionally requires proof the caller knows the current PIN
-    — either the ``old_pin`` itself, or (as a fallback for a forgotten PIN) the
-    account ``password`` — so a stolen session token alone can't overwrite the
-    PIN that gates money movement.
+    First-time set (onboarding) needs only the session token. REPLACING an
+    already-set PIN needs either:
+
+    * ``old_pin`` - the change-PIN path, through the PIN lockout; or
+    * ``password`` AND ``reset_code`` - the forgot-PIN path. The code is sent
+      by /api/pin/reset/start/ to the account's verified phone. The password
+      alone is refused with ``pin_reset_code_required``: a stolen password
+      already buys a session, so it must not also buy the PIN. The owner is
+      emailed afterwards.
     """
     from accounts.models import transaction_pin_rejection
     from common.http import evaluate_transaction_pin
@@ -987,42 +1091,71 @@ def set_transaction_pin(request):
     raw_pin = request.data.get("pin") or ""
     raw_old_pin = request.data.get("old_pin") or ""
     password = request.data.get("password") or ""
-    if not all(isinstance(value, str) for value in (raw_pin, raw_old_pin, password)):
+    raw_reset_code = request.data.get("reset_code") or ""
+    if not all(isinstance(value, str)
+               for value in (raw_pin, raw_old_pin, password, raw_reset_code)):
         return fail("Enter a valid PIN", code="weak_pin")
-    pin, old_pin = raw_pin.strip(), raw_old_pin.strip()
+    pin, old_pin, reset_code = raw_pin.strip(), raw_old_pin.strip(), raw_reset_code.strip()
     rejected = transaction_pin_rejection(pin)
     if rejected:
         return fail(rejected, code="weak_pin")
+    reset_by_sms = False
     with db_transaction.atomic():
         user = User.objects.select_for_update().get(pk=request.user_obj.pk)
         if not user.is_active:
             return fail("Your session has expired. Please sign in again.", status=401)
-        # old_pin MUST go through the brute-force-protected checker (lockout after
-        # PIN_MAX_ATTEMPTS) — a raw check_transaction_pin here let a stolen token
-        # guess the 4-digit PIN unlimited times and overwrite it. The password
-        # fallback keeps forgot-PIN recovery working.
         if user.transaction_pin:
-            ok_pwd = False
-            if password:
+            if password or reset_code:
+                # Forgot-PIN: password AND a live SMS code. The code's presence is
+                # checked first, so an older app that sends only the password gets
+                # a clear refusal without spending a sign-in attempt.
+                if not reset_code:
+                    return fail("For your security, we now send a code to your phone "
+                                "before you can reset your PIN. Update the app and try again.",
+                                status=403, code="pin_reset_code_required")
+                if not password:
+                    return fail("Enter your account password to reset your PIN",
+                                status=403, code="current_password_required")
                 # A password guess like any sign-in: it shares the sign-in lockout.
                 ok_pwd, refusal = _session_password_check(request, user, password)
                 if refusal is not None:
                     return refusal
-            ok_old = False
-            if not ok_pwd and old_pin:
+                if not ok_pwd:
+                    return fail("Incorrect password", status=403, code="invalid_password")
+                code_error = _check_pin_reset_code(user, reset_code)
+                if code_error is not None:
+                    return code_error
+                reset_by_sms = True
+            elif old_pin:
+                # old_pin MUST go through the brute-force-protected checker
+                # (lockout after PIN_MAX_ATTEMPTS) - a raw check_transaction_pin
+                # here let a stolen token guess the PIN unlimited times and
+                # overwrite it.
                 ok_old, code, message = evaluate_transaction_pin(user, old_pin)
                 if code == "pin_locked":
                     return fail(message, status=403, code="pin_locked")
-            if not (ok_old or ok_pwd):
+                if not ok_old:
+                    return fail("Enter your current PIN to change it",
+                                status=403, code="current_pin_required")
+            else:
                 return fail("Enter your current PIN to change it",
                             status=403, code="current_pin_required")
         # set_transaction_pin also clears pin_reset_required and the whole
         # brute-force lockout (counter, deadline and escalation strikes), so a
-        # legitimate password-authenticated PIN change isn't blocked by a stale lock
-        # against the PIN it just replaced. Saving the named set rather than a
-        # hand-written list is what keeps this in step when that method grows.
+        # legitimate reset isn't blocked by a stale lock against the PIN it just
+        # replaced. Saving the named set rather than a hand-written list is what
+        # keeps this in step when that method grows.
         user.set_transaction_pin(pin)
         user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
+        if reset_by_sms:
+            # There is no post-reset hold on outbound money anywhere in the
+            # codebase (the WhatsApp reset has none either); this email to the
+            # verified address is the owner's alert.
+            from .pin_reset import email_pin_changed_notice
+
+            log.warning("app_pin_reset_by_password_and_sms user=%s", user.pk)
+            db_transaction.on_commit(
+                lambda: email_pin_changed_notice(user, channel="in the Zitch app"))
     return ok(message="Transaction PIN set")
 
 

@@ -25,6 +25,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.crypto import salted_hmac
 
+# One per-hour cap on PIN reset SMS codes, shared with the app's forgot-PIN
+# reset so switching channel does not double the allowance.
+from accounts.pin_reset import PIN_RESET_SMS_PER_HOUR  # noqa: F401
+from accounts.pin_reset import pin_reset_sms_allowed as _pin_reset_sms_allowed
 from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit_error,
                          evaluate_transaction_pin, mask_pii, send_limit_error,
                          velocity_exceeded)
@@ -2895,27 +2899,6 @@ def _has_real_email(user) -> bool:
     """An email the customer gave us, not the placeholder sent to the bank."""
     email = (getattr(user, "email", "") or "").strip().lower()
     return bool(email) and not email.endswith("@zitch.app")
-
-
-#: PIN reset codes one account can be sent per hour. "reset pin" and "resend"
-#: each send a new SMS, which costs money and buzzes the account owner's phone.
-PIN_RESET_SMS_PER_HOUR = 5
-
-
-def _pin_reset_sms_allowed(user) -> bool:
-    """Count one PIN reset SMS for this account; False once the hour's cap is
-    used. Off with the rest of the rate limiting (RATELIMIT_ENABLE)."""
-    if not getattr(settings, "RATELIMIT_ENABLE", True):
-        return True
-    from django.core.cache import cache
-
-    key = f"wa:pin-reset-sms:{user.pk}"
-    cache.add(key, 0, 3600)
-    try:
-        return cache.incr(key) <= PIN_RESET_SMS_PER_HOUR
-    except ValueError:  # evicted between add and incr
-        cache.set(key, 1, 3600)
-        return True
 
 
 def _start_pin_reset(user, msisdn: str) -> None:
