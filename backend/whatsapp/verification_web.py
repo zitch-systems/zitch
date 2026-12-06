@@ -724,7 +724,9 @@ def _face_post(request, token):
     # validation messages are shown; bank text may carry account details. A
     # BVN/NIN problem keeps the checked photo; anything else needs a new one.
     PendingAction.objects.filter(pk=pa.pk, state=FACE_PROCESSING).update(state=pa.state)
-    own = response.status_code in (400, 409, 429)
+    # bank_unavailable is our own text too: nothing reached the bank, so the
+    # customer is told to try again rather than that the photo failed.
+    own = response.status_code in (400, 409, 429) or body.get("code") == "bank_unavailable"
     if not own and _bank_ids_mismatch(body.get("message")):
         # The selfie passed; the bank says the NIN and BVN do not belong to the
         # same person. A new photo cannot fix that, so ask for the numbers.

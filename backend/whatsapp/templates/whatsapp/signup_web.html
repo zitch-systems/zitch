@@ -994,6 +994,14 @@
       st.account_ready = false;
       return submitFace();
     }
+    if (data.status === 'bank') {
+      // Nothing reached the bank: keep the photos and send the same ones again.
+      say(data.message || 'We could not reach your bank just now. Tap Try again.');
+      send.textContent = 'Try again';
+      show(send, true);
+      show($('cam-later'), !!st.can_later);
+      return;
+    }
     if (data.field === 'nin' || data.field === 'bvn2' || data.field === 'bvn') {
       // The face check passed; keep the photos and correct the number.
       closeCamera();

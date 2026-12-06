@@ -307,6 +307,33 @@ class PartnershipJourneyTests(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.tier, 2)
 
+    def test_tier2_tap_after_the_bank_confirmed_says_upgraded_and_opens_no_link(self):
+        """6 Dec 2026: the sign-up link sent Tier 2; the bank confirmed it after the
+        card was shown. The tap reads the bank's answer and upgrades, no new link."""
+        self._tier2_user()
+        type(self.user).objects.filter(pk=self.user.pk).update(
+            face_verified=False, tier=1, tier_cap=1, tier2_review="pending",
+            tier2_review_at=timezone.now())
+        self.user.refresh_from_db()
+        router.PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="kyc", state=router.KYC_UPGRADE_STATE,
+            payload={}, expires_at=router._flow_deadline("idle"))
+
+        def bank_confirms(user):
+            type(user).objects.filter(pk=user.pk).update(face_verified=True)
+            return True
+
+        with patch("wallet.views.refresh_tier2_face", side_effect=bank_confirms), \
+             patch.object(router, "reply") as reply, \
+             patch("whatsapp.verification_web.face_link") as link, \
+             patch("whatsapp.providers.send_cta_url") as cta:
+            router.handle_inbound(MSISDN, "tier2")
+        link.assert_not_called()
+        cta.assert_not_called()
+        self.assertIn("You're now Tier 2", reply.call_args.args[1])
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.tier, 2)
+
     def test_tier2_from_chat_says_processing_for_a_sign_up_check_the_bank_still_has(self):
         self._tier2_user()
         type(self.user).objects.filter(pk=self.user.pk).update(

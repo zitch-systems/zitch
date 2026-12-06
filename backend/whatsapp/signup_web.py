@@ -234,6 +234,52 @@ def hand_over(user, msisdn) -> bool:
     return True
 
 
+#: How soon after the link is sent the form's "finished" message must arrive
+#: for the button to be sent again under it.
+FOLLOW_UP_SECONDS = 15 * 60
+FOLLOW_UP_BODY = ("You're all set in the form. Next, verify your identity: tap Continue "
+                  "to add your BVN and NIN, take a quick face check, add your address "
+                  "and create your PIN.")
+FOLLOW_UP_BODY_NO_BANK = ("You're all set in the form. Tap Continue to add your address "
+                          "and create your PIN.")
+
+
+def follow_up_after_form(msisdn) -> bool:
+    """The sign-up form closed. Its link button was sent while the form was
+    still open, so WhatsApp shows it above the form's own reply and the chat
+    looks finished (6 Dec 2026: the customer saw nothing and had to send "hi").
+    Send the same link's button again, once, now that it is the last thing in
+    the chat. The link itself is unchanged, so either button works. Never raises."""
+    from .providers import send_cta_url
+    from .release4 import _account_open, _bank_ready
+
+    try:
+        msisdn = str(msisdn or "").removeprefix("+")
+        since = timezone.now() - timedelta(seconds=FOLLOW_UP_SECONDS)
+        with transaction.atomic():
+            pa = (PendingAction.objects.select_for_update()
+                  .filter(msisdn=msisdn, action_type=ACTION_TYPE, state=OPEN,
+                          created__gte=since, expires_at__gt=timezone.now())
+                  .order_by("-created").first())
+            if (pa is None or not isinstance(pa.payload, dict)
+                    or pa.payload.get("followed_up") or pa.payload.get("browser")):
+                # Nothing to follow up, already done, or the page is open.
+                return False
+            pa.payload["followed_up"] = True
+            pa.save(update_fields=["payload"])
+        user = pa.user
+        if user.transaction_pin:
+            return False
+        bank = bool(user.bvn_verified or _account_open(user) or _bank_ready(user))
+        sent = send_cta_url(msisdn, FOLLOW_UP_BODY if bank else FOLLOW_UP_BODY_NO_BANK, _url(pa),
+                            cta=LINK_CTA, header=LINK_HEADER, footer=LINK_FOOTER)
+        log.info("wa_signup_link_follow_up user=%s sent=%s", user.pk, bool(sent.get("success")))
+        return bool(sent.get("success"))
+    except Exception:  # noqa: BLE001 - a missed nudge must not fail the webhook job
+        log.warning("wa_signup_link_follow_up_failed", exc_info=True)
+        return False
+
+
 def _unfinished(user) -> bool:
     since = timezone.now() - timedelta(hours=RESUME_HOURS)
     return (PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, created__gte=since)
@@ -816,6 +862,15 @@ def _face(pa, user, data):
         return _answer(pa, user, ok=False, http_status=409, status="wait",
                        message="Your bank is still creating your account number. "
                                "Keep this page open; we'll send your face check as soon as it's ready.")
+    if body.get("code") == "bank_unavailable":
+        # Nothing reached the bank (6 Dec 2026: a TLS error was recorded as a
+        # refusal). The face check passed: the page keeps the photos and sends
+        # the same ones again when the customer taps Try again.
+        pa.payload["waits"] = int(pa.payload.get("waits") or 0) + 1
+        _save(pa)
+        return _answer(pa, user, ok=False, http_status=503, status="bank",
+                       message="We couldn't reach your bank just now. Your face check is "
+                               "fine. Tap Try again to send it.")
     _save(pa)
     message = str(body.get("message") or "")
     if response.status_code in (400, 409) and re.search(r"\b(BVN|NIN)\b", message):
@@ -890,7 +945,9 @@ def _address(pa, user, data):
         return _answer(pa, user, ok=False, http_status=400, field="lga",
                        message="Enter your local government area.")
     if not (user.address_verified or user.address_verification_pending):
-        if (pa.payload.get("t2") in _T2_SENT and _account_ready(user)
+        # Only after Tier 2 reached the bank: without it the bank has no record
+        # to upgrade, and refuses Tier 3 ("Customer record not found").
+        if (pa.payload.get("t2") in ("pending", "confirmed") and _account_ready(user)
                 and _spend(pa, "tier3")):
             try:
                 send_tier3_address(user, house, street, match, lga)

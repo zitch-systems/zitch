@@ -3558,7 +3558,7 @@ class ChatKycTests(TestCase):
         from whatsapp.router import _money
         for tier, label in ((1, "Tier 1"), (2, "Tier 2"), (3, "Tier 3")):
             self.assertIn(f"✅ {label} ·", self.last_reply())
-            self.assertIn(f"_Up to {_money(User.DAILY_TRANSFER_LIMITS[tier])} a day_",
+            self.assertIn(f"_Verified · up to {_money(User.DAILY_TRANSFER_LIMITS[tier])} a day_",
                           self.last_reply())
         self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN, action_type="kyc").exists())
 
