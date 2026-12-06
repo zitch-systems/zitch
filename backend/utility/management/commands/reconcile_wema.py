@@ -640,7 +640,11 @@ class Command(BaseCommand):
                   f"{vas_stuck_after} - final delivery/payment outcome remains "
                   f"unconfirmed; reconciliation needs review",
                   level="error", purchases=len(vas_stuck),
-                  references=[t.reference for t in vas_stuck[:10]])
+                  references=[t.reference for t in vas_stuck[:10]],
+                  # Only the bank's callback settles these. When it was lost, the
+                  # operator settles the row on the customer's live bank balance.
+                  next_step="python manage.py resolve_vas_purchase --reference <ref> "
+                            "(dry run: shows the bank balance and any refused callback)")
 
         # A paid prepaid meter with no token is money spent on nothing the customer
         # can use: the token is what they type into the meter. The bank sends the

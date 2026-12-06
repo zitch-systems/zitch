@@ -139,6 +139,40 @@ customer replies 6; the bank reports the existing account, and Zitch attaches it
 (holder name must match) with an opening review. `prepare_settlement_funding` is
 only for money that is not already at the bank.
 
+### A purchase left Pending by a lost bank callback
+
+Airtime, data and bill purchases on the customer's own Wema account settle only on
+the bank's authenticated transaction callback: the gateway publishes no status
+check for them. If that callback never arrives, the row stays Pending (the ledger
+counts it as spent) and `reconcile_wema` emails it as stuck on every run. The bank
+does not resend. On 2 Dec 2026 it sent `ZTCHB98D79847563`'s callback from a new
+gateway address seven minutes before that address was allowed. A refusal like that
+is now emailed at once ("right token, unlisted source IP") with the address to add
+to `WEMA_CALLBACK_IPS`.
+
+To settle the purchase, run the dry run first:
+
+    python manage.py resolve_vas_purchase --reference <ZTCH…>
+
+It prints the purchase, every callback recorded for it, any bank callback refused in
+the half hour after it, and the customer's live bank balance against the ledger:
+
+* `balance_shows: delivered`: the bank kept the money (bank equals ledger). Confirm
+  with the customer that the airtime, data or token arrived, then add
+  `--outcome delivered --operator-reference '<who approved, how confirmed>' --apply`.
+  The row becomes Successful. No money moves.
+* `balance_shows: failed`: the bank does not hold the money (bank equals ledger plus
+  the amount). `--outcome failed --operator-reference '…' --apply` marks the purchase
+  Failed and refunds the customer, which brings the ledger to the bank balance.
+* `balance_shows: null`, with a `reason`: the balance proves nothing yet. Clear the
+  other difference first (another Pending debit, a stored balance off the ledger,
+  or a statement difference found with `reconciliation_evidence`), then run it again.
+
+`--apply` refuses an outcome the balance does not prove. It also refuses a purchase
+younger than `VTU_PURCHASE_STUCK_HOURS`, one a recorded callback already settles,
+VTpass purchases (VTpass's own status check settles those) and bank payouts. Each
+resolution is audited as `wallet.vas_purchase_resolved`.
+
 ## 4. Thresholds
 
 | Flag | Launch value | Why |
