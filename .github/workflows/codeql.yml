@@ -13,10 +13,10 @@ on:
   schedule:
     - cron: "27 3 * * 1" # weekly, Monday 03:27 UTC
 
-# Never cancel a run on main: Render deploys a main commit only once every
-# check on it has passed (see ci.yml).
+# On main every commit gets its own group, so its run starts at once and is
+# never cancelled: Render deploys a main commit when its checks pass (see ci.yml).
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
