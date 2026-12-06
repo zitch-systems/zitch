@@ -39,6 +39,7 @@ def _plan_dict(p: FixedSave) -> dict:
 def savings_rates(request):
     """POST /api/savings/rates/ -> {rates: [{days, rate}], min}"""
     return ok(
+        success=True,
         rates=([{"days": d, "rate": str(r)} for d, r in sorted(FixedSave.RATES.items())]
                if product_available("savings") else []),
         min=str(FixedSave.MIN_PRINCIPAL),
@@ -127,5 +128,5 @@ def savings_list(request):
         settle_user_maturities(user)
     plans = user.savings.all()
     total = sum((p.principal for p in plans if p.status == FixedSave.ACTIVE), Decimal("0"))
-    return ok(total_locked=str(total), plans=[_plan_dict(p) for p in plans],
+    return ok(success=True, total_locked=str(total), plans=[_plan_dict(p) for p in plans],
               **product_state("savings"))

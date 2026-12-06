@@ -73,6 +73,7 @@ def loan_status(request):
     active = user.loans.filter(status=Loan.ACTIVE).first()
     available = product_available("loans")
     return ok(
+        success=True,
         limit=str(Loan.DEFAULT_LIMIT) if available else "0.00",
         available=str(credit_limit(user)) if available else "0.00",
         quote_rate=str(Loan.RATE) if available else "0.00",
