@@ -1315,7 +1315,9 @@ def _txn_row(t, review_kind=_REVIEW_UNSET) -> dict:
         "review_kind": review_kind,
         "status_message": ("We are confirming the provider's final outcome. Do not retry."
                            if under_review else ""),
-        "date": t.created.strftime("%Y-%m-%d %H:%M"),
+        # Lagos time, as every customer reads it. The stored time is UTC, so a raw
+        # strftime put every row an hour early (a 9:37 pm transfer read 8:37 pm).
+        "date": timezone.localtime(t.created).strftime("%Y-%m-%d %H:%M"),
         "reference": t.reference,
         "direction": t.direction,
         # The customer's own note. `note` is what a bank transfer stores

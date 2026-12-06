@@ -144,7 +144,7 @@ def _user_row(u, links_by_user, wallets_by_user, cw_by_user) -> dict:
         "kyc": _kyc_level(u),
         "tier": u.tier,
         "status": "active" if u.is_active else "frozen",
-        "joined": u.date_joined.strftime("%b %Y"),
+        "joined": timezone.localtime(u.date_joined).strftime("%b %Y"),
         "wa": (link.status if link else "none"),
         "aiEnabled": bool(link and link.ai_enabled),
         "marketingOptIn": bool(link and link.marketing_opt_in),
@@ -564,7 +564,7 @@ def products(request):
             "rate": "",
             "outstanding": float(max(l.principal + l.interest - l.amount_repaid, 0)),
             "status": ("overdue" if l.status == Loan.ACTIVE and l.due_date < now else l.status),
-            "due": l.due_date.strftime("%b %d, %Y"),
+            "due": timezone.localtime(l.due_date).strftime("%b %d, %Y"),
             "user_id": l.user_id,
         }
         for l in Loan.objects.select_related("user").order_by("-created")[:PAGE]
@@ -575,7 +575,7 @@ def products(request):
             "user": (f"{s.user.first_name} {s.user.last_name}".strip() or s.user.username),
             "principal": float(s.principal),
             "rate": f"{s.rate * 100:.1f}% p.a.",
-            "maturity": s.matures_at.strftime("%b %d, %Y"),
+            "maturity": timezone.localtime(s.matures_at).strftime("%b %d, %Y"),
             "payout": float(s.principal + s.interest),
             "status": ("paid" if s.paid_out else ("matured" if s.matures_at <= now else "active")),
         }
@@ -741,7 +741,7 @@ def broadcasts(request):
             "template": b.template_name,
             "category": b.category,
             "status": b.status,
-            "created": b.created.strftime("%b %d, %Y"),
+            "created": timezone.localtime(b.created).strftime("%b %d, %Y"),
             "by": (b.created_by.email or b.created_by.username) if b.created_by else "system",
             "queued": b.count_queued, "sent": b.count_sent, "delivered": b.count_delivered,
             "read": b.count_read, "failed": b.count_failed, "unknown": b.count_unknown,

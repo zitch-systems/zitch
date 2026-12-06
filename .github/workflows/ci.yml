@@ -5,10 +5,14 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel superseded runs so a burst of pushes doesn't stack up Actions minutes.
+# Cancel superseded runs on pull requests so a burst of pushes doesn't stack up
+# Actions minutes. Never on main: Render deploys a main commit only once its
+# checks pass, so a cancelled run leaves that commit undeployed. When #829 and
+# #828 merged 9 seconds apart, #829's run was cancelled, and #828 touched only
+# landing/ (outside Render's backend root), so neither deployed.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

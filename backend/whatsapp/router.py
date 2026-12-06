@@ -3222,7 +3222,7 @@ def _do_history(user, msisdn: str, count=None, *, amount=None, days_ago=None,
         sign = "＋" if t.direction == Transaction.IN else "－"
         label = (t.service or "").strip() or ("Credit" if t.direction == Transaction.IN else "Debit")
         lines.append(_txn_line(t))
-        pdf_rows.append({"date": t.created.strftime("%d %b %Y, %I:%M %p"), "label": label,
+        pdf_rows.append({"date": timezone.localtime(t.created).strftime("%d %b %Y, %I:%M %p"), "label": label,
                          "amount": _money(t.amount), "sign": sign, "status": _status_of(t),
                          "reference": t.reference})
 

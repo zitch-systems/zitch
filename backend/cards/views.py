@@ -106,7 +106,7 @@ def list_cards(request):
               .first())
     issuance = ({"pending": True, "reference": active.reference,
                  "status": "pending"} if active else None)
-    return ok(cards=[_card_dict(c) for c in user.cards.all()], issuance=issuance)
+    return ok(success=True, cards=[_card_dict(c) for c in user.cards.all()], issuance=issuance)
 
 
 @api
