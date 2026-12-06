@@ -1,4 +1,4 @@
-"""The API build waits for a database that is still starting (1 December 2026)."""
+"""The API pre-deploy step waits for a database that is still starting (1 December 2026)."""
 from io import StringIO
 from unittest import mock
 

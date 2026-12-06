@@ -386,11 +386,13 @@ class FlowDeploymentLockAndInventoryTests(SimpleTestCase):
                     {"data": [], "paging": paging})), self.assertRaises(CommandError):
                 _owned_flows(BASE, "88", {})
 
-    def test_build_hook_is_api_only_after_migrations_and_explicitly_gated(self):
+    def test_deploy_hook_is_api_only_after_migrations_and_explicitly_gated(self):
         root = Path(__file__).resolve().parents[2]
-        build = (root / "backend/build.sh").read_text()
-        self.assertLess(build.index("python manage.py migrate\n"), build.index("python manage.py deploy_whatsapp_flow"))
-        self.assertIn('if [ -n "${WHATSAPP_FLOW_DEPLOY_OPERATION:-}" ]; then\n  python manage.py deploy_whatsapp_flow\nfi', build)
+        predeploy = (root / "backend/predeploy.sh").read_text()
+        self.assertLess(predeploy.index("python manage.py migrate --no-input\n"),
+                        predeploy.index("python manage.py deploy_whatsapp_flow"))
+        self.assertIn('if [ -n "${WHATSAPP_FLOW_DEPLOY_OPERATION:-}" ]; then\n  python manage.py deploy_whatsapp_flow\nfi', predeploy)
+        self.assertNotIn("deploy_whatsapp_flow", (root / "backend/build.sh").read_text())
         for filename in ("render.yaml", "render.frankfurt.yaml"):
             self.assertNotIn("deploy_whatsapp_flow", (root / filename).read_text())
 

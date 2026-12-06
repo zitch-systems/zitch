@@ -162,7 +162,7 @@ class Command(BaseCommand):
             ("titan", "Titan Trust Bank", "#002855", "102", "", False),
             ("vbank", "V Bank (VFD MFB)", "#F42F4B", "566", "", False),
         ]
-        # NOTE the split defaults. This command runs on EVERY deploy (build.sh), so
+        # NOTE the split defaults. This command runs on EVERY deploy (predeploy.sh), so
         # anything in `defaults` is rewritten every time. `bank_code` must NOT be:
         # the codes above are a NIBSS/Paystack mirror, while payouts resolve in the
         # rail's own code space, and `wema_banks_sync` (or the Django-admin action)

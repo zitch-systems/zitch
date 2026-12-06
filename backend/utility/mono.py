@@ -66,6 +66,29 @@ def mono_live() -> bool:
     return bool(settings.MONO.get("SECRET_KEY"))
 
 
+DIRECTPAY_FUNDING_UNAVAILABLE_MESSAGE = (
+    "Funding by linked bank is not available yet. "
+    "Transfer to your Zitch account number instead.")
+
+
+def directpay_funding_enabled(user=None) -> bool:
+    """Whether a DirectPay payment may credit spendable wallet balance.
+
+    DirectPay settles into Zitch's Mono account, not the customer's partner-bank
+    account that every send is drawn from, so a credit here raises the ledger with
+    nothing behind it at the bank. All three must hold: the explicit switch
+    ``BANKLINK_DIRECTPAY_FUNDING_ENABLED`` (default off), a REAL Mono rail (never
+    the simulated one, whose "payments" move no money), and the partner bank still
+    accepting new business for this customer.
+    """
+    if not getattr(settings, "BANKLINK_DIRECTPAY_FUNDING_ENABLED", False):
+        return False
+    if not mono_live():
+        return False
+    from .providers import partnership_new_business_allowed
+    return partnership_new_business_allowed(user)
+
+
 def _headers() -> dict:
     return {"mono-sec-key": settings.MONO["SECRET_KEY"], "Content-Type": "application/json"}
 

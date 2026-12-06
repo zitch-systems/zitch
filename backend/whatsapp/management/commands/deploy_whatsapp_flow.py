@@ -1,6 +1,6 @@
 """Explicit, retry-safe Flow operations for a Render plan without a shell.
 
-The API build may prepare a draft, publish a reviewed ID, or retire an old Flow
+The API pre-deploy step may prepare a draft, publish a reviewed ID, or retire an old Flow
 after the reviewed replacement has been selected.
 It never changes WHATSAPP_FLOW_ID and does nothing unless explicitly armed.
 """
@@ -103,7 +103,7 @@ def _request_record(waba_id, request, digest, endpoint):
 
 
 class Command(BaseCommand):
-    help = "Run an explicitly armed create-draft, publish or deprecate operation during an API build."
+    help = "Run an explicitly armed create-draft, publish or deprecate operation during an API deploy."
     requires_system_checks = []
 
     def handle(self, *args, **options):

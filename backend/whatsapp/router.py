@@ -25,6 +25,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.crypto import salted_hmac
 
+# One per-hour cap on PIN reset SMS codes, shared with the app's forgot-PIN
+# reset so switching channel does not double the allowance.
+from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
+from accounts.pin_reset import pin_reset_sms_allowed as _pin_reset_sms_allowed
 from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit_error,
                          evaluate_transaction_pin, mask_pii, send_limit_error,
                          velocity_exceeded)
@@ -2908,39 +2912,6 @@ def _has_real_email(user) -> bool:
     """An email the customer gave us, not the placeholder sent to the bank."""
     email = (getattr(user, "email", "") or "").strip().lower()
     return bool(email) and not email.endswith("@zitch.app")
-
-
-#: PIN reset codes one account can be sent per hour. "reset pin" and "resend"
-#: each send a new SMS, which costs money and buzzes the account owner's phone.
-PIN_RESET_SMS_PER_HOUR = 5
-#: And per day: each code allows 3 guesses, so the hourly cap alone still let a
-#: hijacked chat try 360 codes a day against the 6-digit space.
-PIN_RESET_SMS_PER_DAY = 10
-
-
-def _pin_reset_sms_allowed(user) -> bool:
-    """Count one PIN reset SMS for this account; False once the hour's cap is
-    used. Off with the rest of the rate limiting (RATELIMIT_ENABLE)."""
-    if not getattr(settings, "RATELIMIT_ENABLE", True):
-        return True
-    from django.core.cache import cache
-
-    def count(key: str, ttl: int) -> int:
-        cache.add(key, 0, ttl)
-        try:
-            return cache.incr(key)
-        except ValueError:  # evicted between add and incr
-            cache.set(key, 1, ttl)
-            return 1
-
-    # The day is checked first, so a send refused by the hour cap does not
-    # also spend one of the day's sends.
-    day_key = f"wa:pin-reset-sms-day:{user.pk}"
-    if (cache.get(day_key) or 0) >= PIN_RESET_SMS_PER_DAY:
-        return False
-    if count(f"wa:pin-reset-sms:{user.pk}", 3600) > PIN_RESET_SMS_PER_HOUR:
-        return False
-    return count(day_key, 86400) <= PIN_RESET_SMS_PER_DAY
 
 
 def _start_pin_reset(user, msisdn: str) -> None:

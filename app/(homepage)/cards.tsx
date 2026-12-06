@@ -47,6 +47,9 @@ const CardsLive = () => {
   const [fundAmt, setFundAmt] = useState('');
   const [fundPin, setFundPin] = useState(false);
   const [detailsPin, setDetailsPin] = useState(false);
+  // Unfreeze and permanent block need the transaction PIN (a stolen session
+  // must not re-open a card the owner froze, or destroy it). Freeze does not.
+  const [statusPin, setStatusPin] = useState(false);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [pinError, setPinError] = useState('');
   const [fundPending, setFundPending] = useState(false);
@@ -142,7 +145,7 @@ const CardsLive = () => {
     finally { actionInFlight.current = false; setBusy(false); }
   };
 
-  const toggleFreeze = async () => {
+  const toggleFreeze = async (pin?: string) => {
     if (!card || actionInFlight.current || loadError) return;
     if (card.frozen && card.capabilities.can_unfreeze !== true) {
       notify(
@@ -157,7 +160,14 @@ const CardsLive = () => {
     actionInFlight.current = true;
     setBusy(true);
     try {
-      const res = await cardsService.freeze(card.id);
+      const res = await cardsService.freeze(card.id, pin);
+      if (res.code === 'pin_incorrect' || res.code === 'pin_locked') {
+        // Wrong or locked PIN: nothing changed. Keep the PIN sheet open to retry.
+        setPinError(res.message || 'Incorrect PIN');
+        return;
+      }
+      setStatusPin(false);
+      setPinError('');
       const outcome = classifySpendResponse(res);
       if (outcome === 'success' && res.card) {
         setCard(res.card);
@@ -179,6 +189,7 @@ const CardsLive = () => {
         notify('Unable to update card', res.message || 'The card status was not changed.');
       }
     } catch {
+      setStatusPin(false);
       setStatusPending(true);
       await load();
       notify(
@@ -200,11 +211,19 @@ const CardsLive = () => {
         'This action cannot be undone. You will need a replacement card to use card payments again.',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Block permanently', style: 'destructive', onPress: () => { void toggleFreeze(); } },
+          { text: 'Block permanently', style: 'destructive', onPress: () => { setPinError(''); setStatusPin(true); } },
         ],
       );
       return;
     }
+    if (card.frozen) {
+      // Unfreeze: PIN first.
+      if (card.capabilities.can_unfreeze !== true) { void toggleFreeze(); return; }
+      setPinError('');
+      setStatusPin(true);
+      return;
+    }
+    // Freeze stays one tap.
     void toggleFreeze();
   };
 
@@ -487,6 +506,18 @@ const CardsLive = () => {
           Enter your PIN to show the full card number & CVV
         </Text>
         <PinPad onComplete={(p) => doReveal(p)} busy={busy} error={pinError} />
+      </Sheet>
+
+      {/* Unfreeze / permanent block: PIN */}
+      <Sheet open={statusPin} onClose={() => !busy && setStatusPin(false)} title={permanentBlock ? 'Block card' : 'Unfreeze card'} protectScreen>
+        <Text style={{ fontSize: 13.5, color: c.ink3, marginBottom: 18, marginTop: -6, fontFamily: font.regular }}>
+          {busy
+            ? (permanentBlock ? 'Blocking…' : 'Unfreezing…')
+            : (permanentBlock
+              ? 'Enter your PIN to permanently block this card'
+              : 'Enter your PIN to unfreeze this card')}
+        </Text>
+        <PinPad onComplete={(p) => { void toggleFreeze(p); }} busy={busy} error={pinError} />
       </Sheet>
     </Screen>
   );

@@ -269,14 +269,66 @@ it('deduplicates password submission from the button and keyboard', async () => 
 
 async function openResetPin() {
   const tree = await renderScreen(<ResetPin />);
-  await fill(tree, { 'Account password': 'Currentpass12!', 'New PIN': '135790', 'Confirm new PIN': '135790' });
+  // Step 1: the SMS code is requested first; nothing else is asked yet.
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Account password' })).toHaveLength(0);
+  mockPost.mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, phone_hint: '•••••0101' }) });
+  await act(async () => { await field(tree, 'Send code').props.onPress(); });
+  expect(mockPost).toHaveBeenCalledWith('/api/pin/reset/start/', {});
+  mockPost.mockClear();
+  // Step 2: code + password + new PIN.
+  await fill(tree, { 'SMS code': '246813', 'Account password': 'Currentpass12!', 'New PIN': '135790', 'Confirm new PIN': '135790' });
   return tree;
 }
+
+it('resets a forgotten PIN with an SMS code plus the account password', async () => {
+  const tree = await openResetPin();
+  expect(output(tree)).toContain('•••••0101');
+  await act(async () => { await field(tree, 'Change PIN').props.onPress(); });
+  expect(mockPost).toHaveBeenCalledWith('/api/set-transaction-pin/', {
+    pin: '135790', password: 'Currentpass12!', reset_code: '246813',
+  });
+  expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it('cannot submit the reset without the SMS code', async () => {
+  const tree = await openResetPin();
+  await fill(tree, { 'SMS code': '' });
+  expect(field(tree, 'Change PIN').props.disabled).toBe(true);
+});
+
+it('keeps the form open with the message after a wrong SMS code', async () => {
+  const tree = await openResetPin();
+  mockPost.mockResolvedValueOnce({ ok: false, json: async () => ({ success: false, code: 'pin_reset_code_invalid', message: "That code isn't right. 2 attempt(s) left." }) });
+  await act(async () => { await field(tree, 'Change PIN').props.onPress(); });
+  expect(output(tree)).toContain("That code isn't right. 2 attempt(s) left.");
+  expect(field(tree, 'SMS code').props.value).toBe('');
+  expect(field(tree, 'Account password').props.value).toBe('Currentpass12!');
+  expect(mockClearPin).not.toHaveBeenCalled();
+  expect(mockBack).not.toHaveBeenCalled();
+});
+
+it.each(['pin_reset_code_expired', 'pin_reset_code_exhausted', 'pin_reset_code_required'])(
+  'returns to "Send code" when the server reports %s', async (code) => {
+    const tree = await openResetPin();
+    mockPost.mockResolvedValueOnce({ ok: false, json: async () => ({ success: false, code, message: 'Request a new code.' }) });
+    await act(async () => { await field(tree, 'Change PIN').props.onPress(); });
+    expect(field(tree, 'Send code')).toBeTruthy();
+    expect(mockNotify).toHaveBeenCalledWith('Request a new code', 'Request a new code.');
+    expect(mockClearPin).not.toHaveBeenCalled();
+  });
+
+it('stays on step 1 when the code cannot be sent', async () => {
+  const tree = await renderScreen(<ResetPin />);
+  mockPost.mockResolvedValueOnce({ ok: false, json: async () => ({ success: false, code: 'otp_cooldown', message: 'Wait a little before requesting another code.' }) });
+  await act(async () => { await field(tree, 'Send code').props.onPress(); });
+  expect(mockNotify).toHaveBeenCalledWith('Could not send code', 'Wait a little before requesting another code.');
+  expect(tree.root.findAllByProps({ accessibilityLabel: 'Account password' })).toHaveLength(0);
+});
 
 it('clears the previous cached PIN after a server change without opting into biometric payments', async () => {
   const tree = await openResetPin();
   await act(async () => { await field(tree, 'Change PIN').props.onPress(); });
-  expect(mockPost).toHaveBeenCalledWith('/api/set-transaction-pin/', { pin: '135790', password: 'Currentpass12!' });
+  expect(mockPost).toHaveBeenCalledWith('/api/set-transaction-pin/', { pin: '135790', password: 'Currentpass12!', reset_code: '246813' });
   expect(mockClearPin).toHaveBeenCalledTimes(1);
   expect(mockPost.mock.invocationCallOrder[0]).toBeLessThan(mockClearPin.mock.invocationCallOrder[0]);
   expect(mockSavePin).not.toHaveBeenCalled();

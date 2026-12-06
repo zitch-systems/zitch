@@ -43,6 +43,22 @@ curl -X POST localhost:8000/api/verify_otp/ -H 'Content-Type: application/json' 
 1. Push this repo to GitHub (already done).
 2. Render dashboard -> **New + -> Blueprint** -> select this repo.
    `render.yaml` creates the web service (rootDir `backend`) + Postgres.
+   The API deploys in two steps, both run from `backend/`:
+   - **Build Command** `./build.sh`: `pip install` and `collectstatic` only. It
+     never touches the database, because Render builds while the previous
+     release still serves and a later step can still fail.
+   - **Pre-Deploy Command** `./predeploy.sh`: waits for PostgreSQL, runs the
+     `audit_card_uniqueness` preflight, `migrate`, the env-gated one-shot hooks,
+     `seed_plans` and the operator bootstrap (`seed_ops`). It runs after a
+     successful build and before the new release takes traffic; a failure keeps
+     the previous release serving. A service managed in the dashboard rather
+     than by a Blueprint sync needs this set under Settings -> Build & Deploy ->
+     Pre-Deploy Command. Until it is, `/readyz` reports not-ready for a release
+     whose migrations are unapplied, so Render will not promote it.
+   The WhatsApp worker and the scheduler cron never migrate: their builds run
+   `wait_for_migrations` until the API's pre-deploy step has applied the
+   release's migrations, and their start commands re-check with
+   `migrate --check`.
 3. After first deploy, set the service env vars (Wema/ALAT / Termii / Prembly keys).
 4. Create an admin: Render shell -> `python manage.py createsuperuser`.
 5. Set the app's `baseUrl` to the Render URL.
@@ -52,7 +68,7 @@ curl -X POST localhost:8000/api/verify_otp/ -H 'Content-Type: application/json' 
 
 ## Endpoints (all POST, JSON)
 Auth: `/api/sigin/` · `/api/phone_verification/` · `/api/verify_otp/` ·
-`/api/resend_verify_otp/` · `/api/set-password/` · `/api/set-transaction-pin/` ·
+`/api/resend_verify_otp/` · `/api/set-password/` · `/api/set-transaction-pin/` · `/api/pin/reset/start/` ·
 `/api/update_info/`
 KYC: `/api/kyc/status/` · `/api/kyc/bvn/` · `/api/kyc/nin/` · `/api/kyc/face/`
 Wallet: `/api/wallet_balance/` · `/api/user-transaction-history/`

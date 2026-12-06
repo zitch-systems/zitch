@@ -487,24 +487,31 @@ class CredentialSecurityTests(TestCase):
             "access_token": token, "pin": "975310", "old_pin": "1234"})
         self.assertEqual(res.status_code, 200)
         self.assertTrue(User.objects.get(pk=user.pk).check_transaction_pin("975310"))
-        # The account password remains a valid fallback (forgot-PIN recovery).
-        res, _ = self.post("/api/set-transaction-pin/", {
+        # The account password ALONE no longer replaces the PIN: an older app
+        # gets a clear code to move to the SMS-code reset.
+        res, body = self.post("/api/set-transaction-pin/", {
             "access_token": token, "pin": "432100", "password": "Passw0rd123!"})
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(User.objects.get(pk=user.pk).check_transaction_pin("432100"))
+        self.assertEqual((res.status_code, body.get("code")), (403, "pin_reset_code_required"))
+        self.assertTrue(User.objects.get(pk=user.pk).check_transaction_pin("975310"))
 
     def test_setting_new_pin_clears_brute_force_lockout(self):
-        # A user who locked their PIN and then legitimately changes it (which
-        # requires the password) must not stay locked out against the new PIN.
-        user = User.objects.create(username="08060000006", phone="08060000006", email="f@zitch.test")
+        # A user who locked their PIN and then legitimately resets it (password
+        # plus an SMS code) must not stay locked out against the new PIN.
+        user = User.objects.create(username="08060000006", phone="08060000006", email="f@zitch.test",
+                                   phone_verified=True)
         user.set_password("Passw0rd123!")
         user.set_transaction_pin("1234")
         user.pin_failed_attempts = 5
         user.pin_locked_until = timezone.now() + timedelta(minutes=15)
         user.save()
         token = AccessToken.issue(user).key
+        with patch("accounts.views._otp_code", return_value="246813"), \
+                patch("accounts.views.send_sms", return_value={"success": True}):
+            res, _ = self.post("/api/pin/reset/start/", {"access_token": token})
+        self.assertEqual(res.status_code, 200)
         res, _ = self.post("/api/set-transaction-pin/", {
-            "access_token": token, "pin": "567891", "password": "Passw0rd123!"})
+            "access_token": token, "pin": "567891", "password": "Passw0rd123!",
+            "reset_code": "246813"})
         self.assertEqual(res.status_code, 200)
         u = User.objects.get(pk=user.pk)
         self.assertEqual(u.pin_failed_attempts, 0)
@@ -975,10 +982,12 @@ class UserLoginLockoutTests(TestCase):
         self.user.set_transaction_pin("482613")
         self.user.save()
         for _ in range(3):
-            r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "wrong-password"})
+            r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "wrong-password",
+                                                               "reset_code": "000000"})
             self.assertEqual(r.status_code, 403)
         self.assertEqual(self.signin("Correct#pass1").status_code, 429)
-        r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "Correct#pass1"})
+        r = self.in_session("/api/set-transaction-pin/", {"pin": "739251", "password": "Correct#pass1",
+                                                           "reset_code": "000000"})
         self.assertEqual(r.status_code, 429)
         self.assertTrue(User.objects.get(pk=self.user.pk).check_transaction_pin("482613"))
 

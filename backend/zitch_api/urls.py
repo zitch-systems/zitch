@@ -379,26 +379,60 @@ def _database_ready() -> bool:
         return False
 
 
+_SCHEMA_READY = False
+
+
+def _schema_ready() -> bool:
+    """True once every migration this release ships is applied to the database.
+
+    Migrations run in the API's Render pre-deploy step (predeploy.sh), not in
+    the build. If that step is ever missing (a dashboard-managed service whose
+    Pre-Deploy Command was not set, for one), the new release would otherwise
+    pass its health check and serve new code against the old schema. Failing
+    readiness keeps Render from promoting it, so the previous release keeps
+    serving. Applied migrations are never unapplied by a deploy, so a positive
+    answer is remembered for the life of the process and the probe stops
+    loading the migration graph.
+    """
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return True
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    try:
+        executor = MigrationExecutor(connection)
+        pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
+    except Exception:  # noqa: BLE001 — an unreadable schema state is not ready
+        return False
+    _SCHEMA_READY = not pending
+    return _SCHEMA_READY
+
+
 def readyz(_request):
     """Readiness probe: 200 only if required state stores are reachable.
 
     Unlike /healthz (pure liveness, always 200 over plain HTTP for the platform
     probe), this round-trips the DB and, when production requires shared state,
     Redis.  A Redis outage otherwise leaves the process looking ready while its
-    cross-worker rate limits and durable WhatsApp queue are unavailable.
+    cross-worker rate limits and durable WhatsApp queue are unavailable. It also
+    refuses readiness while this release's migrations are unapplied.
     """
     from django.conf import settings
 
-    def response(ok, *, db, cache, status=200):
+    def response(ok, *, db, cache, status=200, **details):
         payload = {"status": ok}
         if getattr(settings, "PUBLIC_HEALTH_DETAILS", False):
-            payload.update(db=db, cache=cache)
+            payload.update(db=db, cache=cache, **details)
         result = JsonResponse(payload, status=status)
         result["Cache-Control"] = "no-store"
         return result
 
     if not _database_ready():
         return response(False, db=False, cache=None, status=503)
+
+    if not _schema_ready():
+        return response(False, db=True, cache=None, status=503, migrations="pending")
 
     if getattr(settings, "REQUIRE_SHARED_CACHE", False):
         cache_ok = _shared_cache_ready()

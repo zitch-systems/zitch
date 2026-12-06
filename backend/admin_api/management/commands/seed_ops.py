@@ -8,8 +8,13 @@ this command a fresh deploy has no way into the back office and the e2e harness
 can't exercise its ops/admin sections.
 
 Two modes:
-  * Create one real operator (works anywhere):
-        python manage.py seed_ops --username ada --role finance --password '...'
+  * Create one real operator (works anywhere). Prefer naming an environment
+    variable that holds the password, so it never appears in argv:
+        OPS_PASSWORD='...' python manage.py seed_ops --username ada --role finance \
+            --password-env OPS_PASSWORD
+    ``--password '...'`` still works for local use, but a command-line argument
+    is visible to every other user and process on the host (``ps``,
+    ``/proc/<pid>/cmdline``) and can land in shell history and deploy logs.
   * Seed the demo operator set used by e2e_smoke.py (dapo/funmi/...), with a
     password supplied through ZITCH_DEMO_OPERATOR_PASSWORD — blocked whenever
     DEBUG is off, so a production box never gets default-credential operators
@@ -17,6 +22,7 @@ Two modes:
         python manage.py seed_ops
 """
 import os
+import re
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -43,22 +49,50 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--username")
         parser.add_argument("--role", choices=ROLES)
-        parser.add_argument("--password")
+        password = parser.add_mutually_exclusive_group()
+        password.add_argument(
+            "--password",
+            help="Password as an argument. Local use only: argv is visible to other "
+                 "processes on the host. Prefer --password-env.",
+        )
+        password.add_argument(
+            "--password-env",
+            metavar="VARIABLE",
+            help="Name of an environment variable holding the password "
+                 "(for example DJANGO_SUPERUSER_PASSWORD). Keeps it out of argv.",
+        )
         parser.add_argument("--email")
         parser.add_argument(
             "--preserve-existing-password",
             action="store_true",
-            help="Use --password only when the named operator is first created.",
+            help="Apply the password only when the named operator is first created.",
         )
+
+    @staticmethod
+    def _password(opts):
+        variable = opts.get("password_env")
+        if not variable:
+            return opts.get("password")
+        if opts.get("password"):
+            raise CommandError("Use either --password or --password-env, not both.")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable):
+            raise CommandError("--password-env must name an environment variable.")
+        value = os.environ.get(variable, "")
+        if not value:
+            # Name the variable, never its value.
+            raise CommandError(f"Environment variable {variable} is unset or empty.")
+        return value
 
     def handle(self, *args, **opts):
         if opts.get("username"):
-            if not opts.get("password"):
+            password = self._password(opts)
+            if not password:
                 raise CommandError(
-                    "--password is required when creating or updating a named operator."
+                    "--password-env (or --password) is required when creating or "
+                    "updating a named operator."
                 )
             self._upsert(opts["username"], opts.get("role") or "read_only",
-                         opts["password"],
+                         password,
                          opts.get("email") or f"{opts['username']}@zitch.ng",
                          preserve_existing_password=opts["preserve_existing_password"])
             return
@@ -66,7 +100,7 @@ class Command(BaseCommand):
         if not settings.DEBUG:
             raise CommandError(
                 "Refusing to seed demo operators while DEBUG is off. "
-                "Create a real operator with --username/--role/--password."
+                "Create a real operator with --username/--role/--password-env."
             )
         if not DEMO_PASSWORD:
             raise CommandError(
@@ -81,7 +115,7 @@ class Command(BaseCommand):
         # was both non-deterministic (Python salts str hashes per process, so a
         # re-deploy invented a different number) and a real hazard: the value
         # looked like a Nigerian mobile and `phone` is unique, so colliding with
-        # a customer's number raised IntegrityError inside build.sh — which runs
+        # a customer's number raised IntegrityError inside the deploy script — which runs
         # under `set -o errexit`, failing the whole deploy and leaving the
         # previous release serving. Operators sign in by username or email, and
         # the column is nullable (Postgres permits many NULLs under UNIQUE).
