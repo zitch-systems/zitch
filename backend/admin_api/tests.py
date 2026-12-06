@@ -667,7 +667,7 @@ class SeedOpsCommandTests(TestCase):
         """The operator's phone must stay NULL. It used to be derived from
         hash(username), which invented a plausible 080… number — and `phone` is
         unique, so colliding with a real customer raised IntegrityError inside
-        build.sh (set -o errexit), failing the deploy and leaving the previous
+        the deploy script (set -o errexit), failing the deploy and leaving the previous
         release live."""
         from django.core.management import call_command
 
@@ -686,7 +686,7 @@ class SeedOpsCommandTests(TestCase):
         self.assertEqual(User.objects.get(pk=existing.pk).phone, "08012345678")
 
     def test_seeded_super_admin_can_sign_into_django_admin(self):
-        """The whole point of the build-time bootstrap: /admin/ must accept the
+        """The whole point of the deploy-time bootstrap: /admin/ must accept the
         seeded account by username AND by the email it was seeded with."""
         from django.core.management import call_command
 

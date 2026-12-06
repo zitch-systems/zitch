@@ -40,6 +40,35 @@ class RenderBlueprintSafetyTests(SimpleTestCase):
                                  for command in starts), 2, filename)
             self.assertNotRegex(text, r"manage.py migrate(?:[\"\n]| &&)")
 
+    def test_api_migrates_in_pre_deploy_never_in_the_build(self):
+        """The build runs while the previous release serves and before the deploy
+        can still fail; schema changes belong to the pre-deploy step only."""
+        backend = BLUEPRINT.parent / "backend"
+        for filename in ("render.yaml", "render.frankfurt.yaml"):
+            text = BLUEPRINT.with_name(filename).read_text(encoding="utf-8")
+            api = re.search(r"^    name: zitch-api-ry6y$.*?(?=^  - type:|\Z)", text, re.M | re.S).group(0)
+            self.assertIn("    rootDir: backend\n", api, filename)
+            self.assertIn('    buildCommand: "./build.sh"\n', api, filename)
+            self.assertIn('    preDeployCommand: "./predeploy.sh"\n', api, filename)
+            self.assertEqual(text.count("preDeployCommand:"), 1, filename)
+
+        build = (backend / "build.sh").read_text(encoding="utf-8")
+        commands = [line.strip() for line in build.splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")]
+        self.assertEqual(commands, ["set -o errexit", "pip install -r requirements.txt",
+                                    "python manage.py collectstatic --no-input"])
+
+        predeploy = (backend / "predeploy.sh").read_text(encoding="utf-8")
+        self.assertTrue((backend / "predeploy.sh").stat().st_mode & 0o111, "predeploy.sh must be executable")
+        self.assertIn("set -o errexit", predeploy)
+        order = ["python manage.py wait_for_database", "python manage.py audit_card_uniqueness",
+                 "python manage.py migrate --no-input", "python manage.py write_off_retired_funding",
+                 "python manage.py deploy_whatsapp_flow", "python manage.py partnership_diagnostics",
+                 "python manage.py reconciliation_evidence", "python manage.py seed_plans",
+                 "python manage.py seed_wema_plans", "python manage.py seed_ops"]
+        positions = [predeploy.index(step) for step in order]
+        self.assertEqual(positions, sorted(positions))
+
     def test_the_worker_receives_the_deploy_signal_itself(self):
         # Behind the shell that runs `&&`, SIGTERM can reach the shell and not the
         # worker, which is then killed mid-send and drops the alerts it claimed.

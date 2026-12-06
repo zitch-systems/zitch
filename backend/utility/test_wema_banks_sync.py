@@ -213,7 +213,7 @@ class TradeNameMatchingTests(TestCase):
 
 
 class ReseedDoesNotUndoReconciliationTests(TestCase):
-    """build.sh runs seed_plans on EVERY deploy. It used to rewrite bank_code from
+    """predeploy.sh runs seed_plans on EVERY deploy. It used to rewrite bank_code from
     its hardcoded NIBSS/Paystack table, so the next deploy would silently undo a
     sync against the rail and bring "account enquiry failed" back."""
 

@@ -15,7 +15,17 @@ services:
     # only when an operator deliberately syncs the Blueprint.
     plan: starter
     autoDeployTrigger: checksPass
+    # Build only: dependencies and static files, no database access. Render
+    # runs the build while the previous release still serves traffic, and a
+    # later deploy step can still fail, so it must never change the schema.
     buildCommand: "./build.sh"
+    # Runs after a successful build, before this release takes traffic, from
+    # rootDir (backend/): waits for PostgreSQL, runs the card-uniqueness
+    # preflight, applies migrations, then seeding, the operator bootstrap and
+    # the env-gated one-shot hooks. A failure stops the deploy and the previous
+    # release keeps serving. The worker and the scheduler cron wait for this
+    # step (wait_for_migrations) and never migrate themselves.
+    preDeployCommand: "./predeploy.sh"
     # Bind to 0.0.0.0:$PORT so Render's port scan can detect the service. Without
     # an explicit --bind, gunicorn listens on 127.0.0.1:8000 (loopback only), which
     # Render can't see -> "no open ports detected" and the deploy times out. Render
@@ -106,10 +116,10 @@ services:
       - key: CSRF_TRUSTED_ORIGINS
         value: "https://api.zitch.ng"
       # Bootstrap the back-office super admin. The free tier has no shell, so
-      # build.sh running seed_ops on each deploy is the ONLY way in — and it is
+      # predeploy.sh running seed_ops on each deploy is the ONLY way in — and it is
       # gated on PASSWORD being non-empty, so leaving this blank means /portal/
       # has no operator account and every login is refused. Declared here (rather
-      # than only in build.sh) so the fields are visible in the Render dashboard
+      # than only in predeploy.sh) so the fields are visible in the Render dashboard
       # instead of being invisible unless you read the build script.
       # Sign in at /portal/ with the USERNAME below, or with the EMAIL — both work.
       # Re-deploying with a new PASSWORD resets it, which is the recovery path
@@ -481,6 +491,8 @@ services:
     autoDeployTrigger: checksPass
     # Build-time schema gate: a failed candidate is never promoted, so the prior
     # healthy worker keeps running until zitch-api has applied shared migrations.
+    # The API applies them in its preDeployCommand, after its own build, so this
+    # wait covers the API's build plus its pre-deploy step; 600s is the bound.
     buildCommand: "pip install -r requirements.txt && python manage.py wait_for_migrations --timeout 600 --interval 5"
     # `exec` makes the worker itself the process Render signals on a deploy.
     # Behind the shell that runs `&&`, SIGTERM can reach the shell and not

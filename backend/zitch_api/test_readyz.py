@@ -39,6 +39,51 @@ class ReadinessTests(TestCase):
         self.assertEqual(response.json(), {"status": False, "db": False, "cache": None})
 
 
+class SchemaReadinessTests(TestCase):
+    """Migrations run in the Render pre-deploy step. A release whose migrations
+    are not applied (pre-deploy step missing or skipped) must not pass the
+    health check, or Render would promote new code onto the old schema."""
+
+    def setUp(self):
+        patcher = patch("zitch_api.urls._SCHEMA_READY", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @override_settings(REQUIRE_SHARED_CACHE=False, PUBLIC_HEALTH_DETAILS=True)
+    def test_pending_migrations_are_not_ready(self):
+        with patch("django.db.migrations.executor.MigrationExecutor.migration_plan",
+                   return_value=[("pending", False)]):
+            response = self.client.get("/readyz")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": False, "db": True, "cache": None,
+                                           "migrations": "pending"})
+
+    @override_settings(REQUIRE_SHARED_CACHE=False, PUBLIC_HEALTH_DETAILS=False)
+    def test_pending_migrations_disclose_no_detail_in_production(self):
+        with patch("django.db.migrations.executor.MigrationExecutor.migration_plan",
+                   return_value=[("pending", False)]):
+            response = self.client.get("/readyz")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": False})
+
+    @override_settings(REQUIRE_SHARED_CACHE=False)
+    def test_applied_schema_is_remembered_for_the_process(self):
+        from django.db.migrations.executor import MigrationExecutor
+
+        real_plan = MigrationExecutor.migration_plan
+        with patch.object(MigrationExecutor, "migration_plan", autospec=True,
+                          side_effect=real_plan) as plan:
+            self.assertEqual(self.client.get("/readyz").status_code, 200)
+            self.assertEqual(self.client.get("/readyz").status_code, 200)
+        self.assertEqual(plan.call_count, 1)
+
+    @override_settings(REQUIRE_SHARED_CACHE=False)
+    def test_unreadable_migration_state_is_not_ready(self):
+        with patch("django.db.migrations.executor.MigrationExecutor.__init__",
+                   side_effect=RuntimeError("boom")):
+            self.assertEqual(self.client.get("/readyz").status_code, 503)
+
+
 class ProbesSkipHttpsRedirectTests(TestCase):
     """Render probes over plain HTTP and counts a 3xx as healthy, so a probe that
     is redirected to HTTPS passes without running any check at all."""
