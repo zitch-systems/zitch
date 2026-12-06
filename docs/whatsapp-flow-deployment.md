@@ -1,9 +1,11 @@
 # Publish the reviewed Partnership Flow
 
-The API build is the only service that runs this hook, after database migrations.
-Ordinary builds do nothing. It never changes `WHATSAPP_FLOW_ID` or sends messages.
-The operation uses a PostgreSQL session advisory lock, without a transaction held
-during Meta requests. Listing is limited to ten pages; failures stop the build.
+The API's pre-deploy step (`backend/predeploy.sh`, Render `preDeployCommand`) is
+the only place that runs this hook, after database migrations. Ordinary deploys do
+nothing. It never changes `WHATSAPP_FLOW_ID` or sends messages. The operation uses
+a PostgreSQL session advisory lock, without a transaction held during Meta
+requests. Listing is limited to ten pages; failures stop the deploy and the
+previous release keeps serving.
 
 1. Set these **temporary API environment variables**, then deploy the reviewed commit:
 
@@ -19,7 +21,7 @@ during Meta requests. Listing is limited to ten pages; failures stop the build.
    selects the deterministic name `Zitch Partnership partnership-20261013-01`.
    Retries reuse its single draft; ambiguous matches and published names fail.
 
-2. Review the build log's draft ID, full JSON SHA-256 and 24-screen count. The
+2. Review the pre-deploy log's draft ID, full JSON SHA-256 and 24-screen count. The
    command reads the entire uploaded asset back and requires an exact digest,
    correct endpoint and no validation errors. Confirm the removed account setup
    screens are absent. Draft preparation does not publish.
@@ -59,7 +61,7 @@ during Meta requests. Listing is limited to ten pages; failures stop the build.
 The SHA is canonical JSON: sorted keys with separators `,` and `:`. A changed
 asset requires a new review and digest. Never reuse a request name for a different
 reviewed contract. An unknown provider outcome is not automatically retried within
-one build; inspect the deterministic named Flow before restarting the operation.
+one deploy; inspect the deterministic named Flow before restarting the operation.
 A durable review/creation-attempt marker prevents a second create if Meta's list
 has not yet exposed a previous attempt. The marker contains only the request
 binding hashes and attempt flag. A visible matching draft remains reusable.

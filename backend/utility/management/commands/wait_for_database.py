@@ -1,10 +1,11 @@
 """Wait, with a deadline, until the database accepts connections.
 
-The API's build audits and migrates the shared database, so it needs it up. When
-Render resumed every service after a billing suspension on 1 December 2026, the
-API build reached PostgreSQL while it was still refusing connections and failed
-("Connection refused"); the other services, which start with wait_for_migrations,
-rode the same restart out. This waits the same way before the build touches it.
+The API's pre-deploy step (predeploy.sh) audits and migrates the shared
+database, so it needs it up. When Render resumed every service after a billing
+suspension on 1 December 2026, the API deploy reached PostgreSQL while it was
+still refusing connections and failed ("Connection refused"); the other services,
+which start with wait_for_migrations, rode the same restart out. This waits the
+same way before the pre-deploy step touches it.
 """
 import time
 
@@ -30,7 +31,7 @@ class Command(BaseCommand):
         connection = connections[options["database"]]
         original_options = connection.settings_dict["OPTIONS"]
         if connection.vendor == "postgresql":
-            # A host that drops packets would otherwise hang the build past the
+            # A host that drops packets would otherwise hang the deploy past the
             # deadline; restored before exit, as wait_for_migrations does.
             connection.close()
             connection.settings_dict["OPTIONS"] = {**original_options, "connect_timeout": 5}

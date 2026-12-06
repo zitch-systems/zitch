@@ -2,7 +2,8 @@
 
 Card issuance now enforces one local virtual card per user. Before migration
 `cards.0004_card_issuance_and_uniqueness` is applied to an existing database,
-the deploy runs:
+the API's pre-deploy step (`backend/predeploy.sh`, Render `preDeployCommand`)
+runs, before `migrate`:
 
 ```bash
 python manage.py audit_card_uniqueness
@@ -10,8 +11,8 @@ python manage.py audit_card_uniqueness
 
 No output from this command contains card tokens, PANs, CVVs, or customer
 contact details. A clean result is safe to migrate. If duplicate user IDs are
-reported, the build stops before migrations alter the database and the current
-production release remains unchanged.
+reported, the pre-deploy step stops before migrations alter the database and
+the current production release remains unchanged.
 
 ## Duplicate-row remediation
 

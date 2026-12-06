@@ -1303,6 +1303,31 @@ def _settle_funding_locked(intent: FundingIntent, *, verified_amount,
         log.warning("funding_settlement_held_for_review ref=%s", intent.reference)
         return None
 
+    meta_now = intent.meta if isinstance(intent.meta, dict) else {}
+    if str(meta_now.get("provider") or "") == "mono" and not allow_active_review:
+        # A linked-bank (DirectPay) payment settles into Zitch's Mono account, not
+        # the customer's partner-bank account, so it may credit spendable balance
+        # only while explicitly enabled on a real Mono rail; a simulated payment
+        # never does. Otherwise it is held for an operator to refund or confirm.
+        from utility import mono
+
+        reason = ("simulated_directpay" if meta_now.get("mock")
+                  else "" if mono.directpay_funding_enabled(intent.user)
+                  else "directpay_funding_disabled")
+        if reason:
+            _mark_funding_review_locked(
+                intent, reason=reason, observed_amount=verified_amount,
+                observed_currency=verified_currency, evidence=evidence,
+            )
+            from utility.alerts import alert
+
+            alert("banklink_directpay_held: a linked-bank payment was held for review, "
+                  "not credited; refund it through Mono or confirm it in the "
+                  "funding-review queue", level="error", reference=intent.reference,
+                  reason=reason, amount=str(intent.amount))
+            log.error("banklink_directpay_held ref=%s reason=%s", intent.reference, reason)
+            return None
+
     amount = _verified_funding_amount(verified_amount)
     currency = str(verified_currency or "").strip().upper()
     if amount is None:
@@ -1746,6 +1771,122 @@ def _own_bank_debit_purchase_reference(user, tx: dict) -> str | None:
             continue
         if row.pk in funded or is_vas_purchase(row):
             return row.reference
+    return None
+
+
+#: Stamped on a bill/VAS purchase once a bank credit has been held as its return,
+#: so one purchase holds at most one returned credit.
+PURCHASE_RETURN_META_KEY = "wema_purchase_return"
+
+
+def _purchase_debited_bank_account(row, *, account: str, funded: dict) -> bool:
+    """Whether ``row`` is a bill/VAS purchase the bank took from ``account``.
+
+    Evidence that the money actually left the customer's account at the bank is
+    required: the bank asked us to authorize the debit (``_authorize_payout``
+    stamps ``meta.wema_auth``). A purchase refused before it reached the bank
+    moved nothing there, so nothing can come back for it. VTpass bills are left
+    out: their refund leg carries its own settlement token (SettlementFunding).
+    """
+    meta = row.meta if isinstance(row.meta, dict) else {}
+    if meta.get(INTERNAL_EVIDENCE_META_KEY) or meta.get("internal_movement"):
+        return False
+    if is_bank_payout(row) or meta.get("vas_rail") == "vtpass":
+        return False
+    if not meta.get("wema_auth"):
+        return False
+    if row.pk in funded:
+        source = str(funded[row.pk] or "")
+        return not source or not account or source == account
+    return is_vas_purchase(row) and str(meta.get("vas_rail") or "wema") == "wema"
+
+
+def _mark_purchase_returned(row: Transaction, *, inbound_reference: str,
+                            amount: Decimal, basis: str) -> None:
+    """Record on a LOCKED purchase row which bank credit was held as its return."""
+    meta = dict(row.meta or {})
+    if isinstance(meta.get(PURCHASE_RETURN_META_KEY), dict):
+        return
+    meta[PURCHASE_RETURN_META_KEY] = {
+        "inbound_reference": str(inbound_reference)[:255],
+        "amount": str(amount),
+        "basis": basis,
+        "held_at": timezone.now().isoformat(),
+    }
+    row.meta = meta
+    row.save(update_fields=["meta"])
+
+
+@db_transaction.atomic
+def _claim_referenced_purchase_return(user, purchase_reference: str, *,
+                                      inbound_reference: str, amount: Decimal) -> None:
+    """Mark a purchase a credit QUOTED as returned, so an amount match skips it."""
+    row = (Transaction.objects.filter(user=user, reference=purchase_reference,
+                                      direction=Transaction.OUT)
+           .only("pk").first())
+    if row is None:
+        return
+    _lock_bill_funding_wallet(row.pk)
+    row = Transaction.objects.select_for_update().get(pk=row.pk)
+    _mark_purchase_returned(row, inbound_reference=inbound_reference, amount=amount,
+                            basis="reference")
+
+
+def _hold_unreferenced_purchase_return(wallet, *, inbound_reference: str,
+                                       amount: Decimal):
+    """Hold a credit that is most likely the bank returning a failed bill/VAS debit.
+
+    The bank does not always quote the purchase reference when it returns a
+    failed bill or airtime/data debit, and its narration need not say "reversal".
+    The ledger refunds the purchase itself (``settle_or_refund``), so crediting
+    that row as funding paid the same money twice. A credit is held here when its
+    amount equals a bill/VAS purchase this customer's account paid at the bank
+    (the bank asked to authorize it) within ``WEMA_PURCHASE_RETURN_LOOKBACK_DAYS``,
+    that is refunded on the ledger (or still pending: the bank can return the
+    money before our requery refunds it) and has not already had a return held.
+    The purchase is marked, so it holds one credit at most; a deposit of any
+    other amount is untouched. Held rows go to the reversal-evidence queue
+    operators already work (``unmatched_reversal_evidence``); nothing is dropped.
+
+    Returns ``(purchase_reference, case, changed)`` when held, else None.
+    """
+    days = int(getattr(settings, "WEMA_PURCHASE_RETURN_LOOKBACK_DAYS", 3) or 3)
+    since = timezone.now() - timedelta(days=days)
+    candidates = list(
+        Transaction.objects
+        .filter(user=wallet.user, direction=Transaction.OUT, currency="NGN",
+                amount=amount, created__gte=since,
+                transaction_status__in=(Transaction.FAILED, Transaction.PENDING))
+        .exclude(BANK_PAYOUT_META_FILTER)
+        .order_by("created", "pk")
+        .only("pk", "reference", "meta", "service")[:20])
+    if not candidates:
+        return None
+    funded = dict(BillFundingBinding.objects.filter(transaction__in=candidates)
+                  .values_list("transaction_id", "source_account"))
+    for candidate in candidates:
+        if not _purchase_debited_bank_account(candidate, account=wallet.account_number,
+                                              funded=funded):
+            continue
+        marker = (candidate.meta or {}).get(PURCHASE_RETURN_META_KEY)
+        if isinstance(marker, dict) and marker.get("inbound_reference") != inbound_reference:
+            continue
+        with db_transaction.atomic():
+            # Same lock order as refund(): the bill wallet, then the row, then
+            # (inside _record_unmatched_reversal) the customer's wallet.
+            _lock_bill_funding_wallet(candidate.pk)
+            row = Transaction.objects.select_for_update().get(pk=candidate.pk)
+            marker = (row.meta or {}).get(PURCHASE_RETURN_META_KEY)
+            if isinstance(marker, dict) and marker.get("inbound_reference") != inbound_reference:
+                continue  # Another credit claimed this purchase first.
+            if row.transaction_status == Transaction.SUCCESS:
+                continue  # Delivered meanwhile: nothing of it can come back.
+            _mark_purchase_returned(row, inbound_reference=inbound_reference,
+                                    amount=amount, basis="amount")
+            case, changed = _record_unmatched_reversal(
+                wallet, inbound_reference=inbound_reference, received_amount=amount,
+                purchase_reference=row.reference)
+            return row.reference, case, changed
     return None
 
 
@@ -2617,8 +2758,13 @@ def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
 
 @db_transaction.atomic
 def _record_unmatched_reversal(wallet: Wallet, *, inbound_reference: str,
-                               received_amount: Decimal) -> tuple[ReversalEvidence, bool]:
-    """Claim an unmatched payout-shaped credit without moving customer money."""
+                               received_amount: Decimal,
+                               purchase_reference: str = "") -> tuple[ReversalEvidence, bool]:
+    """Claim an unmatched payout-shaped credit without moving customer money.
+
+    ``purchase_reference`` names the bill/VAS purchase this credit is believed to
+    return, kept on the evidence row so an operator sees what it was held against.
+    """
     locked_wallet = Wallet.objects.select_for_update().get(pk=wallet.pk)
     ledger_ref = _reversal_ledger_reference(inbound_reference)
     ledger_row = (Transaction.objects.select_for_update()
@@ -2644,6 +2790,8 @@ def _record_unmatched_reversal(wallet: Wallet, *, inbound_reference: str,
                             "received_amount": str(received_amount),
                             "matched": False,
                             "created_at": timezone.now().isoformat(),
+                            **({"purchase_reference": str(purchase_reference)[:64]}
+                               if purchase_reference else {}),
                         },
                     },
                 )
@@ -2814,7 +2962,11 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
             wallet,
             inbound_reference=norm["reference"],
             received_amount=norm["amount_naira"],
+            purchase_reference=purchase,
         )
+        _claim_referenced_purchase_return(wallet.user, purchase,
+                                          inbound_reference=norm["reference"],
+                                          amount=norm["amount_naira"])
         if changed:
             from utility.alerts import alert
 
@@ -2857,6 +3009,29 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
     if Transaction.objects.filter(reference=ledger_ref).exists():
         # Ordinary idempotent re-poll.  Reversal-shaped rows are handled above so
         # a historical SUCCESS credit cannot hide a newly discovered review case.
+        return None
+    held = _hold_unreferenced_purchase_return(
+        wallet, inbound_reference=norm["reference"], amount=norm["amount_naira"])
+    if held:
+        # The bank returning a failed bill/VAS debit without quoting it. Both the
+        # notification callback and the statement sweep arrive here, so neither
+        # can pay the purchase's ledger refund a second time.
+        purchase, case, changed = held
+        if changed:
+            from utility.alerts import alert
+
+            alert("wema_credit_purchase_return_held: a credit matching the amount of this "
+                  "customer's failed bill or VAS purchase was held, not credited; the "
+                  "purchase refunds itself once - reconcile by provenance and credit it "
+                  "if it is a genuine deposit", level="error",
+                  reference=norm["reference"], purchase=purchase, basis="amount",
+                  account=_masked_account(wallet.account_number),
+                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
+        log.error(
+            "wema_credit_purchase_return_held_by_amount ref=%s purchase=%s account=%s amount=%s",
+            norm["reference"], purchase, _masked_account(wallet.account_number),
+            norm["amount_naira"],
+        )
         return None
     return settle_reserved_funding(
         ledger_ref, norm["amount_naira"], wallet.user, expected_account=wallet.account_number,

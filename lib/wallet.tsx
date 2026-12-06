@@ -15,6 +15,9 @@ export type LinkedAccount = {
   balance_updated: string | null;
   status: string; // 'active' | 'reauth' | ...
   mono_account_id?: string;
+  // Whether the server lets the wallet be funded FROM this bank (Mono DirectPay).
+  // Off until that money lands in the customer's own Zitch account number.
+  directpay_funding?: boolean;
 };
 
 // The backend sends "YYYY-MM-DD HH:MM" (wallet.views.transaction_history).
@@ -202,7 +205,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       const token = await getToken();
       if (!token) return;
-      const r = await apiJson<{ success?: boolean; accounts?: any[] }>('/api/banklink/list/');
+      const r = await apiJson<{ success?: boolean; accounts?: any[]; directpay_funding?: boolean }>('/api/banklink/list/');
       if (getSessionGeneration() !== generation || r?.success === false || !Array.isArray(r?.accounts)) return;
       const list = r.accounts;
       setLinked(list.map((a) => ({
@@ -214,6 +217,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
         balance_updated: a.balance_updated ?? null,
         status: String(a.status ?? 'active'),
         mono_account_id: a.mono_account_id ? String(a.mono_account_id) : undefined,
+        directpay_funding: r.directpay_funding === true,
       })));
     } catch {
       // keep last-known list; transient failures shouldn't blank the UI

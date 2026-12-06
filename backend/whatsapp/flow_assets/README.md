@@ -212,7 +212,7 @@ Order matters: code first (flags off), then the Flow, then the flags.
    (`python manage.py publish_flow --dry-run` prints the same value as "Local
    contract SHA-256".)
 
-3. **Create the draft** (one API build with these set; `build.sh` runs
+3. **Create the draft** (one API deploy with these set; `predeploy.sh` runs
    `deploy_whatsapp_flow` only when `WHATSAPP_FLOW_DEPLOY_OPERATION` is set):
    ```sh
    WHATSAPP_FLOW_DEPLOY_OPERATION=create-draft
@@ -220,13 +220,13 @@ Order matters: code first (flags off), then the Flow, then the flags.
    WHATSAPP_FLOW_DEPLOY_SHA256=<digest from step 2>
    WHATSAPP_FLOW_DEPLOY_ENDPOINT_URI=https://<api-host>/webhooks/whatsapp/flow
    ```
-   The build log prints `Reviewed Flow: SHA256 …; 35 screens.`, the new draft's
+   The pre-deploy log prints `Reviewed Flow: SHA256 …; 35 screens.`, the new draft's
    Flow ID and Meta's validation errors. Fix any error before going on. A retry
    with the same REQUEST reuses the same draft rather than creating a second.
 
 4. **Review the draft** in WhatsApp Manager → Flows (preview each new screen).
 
-5. **Publish it** (another build; same REQUEST, SHA256 and ENDPOINT_URI):
+5. **Publish it** (another deploy; same REQUEST, SHA256 and ENDPOINT_URI):
    ```sh
    WHATSAPP_FLOW_DEPLOY_OPERATION=publish
    WHATSAPP_FLOW_DEPLOY_FLOW_ID=<draft Flow ID from step 3>

@@ -201,10 +201,27 @@ class MonoLiveTests(SimpleTestCase):
         self.assertFalse(mono.verify_webhook({"event": "x"}, ""))
 
 
+def _live_directpay(amount_naira, reference, **_kwargs):
+    """A real-rail DirectPay initialization (no simulated ``mock`` marker)."""
+    return {"success": True, "reference": reference,
+            "authorization_url": f"https://checkout.mono.co/{reference}"}
+
+
 class BanklinkEndpointTests(TestCase):
+    """The funding flow as it runs when DirectPay funding is switched ON.
+
+    It is off by default (see DirectPayFundingGateTests); these tests exercise the
+    enabled path on a real (non-simulated) rail.
+    """
+
     def setUp(self):
         self.client = Client()
         self.user, self.token = make_user("08044400001", "bank@zitch.app")
+        for target, kwargs in (("utility.mono.directpay_funding_enabled", {"return_value": True}),
+                               ("utility.mono.initiate_directpay", {"side_effect": _live_directpay})):
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _post(self, path, body):
         return self._post_as(self.token, path, body)
@@ -767,3 +784,151 @@ class BanklinkEndpointTests(TestCase):
         self.assertEqual(
             intent.meta["funding_review"]["reason"], "credited_without_ledger",
         )
+
+
+class DirectPayFundingGateTests(TestCase):
+    """DirectPay funding is OFF by default and never credits while off.
+
+    DirectPay pays Zitch's Mono account, not the customer's partner-bank account
+    that every send is drawn from, so a DirectPay credit raised the ledger with
+    nothing behind it at the bank. Linking and balances keep working.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.user, self.token = make_user("08044400077", "gate@zitch.app")
+
+    def _post(self, path, body):
+        return self.client.post(
+            path, data=json.dumps({**body, "access_token": self.token}),
+            content_type="application/json",
+        )
+
+    def _link(self):
+        return LinkedBankAccount.objects.create(
+            user=self.user, mono_account_id="acct_gate_1", bank_name="GTBank",
+            account_number="0123456789", status=LinkedBankAccount.ACTIVE)
+
+    def _intent(self, reference, *, mock=False):
+        meta = {"provider": "mono", "linked_id": 1, "directpay_state": "started",
+                "authorization_url": "https://checkout.mono.co/x"}
+        if mock:
+            meta["mock"] = True
+        return FundingIntent.objects.create(
+            user=self.user, reference=reference, amount=Decimal("5000"), meta=meta)
+
+    @staticmethod
+    def _success(reference):
+        return {"event": "direct_debit.payment_successful", "event_id": "evt_gate",
+                "data": {"type": "onetime-debit", "object": {
+                    "id": "txd_gate", "reference": reference, "status": "successful",
+                    "verified": True, "amount": 500000, "currency": "NGN"}}}
+
+    def _webhook(self, reference):
+        return self.client.post("/api/banklink/webhook/",
+                                data=json.dumps(self._success(reference)),
+                                content_type="application/json")
+
+    def test_off_by_default(self):
+        self.assertFalse(mono.directpay_funding_enabled(self.user))
+
+    @patch("utility.mono.initiate_directpay")
+    def test_fund_is_refused_with_a_clear_message_while_off(self, initiate):
+        acct = self._link()
+        r = self._post("/api/banklink/fund/", {
+            "linked_id": acct.id, "amount": "5000", "idempotency_key": "gate-off-1"})
+        self.assertEqual(r.status_code, 403)
+        body = r.json()
+        self.assertEqual(body["code"], "directpay_funding_unavailable")
+        self.assertIs(body["success"], False)
+        self.assertEqual(body["message"], "Funding by linked bank is not available yet. "
+                                          "Transfer to your Zitch account number instead.")
+        initiate.assert_not_called()
+        self.assertFalse(FundingIntent.objects.exists())
+
+    def test_invalid_input_while_off_still_gets_the_unavailable_message(self):
+        r = self._post("/api/banklink/fund/", {"linked_id": "x", "amount": "5"})
+        self.assertEqual(r.json()["code"], "directpay_funding_unavailable")
+
+    def test_linking_and_balances_keep_working_while_off(self):
+        initiated = self._post("/api/banklink/connect-init/", {"redirect_url": "Zitch://linkbank"})
+        self.assertEqual(initiated.status_code, 200)
+        state = parse_qs(urlsplit(initiated.json()["mono_url"]).query)["state"][0]
+        linked = self._post("/api/banklink/connect/", {"code": "gate", "state": state})
+        self.assertEqual(linked.status_code, 200)
+        listed = self._post("/api/banklink/list/", {}).json()
+        self.assertEqual(len(listed["accounts"]), 1)
+        self.assertIs(listed["directpay_funding"], False)
+        self.assertIn("account number", listed["directpay_funding_message"])
+        refreshed = self._post("/api/banklink/refresh/",
+                               {"linked_id": listed["accounts"][0]["id"]})
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertIsNotNone(refreshed.json()["account"]["balance"])
+
+    @override_settings(BANKLINK_DIRECTPAY_FUNDING_ENABLED=True)
+    def test_switch_alone_is_not_enough_on_the_simulated_rail(self):
+        # No Mono key here, so the rail is the simulated one: its "payments" move
+        # no money and can never become spendable balance.
+        self.assertFalse(mono.mono_live())
+        self.assertFalse(mono.directpay_funding_enabled(self.user))
+
+    @override_settings(BANKLINK_DIRECTPAY_FUNDING_ENABLED=True, MONO=MONO_LIVE)
+    def test_partner_bank_must_accept_new_business(self):
+        with patch("utility.providers.partnership_new_business_allowed", return_value=False):
+            self.assertFalse(mono.directpay_funding_enabled(self.user))
+        with patch("utility.providers.partnership_new_business_allowed", return_value=True):
+            self.assertTrue(mono.directpay_funding_enabled(self.user))
+
+    def test_a_payment_completing_while_off_is_held_for_review_not_credited(self):
+        intent = self._intent("ZMONOGATEOFF1")
+        with patch("utility.alerts.alert") as page:
+            r = self._webhook(intent.reference)
+            self._webhook(intent.reference)  # Mono redelivers
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["code"], "funding_review")
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("0"))
+        self.assertFalse(Transaction.objects.filter(reference=intent.reference).exists())
+        intent.refresh_from_db()
+        self.assertFalse(intent.credited)
+        self.assertTrue(intent.meta["funding_review"]["active"])
+        self.assertEqual(intent.meta["funding_review"]["reason"], "directpay_funding_disabled")
+        page.assert_called_once()
+
+    def test_replay_while_off_never_hands_back_the_authorization_link(self):
+        acct = self._link()
+        payload = {"linked_id": acct.id, "amount": "5000", "idempotency_key": "gate-replay"}
+        with patch("utility.mono.directpay_funding_enabled", return_value=True), \
+                patch("utility.mono.initiate_directpay", side_effect=_live_directpay):
+            started = self._post("/api/banklink/fund/", payload)
+        self.assertIn("authorization_url", started.json())
+        replay = self._post("/api/banklink/fund/", payload)
+        self.assertEqual(replay.status_code, 403)
+        self.assertNotIn("authorization_url", replay.json())
+        self.assertEqual(replay.json()["code"], "directpay_funding_unavailable")
+
+    def test_a_simulated_payment_never_credits_even_when_enabled(self):
+        intent = self._intent("ZMONOGATEMOCK1", mock=True)
+        with patch("utility.mono.directpay_funding_enabled", return_value=True), \
+                patch("utility.alerts.alert"):
+            self._webhook(intent.reference)
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("0"))
+        intent.refresh_from_db()
+        self.assertEqual(intent.meta["funding_review"]["reason"], "simulated_directpay")
+
+    def test_an_operator_can_still_resolve_a_held_payment(self):
+        from wallet.services import funding_review_evidence, resolve_funding_review
+
+        intent = self._intent("ZMONOGATEOPS1")
+        with patch("utility.alerts.alert"):
+            self._webhook(intent.reference)
+        intent.refresh_from_db()
+        resolve_funding_review(
+            intent.reference, disposition="mark_failed",
+            reason="Refunded to the customer through Mono", confirmed_amount=None,
+            evidence_reference="mono-refund-1",
+            evidence_snapshot=funding_review_evidence(intent),
+            actor=self.user, approval_id=1)
+        intent.refresh_from_db()
+        self.assertEqual(intent.status, FundingIntent.FAILED)
+        self.assertFalse(intent.meta["funding_review"]["active"])
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("0"))

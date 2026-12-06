@@ -81,7 +81,9 @@ jest.mock('@/components/design/ui', () => {
     Field: () => null,
     Sheet: ({ children, open }: { children: ReactNode; open: boolean }) =>
       open ? ReactActual.createElement(View, null, children) : null,
-    PinPad: () => null,
+    PinPad: (props: { onComplete?: (pin: string) => void; error?: string }) =>
+      ReactActual.createElement(View, { testID: 'pinpad', pinProps: props } as Record<string, unknown>,
+        props.error ? ReactActual.createElement(Text, null, props.error) : null),
     Naira: () => null,
     TxnRow: ({ txn, onPress }: { txn: { type: string; reference: string }; onPress: () => void }) =>
       ReactActual.createElement(Pressable, { accessibilityLabel: `${txn.type} ${txn.reference}`, onPress }, ReactActual.createElement(Text, null, txn.type)),
@@ -149,8 +151,12 @@ describe('card provider capabilities', () => {
     );
     const buttons = (Alert.alert as jest.Mock).mock.calls[0][2];
     await act(async () => { await buttons[1].onPress(); });
+    // Confirming opens the PIN sheet; nothing is sent until the PIN is entered.
+    expect(mockFreeze).not.toHaveBeenCalled();
+    await act(async () => { tree.root.findByProps({ testID: 'pinpad' }).props.pinProps.onComplete('1234'); });
 
-    expect(mockFreeze).toHaveBeenCalledWith(7);
+    expect(mockFreeze).toHaveBeenCalledWith(7, '1234');
+    expect(tree.root.findAllByProps({ testID: 'pinpad' })).toHaveLength(0);
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Unfreeze' })).toHaveLength(0);
     expect(tree.root.findByProps({ accessibilityLabel: 'Blocked' })).toBeTruthy();
     expect(JSON.stringify(tree.toJSON())).toContain('PERMANENTLY BLOCKED');
@@ -187,6 +193,7 @@ describe('card provider capabilities', () => {
     act(() => tree.root.findByProps({ accessibilityLabel: 'Block' }).props.onPress());
     const buttons = (Alert.alert as jest.Mock).mock.calls[0][2];
     await act(async () => { await buttons[1].onPress(); });
+    await act(async () => { tree.root.findByProps({ testID: 'pinpad' }).props.pinProps.onComplete('1234'); });
 
     expect(tree.root.findByProps({ accessibilityLabel: 'Reload status' })).toBeTruthy();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Block' })).toHaveLength(0);
@@ -196,6 +203,50 @@ describe('card provider capabilities', () => {
       'info',
     );
   });
+  it('freezes in one tap without asking for a PIN', async () => {
+    const generic = { can_fund: true, can_unfreeze: true, permanent_block: false };
+    mockList.mockResolvedValue({ success: true, cards: [card(generic)] });
+    mockFreeze.mockResolvedValue({
+      success: true, _httpOk: true, _httpStatus: 200, message: 'Card frozen', card: card(generic, true),
+    });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<Cards />); });
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Freeze' }).props.onPress(); });
+    expect(mockFreeze).toHaveBeenCalledWith(7, undefined);
+    expect(tree.root.findAllByProps({ testID: 'pinpad' })).toHaveLength(0);
+    expect(tree.root.findByProps({ accessibilityLabel: 'Unfreeze' })).toBeTruthy();
+    act(() => tree.unmount());
+  });
+
+  it('asks for the PIN to unfreeze and lets a wrong PIN be retried', async () => {
+    const generic = { can_fund: true, can_unfreeze: true, permanent_block: false };
+    mockList.mockResolvedValue({ success: true, cards: [card(generic, true)] });
+    mockFreeze
+      .mockResolvedValueOnce({
+        success: false, _httpOk: false, _httpStatus: 403,
+        code: 'pin_incorrect', message: 'Incorrect transaction PIN. 4 attempt(s) left before lock.',
+      })
+      .mockResolvedValueOnce({
+        success: true, _httpOk: true, _httpStatus: 200, message: 'Card unfrozen', card: card(generic, false),
+      });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<Cards />); });
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Unfreeze' }).props.onPress(); });
+    expect(mockFreeze).not.toHaveBeenCalled();
+
+    await act(async () => { tree.root.findByProps({ testID: 'pinpad' }).props.pinProps.onComplete('9999'); });
+    expect(mockFreeze).toHaveBeenLastCalledWith(7, '9999');
+    // Still on the PIN sheet, showing the server's message.
+    expect(tree.root.findByProps({ testID: 'pinpad' }).props.pinProps.error).toContain('Incorrect transaction PIN');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Unfreeze' })).toBeTruthy();
+
+    await act(async () => { tree.root.findByProps({ testID: 'pinpad' }).props.pinProps.onComplete('1234'); });
+    expect(mockFreeze).toHaveBeenLastCalledWith(7, '1234');
+    expect(tree.root.findAllByProps({ testID: 'pinpad' })).toHaveLength(0);
+    expect(tree.root.findByProps({ accessibilityLabel: 'Freeze' })).toBeTruthy();
+    act(() => tree.unmount());
+  });
+
   it('does not offer card creation while the existing-card lookup is unavailable', async () => {
     mockList.mockRejectedValueOnce(new Error('offline'));
     let tree!: renderer.ReactTestRenderer;

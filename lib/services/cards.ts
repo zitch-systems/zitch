@@ -39,7 +39,9 @@ export const cardsService = {
   list: () => apiJson<CardResult>(EP.cards.list),
   create: (idempotencyKey: string) =>
     apiJson<CardResult>(EP.cards.create, { idempotency_key: idempotencyKey }),
-  freeze: (cardId: number | string) => apiJson<CardResult>(EP.cards.freeze, { card_id: cardId }),
+  /** Freeze needs no PIN; unfreeze and a permanent block need the transaction PIN. */
+  freeze: (cardId: number | string, pin?: string) =>
+    apiJson<CardResult>(EP.cards.freeze, pin ? { card_id: cardId, transaction_pin: pin } : { card_id: cardId }),
   fund: (cardId: number | string, amount: number | string, pin: string, idempotencyKey: string) =>
     apiJson<CardResult>(EP.cards.fund, { card_id: cardId, amount, transaction_pin: pin, idempotency_key: idempotencyKey }),
   details: (cardId: number | string, pin: string) =>
