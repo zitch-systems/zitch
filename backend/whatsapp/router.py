@@ -3590,7 +3590,7 @@ def _tier_ladder_lines(user) -> str:
 _TIER_STATES = {
     "done": ("✅", "Verified"),
     "ready": ("✅", "Verified · tap Upgrade to turn it on"),
-    "processing": ("⏳", "Processing with your bank"),
+    "processing": ("⏳", "Processing"),
     "rejected": ("❌", "Not approved"),
     "not_sent": ("⬜", "Not started"),
 }
