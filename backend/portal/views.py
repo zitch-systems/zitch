@@ -9,6 +9,7 @@ before/after (hard-rule #10).
 from datetime import timedelta
 from decimal import Decimal
 
+from django.contrib.auth.hashers import make_password
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
@@ -69,6 +70,8 @@ def login(request):
     user = User.objects.filter(
         Q(username__iexact=ident) | Q(email__iexact=ident) | Q(phone=ident)
     ).first()
+    if user is None:
+        make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.check_password(password):
         note_login_failure("ops", ident)
         # Mask the identifier in the audit trail — a failed-login log must not be

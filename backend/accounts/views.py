@@ -118,6 +118,26 @@ def _session_payload(user, request) -> dict:
             "expires_in": int(settings.TOKEN_TTL_HOURS) * 3600}
 
 
+REMINDER_COOLDOWN_SECONDS = 600
+REMINDER_DAILY_LIMIT = 3
+
+
+def _reminder_allowed(phone: str) -> bool:
+    """At most one "you already have an account" reminder per number every ten
+    minutes, and a few a day. Uses the shared cache (Redis in production)."""
+    digest = hashlib.sha256(phone.encode()).hexdigest()[:32]
+    if not cache.add(f"signup_reminder:recent:{digest}", 1, REMINDER_COOLDOWN_SECONDS):
+        return False
+    day_key = f"signup_reminder:day:{digest}"
+    cache.add(day_key, 0, 24 * 3600)
+    try:
+        sent = cache.incr(day_key)
+    except ValueError:
+        cache.set(day_key, 1, 24 * 3600)
+        sent = 1
+    return sent <= REMINDER_DAILY_LIMIT
+
+
 def _otp_on_cooldown(phone: str, purpose: str = OTP.SIGNUP) -> bool:
     """True if no new code may be issued for this phone right now: one was issued
     within the resend cooldown, or the day's allowance for this purpose is spent.
@@ -401,6 +421,8 @@ def signin(request):
         return fail("Too many failed attempts. Please wait before trying again.", status=429)
 
     user = User.objects.filter(Q(email__iexact=ident) | Q(phone=ident) | Q(username=ident)).first()
+    if user is None:
+        make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.is_active or not user.check_password(password):
         # Security event: surfaces credential-stuffing / targeted brute force in
         # the logs (the per-IP rate limiter caps it; this makes it observable).
@@ -447,7 +469,11 @@ def phone_verification(request):
                     status=503)
     if not _otp_on_cooldown(phone):
         existing = User.objects.filter(phone=phone).first()
-        if existing is not None:
+        if existing is not None and not _reminder_allowed(phone):
+            # Already reminded recently. No OTP row is written for this branch, so
+            # without this an IP-rotating caller could SMS/email the owner forever.
+            delivery = {"success": True}
+        elif existing is not None:
             # Owner-only channels: tell the real number / their email on file,
             # never the API caller.
             reminder = "You already have a Zitch account. Open the app to sign in, or use 'Forgot password' to reset."

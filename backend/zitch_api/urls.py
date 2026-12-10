@@ -8,6 +8,7 @@ from accounts.views import prembly_face_complete
 from django.urls import include, path
 
 from whatsapp import scan_views as whatsapp_scan
+from common.ratelimit import ratelimit
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
@@ -457,6 +458,7 @@ def robots_txt(_request):
 
 # POST only: this endpoint can send/consume an OTP. Credentials and identity data must
 # never appear in URLs, browser history, proxy access logs, or Slack link unfurls.
+@ratelimit("diagnostics", limit=10, window=600)
 @csrf_exempt
 @never_cache
 @require_http_methods(["POST"])
@@ -549,6 +551,7 @@ def _diag_denied(request, *env_names):
     return None
 
 
+@ratelimit("diagnostics", limit=10, window=600)
 @never_cache
 @require_http_methods(["GET"])
 def preflight_diagnose(request):
@@ -602,6 +605,7 @@ def preflight_diagnose(request):
     return response
 
 
+@ratelimit("diagnostics", limit=10, window=600)
 @never_cache
 @require_http_methods(["GET"])
 def whatsapp_diagnose(request):
@@ -625,6 +629,7 @@ def whatsapp_diagnose(request):
 
 @never_cache
 
+@ratelimit("diagnostics", limit=10, window=600)
 @csrf_exempt
 @never_cache
 @require_http_methods(["POST"])
@@ -658,6 +663,7 @@ def sms_diagnose(request):
     return response
 
 
+@ratelimit("diagnostics", limit=10, window=600)
 @never_cache
 @require_http_methods(["GET"])
 def wema_callbacks_diagnose(request):

@@ -41,6 +41,10 @@ registerSecret(config.connectorApiKey);
 if (config.metaAppSecret) registerSecret(config.metaAppSecret);
 
 const app = express();
+// Behind a hosting proxy (Render, Cloudflare) req.ip would otherwise be the proxy's
+// address for every caller, putting everyone in one rate-limit bucket that a
+// single client could exhaust. Trust the configured number of proxy hops.
+app.set('trust proxy', Number.parseInt(process.env.TRUST_PROXY_HOPS ?? '1', 10) || 0);
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');

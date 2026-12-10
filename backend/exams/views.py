@@ -7,6 +7,7 @@ from common.http import (
     api, check_confirmed_price, check_daily_limit, check_send_limits, fail, idempotent_replay, ok,
     provider_purchase_response, require_user, spend_key, verify_transaction_pin,
 )
+from common.phones import normalize_nigerian_mobile
 from utility import vtpass
 from utility.providers import vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
@@ -84,7 +85,11 @@ def buy_exam(request):
     quantity = max(1, min(10, quantity))
     if quantity > _max_quantity(product):
         return fail(f"{product.name} PINs are bought one per candidate", code="quantity_not_allowed")
-    phone = data.get("phone", "")
+    phone = data.get("phone") or ""
+    if phone:
+        phone = normalize_nigerian_mobile(phone)
+        if not phone:
+            return fail("Enter a valid Nigerian phone number", code="invalid_phone")
     profile = ""
     if _is_jamb(product):
         profile = _profile_id(data.get("profile_id"))
