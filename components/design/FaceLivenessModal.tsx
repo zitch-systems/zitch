@@ -358,7 +358,7 @@ const FaceLivenessModal = ({
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: font.bold, color: INK, fontSize: 15 }}>Live face check</Text>
             <Text style={{ fontFamily: font.regular, color: INK2, fontSize: 12, marginTop: 2 }}>
-              {live ? 'Turn left, turn right, then smile' : 'Look straight at the camera, then turn your head'}
+              {live ? 'Look straight, then turn your head to one side' : 'Look straight at the camera, then turn your head'}
             </Text>
           </View>
         </View>

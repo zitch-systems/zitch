@@ -1,4 +1,4 @@
-"""Active liveness for the Tier 2 selfie: turn left, turn right, smile.
+"""Active liveness for the Tier 2 selfie: look straight, then turn to either side.
 
 Detection runs on the customer's device with MediaPipe Tasks Vision
 FaceLandmarker (Apache-2.0), self-hosted under ``static/whatsapp/liveness/`` so
