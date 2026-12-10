@@ -104,7 +104,7 @@
   // the 0.15 the server needs). The turn window is now about 6 seconds.
   var STRAIGHT_FRAMES = 3, STRAIGHT_GAP = 250, STRAIGHT_LEAD = 1500;
   var TURN_FRAMES = 12, TURN_GAP = 450, TURN_LEAD = 1200;
-  var MODEL_WAIT_MS = 20000, VIDEO_WAIT_MS = 8000;
+  var DONE_HOLD_MS = 700, MODEL_WAIT_MS = 20000, VIDEO_WAIT_MS = 8000;
   var STALE_PHOTO_MS = 10 * 60 * 1000;
   var $ = function (id) { return document.getElementById(id); };
   var form = $('face'), idsBox = $('ids'), check = $('check');
@@ -203,11 +203,18 @@
     var arrow = $('lv-arrow');
     arrow.textContent = PROMPTS[name][1];
     arrow.className = 'lv-arrow lv-' + name;
+    ring(name === 'frontal' ? 'frontal' : 'turn');
   }
   function clearPrompt() {
     $('lv-prompt').textContent = '';
     $('lv-arrow').textContent = '';
     $('lv-arrow').className = 'lv-arrow';
+    ring('');
+  }
+  // The ring animation (liveness.css): frontal, turn, checking, done or none.
+  function ring(state) {
+    var el = $('lv-stage');
+    if (state) el.setAttribute('data-lv-state', state); else el.removeAttribute('data-lv-state');
   }
 
   // --- camera-app fallback: one photo looking straight, one turned ------------
@@ -281,8 +288,10 @@
       frames = (result && result.frames) || [];
       turns = (result && result.turns) || [];
       if (!frames.length || !turns.length) return begin('Turn your head only part of the way, about a quarter turn, and try again.');
+      // Let the tick show for a moment before the photo replaces it.
       preview(frames[0], true);
-      submit();
+      ring('done');
+      setTimeout(submit, DONE_HOLD_MS);
     },
     error: function () { manual(MANUAL_TEXT); },
     slow: function () { show(manualBtn, true); }
@@ -404,6 +413,7 @@
     send.disabled = true; retake.disabled = true;
     show(send, false); show(retake, false);
     say('Checking your face, then sending it to your bank. Please keep this page open…');
+    ring('checking');
     var body = new URLSearchParams();
     body.set('csrfmiddlewaretoken', form.elements.csrfmiddlewaretoken.value);
     // Base64 never contains a comma.
@@ -426,6 +436,7 @@
       result = { status: 'pending', message: 'We could not confirm the result here. We will message you in WhatsApp.' };
     }
     busy = false;
+    ring('');
     send.disabled = false; retake.disabled = false;
     var idRetry = result.status === 'retry' &&
       (result.field === 'ids' || (!result.field && /BVN|NIN/.test(result.message || '')));
