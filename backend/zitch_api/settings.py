@@ -21,6 +21,17 @@ def env_bool(name: str, default: bool = False) -> bool:
     return os.environ.get(name, str(default)).lower() in {"1", "true", "yes", "on"}
 
 
+def env_bool_secure(name: str, default: bool) -> bool:
+    """Like env_bool, but a variable that is present and blank keeps the default.
+
+    For security switches whose default is "on in production": copying a blank
+    line from .env.example into a dashboard must not quietly turn the check off.
+    Only an explicit false/0/no/off disables it.
+    """
+    raw = os.environ.get(name, "").strip()
+    return default if not raw else raw.lower() in {"1", "true", "yes", "on"}
+
+
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-change-me")
 # Key for hashing government IDs (BVN/NIN) at rest — see accounts.hash_identifier.
 # Defaults to SECRET_KEY (so existing hashes keep verifying), but should be set to
@@ -491,7 +502,7 @@ WEMA = {
     # Source-IP allowlist of the bank's gateway egress addresses. Production is
     # fail-closed by default; use the profiling environment to validate the trusted
     # proxy hop and observed Wema source before enabling live money.
-    "CALLBACK_ENFORCE_IPS": env_bool(
+    "CALLBACK_ENFORCE_IPS": env_bool_secure(
         "WEMA_CALLBACK_ENFORCE_IPS", not DEBUG and not TESTING),
     "CALLBACK_IPS": [ip for ip in os.environ.get(
         "WEMA_CALLBACK_IPS", "135.236.18.76,74.178.162.156,51.124.2.107").split(",") if ip.strip()],
@@ -499,7 +510,7 @@ WEMA = {
     # (seconds). In production a missing/mismatched value denies the payout: Wema
     # confirmed this is a private value chosen by Zitch and echoed to the callback.
     "AUTH_MAX_AGE": int(os.environ.get("WEMA_AUTH_MAX_AGE", "900") or 900),
-    "AUTH_REQUIRE_SECURITY_INFO": env_bool(
+    "AUTH_REQUIRE_SECURITY_INFO": env_bool_secure(
         "WEMA_AUTH_REQUIRE_SECURITY_INFO", not DEBUG and not TESTING),
     # VAS status legends. The live payment legend confirmed for this integration is
     # 200=success, 400=failed, 401=unauthorized/authentication-failed/invalid-API.
@@ -684,6 +695,9 @@ TEST_OTP = {
 # never fabricate real money on a live deploy. `manage.py wema_preflight` HARD-FAILS
 # while this is set. Remove it before launch.
 SIMULATE_DEPOSIT_TOKEN = os.environ.get("SIMULATE_DEPOSIT_TOKEN", "").strip()
+# Platform-wide cap on signup codes sent to new numbers per hour (SMS-pumping
+# guard). 0 disables it.
+SIGNUP_SMS_HOURLY_LIMIT = int(os.environ.get("SIGNUP_SMS_HOURLY_LIMIT", "300") or 300)
 # Transactional email — Resend. NOT a fallback for the SIGNUP OTP: that code is
 # SMS-only by design (accounts.views.phone_verification), because the email on a
 # signup request is caller-supplied and unverified — mailing the code there would

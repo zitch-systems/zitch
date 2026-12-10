@@ -1087,3 +1087,28 @@ class OperatorTotp(models.Model):
     def __str__(self):
         state = "confirmed" if self.confirmed else "pending"
         return f"{self.user_id} totp ({state})"
+
+
+def user_by_unique_email(email, queryset=None):
+    """The one account with this email, or None when none or several share it.
+
+    Emails are not unique in the table (older rows, and channels that store an
+    unverified address), so `.first()` on an email could pick someone else's
+    account. An ambiguous email resolves to nobody.
+    """
+    email = (email or "").strip()
+    if not email:
+        return None
+    qs = User.objects.all() if queryset is None else queryset
+    matches = list(qs.filter(email__iexact=email)[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
+def email_in_use(email, exclude_pk=None) -> bool:
+    email = (email or "").strip()
+    if not email:
+        return False
+    qs = User.objects.filter(email__iexact=email)
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    return qs.exists()

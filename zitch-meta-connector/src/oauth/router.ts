@@ -48,7 +48,11 @@ export const OAUTH_SCOPE = 'mcp:read';
 export function baseUrl(req: Request, config: Config): string {
   if (config.publicBaseUrl) return config.publicBaseUrl.replace(/\/+$/, '');
   const proto = (req.header('x-forwarded-proto') || req.protocol || 'https').split(',')[0]!.trim();
-  const host = (req.header('x-forwarded-host') || req.header('host') || 'localhost').split(',')[0]!.trim();
+  // Host, not X-Forwarded-Host: the hosting proxy routes on Host, so only a
+  // hostname that actually reaches this service can appear here, while
+  // X-Forwarded-Host is whatever the caller sends. Set PUBLIC_BASE_URL in
+  // production to pin it entirely.
+  const host = (req.header('host') || 'localhost').split(',')[0]!.trim();
   return `${proto}://${host}`;
 }
 

@@ -397,7 +397,11 @@ def login(request):
     if login_locked("admin", ident):
         record_audit("admin.login_locked", target=mask_pii(ident), actor_type="system")
         return fail("Too many failed attempts. Try again later.", status=429, code="locked")
-    user = User.objects.filter(Q(username__iexact=ident) | Q(email__iexact=ident)).first()
+    from accounts.models import user_by_unique_email
+
+    user = User.objects.filter(username__iexact=ident).first() or user_by_unique_email(ident)
+    if user is None:
+        make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.check_password(password):
         note_login_failure("admin", ident)
         # Log the masked identifier only — never the raw email/phone, so the

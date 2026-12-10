@@ -9,12 +9,13 @@ before/after (hard-rule #10).
 from datetime import timedelta
 from decimal import Decimal
 
+from django.contrib.auth.hashers import make_password
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from accounts.models import AccessToken, User
+from accounts.models import AccessToken, User, user_by_unique_email
 from common.http import api, fail, ok
 from common.ratelimit import ratelimit
 from loans.models import Loan
@@ -66,9 +67,10 @@ def login(request):
     if login_locked("ops", ident):
         record_audit("ops.login_locked", target=mask_pii(ident), actor_type="system")
         return fail("Too many failed attempts. Try again later.", status=429, code="locked")
-    user = User.objects.filter(
-        Q(username__iexact=ident) | Q(email__iexact=ident) | Q(phone=ident)
-    ).first()
+    user = (User.objects.filter(Q(username__iexact=ident) | Q(phone=ident)).first()
+            or user_by_unique_email(ident))
+    if user is None:
+        make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.check_password(password):
         note_login_failure("ops", ident)
         # Mask the identifier in the audit trail — a failed-login log must not be

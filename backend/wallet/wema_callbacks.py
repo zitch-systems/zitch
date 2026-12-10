@@ -149,9 +149,11 @@ def _callback_token_match(supplied: str) -> str:
         from django.conf import settings
 
         return "local" if settings.DEBUG or getattr(settings, "TESTING", False) else ""
-    supplied = (supplied or "").strip()
-    matches_current = bool(current and hmac.compare_digest(supplied, current))
-    matches_previous = bool(previous and hmac.compare_digest(supplied, previous))
+    # Compare bytes: compare_digest raises TypeError on non-ASCII str, which
+    # would turn a junk path into a 500 instead of a recorded rejection.
+    supplied_b = (supplied or "").strip().encode()
+    matches_current = bool(current and hmac.compare_digest(supplied_b, current.encode()))
+    matches_previous = bool(previous and hmac.compare_digest(supplied_b, previous.encode()))
     if matches_current:
         return "current"
     if matches_previous:

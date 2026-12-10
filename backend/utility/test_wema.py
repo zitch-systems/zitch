@@ -1010,7 +1010,7 @@ class WemaDiagnoseViewTests(SimpleTestCase):
 
     def setUp(self):
         self.client = Client()
-        self._patch = patch.dict(os.environ, {"WEMA_DIAG_TOKEN": "test-token"})
+        self._patch = patch.dict(os.environ, {"WEMA_DIAG_TOKEN": "test-token-0123456789abcdef0123456789"})
         self._patch.start()
         self.addCleanup(self._patch.stop)
 
@@ -1018,7 +1018,7 @@ class WemaDiagnoseViewTests(SimpleTestCase):
         with patch("utility.wema.wema_probe", return_value={}) as mock_probe:
             self.client.post("/wema-diagnose", data=json.dumps({
                 "phone": "08030000000", "otp": "123456", "tracking_id": "WEMA-TRK-1",
-            }), content_type="application/json", HTTP_AUTHORIZATION="Bearer test-token")
+            }), content_type="application/json", HTTP_AUTHORIZATION="Bearer test-token-0123456789abcdef0123456789")
         mock_probe.assert_called_once_with("", "", "08030000000", bvn="", nin="",
                                            otp="123456", tracking_id="WEMA-TRK-1")
 
@@ -1029,21 +1029,21 @@ class WemaDiagnoseViewTests(SimpleTestCase):
         # consume it and the operator would see a failure for a step that already
         # succeeded. Observed in production 2026-07-28.
         with patch("utility.wema.wema_probe", return_value={}) as mock_probe:
-            r = self.client.head("/wema-diagnose", HTTP_AUTHORIZATION="Bearer test-token")
+            r = self.client.head("/wema-diagnose", HTTP_AUTHORIZATION="Bearer test-token-0123456789abcdef0123456789")
         self.assertEqual(r.status_code, 405)
         mock_probe.assert_not_called()          # no live bank call was made
 
     def test_get_is_refused_and_query_token_is_never_accepted(self):
-        self.assertEqual(self.client.get("/wema-diagnose", {"token": "test-token"}).status_code, 405)
+        self.assertEqual(self.client.get("/wema-diagnose", {"token": "test-token-0123456789abcdef0123456789"}).status_code, 405)
 
     def test_diag_token_also_opens_it(self):
         # It used to read WEMA_DIAG_TOKEN alone, so a deploy that set only DIAG_TOKEN
         # got a 404 here while the other three probes worked — indistinguishable from
         # "the route isn't deployed", which is what these endpoints exist to answer.
-        with patch.dict(os.environ, {"WEMA_DIAG_TOKEN": "", "DIAG_TOKEN": "shared"}), \
+        with patch.dict(os.environ, {"WEMA_DIAG_TOKEN": "", "DIAG_TOKEN": "shared-0123456789abcdef0123456789"}), \
                 patch("utility.wema.wema_probe", return_value={}):
             r = self.client.post("/wema-diagnose", data=b"{}", content_type="application/json",
-                                 HTTP_AUTHORIZATION="Bearer shared")
+                                 HTTP_AUTHORIZATION="Bearer shared-0123456789abcdef0123456789")
         self.assertEqual(r.status_code, 200)
 
     def test_disabled_only_when_neither_token_is_set(self):
@@ -1054,7 +1054,7 @@ class WemaDiagnoseViewTests(SimpleTestCase):
     def test_trailing_slash_also_resolves(self):
         with patch("utility.wema.wema_probe", return_value={}):
             r = self.client.post("/wema-diagnose/", data=b"{}", content_type="application/json",
-                                 HTTP_AUTHORIZATION="Bearer test-token")
+                                 HTTP_AUTHORIZATION="Bearer test-token-0123456789abcdef0123456789")
         self.assertEqual(r.status_code, 200)
 
     def test_missing_bvn_or_phone_skips_wallet_create(self):
@@ -1063,7 +1063,7 @@ class WemaDiagnoseViewTests(SimpleTestCase):
         # this — asserted here at the view boundary too).
         with patch("utility.wema.wema_probe", return_value={}) as mock_probe:
             self.client.post("/wema-diagnose", data=b"{}", content_type="application/json",
-                             HTTP_AUTHORIZATION="Bearer test-token")
+                             HTTP_AUTHORIZATION="Bearer test-token-0123456789abcdef0123456789")
         mock_probe.assert_called_once_with("", "", "", bvn="", nin="", otp="", tracking_id="")
 
 

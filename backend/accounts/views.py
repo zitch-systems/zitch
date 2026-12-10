@@ -42,6 +42,8 @@ from wallet.services import (attach_existing_bank_account, get_or_create_wallet,
                              wema_account_reference)
 
 from .models import (
+    email_in_use,
+    user_by_unique_email,
     IdentityProof, LoginChallenge, OTP, AccessToken, PushDevice, RefreshToken, User, hash_identifier,
     password_rejection, record_identity_proof, rehydrate_verified_identity_flags,
 )
@@ -116,6 +118,46 @@ def _session_payload(user, request) -> dict:
             "refresh_token": refresh.key,
             "account_namespace": spend_account_namespace(user),
             "expires_in": int(settings.TOKEN_TTL_HOURS) * 3600}
+
+
+def _signup_sms_budget_ok() -> bool:
+    """A platform-wide hourly cap on signup codes to new numbers.
+
+    The per-number daily cap stops abuse of one number, not a run across thousands
+    of numbers an attacker controls (SMS pumping), which Zitch pays for.
+    SIGNUP_SMS_HOURLY_LIMIT (default 300; 0 disables) bounds that bill.
+    """
+    limit = int(getattr(settings, "SIGNUP_SMS_HOURLY_LIMIT", 300) or 0)
+    if limit <= 0:
+        return True
+    key = f"signup_sms_budget:{timezone.now():%Y%m%d%H}"
+    cache.add(key, 0, 3700)
+    try:
+        sent = cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, 3700)
+        sent = 1
+    return sent <= limit
+
+
+REMINDER_COOLDOWN_SECONDS = 600
+REMINDER_DAILY_LIMIT = 3
+
+
+def _reminder_allowed(phone: str) -> bool:
+    """At most one "you already have an account" reminder per number every ten
+    minutes, and a few a day. Uses the shared cache (Redis in production)."""
+    digest = hashlib.sha256(phone.encode()).hexdigest()[:32]
+    if not cache.add(f"signup_reminder:recent:{digest}", 1, REMINDER_COOLDOWN_SECONDS):
+        return False
+    day_key = f"signup_reminder:day:{digest}"
+    cache.add(day_key, 0, 24 * 3600)
+    try:
+        sent = cache.incr(day_key)
+    except ValueError:
+        cache.set(day_key, 1, 24 * 3600)
+        sent = 1
+    return sent <= REMINDER_DAILY_LIMIT
 
 
 def _otp_on_cooldown(phone: str, purpose: str = OTP.SIGNUP) -> bool:
@@ -400,7 +442,10 @@ def signin(request):
         log.warning("signin_locked ident=%r ip=%s", mask_pii(ident), client_ip(request))
         return fail("Too many failed attempts. Please wait before trying again.", status=429)
 
-    user = User.objects.filter(Q(email__iexact=ident) | Q(phone=ident) | Q(username=ident)).first()
+    user = (User.objects.filter(Q(phone=ident) | Q(username=ident)).first()
+            or user_by_unique_email(ident))
+    if user is None:
+        make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.is_active or not user.check_password(password):
         # Security event: surfaces credential-stuffing / targeted brute force in
         # the logs (the per-IP rate limiter caps it; this makes it observable).
@@ -447,7 +492,11 @@ def phone_verification(request):
                     status=503)
     if not _otp_on_cooldown(phone):
         existing = User.objects.filter(phone=phone).first()
-        if existing is not None:
+        if existing is not None and not _reminder_allowed(phone):
+            # Already reminded recently. No OTP row is written for this branch, so
+            # without this an IP-rotating caller could SMS/email the owner forever.
+            delivery = {"success": True}
+        elif existing is not None:
             # Owner-only channels: tell the real number / their email on file,
             # never the API caller.
             reminder = "You already have a Zitch account. Open the app to sign in, or use 'Forgot password' to reset."
@@ -455,6 +504,11 @@ def phone_verification(request):
             send_email(existing.email or "", "Zitch sign-in reminder", reminder,
                        html=_branded_email("You already have a Zitch account", reminder,
                                            note="If this wasn't you, you can safely ignore this email."))
+        elif not _signup_sms_budget_ok():
+            # SMS pumping: many different numbers, each under its own daily cap.
+            log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
+            return fail("SMS verification is temporarily unavailable. Please try again later.",
+                        status=503)
         else:
             code = _otp_code()
             OTP.issue(phone=phone, code=code, email=_signup_email(phone, email))
@@ -540,9 +594,13 @@ def verify_otp(request):
             log.warning("signup_email_mismatch phone=%r ip=%s", mask_pii(phone), client_ip(request))
             return fail("This code was sent for a sign-up with a different email. Go back and start again.",
                         status=409, code="signup_email_mismatch")
+        # The account carries the code's email, or none when that email belonged
+        # to another account at creation (dropped silently, see below).
+        expected_email = (otp.email or "").strip().lower()
+        if user is not None and expected_email and email_in_use(expected_email, exclude_pk=user.pk):
+            expected_email = ""
         if user is not None and (not user.is_active or user.has_usable_password()
-                                 or (user.email or "").strip().lower()
-                                 != (otp.email or "").strip().lower()):
+                                 or (user.email or "").strip().lower() != expected_email):
             log.warning("signup_otp_for_existing_account phone=%r ip=%s",
                         mask_pii(phone), client_ip(request))
             return fail("Invalid OTP", status=400)
@@ -562,7 +620,10 @@ def verify_otp(request):
                 with db_transaction.atomic():
                     user, created = User.objects.get_or_create(
                         phone=phone,
-                        defaults={"username": phone, "email": otp.email or "",
+                        # An email another account already uses is dropped
+                        # silently; the customer can add their own in the app.
+                        defaults={"username": phone,
+                                  "email": "" if email_in_use(otp.email) else (otp.email or ""),
                                   "first_name": first_name, "last_name": last_name,
                                   "password": make_password(password or None),
                                   "phone_verified": True},
@@ -666,7 +727,7 @@ def password_forgot(request):
             validate_email(ident)
         except ValidationError:
             return fail("Enter a valid phone number or email address")
-    user = User.objects.filter(phone=ident).first() or User.objects.filter(email__iexact=ident).first()
+    user = User.objects.filter(phone=ident).first() or user_by_unique_email(ident)
     # An operator's password is never reset through the customer flow: a code sent
     # to a staff member's phone would otherwise be a path to an operator session.
     if (user is not None and user.is_active and user.phone and not _is_operator(user)
@@ -714,7 +775,7 @@ def password_reset(request):
     # be used to tell a registered identifier from an unregistered one.
     with db_transaction.atomic():
         user = (User.objects.select_for_update().filter(phone=ident).first()
-                or User.objects.select_for_update().filter(email__iexact=ident).first())
+                or user_by_unique_email(ident, User.objects.select_for_update()))
         if user is None or not user.is_active or not user.phone or _is_operator(user):
             return fail("Invalid reset code", status=400)
         otp = (OTP.objects.select_for_update().filter(phone=user.phone, purpose=OTP.RESET)

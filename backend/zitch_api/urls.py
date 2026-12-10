@@ -8,6 +8,7 @@ from accounts.views import prembly_face_complete
 from django.urls import include, path
 
 from whatsapp import scan_views as whatsapp_scan
+from common.ratelimit import ratelimit
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
@@ -457,6 +458,7 @@ def robots_txt(_request):
 
 # POST only: this endpoint can send/consume an OTP. Credentials and identity data must
 # never appear in URLs, browser history, proxy access logs, or Slack link unfurls.
+@ratelimit("diagnostics", limit=10, window=600)
 @csrf_exempt
 @never_cache
 @require_http_methods(["POST"])
@@ -483,21 +485,9 @@ def wema_diagnose(request):
     # /sms-diagnose and /wema-callbacks-diagnose while this one kept 404ing —
     # indistinguishable from "the route isn't deployed", which is the exact
     # question these endpoints exist to answer.
-    diag_tokens = [t for t in (os.environ.get("WEMA_DIAG_TOKEN", "").strip(),
-                               os.environ.get("DIAG_TOKEN", "").strip()) if t]
-    if not diag_tokens:
-        return JsonResponse(
-            {"detail": "Set WEMA_DIAG_TOKEN or DIAG_TOKEN (any secret value) in the "
-                       "environment to enable this."},
-            status=404,
-        )
-    authorization = request.headers.get("Authorization", "")
-    supplied = (authorization[7:] if authorization.lower().startswith("bearer ")
-                else "").strip()
-    if not any(hmac.compare_digest(supplied, t) for t in diag_tokens):
-        # A bare refusal. It used to give the configured token's length, which
-        # tells anyone probing this public URL how long a token to guess.
-        return JsonResponse({"detail": "forbidden"}, status=403)
+    denied = _diag_denied(request, "WEMA_DIAG_TOKEN", "DIAG_TOKEN")
+    if denied is not None:
+        return denied
     if int(request.META.get("CONTENT_LENGTH") or 0) > 64 * 1024:
         return JsonResponse({"detail": "request too large"}, status=413)
     raw_body = request.body
@@ -524,6 +514,9 @@ def wema_diagnose(request):
     return response
 
 
+DIAG_TOKEN_MIN_LENGTH = 32
+
+
 def _diag_denied(request, *env_names):
     """Shared gate for diagnostics using a bearer token.
 
@@ -535,20 +528,23 @@ def _diag_denied(request, *env_names):
     import hmac
     import os
 
+    # A token shorter than DIAG_TOKEN_MIN_LENGTH counts as unset: these routes
+    # are public, so a short token is guessable. Unset and wrong tokens get the
+    # same reply, so a prober can't tell whether diagnostics are enabled.
     tokens = [os.environ.get(n, "").strip() for n in env_names]
-    tokens = [t for t in tokens if t]
-    if not tokens:
-        return JsonResponse(
-            {"detail": f"Set {env_names[0]} (any secret value) in the environment to enable this."},
-            status=404)
+    tokens = [t for t in tokens if len(t) >= DIAG_TOKEN_MIN_LENGTH]
     authorization = request.headers.get("Authorization", "")
     supplied = (authorization[7:] if authorization.lower().startswith("bearer ")
-                else "").strip()
-    if not any(hmac.compare_digest(supplied, t) for t in tokens):
-        return JsonResponse({"detail": "forbidden"}, status=403)
+                else "").strip().encode()
+    if not tokens or not any(hmac.compare_digest(supplied, t.encode()) for t in tokens):
+        return JsonResponse(
+            {"detail": f"Not found. To enable, set {env_names[0]} to a random value of at "
+                       f"least {DIAG_TOKEN_MIN_LENGTH} characters and send it as a bearer token."},
+            status=404)
     return None
 
 
+@ratelimit("diagnostics", limit=10, window=600)
 @never_cache
 @require_http_methods(["GET"])
 def preflight_diagnose(request):
@@ -602,6 +598,7 @@ def preflight_diagnose(request):
     return response
 
 
+@ratelimit("diagnostics", limit=10, window=600)
 @never_cache
 @require_http_methods(["GET"])
 def whatsapp_diagnose(request):
@@ -625,6 +622,7 @@ def whatsapp_diagnose(request):
 
 @never_cache
 
+@ratelimit("diagnostics", limit=10, window=600)
 @csrf_exempt
 @never_cache
 @require_http_methods(["POST"])
@@ -658,6 +656,7 @@ def sms_diagnose(request):
     return response
 
 
+@ratelimit("diagnostics", limit=10, window=600)
 @never_cache
 @require_http_methods(["GET"])
 def wema_callbacks_diagnose(request):
