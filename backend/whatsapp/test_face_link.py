@@ -355,6 +355,8 @@ class FaceLinkTests(TestCase):
         self.assertNotIn("lv-bright", self._static("liveness.css"))
         self.assertIn("Your face is too dark. Face a light or a window.", body)
         self.assertNotIn("smile", body.lower())
+        # The page carries no partner-bank line (removed 10 Dec 2026).
+        self.assertNotIn("Banking services by", body)
         # The ring shows the move: an arc while looking straight and while the
         # photos are checked, chevrons on both sides for the turn (either side
         # counts), a tick when done. No badge sits over the face meanwhile.
