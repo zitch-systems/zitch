@@ -846,11 +846,11 @@ class WemaCallbacksDiagnoseTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self._env = patch.dict(os.environ, {"DIAG_TOKEN": "diag-secret"})
+        self._env = patch.dict(os.environ, {"DIAG_TOKEN": "diag-secret-0123456789abcdef0123456789"})
         self._env.start()
         self.addCleanup(self._env.stop)
 
-    def _get(self, token="diag-secret", **headers):
+    def _get(self, token="diag-secret-0123456789abcdef0123456789", **headers):
         return self.client.get(
             "/wema-callbacks-diagnose",
             HTTP_AUTHORIZATION=f"Bearer {token}",
@@ -861,11 +861,11 @@ class WemaCallbacksDiagnoseTests(TestCase):
         return json.loads(self._get(**kw).content)["callbacks"]
 
     def test_requires_the_diagnose_token(self):
-        self.assertEqual(self._get(token="wrong").status_code, 403)
+        self.assertEqual(self._get(token="wrong").status_code, 404)
 
     def test_query_string_token_is_rejected(self):
-        r = self.client.get("/wema-callbacks-diagnose", {"token": "diag-secret"})
-        self.assertEqual(r.status_code, 403)
+        r = self.client.get("/wema-callbacks-diagnose", {"token": "diag-secret-0123456789abcdef0123456789"})
+        self.assertEqual(r.status_code, 404)
 
     def test_lists_all_five_urls_and_they_all_resolve(self):
         body = self._body()
@@ -909,13 +909,13 @@ class WemaCallbacksDiagnoseTests(TestCase):
         # spelling — which reads as "not deployed", the exact question this endpoint
         # exists to answer.
         r = self.client.get("/wema-callbacks-diagnose/",
-                            HTTP_AUTHORIZATION="Bearer diag-secret")
+                            HTTP_AUTHORIZATION="Bearer diag-secret-0123456789abcdef0123456789")
         self.assertEqual(r.status_code, 200)
 
-    @patch.dict(os.environ, {"DIAG_TOKEN": "", "WEMA_DIAG_TOKEN": "wema-only-secret"})
+    @patch.dict(os.environ, {"DIAG_TOKEN": "", "WEMA_DIAG_TOKEN": "wema-only-secret-0123456789abcdef0123456789"})
     def test_wema_diag_token_also_opens_it(self):
         r = self.client.get("/wema-callbacks-diagnose",
-                            HTTP_AUTHORIZATION="Bearer wema-only-secret")
+                            HTTP_AUTHORIZATION="Bearer wema-only-secret-0123456789abcdef0123456789")
         self.assertEqual(r.status_code, 200)
 
     def test_reports_the_proxy_hop_chain_for_ip_enforcement(self):
@@ -956,9 +956,9 @@ class WemaCallbacksDiagnoseTests(TestCase):
 
     def test_head_is_refused_on_the_sms_probe(self):
         # A prefetch must not spend provider credit or text a real person.
-        with patch.dict(os.environ, {"DIAG_TOKEN": "diag-secret"}):
+        with patch.dict(os.environ, {"DIAG_TOKEN": "diag-secret-0123456789abcdef0123456789"}):
             r = self.client.head("/sms-diagnose",
-                                 HTTP_AUTHORIZATION="Bearer diag-secret")
+                                 HTTP_AUTHORIZATION="Bearer diag-secret-0123456789abcdef0123456789")
         self.assertEqual(r.status_code, 405)
 
     @patch("utility.providers.sms_probe", return_value={"success": True})
@@ -967,7 +967,7 @@ class WemaCallbacksDiagnoseTests(TestCase):
             "/sms-diagnose",
             data=json.dumps({"phone": "+234 803 000 0000"}),
             content_type="application/json",
-            HTTP_AUTHORIZATION="Bearer diag-secret",
+            HTTP_AUTHORIZATION="Bearer diag-secret-0123456789abcdef0123456789",
         )
         self.assertEqual(r.status_code, 200)
         probe.assert_called_once_with("2348030000000")

@@ -70,9 +70,10 @@ export function validateRedirectUri(raw: string, allowedHosts: readonly string[]
   if (url.hash) {
     throw new ClientError('invalid_redirect_uri', `Redirect URI must not contain a fragment: ${raw}`);
   }
-  const allowed = allowedHosts.some(
-    (host) => url.hostname === host || url.hostname.endsWith(`.${host}`),
-  );
+  // Exact host match only: a suffix match would also accept any subdomain of
+  // an allowed host, and one user-controllable subdomain would be enough to
+  // receive authorization codes.
+  const allowed = allowedHosts.some((host) => url.hostname === host);
   if (!allowed) {
     throw new ClientError(
       'invalid_redirect_uri',

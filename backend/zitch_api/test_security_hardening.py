@@ -69,3 +69,54 @@ class SignupReminderThrottleTests(TestCase):
                                   content_type="application/json")
                 self.assertEqual(res.status_code, 200)
         self.assertEqual(sms.call_count, 1)
+
+
+@override_settings(RATELIMIT_ENABLE=False, SIGNUP_SMS_HOURLY_LIMIT=2)
+class SignupSmsBudgetTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_new_number_codes_pause_once_the_hourly_budget_is_spent(self):
+        client = Client()
+        statuses = []
+        with patch("accounts.views.send_sms", return_value={"success": True}) as sms:
+            for n in range(3):
+                res = client.post("/api/phone_verification/",
+                                  data=json.dumps({"phone": f"0803000000{n}", "email": ""}),
+                                  content_type="application/json")
+                statuses.append(res.status_code)
+        self.assertEqual(statuses, [200, 200, 503])
+        self.assertEqual(sms.call_count, 2)
+
+
+class DuplicateEmailTests(TestCase):
+    EMAIL = "shared@zitch.test"
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="08031110000", phone="08031110000", email=self.EMAIL, password="Owner-Pass-123")
+
+    def signin(self):
+        return Client().post("/api/sigin/", data=json.dumps(
+            {"email_or_phone": self.EMAIL, "password": "Owner-Pass-123"}),
+            content_type="application/json")
+
+    @override_settings(RATELIMIT_ENABLE=False)
+    def test_signin_by_email_refuses_an_email_two_accounts_share(self):
+        cache.clear()
+        self.assertNotEqual(self.signin().status_code, 401)  # unique email: found
+        User.objects.create_user(username="08032220000", phone="08032220000",
+                                 email=self.EMAIL.upper(), password="Other-Pass-123")
+        self.assertEqual(self.signin().status_code, 401)
+
+    def test_signup_with_a_taken_email_creates_the_account_without_it(self):
+        from accounts.models import OTP
+
+        phone = "08033330000"
+        OTP.issue(phone=phone, code="454545", email=self.EMAIL)
+        res = Client().post("/api/verify_otp/", data=json.dumps(
+            {"phone": phone, "otp": "454545", "first_name": "Ada", "last_name": "Obi"}),
+            content_type="application/json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(User.objects.get(phone=phone).email, "")
+        self.assertEqual(User.objects.filter(email__iexact=self.EMAIL).count(), 1)

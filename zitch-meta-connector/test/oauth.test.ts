@@ -178,8 +178,8 @@ describe('client registration', () => {
     expect(() => validateRedirectUri('https://evil.test/cb', ALLOWED)).toThrow(ClientError);
   });
 
-  it('allows a subdomain of an allowed host', () => {
-    expect(() => validateRedirectUri('https://api.claude.ai/cb', ALLOWED)).not.toThrow();
+  it('rejects a subdomain of an allowed host (exact host match only)', () => {
+    expect(() => validateRedirectUri('https://api.claude.ai/cb', ALLOWED)).toThrow(ClientError);
   });
 
   it('allows ChatGPT dynamic-client callbacks', () => {

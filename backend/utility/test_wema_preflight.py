@@ -383,16 +383,16 @@ class PreflightOverHttpTests(TestCase):
 
     def setUp(self):
         self.client = Client()
-        self._patch = mock.patch.dict(os.environ, {"DIAG_TOKEN": "diag-token"})
+        self._patch = mock.patch.dict(os.environ, {"DIAG_TOKEN": "diag-token-0123456789abcdef0123456789"})
         self._patch.start()
         self.addCleanup(self._patch.stop)
 
-    def _get(self, qs="", token="diag-token"):
+    def _get(self, qs="", token="diag-token-0123456789abcdef0123456789"):
         return self.client.get(f"/preflight{qs}", HTTP_AUTHORIZATION=f"Bearer {token}")
 
     def test_requires_the_diagnostic_token(self):
-        self.assertEqual(self.client.get("/preflight").status_code, 403)
-        self.assertEqual(self._get(token="wrong").status_code, 403)
+        self.assertEqual(self.client.get("/preflight").status_code, 404)
+        self.assertEqual(self._get(token="wrong").status_code, 404)
 
     def test_a_failing_gate_answers_503_with_the_report(self):
         # SystemExit(1) is how the command says NOT READY; it must not read as a crash.

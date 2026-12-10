@@ -2615,14 +2615,21 @@ def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
     ln = (ob.payload.get("last_name") or "").strip()
     if User.objects.filter(phone=local).exists():
         return None
+    # An email another account already uses is dropped silently; the customer
+    # can add their own later.
+    from accounts.models import email_in_use
+
+    email = (ob.payload.get("email") or "").strip().lower()
+    if email_in_use(email):
+        email = ""
     # WhatsApp onboarding creates the account at Tier 1 (there is no Tier 0), identically to
     # the app. Tier 1 requires verified contacts and BVN or NIN; the customer completes
     # those checks securely from WhatsApp.
     user = User.objects.create(
         username=local, phone=local, first_name=fn, last_name=ln, tier=1,
-        email=(ob.payload.get("email") or "").strip().lower(),
+        email=email,
         onboarded_via_whatsapp=True,
-        email_verified=bool(ob.payload.get("email_verified_flow")),
+        email_verified=bool(email and ob.payload.get("email_verified_flow")),
         # Proved only by the SMS code in the sign-up form (17 Nov 2026), even
         # for the number they are chatting from.
         phone_verified=bool(ob.payload.get("phone_verified_flow")),

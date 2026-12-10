@@ -695,6 +695,9 @@ TEST_OTP = {
 # never fabricate real money on a live deploy. `manage.py wema_preflight` HARD-FAILS
 # while this is set. Remove it before launch.
 SIMULATE_DEPOSIT_TOKEN = os.environ.get("SIMULATE_DEPOSIT_TOKEN", "").strip()
+# Platform-wide cap on signup codes sent to new numbers per hour (SMS-pumping
+# guard). 0 disables it.
+SIGNUP_SMS_HOURLY_LIMIT = int(os.environ.get("SIGNUP_SMS_HOURLY_LIMIT", "300") or 300)
 # Transactional email — Resend. NOT a fallback for the SIGNUP OTP: that code is
 # SMS-only by design (accounts.views.phone_verification), because the email on a
 # signup request is caller-supplied and unverified — mailing the code there would
