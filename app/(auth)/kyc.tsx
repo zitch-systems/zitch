@@ -1148,7 +1148,7 @@ const Kyc = () => {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 14, fontFamily: font.semibold, color: c.ink1 }}>{upFace ? 'Face check passed' : 'Live face check'}</Text>
-                  <Text style={{ fontSize: 12, color: c.ink3, marginTop: 1, fontFamily: font.regular }}>{upFace ? 'Tap to take it again' : 'Turn left, turn right, then smile'}</Text>
+                  <Text style={{ fontSize: 12, color: c.ink3, marginTop: 1, fontFamily: font.regular }}>{upFace ? 'Tap to take it again' : 'Look straight, then turn your head to one side'}</Text>
                 </View>
               </View>
             </Tap>

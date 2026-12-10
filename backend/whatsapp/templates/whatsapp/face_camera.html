@@ -39,7 +39,7 @@
 <main>
   <div class="brand">zitch</div>
   <h1 id="title">Tier 2 · Face check</h1>
-  <p class="note" id="lead">Enter your BVN and NIN. Then the camera opens: turn your head left, then right, then smile. Remove glasses or a face covering.</p>
+  <p class="note" id="lead">Enter your BVN and NIN. Then the camera opens: look straight, then slowly turn your head to one side. Remove glasses or a face covering.</p>
 
   <form id="face" autocomplete="off" novalidate>
     {% csrf_token %}
@@ -51,7 +51,6 @@
       <input id="nin" name="nin" inputmode="numeric" pattern="[0-9]{11}" maxlength="11" autocomplete="off" required aria-describedby="nin-help">
       <small id="nin-help">11 digits, on your NIN slip or NIMC app.</small>
       <button type="submit" id="start">{% if picker_only %}Continue to selfie{% else %}Continue to face check{% endif %}</button>
-      <p class="lv-bright">💡 Screen at full brightness to light your face</p>
     </div>
   </form>
 
@@ -86,7 +85,7 @@
   var nonce = (document.currentScript && document.currentScript.nonce) || '';
   var LV = window.ZitchLiveness || null;
   var DONE_TEXT = '✅ Tier 2 complete — Verification ongoing. We’ll confirm in WhatsApp shortly.';
-  var MANUAL_TEXT = 'Look straight at the camera, then slowly turn your head to the left when asked. The photos are taken for you.';
+  var MANUAL_TEXT = 'Look straight at the camera, then slowly turn your head to one side when asked. The photos are taken for you.';
   // Straight photos go to the bank (our server keeps the clearest); the
   // head-turn frames are only measured by our server. Never mirrored: the
   // bank compares the photo with the one on the customer's ID.
@@ -195,8 +194,8 @@
   // The fallbacks' own instructions, in the stage's prompt line.
   var PROMPTS = {
     frontal: ['Look straight at the camera and hold still', '•'],
-    left: ['Now slowly turn your head to the left', '←'],
-    back: ['Keep turning slowly, then come back', '←']
+    left: ['Now slowly turn your head to one side', '↔'],
+    back: ['Keep turning slowly, then come back', '↔']
   };
   function showPrompt(name) {
     show(moves, true); show(chips, false);
@@ -218,7 +217,7 @@
     show(video, false); show(shot, false); show(moves, false); show(manualBtn, false);
     clearPrompt();
     pickLabel.textContent = 'Take a photo looking straight at the camera';
-    setHint(reason || 'Your camera opens twice: once looking straight, then with your head turned to the left.');
+    setHint(reason || 'Your camera opens twice: once looking straight, then with your head turned to one side.');
     show(pick, true);
   }
 
@@ -368,9 +367,9 @@
         turns = [];
         preview(frames[0], false);
         pickStep = 'turn';
-        pickLabel.textContent = 'Now take one with your head turned to the left';
+        pickLabel.textContent = 'Now take one with your head turned to one side';
         show(pick, true);
-        say('Step 2 of 2: turn your head to the left, then take the photo.');
+        say('Step 2 of 2: turn your head to one side, then take the photo.');
       } else {
         turns = [jpeg(canvas, 0.8)];
         show(pick, false);

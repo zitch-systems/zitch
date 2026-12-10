@@ -1,5 +1,6 @@
 /*
- * Zitch active liveness for Tier 2: turn left, turn right, smile.
+ * Zitch active liveness for Tier 2: look straight, then turn the head to
+ * either side.
  *
  * Runs entirely on the customer's device with MediaPipe FaceLandmarker
  * (vendored next to this file, served by our own static host, so the page's
@@ -29,7 +30,12 @@
 (function () {
   'use strict';
 
-  var STEPS = ['left', 'right', 'smile'];
+  // One straight look (the photo for the bank), then one head turn to EITHER
+  // side. Until 10 Dec 2026 the page asked for left, right and a smile, but our
+  // server only ever measured one turn in any direction (wallet/selfie.py
+  // verify_head_turn), and the mirrored preview made "left" and "right" a
+  // guessing game. The extra moves refused real customers and stopped nobody.
+  var STEPS = ['frontal', 'turn'];
   // Yaw is the nose tip's offset from the middle of the face (between the
   // contour points by the ears), as a share of half the face width. Roughly
   // 1.3 x sin(angle): 0 frontal, 0.4 at ~18 degrees, 0.6 at ~27 degrees.
@@ -40,9 +46,9 @@
   var TURN_MAX = 1.0;            // ... up to ~50 degrees (past it the far eye hides)
   var NUDGE_MS = 1200;           // part of the way for this long: "a little further"
   var FRONTAL = 0.15;
-  var SMILE = 0.5;
   var EYES_OPEN = 0.45;
   var HOLD_FRAMES = 3;           // a move must hold for this many frames
+  var FRONT_MIN_MS = 1200;       // the straight look lasts at least this long
   var FRAME_MS = 60;             // ~16 detections a second at most
   var SNAP_MS = 250;             // at most 4 JPEG encodes a second
   var DARK = 70;                 // mean face luma (0-255) that needs more light
@@ -296,7 +302,7 @@
     var stopped = false, raf = 0;
     var step = 0, hold = 0, frontHold = 0, errors = 0;
     var lastRun = 0, lastVideoTime = -1, lastTs = 0, lastSeen = now(), lastLuma = 0, lastSnap = 0;
-    var lastTurnSnap = 0, partSince = 0;
+    var lastTurnSnap = 0, partSince = 0, stepSince = now();
     var started = now(), slowSent = false, dark = false, hint = '';
     // Straight candidates ({score, t, canvas}) and, per side, the widest turn
     // ({amount, peak, steady}: steady is the first frame past TURN).
@@ -307,7 +313,7 @@
     }
 
     function reset() {
-      step = 0; hold = 0; partSince = 0;
+      step = 0; hold = 0; partSince = 0; stepSince = now();
       fronts = []; turned = { left: null, right: null };
       call('step', 0, STEPS[0]);
       call('prompt', STEPS[0]);
@@ -386,13 +392,15 @@
       var near = sized && (Math.abs(m.yaw) >= FRONTAL || m.eyePx >= MIN_EYE_PX);
       var centred = Math.abs(m.cx - 0.5) < 0.22 && Math.abs(m.cy - 0.5) < 0.25;
       var want = STEPS[step];
-      var toward = want === 'left' ? m.yaw : want === 'right' ? -m.yaw : 0;
+      var toward = want === 'turn' ? Math.abs(m.yaw) : 0;
       partSince = toward >= TURN_FROM && toward < TURN ? (partSince || t) : 0;
       if (m.w < 0.22 || !near) setHint('Move a little closer');
       else if (m.w > 0.95) setHint('Move back a little');
       else if (partSince && t - partSince > NUDGE_MS) setHint('Turn a little further');
       // Turning moves the face off centre; only nudge when not mid-turn.
       else if (!centred && toward < TURN_FROM) setHint('Centre your face in the circle');
+      else if (want === 'frontal' && Math.abs(m.yaw) >= FRONTAL) setHint('Look straight at the camera');
+      else if (want === 'frontal' && m.blink >= EYES_OPEN) setHint('Keep your eyes open');
       else setHint('');
 
       if (t - lastLuma > 400) {
@@ -415,13 +423,15 @@
       if (sized) keepTurn(m.yaw > 0 ? 'left' : 'right', Math.abs(m.yaw), t);
 
       if (step < STEPS.length) {
-        var ok = sized && (want === 'left' ? m.yaw > TURN
-          : want === 'right' ? m.yaw < -TURN
-            : m.smile > SMILE && Math.abs(m.yaw) < 0.25);
+        // The straight look is done once a good straight photo is kept; the
+        // turn, once the head is held far enough to either side.
+        var ok = want === 'frontal' ? fronts.length > 0 && t - stepSince >= FRONT_MIN_MS
+          : sized && Math.abs(m.yaw) > TURN;
         hold = ok ? hold + 1 : 0;
         if (hold >= HOLD_FRAMES) {
           hold = 0;
           step += 1;
+          stepSince = t;
           if (navigator.vibrate) { try { navigator.vibrate(25); } catch (e) { /* optional */ } }
           partSince = 0;
           call('step', step, STEPS[step] || 'frontal');
@@ -491,13 +501,11 @@
   }
 
   var PROMPTS = {
-    left: 'Turn your head to the left',
-    right: 'Now turn your head to the right',
-    smile: 'Now give a big smile',
     frontal: 'Look straight at the camera',
+    turn: 'Now slowly turn your head to one side',
     done: 'Done — hold on'
   };
-  var ARROWS = { left: '←', right: '→', smile: '😊', frontal: '•', done: '✓' };
+  var ARROWS = { frontal: '•', turn: '↔', done: '✓' };
 
   /** UI callbacks for the shared check-stage markup (_liveness_stage.html). */
   function stage(doc) {

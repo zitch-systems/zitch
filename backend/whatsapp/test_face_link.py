@@ -5,7 +5,7 @@ number, the customer's BVN and NIN (typed on the page, never stored raw) and a
 live face photo, in one call. No third-party liveness vendor and no PIN on the
 page; only the bank's read-back raises the tier.
 
-The page guides an active check on the device (turn left, turn right, smile;
+The page guides an active check on the device (look straight, then turn to either side;
 self-hosted model, nonce-only CSP) and falls back to the camera or the photo
 picker when the model or the camera cannot run. Whatever the path, it sends
 straight photos and head-turn frames, and both are checked here
@@ -341,15 +341,25 @@ class FaceLinkTests(TestCase):
         self.assertLess(body.index('name="bvn"'), body.index('id="check"'))
         self.assertLess(body.index('name="nin"'), body.index('id="check"'))
         self.assertIn('pattern="[0-9]{11}"', body)
-        for move in ('data-lv-step="left"', 'data-lv-step="right"', 'data-lv-step="smile"'):
+        for move in ('data-lv-step="frontal"', 'data-lv-step="turn"'):
             self.assertIn(move, body)
         # Nothing to press anywhere on the camera path: no "Take photo" button.
         self.assertNotIn("Take photo", body)
         self.assertNotIn('id="capture"', body)
         self.assertIn("LV.session(", body)
         self.assertIn("submit();", body)                     # automatic once the moves pass
-        self.assertIn("💡 Screen at full brightness to light your face", body)
-        self.assertIn("Turn up your brightness", body)
+        # 10 Dec 2026: nothing on the page talks about screen brightness, and the
+        # check is one straight look and one turn to either side (no left, right
+        # or smile: the server only ever measured one turn).
+        self.assertNotIn("brightness", body.lower())
+        self.assertNotIn("lv-bright", self._static("liveness.css"))
+        self.assertIn("Your face is too dark. Face a light or a window.", body)
+        self.assertNotIn("smile", body.lower())
+        script = self._static("liveness.js")
+        self.assertIn("var STEPS = ['frontal', 'turn'];", script)
+        self.assertIn("sized && Math.abs(m.yaw) > TURN", script)
+        self.assertNotIn("Turn your head to the left", script)
+        self.assertIn("look straight, then slowly turn your head to one side", body)
         self.assertIn("navigator.wakeLock", self._static("liveness.js"))
         self.assertIn("✅ Tier 2 complete — Verification ongoing. We’ll confirm in WhatsApp shortly.", body)
         self.assertIn("window.close()", body)
@@ -390,9 +400,9 @@ class FaceLinkTests(TestCase):
         self.assertIn("if (window.ModuleFactory) return start(vision, assets, delegate);", script)
         self.assertEqual(script.count("addScript(assets.bundle"), 1)
         # Neither fallback skips the head turn the server measures.
-        self.assertIn("Now slowly turn your head to the left", body)
+        self.assertIn("Now slowly turn your head to one side", body)
         self.assertIn("turns.push(videoFrame(turnSide(video.videoWidth, video.videoHeight)", body)
-        self.assertIn("Now take one with your head turned to the left", body)
+        self.assertIn("Now take one with your head turned to one side", body)
         self.assertIn("STALE_PHOTO_MS", body)                # a fresh camera-app photo only
         stay = self.tap(WEBVIEW_UA, path=self.path + "?stay=1").content.decode()
         self.assertIn("var pickerOnly = true", stay)
@@ -466,7 +476,7 @@ class AppLivenessPageTests(SimpleTestCase):
         self.assertIn("type: 'capture'", body)
         self.assertIn("frames: frames, turns: turns", body)  # checked by our server via the app
         self.assertIn("type: 'unavailable'", body)
-        for move in ('data-lv-step="left"', 'data-lv-step="right"', 'data-lv-step="smile"'):
+        for move in ('data-lv-step="frontal"', 'data-lv-step="turn"'):
             self.assertIn(move, body)
         # Nothing identifying and nothing submitted from here.
         for absent in ('name="bvn"', "csrfmiddlewaretoken", "<form", "fetch("):

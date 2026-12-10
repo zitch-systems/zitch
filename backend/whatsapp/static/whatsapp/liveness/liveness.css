@@ -23,6 +23,5 @@ body.lv-flash .lv-ring { box-shadow: 0 0 0 22px #fff, 0 0 0 23px #dfe7e1, 0 0 60
 .lv-chips li.done::before { content: "✓ "; }
 .lv-hint { margin: 6px 0; color: #7a5a00; font-size: 14px; font-weight: 600; }
 .lv-dark { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: #fff5de; color: #7a5a00; font-size: 14px; font-weight: 600; }
-.lv-bright { margin: 8px 0 0; color: #52665c; font-size: 13px; }
 .hidden { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .lv-ring { transition: none; } }
