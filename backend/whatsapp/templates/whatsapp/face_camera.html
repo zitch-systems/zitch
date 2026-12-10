@@ -318,7 +318,7 @@
     }
     show(pick, false);
     setHint('Starting your front camera…');
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then(function (s) {
         if (done) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream = s;

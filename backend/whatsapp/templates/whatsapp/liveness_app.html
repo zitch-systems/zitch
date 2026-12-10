@@ -66,7 +66,7 @@
   engine.catch(function () { /* handled below */ });
   var base = LV.stage(document);
 
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
     .then(function (s) {
       if (over) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
       stream = s;

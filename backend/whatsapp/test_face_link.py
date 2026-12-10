@@ -364,6 +364,11 @@ class FaceLinkTests(TestCase):
         for state in ("frontal", "turn", "done", "checking"):
             self.assertIn('[data-lv-state="%s"]' % state, css)
         self.assertIn("prefers-reduced-motion", css)
+        # Each move has its own colour (blue look, amber turn, green done), set
+        # once per state as --lv-a/--lv-b, and the preview asks for full HD.
+        for state in ("frontal", "turn", "checking", "done"):
+            self.assertIn('.lv-stage[data-lv-state="%s"] { --lv-a:' % state, css)
+        self.assertIn("width: { ideal: 1920 }, height: { ideal: 1080 }", body)
         self.assertIn('class="lv-side lv-side-a"', body)
         self.assertIn('class="lv-side lv-side-b"', body)
         self.assertIn("ring('checking');", body)
