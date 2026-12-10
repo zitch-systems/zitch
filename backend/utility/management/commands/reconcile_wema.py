@@ -55,6 +55,43 @@ log = logging.getLogger("wallet")
 #: Set for an hour after the statement probe (which spelling of `to` reaches today).
 HISTORY_PROBE_KEY = "wema:history-probe:recent"
 
+
+def coverage_review_context(rows) -> dict:
+    """What the statement-coverage alert needs so a person can act on it.
+
+    ``rows`` holds (wallet id, user id, error code) for each blocked wallet. The
+    alert used to carry only a count ("wallets=1"), and it repeated every six
+    hours for days with no way to tell from the email who was held or how to
+    clear it.
+    """
+    rows = sorted(set(rows))
+    review = sorted({user for _, user, code in rows if code == "history_opening_review"})
+    other = sorted({user for _, user, code in rows if code != "history_opening_review"})
+    steps = []
+    for user in review[:5]:
+        steps.append(
+            f"User {user}: the account's opening balance is not yet proven, so spending "
+            f"is held. Run `python manage.py approve_opening_balance --user-id {user} "
+            f"--operator-reference \"<who checked, and against what>\"`. It is a dry run; "
+            f"add --apply only when it reports that the Wema balance equals the ledger. "
+            f"If they differ, run `python manage.py reconciliation_evidence --user-ids "
+            f"{user}` to find the difference first.")
+    if other:
+        ids = ",".join(str(user) for user in other[:20])
+        steps.append(
+            f"User(s) {ids}: statement coverage is incomplete and is retried every run. "
+            f"If this alert repeats, run `python manage.py reconciliation_evidence "
+            f"--user-ids {ids}` to put the bank statement next to the ledger.")
+    return {
+        "blocked": "; ".join(f"wallet {wallet} (user {user}): {code}"
+                             for wallet, user, code in rows[:20]),
+        "next_step": " ".join(steps),
+        # A newly blocked wallet is a new incident and is emailed at once; the
+        # same set of wallets is emailed again only after the usual window.
+        "dedupe": "statement-coverage:" + ",".join(str(wallet) for wallet, _, _ in rows),
+    }
+
+
 class Command(BaseCommand):
     help = "Reconcile Wema inbound deposits and unresolved payout/VAS settlement."
 
@@ -285,6 +322,9 @@ class Command(BaseCommand):
         credited = 0
         fetch_failures = 0
         history_blocked = 0
+        # (wallet id, user id, error code) of each blocked wallet, so the alert
+        # names who is affected and which command clears it, not just a count.
+        history_blocked_rows = []
         history_backlog = 0
         history_windows = 0
         pnd_lifted = 0
@@ -419,6 +459,7 @@ class Command(BaseCommand):
                 continue
             if res["error_code"]:
                 history_blocked += 1
+                history_blocked_rows.append((wallet.pk, wallet.user_id, res["error_code"]))
                 self.stderr.write(
                     f"wema_history_coverage_blocked wallet={wallet.pk} "
                     f"error_code={res['error_code']}")
@@ -552,6 +593,7 @@ class Command(BaseCommand):
                 "requires review; confirmed rows were applied, unresolved windows "
                 "will be retried, and unknown opening balances cannot be spent",
                 level="error", wallets=history_blocked,
+                **coverage_review_context(history_blocked_rows),
             )
         if scanned and fetch_failures == scanned:
             cause = ("Wema not live in this environment (" + ", ".join(not_live) + ")"

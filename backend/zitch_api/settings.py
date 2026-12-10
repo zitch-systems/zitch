@@ -746,6 +746,9 @@ TRANSFER_FEE_FREE_BANK_CODES = tuple(
 # customer), that product takes no payments for this long: wallet.services
 # product_refusal_paused. 0 switches the pause off.
 VAS_REFUSED_PAUSE_SECONDS = max(0, int(os.environ.get("VAS_REFUSED_PAUSE_SECONDS", "900") or 0))
+# After this many refusals of one product in a row, with nothing delivered in
+# between, the operator is emailed (wallet.services._note_refusal_run). 0 = off.
+VAS_REFUSAL_RUN_ALERT = max(0, int(os.environ.get("VAS_REFUSAL_RUN_ALERT", "3") or 0))
 # Stamp duty the bank takes from the sender of a transfer of this size or more,
 # debited with the NIP fee in the same "Transfer fee" row. ON_US charges it on
 # transfers to another Wema account too; set it only if the bank is seen to.

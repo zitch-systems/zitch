@@ -141,9 +141,17 @@ class Command(BaseCommand):
                 for row in under
             ]
             if alert_due("balance-bank-over-ledger", fingerprint):
+                users = ",".join(str(row["user"]) for row in under[:10])
                 alert("reconcile_balances: bank NUBAN balance exceeds ledger; "
                       "operator provenance review required and no correction was applied",
-                      level="error", wallets=checked, under=len(under), sample=under[:10])
+                      level="error", wallets=checked, under=len(under), sample=under[:10],
+                      # This alert repeated for days with no way forward in the
+                      # email (user 29, Dec 2026). Name the evidence to read.
+                      next=(f"read the bank statement next to the ledger: python manage.py "
+                            f"reconciliation_evidence --user-ids {users}. Bank above ledger is "
+                            f"a deposit Zitch never recorded, or a debit Zitch recorded that "
+                            f"the bank never took (e.g. a purchase the bank refused); nothing "
+                            f"is corrected automatically"))
         # Total outage (every balance read failed) is its own signal.
         if checked and unreachable == checked:
             alert(f"reconcile_balances: all {checked} NUBAN balance reads failed — Wema "
