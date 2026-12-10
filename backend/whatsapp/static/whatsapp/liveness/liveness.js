@@ -511,6 +511,7 @@
   function stage(doc) {
     var $ = function (id) { return doc.getElementById(id); };
     var prompt = $('lv-prompt'), arrow = $('lv-arrow'), hintEl = $('lv-hint'), darkEl = $('lv-dark');
+    var stageEl = $('lv-stage');
     var chips = doc.querySelectorAll('[data-lv-step]');
     function toggle(el, on) { if (el) el.classList.toggle('hidden', !on); }
     return {
@@ -529,6 +530,8 @@
           arrow.textContent = ARROWS[name] || '';
           arrow.className = 'lv-arrow lv-' + name;
         }
+        // The ring animation follows the move (liveness.css).
+        if (stageEl) stageEl.setAttribute('data-lv-state', name);
       },
       hint: function (text) {
         if (hintEl) hintEl.textContent = text || '';

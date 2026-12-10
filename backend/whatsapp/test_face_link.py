@@ -355,6 +355,20 @@ class FaceLinkTests(TestCase):
         self.assertNotIn("lv-bright", self._static("liveness.css"))
         self.assertIn("Your face is too dark. Face a light or a window.", body)
         self.assertNotIn("smile", body.lower())
+        # The page carries no partner-bank line (removed 10 Dec 2026).
+        self.assertNotIn("Banking services by", body)
+        # The ring shows the move: an arc while looking straight and while the
+        # photos are checked, chevrons on both sides for the turn (either side
+        # counts), a tick when done. No badge sits over the face meanwhile.
+        css = self._static("liveness.css")
+        for state in ("frontal", "turn", "done", "checking"):
+            self.assertIn('[data-lv-state="%s"]' % state, css)
+        self.assertIn("prefers-reduced-motion", css)
+        self.assertIn('class="lv-side lv-side-a"', body)
+        self.assertIn('class="lv-side lv-side-b"', body)
+        self.assertIn("ring('checking');", body)
+        self.assertIn("ring('done');", body)
+        self.assertIn("setAttribute('data-lv-state', name)", self._static("liveness.js"))
         script = self._static("liveness.js")
         self.assertIn("var STEPS = ['frontal', 'turn'];", script)
         self.assertIn("sized && Math.abs(m.yaw) > TURN", script)
