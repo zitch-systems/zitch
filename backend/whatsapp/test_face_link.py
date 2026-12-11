@@ -128,6 +128,8 @@ class FaceLinkTests(TestCase):
         self.assertIn('name="nin"', body)
         self.assertIn("camera=(self)", response["Permissions-Policy"])
         self.assertNotIn("unsafe-inline", response["Content-Security-Policy"])
+        # The page asks this when the answer to its own POST was lost.
+        self.assertEqual(response["X-Face-State"], "open")
         self.upgrade.assert_not_called()
 
     def test_link_previews_never_reach_the_camera_or_the_bank(self):
@@ -173,6 +175,7 @@ class FaceLinkTests(TestCase):
         self.assertEqual(self.send().json()["status"], "verified")
         self.upgrade.assert_called_once()
         self.assertContains(self.tap(), "Tier 2 verification complete")
+        self.assertEqual(self.tap()["X-Face-State"], "complete")
 
     def test_bank_acknowledgement_without_tier_two_does_not_upgrade(self):
         self.bank.return_value = BANK_TIER1
@@ -184,6 +187,7 @@ class FaceLinkTests(TestCase):
         self.assertEqual(self.user.tier, 1)
         self.assertEqual(self.action().state, FACE_PENDING)
         self.assertContains(self.tap(), "checking your photo", status_code=202)
+        self.assertEqual(self.tap()["X-Face-State"], "pending")
         # The pending link cannot send a second photo.
         self.assertEqual(self.send().status_code, 202)
         self.upgrade.assert_called_once()
@@ -359,6 +363,7 @@ class FaceLinkTests(TestCase):
         self.assertNotIn("Banking services by", body)
         self.assertNotIn("The face check runs on your phone", body)
         self.assertNotIn('class="trust"', body)
+        self._debugged_11_dec(body)
         # The ring shows the move: an arc while looking straight and while the
         # photos are checked, chevrons on both sides for the turn (either side
         # counts), a tick when done. No badge sits over the face meanwhile.
@@ -387,6 +392,33 @@ class FaceLinkTests(TestCase):
         # Return to WhatsApp opens Zitch's chat: a bare wa.me/ cannot be opened.
         self.assertNotIn('href="https://wa.me/"', body)
         self.assertRegex(body, r'id="back" href="(https://wa\.me/\d{10,}|whatsapp://send)"')
+
+    def _debugged_11_dec(self, body):
+        """Defects found by the 11 Dec 2026 debugging pass, each reproduced in
+        headless Chrome before it was fixed."""
+        js, css = self._static("liveness.js"), self._static("liveness.css")
+        # 1. A POST with no answer of ours (no network, a gateway error, a CSRF
+        #    page) was shown as "Tier 2 complete". Now the page asks the link
+        #    where it stands, and says "not sent" unless it was claimed.
+        self.assertNotIn("We could not confirm the result here", body)
+        self.assertIn("page.headers.get('X-Face-State')", body)
+        self.assertIn("your face check was not sent", body)
+        self.assertIn("result = { status: await linkState() };", body)
+        self.assertIn("code === 400 || code === 403 || code === 413 || code === 429", body)
+        # 2. A turn past ~50 degrees ended the move with no frame to send and
+        #    restarted the whole check; a head that crept just past the mark
+        #    could never complete it.
+        self.assertIn("Math.abs(m.yaw) <= TURN_MAX && turnKept()", js)
+        self.assertIn("var first = !held.steady && amount >= TURN;", js)
+        self.assertIn("Too far. Turn back a little", js)
+        # 3. The rotating arc made phones narrower than 390 px scroll sideways.
+        self.assertIn("html, body { overflow-x: hidden; }", css)
+        self.assertIn("@media (max-width: 389px)", css)
+        # 4. A camera taken away mid-check left a frozen picture.
+        self.assertIn("track.addEventListener('ended'", body)
+        self.assertIn("The camera stopped. Starting it again", body)
+        # 5. Only the newest camera start may take the camera.
+        self.assertIn("if (done || mine !== starting)", body)
 
     def test_return_link_opens_the_business_chat(self):
         with self.settings(WHATSAPP={**(settings.WHATSAPP or {}), "BUSINESS_NUMBER": "+234 906 283 1750"}):
@@ -502,6 +534,11 @@ class AppLivenessPageTests(SimpleTestCase):
         # Nothing identifying and nothing submitted from here.
         for absent in ('name="bvn"', "csrfmiddlewaretoken", "<form", "fetch("):
             self.assertNotIn(absent, body)
+
+    def test_a_lost_camera_hands_over_to_the_apps_own_camera(self):
+        body = self.client.get("/kyc/liveness/", secure=True).content.decode()
+        self.assertIn("track.addEventListener('ended'", body)
+        self.assertIn("unavailable('camera')", body)
 
     def test_only_get(self):
         self.assertEqual(self.client.post("/kyc/liveness/", secure=True).status_code, 405)

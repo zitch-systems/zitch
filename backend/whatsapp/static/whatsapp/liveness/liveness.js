@@ -347,11 +347,19 @@
     function keepTurn(side, amount, t) {
       if (amount < TURN_FROM || amount > TURN_MAX) return;
       var held = turned[side] || (turned[side] = { amount: 0, peak: null, steady: null });
-      if (amount < held.amount + 0.05 || t - lastTurnSnap < TURN_SNAP_MS) return;
+      // The first frame past TURN is always kept: a head that crept from 0.58
+      // to 0.61 is "not 0.05 wider", and the move could then never complete.
+      var first = !held.steady && amount >= TURN;
+      if ((!first && amount < held.amount + 0.05) || t - lastTurnSnap < TURN_SNAP_MS) return;
       lastTurnSnap = t;
-      held.amount = amount;
+      held.amount = Math.max(held.amount, amount);
       held.peak = grab(video, video.videoWidth, video.videoHeight, turnSide(video.videoWidth, video.videoHeight));
       if (!held.steady && amount >= TURN) held.steady = held.peak;
+    }
+
+    // A frame our server can measure (past TURN, not past TURN_MAX) is held.
+    function turnKept() {
+      return !!((turned.left && turned.left.steady) || (turned.right && turned.right.steady));
     }
 
     function chosenFrames() {
@@ -396,6 +404,9 @@
       partSince = toward >= TURN_FROM && toward < TURN ? (partSince || t) : 0;
       if (m.w < 0.22 || !near) setHint('Move a little closer');
       else if (m.w > 0.95) setHint('Move back a little');
+      // Past ~50 degrees the far eye hides and our server cannot measure the
+      // frame: ask for less, rather than ending the move with nothing to send.
+      else if (toward > TURN_MAX) setHint('Too far. Turn back a little');
       else if (partSince && t - partSince > NUDGE_MS) setHint('Turn a little further');
       // Turning moves the face off centre; only nudge when not mid-turn.
       else if (!centred && toward < TURN_FROM) setHint('Centre your face in the circle');
@@ -426,7 +437,7 @@
         // The straight look is done once a good straight photo is kept; the
         // turn, once the head is held far enough to either side.
         var ok = want === 'frontal' ? fronts.length > 0 && t - stepSince >= FRONT_MIN_MS
-          : sized && Math.abs(m.yaw) > TURN;
+          : sized && Math.abs(m.yaw) > TURN && Math.abs(m.yaw) <= TURN_MAX && turnKept();
         hold = ok ? hold + 1 : 0;
         if (hold >= HOLD_FRAMES) {
           hold = 0;

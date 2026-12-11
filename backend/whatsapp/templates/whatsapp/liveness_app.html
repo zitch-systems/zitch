@@ -74,6 +74,11 @@
       if (video.play) { var p = video.play(); if (p && p.catch) p.catch(function () {}); }
       show(video, true);
       lock = LV.wakeLock();
+      // The camera was taken away (a call, another app): the app's own camera
+      // takes over rather than a frozen picture.
+      s.getVideoTracks().forEach(function (track) {
+        track.addEventListener('ended', function () { if (stream === s) unavailable('camera'); });
+      });
       hint.textContent = 'Getting the face check ready…';
       return engine.then(function (lm) {
         if (over || !stream) return;

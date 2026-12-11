@@ -1,4 +1,7 @@
 /* Shared by the WhatsApp face page and the app's in-app liveness check. */
+/* The sweeping arc is a rotating square: its corners reach 57 px past the
+   ring, which made every phone narrower than 390 px scroll sideways. */
+html, body { overflow-x: hidden; }
 .lv-stage { text-align: center; }
 .lv-ring { position: relative; width: 276px; height: 276px; margin: 34px auto 30px; border-radius: 50%; padding: 14px; background: #fff; transition: box-shadow .3s ease; }
 .lv-frame { position: relative; width: 248px; height: 248px; border-radius: 50%; overflow: hidden; background: #e8eee9; border: 3px solid #14583d;
@@ -64,6 +67,14 @@ body.lv-flash .lv-ring { box-shadow: 0 0 0 22px #fff, 0 0 0 23px #dfe7e1, 0 0 60
 .lv-chips li.done::before { content: "✓ "; }
 .lv-hint { margin: 6px 0; color: #7a5a00; font-size: 14px; font-weight: 600; }
 .lv-dark { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: #fff5de; color: #7a5a00; font-size: 14px; font-weight: 600; }
+/* Small phones: the turn prompt takes two lines, so the look-straight line
+   keeps the same height (nothing jumps between the moves), and the chevrons
+   stay on the screen. */
+@media (max-width: 389px) {
+  .lv-prompt { min-height: 54px; }
+  .lv-side-a { left: -20px; }
+  .lv-side-b { right: -20px; }
+}
 .hidden { display: none !important; }
 /* No movement: the arc becomes a still ring and the chevrons simply show. */
 @media (prefers-reduced-motion: reduce) {
