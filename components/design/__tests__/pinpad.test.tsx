@@ -6,10 +6,12 @@ jest.mock('@/lib/biometrics', () => ({
   isBiometricTxnEnabled: jest.fn(async () => false),
   isBiometricAvailable: jest.fn(async () => false),
   biometricLabel: jest.fn(async () => null),
+  setBiometricTxnEnabled: jest.fn(async () => undefined),
 }));
 jest.mock('@/lib/secureStore', () => ({
   getTransactionPin: jest.fn(async () => null),
   hasTransactionPin: jest.fn(async () => false),
+  clearTransactionPin: jest.fn(async () => undefined),
 }));
 jest.mock('@/components/design/ZIcon', () => () => null);
 jest.mock('@/components/design/Loading', () => ({ Loading: () => null, LoadingMark: () => null }));
@@ -109,6 +111,48 @@ describe('PinPad submission guard', () => {
     act(() => tree.unmount());
     await act(async () => { finish('654321'); });
     expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('forgets a cached PIN the server refuses, instead of re-sending it on every scan', async () => {
+    const bio = require('@/lib/biometrics');
+    const store = require('@/lib/secureStore');
+    bio.isBiometricTxnEnabled.mockResolvedValue(true);
+    bio.isBiometricAvailable.mockResolvedValue(true);
+    bio.biometricLabel.mockResolvedValue('fingerprint');
+    store.hasTransactionPin.mockResolvedValue(true);
+    store.getTransactionPin.mockResolvedValue('654321');
+    const onComplete = jest.fn();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<PinPad onComplete={onComplete} />); });
+    expect(onComplete).toHaveBeenCalledWith('654321', true);
+    await act(async () => {
+      tree.update(<PinPad onComplete={onComplete} error="Incorrect transaction PIN. 4 attempt(s) left" />);
+    });
+    expect(store.clearTransactionPin).toHaveBeenCalledTimes(1);
+    expect(bio.setBiometricTxnEnabled).toHaveBeenCalledWith(false);
+    // Back on the keypad: a typed PIN still goes through.
+    for (const digit of ['1', '2', '3', '4', '5', '6']) {
+      await act(async () => { tree.root.findByProps({ accessibilityLabel: `Digit ${digit}` }).props.onPress(); });
+    }
+    act(() => { jest.advanceTimersByTime(150); });
+    expect(onComplete).toHaveBeenLastCalledWith('123456', false);
+    act(() => tree.unmount());
+  });
+
+  it('keeps the cached PIN when a typed PIN is refused', async () => {
+    const store = require('@/lib/secureStore');
+    const onComplete = jest.fn();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<PinPad onComplete={onComplete} autoBiometric={false} />); });
+    for (const digit of ['1', '2', '3', '4', '5', '6']) {
+      await act(async () => { tree.root.findByProps({ accessibilityLabel: `Digit ${digit}` }).props.onPress(); });
+    }
+    act(() => { jest.advanceTimersByTime(150); });
+    await act(async () => {
+      tree.update(<PinPad onComplete={onComplete} autoBiometric={false} error="Incorrect transaction PIN" />);
+    });
+    expect(store.clearTransactionPin).not.toHaveBeenCalled();
+    act(() => tree.unmount());
   });
 
   it('does not race biometric approval against a queued manual PIN', async () => {

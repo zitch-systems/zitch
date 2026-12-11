@@ -17,6 +17,7 @@ change, the ledger itself is the source of truth.
 from django.core.management.base import BaseCommand
 
 from wallet.models import Wallet
+from django.db import transaction as db_transaction
 from wallet.services import wallet_expected_balance  # single source of truth
 
 
@@ -34,7 +35,14 @@ class Command(BaseCommand):
             checked += 1
             expected = wallet_expected_balance(w.user_id)
             if expected != w.balance:
-                mismatches.append((w.user_id, str(w.balance), str(expected)))
+                # The balance was read before the ledger, so a movement committed in
+                # between looks like a mismatch. Re-read both under the wallet lock
+                # every money path takes; only a divergence that survives is real.
+                with db_transaction.atomic():
+                    locked = Wallet.objects.select_for_update().get(pk=w.pk)
+                    expected = wallet_expected_balance(locked.user_id)
+                    if expected != locked.balance:
+                        mismatches.append((locked.user_id, str(locked.balance), str(expected)))
 
         from whatsapp.ops import record_audit
         record_audit("recon.integrity_check", actor_type="system",

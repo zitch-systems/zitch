@@ -17,6 +17,7 @@ from django.db.models import F, Q
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
+from common.phones import normalize_nigerian_mobile
 from common.http import (api, fail, mask_pii, ok, require_user, resolve_token,
                          verify_transaction_pin)
 from common.ratelimit import (
@@ -433,17 +434,19 @@ def signin_face_status(request):
 @api
 def signin(request):
     """POST /api/sigin/  {email_or_phone, password} -> {access_token}"""
-    ident = (request.data.get("email_or_phone") or "").strip()
+    raw_ident = (request.data.get("email_or_phone") or "").strip()
     password = request.data.get("password") or ""
-    if not ident or not password:
+    if not raw_ident or not password:
         return fail("Email/phone and password are required")
+    # +234 / 234 / spaced forms are the same phone: one lookup, one lockout bucket.
+    ident = normalize_nigerian_mobile(raw_ident) or raw_ident
 
     if login_locked("user", ident, settings.USER_LOGIN_MAX_FAILS):
         log.warning("signin_locked ident=%r ip=%s", mask_pii(ident), client_ip(request))
         return fail("Too many failed attempts. Please wait before trying again.", status=429)
 
-    user = (User.objects.filter(Q(phone=ident) | Q(username=ident)).first()
-            or user_by_unique_email(ident))
+    user = (User.objects.filter(Q(phone__in={ident, raw_ident}) | Q(username=raw_ident)).first()
+            or user_by_unique_email(raw_ident))
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.is_active or not user.check_password(password):
@@ -727,7 +730,8 @@ def password_forgot(request):
             validate_email(ident)
         except ValidationError:
             return fail("Enter a valid phone number or email address")
-    user = User.objects.filter(phone=ident).first() or user_by_unique_email(ident)
+    user = (User.objects.filter(phone__in={ident, normalize_nigerian_mobile(ident) or ident}).first()
+            or user_by_unique_email(ident))
     # An operator's password is never reset through the customer flow: a code sent
     # to a staff member's phone would otherwise be a path to an operator session.
     if (user is not None and user.is_active and user.phone and not _is_operator(user)
@@ -774,7 +778,8 @@ def password_reset(request):
     # Resolve the account first; a generic 400 if unknown so the endpoint can't
     # be used to tell a registered identifier from an unregistered one.
     with db_transaction.atomic():
-        user = (User.objects.select_for_update().filter(phone=ident).first()
+        phones = {ident, normalize_nigerian_mobile(ident) or ident}
+        user = (User.objects.select_for_update().filter(phone__in=phones).first()
                 or user_by_unique_email(ident, User.objects.select_for_update()))
         if user is None or not user.is_active or not user.phone or _is_operator(user):
             return fail("Invalid reset code", status=400)

@@ -22,8 +22,8 @@ import { CoilRefreshScrollView } from '@/components/design/CoilRefresh';
 import { Naira, NText } from '@/components/design/Naira';
 import { useTheme, font, radius, ICON_COLORS, iconTint } from '@/lib/theme';
 import { money as fmtMoney, moneyk as fmtMoneyk } from '@/lib/format';
-import { isBiometricTxnEnabled, isBiometricAvailable, biometricLabel } from '@/lib/biometrics';
-import { getTransactionPin, hasTransactionPin } from '@/lib/secureStore';
+import { isBiometricTxnEnabled, isBiometricAvailable, biometricLabel, setBiometricTxnEnabled } from '@/lib/biometrics';
+import { clearTransactionPin, getTransactionPin, hasTransactionPin } from '@/lib/secureStore';
 import { TRANSACTION_PIN_LENGTH } from '@/lib/transactionPin';
 import { noteApproval, takeKeypadFirst } from '@/lib/payApproval';
 import { usePinScreenProtection } from '@/lib/screenCapture';
@@ -752,11 +752,23 @@ export const PinPad = ({ onComplete, length = TRANSACTION_PIN_LENGTH, busy = fal
       pinCompleted.current = false;
     }
   }, [busy]);
+  // Whether the submission now in flight came from the cached biometric PIN.
+  const lastViaBio = React.useRef(false);
   useEffect(() => {
     if (error) {
       if (completionTimer.current) {
         clearTimeout(completionTimer.current);
         completionTimer.current = null;
+      }
+      // A PIN refusal for the cached PIN means it is stale (e.g. the PIN was
+      // changed on WhatsApp). Re-sending it on every scan would burn attempts
+      // into a lockout, so forget it and fall back to the keypad.
+      if (lastViaBio.current && /pin/i.test(error)) {
+        lastViaBio.current = false;
+        clearTransactionPin().catch(() => {});
+        setBiometricTxnEnabled(false).catch(() => {});
+        setBioKind(null);
+        setShowBio(false);
       }
       bioCompleted.current = false;
       pinCompleted.current = false;
@@ -786,6 +798,7 @@ export const PinPad = ({ onComplete, length = TRANSACTION_PIN_LENGTH, busy = fal
         bioCompleted.current = true;
         pinCompleted.current = true;
         noteApproval('biometric');
+        lastViaBio.current = true;
         onCompleteRef.current && onCompleteRef.current(storedPin, true);
       }
     } catch {
@@ -834,6 +847,7 @@ export const PinPad = ({ onComplete, length = TRANSACTION_PIN_LENGTH, busy = fal
           completionTimer.current = null;
           // A payment approved by typing offers the fingerprint on its receipt.
           noteApproval('pin');
+          lastViaBio.current = false;
           onCompleteRef.current?.(np, false);
           setPin('');
         }, 120);

@@ -2086,8 +2086,11 @@ def _find_recipient(identifier: str):
         return None
     # An unverified email is whatever its holder typed at sign-up: resolving it let
     # anyone register someone else's address and receive transfers meant for them.
+    from common.phones import normalize_nigerian_mobile
+
+    phones = {identifier, normalize_nigerian_mobile(identifier) or identifier}
     return User.objects.filter(
-        Q(phone=identifier) | Q(username=identifier)
+        Q(phone__in=phones) | Q(username=identifier)
         | Q(email__iexact=identifier, email_verified=True)
     ).first()
 

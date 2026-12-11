@@ -62,6 +62,7 @@ def open_case(user, trigger, *, evidence=None, narrative="", dedupe_key="",
     case = AmlCase.objects.create(
         user=user, trigger=trigger, evidence=evidence or {}, narrative=narrative,
         dedupe_key=dedupe_key, detected=detected or timezone.now())
+    case.newly_opened = True  # callers count only cases this call created
     record_audit("aml.case_opened", actor_type="system", target=f"u_{user.pk}",
                  after={"case": case.pk, "trigger": trigger,
                         "due": case.due.isoformat(), "evidence": evidence or {}})
@@ -127,12 +128,12 @@ def scan_transactions(*, since=None):
     # 1. A single movement at or above the threshold.
     for txn in rows:
         if txn.created >= since and txn.amount >= THRESHOLD_NGN:
-            open_case(
+            case = open_case(
                 txn.user, "threshold",
                 evidence={"reference": txn.reference, "amount": str(txn.amount),
                           "service": txn.service, "at": txn.created.isoformat()},
                 dedupe_key=f"threshold:{txn.reference}")
-            counts["threshold"] += 1
+            counts["threshold"] += int(getattr(case, "newly_opened", False))
 
     by_user = {}
     for txn in rows:
@@ -148,26 +149,27 @@ def scan_transactions(*, since=None):
         near = [t for t in user_rows
                 if t.created >= structuring_from and band <= t.amount < THRESHOLD_NGN]
         if len(near) >= STRUCTURING_MIN_ROWS and sum(t.amount for t in near) >= THRESHOLD_NGN:
-            open_case(
+            case = open_case(
                 user, "structuring",
                 evidence={"rows": len(near), "total": str(sum(t.amount for t in near)),
                           "references": [t.reference for t in near][:20],
                           "window_hours": STRUCTURING_WINDOW_HOURS},
-                # One case per user per day: the same pattern seen an hour later is the
-                # same finding, and a fresh case would just bury the first.
-                dedupe_key=f"structuring:{user.pk}:{day}")
-            counts["structuring"] += 1
+                # Keyed on the newest row in the pattern, not the day: the window is a
+                # week, so a day key reopened the same rows as a new case every day.
+                # Only a new near-threshold movement makes a new finding.
+                dedupe_key=f"structuring:{user.pk}:{max(near, key=lambda t: (t.created, t.pk)).reference}")
+            counts["structuring"] += int(getattr(case, "newly_opened", False))
 
         # 3. Velocity over a day: every movement was individually allowed, but the day as
         #    a whole is worth a human's attention.
         recent = [t for t in user_rows if t.created >= velocity_from]
         if len(recent) >= VELOCITY_MIN_ROWS:
-            open_case(
+            case = open_case(
                 user, "velocity",
                 evidence={"rows": len(recent), "window_hours": VELOCITY_WINDOW_HOURS,
                           "total": str(sum(t.amount for t in recent))},
                 dedupe_key=f"velocity:{user.pk}:{day}")
-            counts["velocity"] += 1
+            counts["velocity"] += int(getattr(case, "newly_opened", False))
 
     return counts
 

@@ -3463,7 +3463,14 @@ def resolve_reversal_quarantine(reference: str, *, disposition: str, reason: str
             raise ValueError("This evidence is not a provider-success/refund conflict")
         if payout.transaction_status != Transaction.FAILED:
             raise ValueError("The payout refund is no longer present")
-        if locked_wallet.balance < payout.amount:
+        # The fee was released with the refund; settle_transfer_fee takes it
+        # again once the payout is SUCCESS, so the funds must cover both.
+        from wallet.transfer_fees import fee_reference
+        released_fee = (Transaction.objects.filter(
+            reference=fee_reference(payout.reference), user_id=payout.user_id,
+            direction=Transaction.OUT, transaction_status=Transaction.FAILED,
+        ).values_list("amount", flat=True).first() or Decimal("0"))
+        if locked_wallet.balance < payout.amount + released_fee:
             raise InsufficientFunds(
                 "The refunded funds are no longer available; keep the hold active "
                 "and escalate customer recovery."

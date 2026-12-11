@@ -71,7 +71,9 @@ const Loans = () => {
     repayInFlight.current = true;
     // The repayment endpoint binds idempotency to the amount. Persisting the key
     // under the same fingerprint makes an app-restart retry replay that request.
-    const fingerprint = String(Number(active.outstanding));
+    // The loan reference is part of it: a later loan with the same outstanding
+    // must not reuse an unconfirmed key from an earlier, already-repaid loan.
+    const fingerprint = `${active.reference}:${Number(active.outstanding)}`;
     let requestKey = '';
     let deliveryStarted = false;
     setBusy(true);
@@ -79,6 +81,13 @@ const Loans = () => {
       requestKey = await acquireSpendAttempt('loan-repay', fingerprint);
       deliveryStarted = true;
       const res = await loansService.repay(active.outstanding, pin, requestKey);
+      if (res.code === 'idempotency_conflict') {
+        // The server refused before any debit: this key belongs to another loan.
+        await clearSpendAttempt('loan-repay', fingerprint, requestKey);
+        setPinOpen(false);
+        notify('Try again', res.message || 'Authorize this loan repayment again.');
+        return;
+      }
       const outcome = classifySpendResponse(res);
       if (outcome === 'success') {
         await clearSpendAttempt('loan-repay', fingerprint, requestKey);

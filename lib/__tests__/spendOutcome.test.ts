@@ -80,7 +80,7 @@ describe('classifySpendResponse', () => {
     expect(classifySpendResponse({ success: false, code: 'name_enquiry_unavailable' }, 502)).toBe('unknown');
   });
 
-  it.each(['account_mismatch', 'recipient_changed'])(
+  it.each(['account_mismatch', 'recipient_changed', 'rrr_amount_changed'])(
     'treats the pre-debit transfer refusal %s on HTTP 409 as failed',
     (code) => {
       expect(classifySpendResponse({ success: false, code }, 409)).toBe('failed');

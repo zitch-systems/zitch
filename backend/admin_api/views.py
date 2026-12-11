@@ -898,8 +898,12 @@ def loan_remind(request):
 @staff_endpoint(methods=("POST",), perm="money")
 def run_maturities(request):
     """POST {} — run the Fixed-Save maturity sweep now (idempotent per plan)."""
+    from common.products import product_available, unavailable_response
     from savings.services import run_maturities as run_maturities_service
 
+    # Pay-out refuses while savings is unavailable; say so rather than 500.
+    if not product_available("savings"):
+        return unavailable_response("savings")
     n = run_maturities_service()
     audit(request, "recon.maturities_run", after={"paid_out": n})
     return ok(success=True, paid_out=n)

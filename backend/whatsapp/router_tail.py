@@ -1,4 +1,5 @@
 from transfers import bank_resolver  # noqa: E402 - router_tail runs inside router's globals
+from exams import views as exam_rules  # noqa: E402
 
 
 
@@ -2129,23 +2130,42 @@ def _advance_exam(pa: PendingAction, user, msisdn: str, text: str) -> None:
             "exam_name": product.name,
             "description": product.description,
             "unit_price": str(product.price),
-            "service_id": product.service_id,
+            # The app's rules, not a copy: JAMB needs a Profile ID and JAMB/WAEC
+            # registration PINs are one per candidate on VTpass.
+            "service_id": exam_rules._service(product),
+            "is_jamb": exam_rules._is_jamb(product),
+            "max_quantity": exam_rules._max_quantity(product),
         })
+        if pa.payload["is_jamb"]:
+            _touch(pa, state="profile", payload=pa.payload)
+            return reply(msisdn, "Enter the candidate's 10-digit JAMB Profile ID.")
+        if pa.payload["max_quantity"] <= 1:
+            return _exam_ask_phone(pa, user, msisdn, 1)
         _touch(pa, state="quantity", payload=pa.payload)
-        return reply(msisdn, "How many PINs? Reply with a number from 1 to 10.")
+        return reply(msisdn, f"How many PINs? Reply with a number from 1 to {pa.payload['max_quantity']}.")
+    if state == "profile":
+        profile = exam_rules._profile_id(text)
+        if not profile:
+            return _reroute_or_reprompt(pa, msisdn, text,
+                                       "A JAMB Profile ID is 10 digits. Enter it again, or \"cancel\".")
+        # Check it before any money moves: VTpass refuses an unknown one only
+        # after the purchase is under way.
+        if exam_rules.vtpass.selected():
+            check = exam_rules.vtu_verify_customer(pa.payload["service_id"], profile)
+            if not check.get("success"):
+                return reply(msisdn, (check.get("message") or "Could not verify this JAMB Profile ID")
+                             + ". Check it and enter it again, or \"cancel\".")
+        pa.payload["profile_id"] = profile
+        return _exam_ask_phone(pa, user, msisdn, 1)
     if state == "quantity":
+        most = int(pa.payload.get("max_quantity") or 10)
         try:
             quantity = int(text.strip())
         except (TypeError, ValueError):
             quantity = 0
-        if not 1 <= quantity <= 10:
-            return reply(msisdn, "Enter a quantity from 1 to 10.")
-        pa.payload["quantity"] = quantity
-        own = _own_phone(user)
-        if own:
-            pa.payload["phone"] = own
-        _touch(pa, state="phone", payload=pa.payload)
-        return reply(msisdn, "What phone number should receive the PIN details? Reply \"me\" to use your own.")
+        if not 1 <= quantity <= most:
+            return reply(msisdn, f"Enter a quantity from 1 to {most}.")
+        return _exam_ask_phone(pa, user, msisdn, quantity)
     if state == "phone":
         phone = _phone_from(text, user)
         if not phone:
@@ -2161,8 +2181,10 @@ def _advance_exam(pa: PendingAction, user, msisdn: str, text: str) -> None:
         pa.payload.update({
             "phone": phone,
             "amount": str(amount),
-            "meta": {"exam": pa.payload["exam_code"], "phone": phone,
-                     "quantity": quantity},
+            "meta": {"exam": pa.payload["exam_code"], "exam_service": pa.payload["service_id"],
+                     "phone": phone, "quantity": quantity,
+                     **({"profile_id": pa.payload["profile_id"]}
+                        if pa.payload.get("profile_id") else {})},
         })
         if not _arm_confirm(pa, user):
             return None
@@ -2178,12 +2200,22 @@ def _advance_exam(pa: PendingAction, user, msisdn: str, text: str) -> None:
     return send_menu(msisdn)
 
 
+def _exam_ask_phone(pa: PendingAction, user, msisdn: str, quantity: int) -> None:
+    pa.payload["quantity"] = quantity
+    own = _own_phone(user)
+    if own:
+        pa.payload["phone"] = own
+    _touch(pa, state="phone", payload=pa.payload)
+    return reply(msisdn, "What phone number should receive the PIN details? Reply \"me\" to use your own.")
+
+
 def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
     amount = Decimal(pa.payload["amount"])
     quantity = int(pa.payload["quantity"])
     phone = pa.payload["phone"]
     name = pa.payload["exam_name"]
     service_id = pa.payload.get("service_id") or f"{pa.payload['exam_code']}-pin"
+    profile = pa.payload.get("profile_id") or ""
 
     def receipt(txn, result):
         pins = result.get("pins") or result.get("Pin") or []
@@ -2201,7 +2233,8 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
     return _run_vtu(
         pa, user, msisdn, amount, f"Exam PIN - {name} x{quantity}",
         lambda ref: vtu_purchase(service_id, {
-            "billersCode": phone, "quantity": quantity, "phone": phone,
+            "billersCode": profile or phone, "quantity": quantity, "phone": phone,
+            "profile_id": profile,
         }, reference=ref),
         receipt,
     )

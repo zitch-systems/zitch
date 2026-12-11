@@ -147,8 +147,11 @@ def _funding_replay(intent: FundingIntent, *, allow_authorization: bool = True):
             message="This bank funding request requires review. Your wallet has not been confirmed yet.",
         )
     if intent.status == FundingIntent.FAILED or state == "failed":
+        # 422, not 409: the app keeps its retry key on any unrecognised 409, so a
+        # failed intent replayed as one blocked that amount for good (as the
+        # shared idempotent_replay already learned).
         return fail("This bank funding request already failed. Start a new request.",
-                    status=409, code="duplicate", duplicate=True,
+                    status=422, code="previous_attempt_failed", duplicate=True,
                     reference=reference)
     if state == "started" and meta.get("authorization_url") and not allow_authorization:
         return fail(mono.DIRECTPAY_FUNDING_UNAVAILABLE_MESSAGE, status=403,

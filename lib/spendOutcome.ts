@@ -33,11 +33,14 @@ const PRE_EXECUTION_FAILURE_CODES = new Set([
 // check and before any debit or payout call: a changed quote, a bank
 // account whose live holder is not the confirmed name (transfers/views.py), or
 // a Zitch alias that no longer resolves to the confirmed account
-// (wallet/views.py). Every other 409, notably `duplicate`, stays ambiguous.
+// (wallet/views.py), or a Remita RRR whose biller amount changed since it was
+// validated (utility/views.py). Every other 409, notably `duplicate`, stays
+// ambiguous.
 const PRE_EXECUTION_CONFLICT_CODES = new Set([
   'price_changed',
   'account_mismatch',
   'recipient_changed',
+  'rrr_amount_changed',
 ]);
 
 export function classifySpendResponse(

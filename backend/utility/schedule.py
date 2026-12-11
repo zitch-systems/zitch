@@ -70,7 +70,9 @@ JOBS = (
     Job("integrity_check", ("integrity_check",), at=((2, 35),),
         alarm_flags=("--fail-nonzero",)),
     Job("purge_expired_sessions", ("purge_expired_sessions",), at=((3, 45),)),
-    Job("aml_scan", ("aml_scan",), at=((5, 5),), alarm_flags=("--fail-on-overdue",)),
+    # 48h, not 24h: the start time drifts behind reconcile_wema and a missed slot
+    # must still be scanned. Threshold cases dedupe by reference, so overlap is safe.
+    Job("aml_scan", ("aml_scan", "--hours", "48"), at=((5, 5),), alarm_flags=("--fail-on-overdue",)),
     Job("reconcile_balances", ("reconcile_balances",),
         at=((0, 5), (6, 5), (12, 5), (18, 5)), alarm_flags=("--fail-nonzero",)),
     Job("settlement_report", ("settlement_report",), at=((6, 15),),
