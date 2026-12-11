@@ -467,7 +467,10 @@ services:
     # `exec` makes the worker itself the process Render signals on a deploy.
     # Behind the shell that runs `&&`, SIGTERM can reach the shell and not
     # the worker, which is then killed mid-send when the shutdown delay ends.
-    startCommand: "python manage.py migrate --check && exec python manage.py whatsapp_worker --batch-size 50 --poll-seconds 0.5"
+    # wait_for_database first: a worker (re)started while the database restarts
+    # (Render maintenance, 10 Dec 2026) waits for it instead of failing
+    # `migrate --check` and crash-looping until it is back.
+    startCommand: "python manage.py wait_for_database --timeout 300 --interval 5 && python manage.py migrate --check && exec python manage.py whatsapp_worker --batch-size 50 --poll-seconds 0.5"
     maxShutdownDelaySeconds: 60
     envVars:
       # Partnership settings are shared with the API.

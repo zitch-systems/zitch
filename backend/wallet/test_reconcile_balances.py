@@ -104,6 +104,13 @@ class ReconcileBalancesTests(TestCase):
         self.assertEqual(alert_mock.call_args.kwargs["level"], "error")
         self.assertEqual(code, 1)
 
+    def test_the_under_alert_names_the_evidence_to_read(self):
+        with mock.patch("utility.wema.get_balance", return_value=_bank("6000")):
+            _out, _err, alert_mock, _code = self._run()
+        hint = alert_mock.call_args.kwargs["next"]
+        self.assertIn(f"reconciliation_evidence --user-ids {self.user.pk}", hint)
+        self.assertIn("nothing is corrected automatically", hint)
+
     def test_bank_over_ledger_alert_is_rate_limited_until_the_case_changes(self):
         with (
             mock.patch("utility.wema.wema_live", return_value=True),

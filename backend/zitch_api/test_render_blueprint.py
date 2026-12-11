@@ -36,8 +36,11 @@ class RenderBlueprintSafetyTests(SimpleTestCase):
             self.assertEqual(builds.count(
                 "pip install -r requirements.txt && python manage.py wait_for_migrations --timeout 600 --interval 5"
             ), 2, filename)
-            self.assertEqual(sum(command.startswith("python manage.py migrate --check && ")
-                                 for command in starts), 2, filename)
+            # The worker may wait for the database first; it still rechecks
+            # migrations before it starts.
+            self.assertEqual(sum(command.replace(
+                "python manage.py wait_for_database --timeout 300 --interval 5 && ", "", 1
+            ).startswith("python manage.py migrate --check && ") for command in starts), 2, filename)
             self.assertNotRegex(text, r"manage.py migrate(?:[\"\n]| &&)")
 
     def test_api_migrates_in_pre_deploy_never_in_the_build(self):
@@ -78,6 +81,17 @@ class RenderBlueprintSafetyTests(SimpleTestCase):
                       if "whatsapp_worker" in command]
             self.assertEqual(len(starts), 1, filename)
             self.assertIn("&& exec python manage.py whatsapp_worker", starts[0], filename)
+
+    def test_the_worker_waits_out_a_database_restart_before_starting(self):
+        # 10 Dec 2026: during Render's database maintenance the worker failed
+        # `migrate --check` on every restart and crash-looped until it was back.
+        for filename in ("render.yaml", "render.frankfurt.yaml"):
+            text = BLUEPRINT.with_name(filename).read_text(encoding="utf-8")
+            starts = [command for command in re.findall(r'^    startCommand: "([^"]+)"', text, re.MULTILINE)
+                      if "whatsapp_worker" in command]
+            self.assertTrue(starts[0].startswith(
+                "python manage.py wait_for_database --timeout 300 --interval 5 && "
+                "python manage.py migrate --check && exec "), filename)
 
     def test_only_the_credentialed_worker_owns_terminal_whatsapp_delivery(self):
         """Money crons leave WhatsApp alerts retryable without copying Meta secrets."""

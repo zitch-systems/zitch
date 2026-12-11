@@ -486,6 +486,10 @@ def settle_or_refund(txn: Transaction, result: dict) -> str:
         txn.transaction_status = Transaction.SUCCESS
         txn.save(update_fields=["transaction_status", "meta"])
         _follow_transfer_fee(txn)
+        # A purchase delivered late (callback, requery) is a delivery too: it
+        # ends a run of refusals of its product (_note_refusal_run).
+        service = txn.service
+        db_transaction.on_commit(lambda: _end_refusal_run(service), robust=True)
         return "success"
     if result.get("pending"):
         changed = False
@@ -691,6 +695,103 @@ def _note_product_refusal(service, status, result) -> None:
         log.exception("vas_product_pause_failed")
 
 
+#: A refusal the CUSTOMER can put right: a mistyped number, an unknown meter or
+#: smartcard. It says nothing about whether the product works. It must name the
+#: customer's detail: "Something went wrong" and "Invalid request" are the bank's
+#: or ours, and are exactly the refusals the run below exists to catch.
+_CUSTOMER_FIXABLE_RE = re.compile(
+    r"""(
+        \b(invalid|incorrect|wrong|unknown)\s+(phone|mobile|msisdn|meter|smart\s*card
+            |iuc|decoder|customer|account|beneficiary|recipient|number)\b
+      | \b(phone|mobile|meter|smart\s*card|iuc|decoder|customer|account)(\s+number)?
+            \s+(is\s+)?(invalid|incorrect|not\s+valid|not\s+found|does\s+not\s+exist)\b
+      | \bnot\s+a\s+valid\s+(phone|mobile|meter|number)\b
+    )""",
+    re.I | re.X,
+)
+#: How long a run of refusals is remembered with no purchase of that product at all.
+_REFUSAL_RUN_SECONDS = 7 * 24 * 3600
+
+
+def _refusal_run_threshold() -> int:
+    return max(0, int(getattr(settings, "VAS_REFUSAL_RUN_ALERT", 3) or 0))
+
+
+def _refusal_run_key(service) -> str:
+    """The cache key of a product's refusal run, or "" for a non-product row."""
+    match = _PRODUCT_KIND_RE.match(str(service or "").strip())
+    return f"vas:refusal-run:{match.group(1).lower()}" if match else ""
+
+
+def _end_refusal_run(service) -> None:
+    """A delivered purchase ends its product's run of refusals."""
+    key = _refusal_run_key(service)
+    if not key:
+        return
+    try:
+        cache.delete(key)
+    except Exception:  # noqa: BLE001 - a cache outage must not touch a settlement
+        log.warning("vas_refusal_run_reset_failed")
+
+
+def _note_refusal_run(service, status, result, txn) -> None:
+    """Email the operator when every purchase of one product is being refused.
+
+    From 6 to 9 December 2026 Wema answered every airtime purchase with HTTP 400
+    "Something went wrong. Please try again", within about 30 ms of our
+    authorization callback approving the debit. Each customer was refunded and
+    shown the bank's words, and nothing added up to a signal: eight purchases
+    failed over three days without one email, because the wording matched
+    neither the empty-float alert nor the authentication alert above.
+
+    A run of refusals of one product with nothing delivered in between is the
+    product failing, whatever the bank calls it. Once the run reaches
+    VAS_REFUSAL_RUN_ALERT refusals (3; 0 switches this off) the operator is
+    emailed, once per six hours per product, with the references to give the
+    bank. A delivered purchase ends the run. Refusals the customer can fix, and
+    those the two alerts above already email, neither add to it nor end it.
+    """
+    key = _refusal_run_key(service)
+    if not _refusal_run_threshold() or not key or txn is None:
+        return
+    kind = key.rsplit(":", 1)[1]
+    if status == "success":
+        _end_refusal_run(service)
+        return
+    try:
+        if status != "failed":
+            return
+        said = str((result or {}).get("message") or "").strip()
+        if (_CUSTOMER_FIXABLE_RE.search(said) or _PROVIDER_REFUSED_RE.search(said)
+                or _PROVIDER_FLOAT_RE.search(said)):
+            return
+        run = cache.get(key) or {}
+        run = {
+            "count": int(run.get("count") or 0) + 1,
+            "since": run.get("since") or timezone.now().strftime("%Y-%m-%d %H:%M UTC"),
+            "references": [*(run.get("references") or []), txn.reference][-5:],
+            "customers": sorted({*(run.get("customers") or []), txn.user_id})[-50:],
+            "said": said[:200] or run.get("said", ""),
+        }
+        cache.set(key, run, timeout=_REFUSAL_RUN_SECONDS)
+        if run["count"] < _refusal_run_threshold():
+            return
+        from utility.alerts import alert
+
+        rail = str(((txn.meta or {}).get("vas_rail")) or "wema")
+        alert(f"Every {kind} purchase since {run['since']} has been refused "
+              f"({run['count']} in a row, none delivered)",
+              level="error", product=kind, rail=rail, refusals=run["count"],
+              customers=len(run["customers"]), recent_references=run["references"],
+              provider_said=run["said"] or "(no message)",
+              next_step=("Customers were refunded automatically. Unless the provider's "
+                         "words are about the customer's own details, send these "
+                         "references to the provider and ask why they were refused."),
+              dedupe=f"vas-refusal-run:{kind}")
+    except Exception:  # noqa: BLE001 - alerting must never break a settled purchase
+        log.exception("vas_refusal_run_failed product=%s", kind)
+
+
 def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
                           idempotency_key: str = ""):
     """Debit the wallet (PENDING) → call the provider → settle the row.
@@ -752,6 +853,7 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
     result = provider_call(txn.reference)
     status = settle_or_refund(txn, result)
     _note_product_refusal(service, status, result)
+    _note_refusal_run(service, status, result, txn)
     return status, txn, result
 
 

@@ -9,10 +9,72 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import close_old_connections, connections
+from django.db import InterfaceError, OperationalError, close_old_connections, connections
 
 from whatsapp.jobs import process_once
 from whatsapp.providers import wa_live
+
+#: Longest pause between attempts while the database is unreachable.
+DB_RETRY_MAX_SECONDS = 30.0
+#: An outage this long is emailed once. A routine restart (Render's database
+#: maintenance on 10 December 2026 took under two minutes) is only logged.
+DB_OUTAGE_ALERT_SECONDS = 300.0
+
+
+class DatabaseOutage:
+    """Ride out a database restart instead of exiting.
+
+    On 10 December 2026 Render restarted the database for maintenance. The
+    worker let the first OperationalError escape, exited, and was restarted five
+    times into `migrate --check` against a database that was still down, while
+    customers' messages waited. Now it closes its connections, waits 1, 2, 4 ...
+    up to 30 seconds, tries again, and says so in the log; only an outage longer
+    than five minutes is emailed, once.
+    """
+
+    def __init__(self, stderr, clock=time.monotonic):
+        self.stderr = stderr
+        self.clock = clock
+        self.since = None
+        self.failures = 0
+        self.alerted = False
+
+    def failed(self, exc) -> float:
+        """Record a failed attempt; return the seconds to wait before the next."""
+        now = self.clock()
+        if self.since is None:
+            self.since = now
+        self.failures += 1
+        try:
+            connections.close_all()
+        except Exception:  # noqa: BLE001 - a broken connection may not close cleanly
+            pass
+        delay = min(DB_RETRY_MAX_SECONDS, 2.0 ** min(self.failures - 1, 5))
+        down = now - self.since
+        # The exception's type only: its text can carry the database host.
+        self.stderr.write(
+            f"whatsapp_worker_database_unavailable failures={self.failures} "
+            f"down_seconds={int(down)} retry_in={delay:g} error={type(exc).__name__}")
+        if not self.alerted and down >= DB_OUTAGE_ALERT_SECONDS:
+            self.alerted = True
+            try:
+                from utility.alerts import alert
+
+                alert("The WhatsApp worker cannot reach the database: chat replies and "
+                      "transaction alerts are waiting until it is back",
+                      level="error", minutes_down=int(down // 60),
+                      error=type(exc).__name__, dedupe="whatsapp-worker-database")
+            except Exception:  # noqa: BLE001 - alerting must never stop the retry
+                pass
+        return delay
+
+    def recovered(self) -> None:
+        if self.since is None:
+            return
+        self.stderr.write(
+            f"whatsapp_worker_database_recovered failures={self.failures} "
+            f"down_seconds={int(self.clock() - self.since)}")
+        self.since, self.failures, self.alerted = None, 0, False
 
 
 def _local_flow_digest():
@@ -250,6 +312,7 @@ class Command(BaseCommand):
         next_scheduler_check = time.monotonic() + 300
         expected_poll_interval = 2.0 if settings.WEMA_EXPECTED_DEPOSIT_MINUTES > 0 else 0
 
+        outage = DatabaseOutage(self.stderr)
         alert_thread = None
         if not options["once"]:
             alert_thread = threading.Thread(
@@ -309,7 +372,17 @@ class Command(BaseCommand):
                                  daemon=True).start()
                 next_scheduler_check = now + 300
 
-            inbound, outbound = process_once(batch)
+            try:
+                inbound, outbound = process_once(batch)
+            except (OperationalError, InterfaceError) as exc:
+                if options["once"]:
+                    raise
+                # Jobs are claimed durably, so whatever this pass had claimed
+                # is picked up again once the database is back, exactly as
+                # after a restart, without exiting and restarting.
+                stopped.wait(outage.failed(exc))
+                continue
+            outage.recovered()
             if options["once"]:
                 self.stdout.write(f"inbound={inbound} outbound={outbound}")
                 return
