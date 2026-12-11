@@ -113,6 +113,7 @@
   var stream = null, run = null, lock = null, busy = false, done = false;
   var frames = [], turns = [], mirrored = false, pickStep = 'straight';
   var capturing = 0, manualRunning = false, resumeManual = false;
+  var starting = 0, cameraLost = 0;
 
   // Start fetching the self-hosted model while the customer types.
   // A slow connection can take minutes over the model (13 MB); a load that
@@ -217,6 +218,7 @@
 
   // --- camera-app fallback: one photo looking straight, one turned ------------
   function usePicker(reason) {
+    starting += 1;  // a camera still being asked for must not open over the picker
     stopCamera();
     frames = []; turns = []; pickStep = 'straight';
     show(video, false); show(shot, false); show(moves, false); show(manualBtn, false);
@@ -316,10 +318,24 @@
     }
     show(pick, false);
     setHint('Starting your front camera…');
+    // Only the newest start may take the camera: an older one that answers
+    // late would leave a second camera running and a second check over it.
+    var mine = ++starting;
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then(function (s) {
-        if (done) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        if (done || mine !== starting) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream = s;
+        // A call, another app or the phone itself can take the camera away.
+        // The picture then freezes with nothing said: start it again, and
+        // after two losses use the camera app instead.
+        s.getVideoTracks().forEach(function (track) {
+          track.addEventListener('ended', function () {
+            if (stream !== s || busy || done) return;
+            cameraLost += 1;
+            if (cameraLost > 2) usePicker('Your camera keeps stopping. Use your camera app instead.');
+            else begin('The camera stopped. Starting it again…');
+          });
+        });
         video.srcObject = s;
         if (video.play) { var p = video.play(); if (p && p.catch) p.catch(function () {}); }
         show(video, true);
@@ -338,6 +354,7 @@
         });
       })
       .catch(function () {
+        if (mine !== starting) return;
         usePicker('Camera access was blocked. Tap “Take a photo looking straight at the camera” to use your camera app instead.');
       });
   }
@@ -419,23 +436,46 @@
     body.set('turns', turns.map(b64).join(','));
     body.set('bvn', digits('bvn'));
     body.set('nin', digits('nin'));
-    var result;
+    var result = null, response = null;
     try {
       // CORS-mode fetch keeps the Origin header without leaking this link as
       // Referer. The target is always this exact page.
-      var response = await fetch(window.location.pathname, {
+      response = await fetch(window.location.pathname, {
         method: 'POST', body: body, mode: 'cors', credentials: 'same-origin',
         referrerPolicy: 'no-referrer', cache: 'no-store',
         headers: { 'X-CSRFToken': form.elements.csrfmiddlewaretoken.value }
       });
       result = await response.json();
     } catch (error) {
-      // No automatic retry: the photo may already have reached the bank.
-      result = { status: 'pending', message: 'We could not confirm the result here. We will message you in WhatsApp.' };
+      result = null;
+    }
+    if (!result || typeof result !== 'object' || !result.status) {
+      // Not our server's own answer. Until 11 Dec 2026 every such case was
+      // shown as "Tier 2 complete", even with no network at all, and the
+      // customer left with nothing sent and no message to come.
+      var code = response ? response.status : 0;
+      if (code === 400 || code === 403 || code === 413 || code === 429) {
+        // Refused before anything was checked or sent.
+        result = { status: 'retry', message: (result && result.message) || (code === 429
+          ? 'Too many tries. Wait a few minutes, then try again.'
+          : 'We could not send your face check. Try again, or reply 8 in WhatsApp for a new link.') };
+      } else {
+        // No answer (no network, a gateway error): ask the link where it stands.
+        result = { status: await linkState() };
+      }
     }
     busy = false;
     ring('');
     send.disabled = false; retake.disabled = false;
+    if (result.status === 'unsent') {
+      // Nothing was claimed, so the bank has nothing. Keep the photos: the
+      // server takes one check per link, so sending again cannot double up.
+      say('We could not reach Zitch, so your face check was not sent. Check your connection, then tap “Send again”.');
+      send.textContent = 'Send again';
+      retake.textContent = 'Retake';
+      show(send, true); show(retake, true);
+      return;
+    }
     var idRetry = result.status === 'retry' &&
       (result.field === 'ids' || (!result.field && /BVN|NIN/.test(result.message || '')));
     if (result.status === 'verified' || result.status === 'pending') {
@@ -459,6 +499,21 @@
       retake.textContent = 'Try again';
       show(retake, true);
     }
+  }
+
+  /** Where this link stands after a POST whose answer never arrived:
+   * 'pending' or 'verified' (the check was claimed: the bank has it or is
+   * getting it), else 'unsent'. Read from this same page's GET. */
+  async function linkState() {
+    try {
+      var page = await fetch(window.location.pathname + window.location.search, {
+        method: 'GET', credentials: 'same-origin', referrerPolicy: 'no-referrer', cache: 'no-store'
+      });
+      var state = page.headers.get('X-Face-State');
+      if (state === 'complete') return 'verified';
+      if (state === 'pending' || page.status === 202) return 'pending';
+    } catch (error) { /* still offline */ }
+    return 'unsent';
   }
 
   document.addEventListener('visibilitychange', function () {

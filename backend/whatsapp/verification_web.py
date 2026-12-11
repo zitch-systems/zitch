@@ -609,9 +609,9 @@ def _face_get(request, token):
     if pa is None or pa.payload.get("tier") != 2:
         return _page(request, status=410)
     if (user.face_verified and user.tier >= 2) or pa.state == COMPLETE:
-        return _page(request, "face_complete")
+        return _face_state(_page(request, "face_complete"), "complete")
     if pa.state in (FACE_PROCESSING, FACE_PENDING):
-        return _page(request, "face_pending", status=202)
+        return _face_state(_page(request, "face_pending", status=202), "pending")
     if pa.state == FACE_FAILED or pa.expired:
         return _page(request, status=410)
     if not tier2_face_available() or not selfie.face_checks_available():
@@ -620,11 +620,20 @@ def _face_get(request, token):
         return _page(request, "closed", status=200)
     if _android_in_app(request) and request.GET.get("stay") != "1":
         return _chrome_handoff(request, _public_origin() + request.path)
-    return render(request, "whatsapp/face_camera.html", {
+    return _face_state(render(request, "whatsapp/face_camera.html", {
         **liveness_context(request.verification_nonce),
         "picker_only": request.GET.get("stay") == "1",
         "return_to": _chat_link(),
-    })
+    }), "open")
+
+
+def _face_state(response, state):
+    """Where this link stands: ``open`` (no face check claimed yet), ``pending``
+    or ``complete``. The camera page reads it when the answer to its own POST
+    was lost (no network, a gateway error), so it never tells the customer the
+    check was sent when it was not, and never sends a second one."""
+    response["X-Face-State"] = state
+    return response
 
 
 def _chat_link() -> str:
