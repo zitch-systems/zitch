@@ -1,4 +1,5 @@
-import { shortDate, groupPhone, networkForPhone } from '@/lib/recents';
+import { recentsService } from '@/lib/services/bills';
+import { loadBillRecents, shortDate, groupPhone, networkForPhone } from '@/lib/recents';
 
 jest.mock('@/lib/services/bills', () => ({ recentsService: { get: jest.fn() } }));
 jest.mock('@/lib/secureStore', () => ({ getSessionGeneration: () => 0 }));
@@ -24,4 +25,17 @@ describe('bill recents helpers', () => {
     expect(networkForPhone('0801')).toBe('');
     expect(networkForPhone('08')).toBe('');
   });
+});
+
+it('keeps the refreshed recipient when an older request finishes last', async () => {
+  const get = jest.mocked(recentsService.get);
+  let finish!: (result: Awaited<ReturnType<typeof get>>) => void;
+  get.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const initial = loadBillRecents();
+  const phones = [{ phone: '08031234567', network: '3', last_used: '2026-12-12' }];
+  get.mockResolvedValueOnce({ success: true, phones });
+  await loadBillRecents(true);
+  finish({ success: true, phones: [] });
+  expect((await initial).phones).toEqual(phones);
+  expect((await loadBillRecents()).phones).toEqual(phones);
 });

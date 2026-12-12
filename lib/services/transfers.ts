@@ -34,6 +34,7 @@ export type ChargeResult = ApiResult<{ amount: string; fee: string; total: strin
 
 export type SendBody = {
   account_number: string;
+  expected_total?: string;
   bank?: string;
   name?: string;
   amount: number | string;

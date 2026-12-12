@@ -11,6 +11,7 @@ const mockAcquireSpendAttempt = jest.fn();
 const mockClearSpendAttempt = jest.fn();
 const mockClassifySpendResponse = jest.fn();
 const mockSendLegacy = jest.fn();
+const mockSendBank = jest.fn();
 const mockCharge = jest.fn();
 const mockBiometricAvailable = jest.fn();
 const mockAuthenticate = jest.fn();
@@ -52,7 +53,7 @@ jest.mock('@/lib/services/transfers', () => ({
   transfersService: {
     resolve: (...args: unknown[]) => mockResolveBank(...args),
     resolveLegacy: (...args: unknown[]) => mockResolveLegacy(...args),
-    send: jest.fn(),
+    send: (...args: unknown[]) => mockSendBank(...args),
     charge: (...args: unknown[]) => mockCharge(...args),
     sendLegacy: (...args: unknown[]) => mockSendLegacy(...args),
   },
@@ -147,13 +148,14 @@ jest.mock('@/components/design/flowkit', () => {
         )),
       ),
     QuickAmounts: () => null,
-    ConfirmSheet: ({ open, onPay, total, rows }: {
+    ConfirmSheet: ({ open, onPay, total, rows, quoteState, onRetryQuote }: {
+      quoteState?: string; onRetryQuote?: () => void;
       open: boolean; onPay: () => void; total: number; rows: [string, string][];
     }) => open
       // total/rows ride along so tests can read what the sheet would show.
       ? ReactActual.createElement(Pressable, {
-        accessibilityLabel: 'Confirm transfer',
-        onPress: onPay,
+        accessibilityLabel: quoteState === 'failed' ? 'Retry fee check' : 'Confirm transfer',
+        onPress: quoteState === 'failed' ? onRetryQuote : onPay,
         total,
         rows,
       } as React.ComponentProps<typeof Pressable> & { total: number; rows: [string, string][] })
@@ -455,7 +457,12 @@ describe('SendMoney recipient response binding', () => {
     act(() => tree.unmount());
   });
 
-  it('shows the bank fee and the total before a bank transfer is confirmed', async () => {
+  it('retries a missing bank fee before confirming and sends the reviewed total', async () => {
+    jest.useFakeTimers();
+    mockCharge.mockRejectedValueOnce(new Error('offline'));
+    mockAcquireSpendAttempt.mockResolvedValueOnce('bank-attempt');
+    mockSendBank.mockResolvedValueOnce({ pending: true });
+    mockClassifySpendResponse.mockReturnValueOnce('pending');
     loadBankCatalogue();
     mockResolveBank.mockResolvedValueOnce({ success: true, name: 'Fee Holder' });
     mockCharge.mockResolvedValueOnce({ success: true, fee: '10.75', total: '1010.75' });
@@ -474,10 +481,16 @@ describe('SendMoney recipient response binding', () => {
     await act(async () => { await pressText(tree, 'Bank A'); });
     await act(async () => { control(tree, 'Continue').props.onPress(); });
 
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Submit PIN' })).toHaveLength(0);
+    await act(async () => { control(tree, 'Retry fee check').props.onPress(); });
+    expect(mockCharge).toHaveBeenCalledTimes(2);
     expect(mockCharge).toHaveBeenCalledWith(1000, 'bank-a');
     const sheet = control(tree, 'Confirm transfer');
     expect(sheet.props.total).toBe(1010.75);
     expect(sheet.props.rows).toEqual(expect.arrayContaining([['Bank fee', '₦10.75']]));
+    await act(async () => { sheet.props.onPress(); jest.advanceTimersByTime(320); });
+    await act(async () => { await control(tree, 'Submit PIN').props.onPress(); });
+    expect(mockSendBank).toHaveBeenCalledWith(expect.objectContaining({ expected_total: '1010.75' }));
     act(() => tree.unmount());
   });
 

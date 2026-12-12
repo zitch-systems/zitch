@@ -124,7 +124,7 @@ const Exams = () => {
         const delivered = Array.isArray(res.pins)
           ? res.pins
           : (res.pins ? [res.pins] : []);
-        setPurchasedPins(delivered.map((value: unknown) => String(value)));
+        setPurchasedPins(delivered.map((value: unknown) => String(value ?? '').trim()).filter(Boolean));
         setStep(null);
         setDone(true);
         refreshBillRecents();
@@ -172,9 +172,11 @@ const Exams = () => {
     return (
       <Screen scroll={false}>
         <Receipt
-          title={pending ? 'Purchase processing' : recovered ? 'Earlier attempt confirmed' : 'PIN purchased'}
+          title={pending ? 'Purchase processing' : !purchasedPins.length ? 'Payment confirmed' : recovered ? 'Earlier attempt confirmed' : 'PIN purchased'}
           message={pending
             ? pendingMessage
+            : !purchasedPins.length
+              ? 'Your payment succeeded, but the PIN is missing from this receipt. Check History or contact support with the reference. Do not pay again.'
             : recovered
               ? 'This confirms your earlier exam PIN purchase. No new purchase was made. Start a new purchase to buy again.'
             : `Your ${exam.name} ${exam.description} (${qty}) purchase is complete. Keep your PIN details for use.`}
@@ -188,7 +190,7 @@ const Exams = () => {
           ]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
-          footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
+          footer={pending || !purchasedPins.length ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
           onDone={() => router.replace('/home')}
         />
       </Screen>

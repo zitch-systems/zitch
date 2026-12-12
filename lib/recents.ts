@@ -18,7 +18,7 @@ export const loadBillRecents = (force = false): Promise<BillRecents> => {
   const generation = getSessionGeneration();
   if (!force && cache && cache.generation === generation) return Promise.resolve(cache.value);
   if (!force && inflight && inflight.generation === generation) return inflight.promise;
-  const promise = recentsService.get().then((r) => {
+  const promise: Promise<BillRecents> = recentsService.get().catch(() => null).then((r) => {
     const value: BillRecents = r && r.success
       ? {
           phones: list(r.phones), meters: list(r.meters), smartcards: list(r.smartcards),
@@ -28,6 +28,11 @@ export const loadBillRecents = (force = false): Promise<BillRecents> => {
     // A sign-out while this was in flight must not leak the old list into the
     // next customer's session.
     if (generation !== getSessionGeneration()) return EMPTY_RECENTS;
+    // A refresh after a purchase supersedes an older list still in flight.
+    if (inflight?.promise !== promise) {
+      if (inflight?.generation === generation) return inflight.promise;
+      return cache?.generation === generation ? cache.value : EMPTY_RECENTS;
+    }
     if (r && r.success) cache = { generation, value };
     listeners.forEach((fn) => fn(value));
     return value;

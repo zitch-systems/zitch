@@ -300,3 +300,31 @@ it('retries JAMB verification without retyping the ID or submitting payment', as
   expect(mockSubmit).not.toHaveBeenCalled();
   act(() => tree.unmount());
 });
+
+it.each([BuyAirtime, BuyData])('uses a late wallet number and respects a ported number override', async (Component) => {
+  mockWallet.phoneNumber = '';
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Component />); });
+  mockWallet.phoneNumber = '+2348051234567';
+  await act(async () => { tree.update(<Component />); });
+  expect(control(tree, 'Phone number').props.value).toBe('08051234567');
+  const network = () => tree.root.findByType(jest.requireMock('@/components/design/billkit').NetworkCircles).props.value;
+  expect(network()).toBe('2');
+  await tap(tree, 'Airtel');
+  await type(tree, 'Phone number', '08051234568');
+  expect(network()).toBe('3');
+  expect(JSON.stringify(tree.toJSON())).toContain('ported');
+  act(() => tree.unmount());
+});
+
+it('shows recovery instructions for a settled exam transaction with no PIN', async () => {
+  mockSubmit.mockResolvedValue({ success: true, pins: [], reference: 'paid-exam' });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Exams />); });
+  await tap(tree, 'Authorize');
+  expect(mockReceipt).toHaveBeenLastCalledWith(expect.objectContaining({
+    status: 'Successful', reference: 'paid-exam', message: expect.stringContaining('Do not pay again'),
+  }));
+  expect(control(tree, 'Check transaction history')).toBeTruthy();
+  act(() => tree.unmount());
+});

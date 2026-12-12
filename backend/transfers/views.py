@@ -11,13 +11,14 @@ import re
 from django.db.models import F
 
 from common.http import (
-    MIN_TRANSFER, api, check_daily_limit, check_send_limits, fail, id_field, idempotent_replay, ok,
+    MIN_TRANSFER, api, check_confirmed_price, check_daily_limit, check_send_limits, fail, id_field, idempotent_replay, ok,
     parse_amount, require_user, spend_key, verify_transaction_pin,
 )
 from common.ratelimit import ratelimit
 from utility.providers import payout_resolve_account
 from wallet.models import Transaction
 from wallet.services import existing_for_key
+from wallet.transfer_fees import transfer_fee
 
 from .bank_aliases import aliases_for, short_name
 from .models import Bank
@@ -300,7 +301,6 @@ def transfer_charge(request):
     plus VAT, nothing for a transfer to another Wema account. Without ``bank`` the
     quote assumes another bank.
     """
-    from wallet.transfer_fees import transfer_fee
 
     amount = parse_amount(request.data.get("amount"))
     if amount is None:
@@ -390,9 +390,17 @@ def bank_transfer(request):
             status=409, code="account_mismatch", resolved_name=resolved_name)
     name = resolved_name or shown_name or "Bank recipient"
 
+    # Replays above keep their original outcome. Newer clients bind a new
+    # transfer to the total they reviewed, including the bank fee.
+    fee = None
+    if "expected_total" in data:
+        fee = transfer_fee(amount, bank.bank_code, bank.name)
+        error = check_confirmed_price(data, amount + fee, field="expected_total")
+        if error is not None:
+            return error
     try:
         txn = execute_payout(user, amount, acct, bank, name, note=note,
-                             idempotency_key=key, channel="app")
+                             idempotency_key=key, channel="app", fee=fee)
     except PayoutError as exc:
         if exc.kind == "duplicate":
             # Try to replay the original outcome (idempotent_replay returns ok(success=True, duplicate=True)).

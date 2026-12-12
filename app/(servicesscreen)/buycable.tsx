@@ -40,6 +40,7 @@ const BuyCable = () => {
   // The bank's charge on the package, debited with it (from the price quote).
   const [fee, setFee] = useState(0);
   const [quoteRevision, setQuoteRevision] = useState(0);
+  const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceFor, setPriceFor] = useState('');
   const [plans, setPlans] = useState<{ id: string; label: string; sub?: string; price: number }[]>([]);
   const [plansFor, setPlansFor] = useState('');
@@ -113,6 +114,7 @@ const BuyCable = () => {
     setPrice('');
     setFee(0);
     setPriceFor('');
+    setCheckingPrice(!!plan);
     if (!plan) return;
     const requestedFor = `${prov}|${plan}`;
     let current = true;
@@ -120,28 +122,34 @@ const BuyCable = () => {
       .then((r) => { if (r.ok === false) throw new Error('Catalogue unavailable'); return r.json(); })
       .then((res) => {
         if (current && res?.cable_plans_price != null) {
+          const rawFee = String(res.bank_fee ?? 0);
+          if (!/^\d+(?:\.\d{1,2})?$/.test(rawFee) || !Number.isFinite(Number(rawFee))) return;
           setPrice(String(res.cable_plans_price));
-          const charge = Number(res.bank_fee ?? 0);
-          setFee(Number.isFinite(charge) && charge > 0 ? charge : 0);
+          setFee(Number(rawFee));
           setPriceFor(requestedFor);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (current) setCheckingPrice(false); });
     return () => { current = false; };
   }, [prov, plan, quoteRevision]);
 
   const provider = PROVIDERS.find((p) => p.id === prov)!;
   const currentPlans = plansFor === prov ? plans : [];
   const planObj = currentPlans.find((p) => p.id === plan);
-  const currentPrice = priceFor === `${prov}|${plan}` ? price : '';
+  const planLabel = [planObj?.label, planObj?.sub].filter(Boolean).join(' · ') || '—';
+  const currentPrice = !checkingPrice && priceFor === `${prov}|${plan}` ? price : '';
   const amount = Number(currentPrice || 0);
-  const hasAuthoritativePrice = currentPrice !== '' && Number.isFinite(amount) && amount > 0;
+  const hasAuthoritativePrice = /^\d+(?:\.\d{1,2})?$/.test(currentPrice) && Number.isFinite(amount) && amount > 0;
   const bankFee = currentPrice !== '' ? fee : 0;
   const total = amount + bankFee;
   const validationKey = `${prov}|${iuc.trim()}`;
   const verifiedName = validatedFor === validationKey ? validatedName : '';
+  const quotedPlans = hasAuthoritativePrice
+    ? currentPlans.map((item) => item.id === plan ? { ...item, price: amount } : item)
+    : currentPlans;
   const valid = billPaymentsAvailable === true && iuc.length >= 8 && !!planObj && !!verifiedName && hasAuthoritativePrice && total <= balance;
-  const feeRows: [string, string][] = bankFee > 0 ? [['Package', money(amount)], ['Bank fee', money(bankFee)]] : [];
+  const feeRows: [string, string][] = bankFee > 0 ? [['Amount', money(amount)], ['Bank fee', money(bankFee)]] : [];
 
   // Auto-resolve the customer name once the smartcard reaches a plausible length
   // (most NUBAN-style IUCs are 10-11 digits). The manual button stays as a
@@ -289,7 +297,7 @@ const BuyCable = () => {
             : recovered
               ? 'This confirms your earlier subscription. No new subscription was purchased. Start a new purchase to subscribe again.'
             : `${provider.name} ${planObj?.label || ''} on ${iuc} is now active.`}
-          rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard / IUC', iuc], ['Plan', planObj?.label || '—'], ...feeRows, ['Total', money(total), true]]}
+          rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard / IUC', iuc], ['Plan', planLabel], ...feeRows, ['Total', money(total), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
           footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
@@ -335,9 +343,16 @@ const BuyCable = () => {
       ) : currentPlans.length === 0 ? (
         <View><Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>No bouquets available.</Text><Btn label="Retry plans" variant="outline" onPress={() => setCatalogueRevision((value) => value + 1)} /></View>
       ) : (
-        <PlanList plans={currentPlans} value={plan} onPick={setPlan} borderless />
+        <PlanList plans={quotedPlans} value={plan} onPick={setPlan} borderless />
       )}
-      {!!planObj && !hasAuthoritativePrice ? <View style={{ marginVertical: 12 }}><Text style={{ color: c.ink3, fontFamily: font.regular }}>A confirmed price is needed before payment.</Text><Btn label="Refresh price" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} /></View> : null}
+      {planObj && !hasAuthoritativePrice ? (
+        <View style={{ marginTop: 12, gap: 8 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.ink2, fontFamily: font.regular }}>
+            {checkingPrice ? 'Checking the price…' : 'We couldn’t confirm this price. Refresh it before paying.'}
+          </Text>
+          {!checkingPrice && <Btn label="Refresh price" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} />}
+        </View>
+      ) : null}
       <View style={{ height: 14 }} />
       {bankFee > 0 && amount > 0 ? (
         <Text style={{ color: c.ink3, fontFamily: font.regular, fontSize: 12.5, marginBottom: 4 }}>
@@ -355,7 +370,7 @@ const BuyCable = () => {
         title="Confirm subscription"
         total={total}
         balance={balance}
-        rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard', iuc], ['Plan', planObj?.label || '—'], ...feeRows]}
+        rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard', iuc], ['Plan', planLabel], ...feeRows]}
         onPay={() => { reviewedPayment.current = JSON.stringify([[prov, plan, iuc.trim()].join('|'), total]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 

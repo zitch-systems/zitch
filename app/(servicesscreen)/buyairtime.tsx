@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text } from 'react-native';
 import { pickContactPhone } from '@/lib/contacts';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -10,12 +10,12 @@ import { EP } from '@/lib/endpoints';
 import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
 import { ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
 import { NetworkCircles, NetDot, RecentField, AmountGrid, SectionTitle, NETWORK_LABELS, type RecentItem } from '@/components/design/billkit';
-import { useBillRecents, refreshBillRecents, shortDate, groupPhone, networkForPhone } from '@/lib/recents';
+import { refreshBillRecents, shortDate, groupPhone } from '@/lib/recents';
 import Receipt from '@/components/design/Receipt';
 import { notify } from '@/components/design/Notify';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
-import { purchasablePhoneNumber } from '@/lib/phone';
+import { useTopUpRecipient } from '@/hooks/useTopUpRecipient';
 import { normalizeAmountInput, MIN_AIRTIME } from '@/lib/amounts';
 
 const NETWORKS = [
@@ -35,30 +35,8 @@ const BuyAirtime = () => {
   const isCurrentSession = () => sessionGeneration.current === getSessionGeneration();
   const { balance, reload, billPaymentsAvailable, phoneNumber } = useWallet();
   const params = useLocalSearchParams<{ phone?: string }>();
-  const [phone, setPhone] = useState(() => purchasablePhoneNumber(params.phone) || purchasablePhoneNumber(phoneNumber));
-  const [net, setNet] = useState(() => networkForPhone(phone) || '1');
-  const phoneEdited = useRef(false);
-  // The network follows the number's prefix until the customer picks one
-  // themselves (numbers can be ported, so their choice always wins).
-  const netPicked = useRef(false);
-  const recents = useBillRecents();
-  const own = purchasablePhoneNumber(phoneNumber);
-  useEffect(() => {
-    if (!phoneEdited.current) setPhone((current) => current || own);
-  }, [own]);
-  const changePhone = (raw: string) => {
-    phoneEdited.current = true;
-    const next = purchasablePhoneNumber(raw) || raw.replace(/\D/g, '').slice(0, 15);
-    setPhone(next);
-    const known = recents.phones.find((r) => r.phone === next)?.network || networkForPhone(next);
-    if (known && !netPicked.current) setNet(known);
-  };
-  useEffect(() => {
-    // A number bought for before keeps the network it was bought on.
-    const known = recents.phones.find((r) => r.phone === phone)?.network;
-    if (known && !netPicked.current) setNet(known);
-  }, [recents, phone]);
-  const ownNet = recents.phones.find((r) => r.phone === own)?.network || networkForPhone(own);
+  const { recents, own, ownNet, phone, net, suggested, changePhone, pickNetwork, lockRecipient } =
+    useTopUpRecipient(phoneNumber, params.phone);
   const phoneItems: RecentItem[] = [
     ...(own ? [{ value: own, title: groupPhone(own), sub: [NETWORK_LABELS[ownNet], 'My number'].filter(Boolean).join(' · '), leading: <NetDot net={ownNet} size={34} /> }] : []),
     ...recents.phones.filter((r) => r.phone !== own).slice(0, 5).map((r) => ({
@@ -188,7 +166,7 @@ const BuyAirtime = () => {
       <Header title="Airtime" onBack={() => router.back()} />
 
       <SectionTitle>Select network</SectionTitle>
-      <NetworkCircles value={net} onPick={(id) => { netPicked.current = true; setNet(id); }} />
+      <NetworkCircles value={net} onPick={pickNetwork} />
 
       <RecentField
         label="Phone number"
@@ -201,6 +179,12 @@ const BuyAirtime = () => {
         anotherLabel="Use another number"
         tag={phone && phone === own ? 'My number' : undefined}
         leading={<NetDot net={net} size={30} />}
+        below={phone.length === 11 && suggested !== net ? (
+          <Text accessibilityLiveRegion="polite" style={{ color: c.ink2, fontFamily: font.regular, marginTop: 6 }}>
+            {suggested ? `Check the network. This number suggests ${NETWORK_LABELS[suggested]}. Keep ${network.name} if the number was ported.`
+              : `Check that ${network.name} is correct for this number.`}
+          </Text>
+        ) : undefined}
         format={groupPhone}
         maxLength={15}
         placeholder="0801 234 5678"
@@ -223,12 +207,13 @@ const BuyAirtime = () => {
       <BalanceHint amount={amount} balance={balance} min={MIN_AIRTIME} />
       {billPaymentsAvailable !== true ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Bill payments are currently unavailable. Refresh your wallet or try again later.</Text> : null}
 
-      <Btn label="Continue" disabled={!valid} onPress={() => setStep('confirm')} />
+      <Btn label="Continue" disabled={!valid} onPress={() => { lockRecipient(); setStep('confirm'); }} />
 
       <ConfirmSheet
         open={step === 'confirm'}
         onClose={() => setStep(null)}
         title="Confirm airtime"
+        productIcon={network.logo}
         total={amount}
         balance={balance}
         rows={[['Network', network.name], ['Phone', phone], ['Amount', money(amount)]]}
