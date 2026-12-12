@@ -135,7 +135,22 @@ async function refreshSession(generation: number): Promise<RefreshOutcome> {
  * `common.http.resolve_token`). Returns the raw Response so callers keep using
  * `res.ok` and `await res.json()`.
  */
-export async function apiPost(path: string, body: Record<string, any> = {}, timeoutMs = 30000): Promise<Response> {
+export type ApiOptions = {
+  /**
+   * A request the app makes on its own (a status poll), not one the customer
+   * caused. Its response does not count as activity, so a screen left open on a
+   * poll still reaches the idle lock instead of holding the session open forever.
+   */
+  background?: boolean;
+};
+
+export async function apiPost(
+  path: string,
+  body: Record<string, any> = {},
+  timeoutMs = 30000,
+  options: ApiOptions = {},
+): Promise<Response> {
+  const countsAsActivity = !options.background;
   const generation = getSessionGeneration();
   const token = await getToken();
   if (generation !== getSessionGeneration()) throw new Error('Session changed');
@@ -154,11 +169,11 @@ export async function apiPost(path: string, body: Record<string, any> = {}, time
       const retried = await sendAuthed(path, body, timeoutMs, renewedToken, generation);
       if (generation !== getSessionGeneration()) throw new Error('Session changed');
       if (retried.status === 401) await onSessionExpired(generation);
-      else void touchActivity();
+      else if (countsAsActivity) void touchActivity();
       return sessionBoundResponse(retried, generation);
     }
     if (outcome === 'rejected') await onSessionExpired(generation);
-  } else if (token) {
+  } else if (token && countsAsActivity) {
     void touchActivity();
   }
   return sessionBoundResponse(res, generation);
@@ -205,7 +220,12 @@ async function sendAuthed(path: string, body: Record<string, any>, timeoutMs: nu
  * empty 502/504), a network failure, or a timeout/abort all degrade to a uniform
  * { success:false, message } shape so callers' `success`/`message` checks keep
  * working and no screen hangs waiting on a promise that never settles. */
-export async function apiJson<T = any>(path: string, body: Record<string, any> = {}, timeoutMs = 30000): Promise<T> {
+export async function apiJson<T = any>(
+  path: string,
+  body: Record<string, any> = {},
+  timeoutMs = 30000,
+  options: ApiOptions = {},
+): Promise<T> {
   // `offline: true` distinguishes "the request/reply never completed — delivery
   // unknown" from a definitive backend rejection. Money screens use it to KEEP
   // their idempotency key, so a user retry replays server-side instead of
@@ -213,7 +233,7 @@ export async function apiJson<T = any>(path: string, body: Record<string, any> =
   const offline = { success: false, offline: true, message: 'Service temporarily unavailable. Please try again.' } as T;
   const generation = getSessionGeneration();
   try {
-    const res = await apiPost(path, body, timeoutMs);
+    const res = await apiPost(path, body, timeoutMs, options);
     const text = await res.text();
     if (generation !== getSessionGeneration()) return offline;
     try {

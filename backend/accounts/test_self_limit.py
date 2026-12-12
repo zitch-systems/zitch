@@ -113,6 +113,24 @@ class SetTransactionLimitEndpointTests(TestCase):
         self.assertIsNone(self.user.self_txn_limit)
         self.assertEqual(self.user.transaction_limit, Decimal("200000"))
 
+    def test_a_numeric_zero_freezes_spending_rather_than_removing_the_limit(self):
+        # JSON 0 is falsy: `str(value or "")` turned it into "" = "remove the limit",
+        # the exact opposite of what a customer freezing their spending asked for.
+        self.user.self_txn_limit = Decimal("1000")
+        self.user.save(update_fields=["self_txn_limit"])
+        r = self._post("/api/limits/transaction/", limit=0, pin="123456")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.self_txn_limit, Decimal("0"))
+        self.assertEqual(self.user.transaction_limit, Decimal("0"))
+        self.assertEqual(r.json()["self_txn_limit"], "0")
+
+    def test_a_numeric_amount_is_accepted(self):
+        r = self._post("/api/limits/transaction/", limit=25000, pin="123456")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.self_txn_limit, Decimal("25000"))
+
     def test_a_comma_formatted_amount_is_accepted(self):
         r = self._post("/api/limits/transaction/", limit="50,000", pin="123456")
         self.assertEqual(r.status_code, 200, r.content)

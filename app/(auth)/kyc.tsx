@@ -229,14 +229,14 @@ const Kyc = () => {
     }
   }, [params.pending_identity, params.pending_otp_destination, params.pending_tracking_id]);
 
-  const load = useCallback(async (): Promise<Status | null> => {
+  const load = useCallback(async (options?: { background?: boolean }): Promise<Status | null> => {
     const request = ++loadGeneration.current;
     const current = () => mounted.current && screenGeneration === getSessionGeneration() && request === loadGeneration.current;
     try {
       const t = await getToken();
       if (!current()) return null;
       if (!t) throw new Error('Session unavailable');
-      const res = await kycService.getStatus();
+      const res = await kycService.getStatus(options);
       if (!current()) return null;
       if (res.success) {
         setStatus(res);
@@ -318,7 +318,8 @@ const Kyc = () => {
   const waitingForAccount = onboarding && !!status?.bvn_verified && status?.has_wema_account === false;
   useEffect(() => {
     if (!waitingForAccount) return;
-    const timer = setInterval(() => { void load(); }, 3000);
+    // A background poll: it must not reset the idle lock every 3 seconds.
+    const timer = setInterval(() => { void load({ background: true }); }, 3000);
     return () => clearInterval(timer);
   }, [waitingForAccount, load]);
 

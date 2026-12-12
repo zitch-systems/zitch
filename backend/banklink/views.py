@@ -831,8 +831,10 @@ def webhook(request):
     elif "account" in etype and ("connected" in etype or "updated" in etype):
         account_id = (_callback_reference(data.get("id"))
                       or _callback_reference(data.get("account")))
-        LinkedBankAccount.objects.filter(mono_account_id=account_id).update(
-            status=LinkedBankAccount.ACTIVE)
+        # An unlinked account stays unlinked: Mono keeps emitting account events after
+        # the user removed it here, and they must not bring it back.
+        LinkedBankAccount.objects.filter(mono_account_id=account_id).exclude(
+            status=LinkedBankAccount.UNLINKED).update(status=LinkedBankAccount.ACTIVE)
         log.info("mono_account_event=%s acct=%s", etype, account_id)
         return _logged_webhook_response(
             request, ok(status=True), event=event,

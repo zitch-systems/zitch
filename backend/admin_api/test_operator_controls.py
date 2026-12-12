@@ -259,8 +259,10 @@ class MakerCheckerTests(TestCase):
 
     def test_an_over_cap_credit_is_held_and_credits_nothing(self):
         res = self._credit(self.maker, Decimal("900000"))
-        self.assertEqual(res.status_code, 200)
+        # Accepted, not performed: a real HTTP 202, not a "status": 202 body key.
+        self.assertEqual(res.status_code, 202)
         body = res.json()
+        self.assertNotIn("status", body)
         self.assertTrue(body["pending_approval"])
         self.assertEqual(self._balance(), Decimal("0"))
         req = ApprovalRequest.objects.get(pk=body["approval_id"])

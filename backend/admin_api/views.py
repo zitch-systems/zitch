@@ -15,7 +15,7 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from common.http import fail, ok, parse_json_object, resolve_token
+from common.http import fail, ok, parse_json_object, resolve_token, text_field
 from common.ratelimit import ratelimit
 
 from .auth import ROLES, staff_endpoint, staff_role, audit, CAN
@@ -388,8 +388,10 @@ def login(request):
     from common.ratelimit import clear_login_failures, login_locked, note_login_failure
     from whatsapp.ops import record_audit
 
-    ident = (data.get("username") or data.get("email") or "").strip()
-    password = data.get("password") or ""
+    # text_field, not .get(): a JSON number or object here raised on .strip() /
+    # make_password and answered an HTML 500 instead of the normal 400/401.
+    ident = (text_field(data, "username") or text_field(data, "email")).strip()
+    password = text_field(data, "password")
     if not ident or not password:
         return fail("Username and password are required")
     # Per-account lockout on top of the per-IP ratelimit: a rotating-IP brute
@@ -418,7 +420,7 @@ def login(request):
     # Second factor. Checked AFTER the password and the staff gate, so a wrong
     # password and a missing code are indistinguishable from outside — otherwise this
     # endpoint would confirm which identifiers are real operator accounts.
-    mfa_error = _mfa_login_error(user, data.get("code") or data.get("mfa_code") or "")
+    mfa_error = _mfa_login_error(user, text_field(data, "code") or text_field(data, "mfa_code"))
     if mfa_error is not None:
         note_login_failure("admin", ident)
         record_audit("admin.login_mfa_failed", target=mask_pii(ident), actor_type="system")
@@ -629,7 +631,7 @@ def setting_update(request):
     """POST {key, value} — flip a runtime SystemSetting (incl. the AI kill switch)."""
     from whatsapp.models import SystemSetting
 
-    key = (request.data.get("key") or "").strip()
+    key = text_field(request.data, "key").strip()
     value = request.data.get("value")
     allowed = {k for k, _, _ in SETTING_DEFS}
     if key not in allowed:
@@ -649,7 +651,7 @@ def user_status(request):
     u = _get_user(request.data.get("uid"))
     if u is None:
         return fail("User not found", status=404)
-    status = (request.data.get("status") or "").strip()
+    status = text_field(request.data, "status").strip()
     if status not in ("active", "frozen"):
         return fail("status must be active or frozen")
     before = "active" if u.is_active else "frozen"
@@ -722,7 +724,7 @@ def txn_flag(request):
     from wallet.models import Transaction
     from wallet.services import merge_transaction_meta
 
-    ref = (request.data.get("ref") or "").strip()
+    ref = text_field(request.data, "ref").strip()
     flagged = bool(request.data.get("flagged", True))
     t = Transaction.objects.filter(reference=ref).first()
     if t is None:
@@ -753,7 +755,7 @@ def card_freeze(request):
         card = VirtualCard.objects.get(pk=int(raw.removeprefix("cd_")))
     except (VirtualCard.DoesNotExist, TypeError, ValueError):
         return fail("Card not found", status=404)
-    status = (request.data.get("status") or "").strip()
+    status = text_field(request.data, "status").strip()
     if status not in (VirtualCard.ACTIVE, VirtualCard.FROZEN):
         return fail("status must be active or frozen")
     # Freeze/unfreeze at the ISSUER first (same as the user-facing
@@ -774,8 +776,8 @@ def wa_handover(request):
     """POST {msisdn, mode: human|bot} — take over / return a WhatsApp conversation."""
     from whatsapp.models import ConversationState
 
-    msisdn = (request.data.get("msisdn") or "").strip()
-    mode = (request.data.get("mode") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
+    mode = text_field(request.data, "mode").strip()
     if mode not in ("human", "bot"):
         return fail("mode must be human or bot")
     cs = ConversationState.for_msisdn(msisdn)
@@ -821,7 +823,7 @@ def txn_requery(request):
     from wallet.models import Transaction
     from wallet.services import is_bank_payout, is_vas_purchase, settle_or_refund
 
-    ref = (request.data.get("ref") or "").strip()
+    ref = text_field(request.data, "ref").strip()
     txn = Transaction.objects.filter(reference=ref).first()
     if txn is None:
         return fail("Transaction not found", status=404)
@@ -865,7 +867,7 @@ def fx_corridor(request):
     settlement-blocked in code and can't be enabled from here."""
     from whatsapp.models import SystemSetting
 
-    ccy = (request.data.get("currency") or "").upper()
+    ccy = text_field(request.data, "currency").upper()
     if ccy not in ("USD", "GBP", "CAD", "CNY") or ccy == "CNY":
         return fail("Corridor not toggleable" if ccy == "CNY" else "Unknown corridor")
     enabled = bool(request.data.get("enabled"))
@@ -883,7 +885,7 @@ def loan_remind(request):
     from whatsapp.models import WhatsAppLink
     from whatsapp.router import reply as wa_send
 
-    ref = (request.data.get("ref") or "").strip()
+    ref = text_field(request.data, "ref").strip()
     loan = Loan.objects.select_related("user").filter(reference=ref).first()
     if loan is None:
         return fail("Loan not found", status=404)
@@ -936,7 +938,7 @@ def wa_conv_ai(request):
     """POST {msisdn, enabled} — toggle the AI layer for one conversation."""
     from whatsapp.models import ConversationState
 
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
     if not msisdn:
         return fail("msisdn required")
     cs = ConversationState.for_msisdn(msisdn)
@@ -953,8 +955,8 @@ def wa_reply(request):
     """POST {msisdn, text} — send an agent reply into a WhatsApp conversation."""
     from whatsapp.router import reply as wa_send
 
-    msisdn = (request.data.get("msisdn") or "").strip()
-    text = (request.data.get("text") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
+    text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")
     result = wa_send(msisdn, text)
@@ -1035,7 +1037,7 @@ def user_detail(request):
 def user_search(request):
     """POST {q} — server-side user search across name/username/email/phone
     (bootstrap carries only the newest 300)."""
-    q = (request.data.get("q") or "").strip()
+    q = text_field(request.data, "q").strip()
     User = request.staff.__class__
     qs = User.objects.all().order_by("-date_joined")
     if q:
@@ -1057,9 +1059,9 @@ def txn_search(request):
     only the newest 150). Filters mirror the portal's chips."""
     from wallet.models import Transaction
 
-    q = (request.data.get("q") or "").strip()
-    typ = (request.data.get("type") or "all").lower()
-    status = (request.data.get("status") or "all").lower()
+    q = text_field(request.data, "q").strip()
+    typ = (text_field(request.data, "type") or "all").lower()
+    status = (text_field(request.data, "status") or "all").lower()
     qs = Transaction.objects.all().order_by("-created")
     if typ != "all":
         if typ == "fx":
@@ -1088,7 +1090,7 @@ def audit_search(request):
     """POST {q} — search the full append-only audit log (bootstrap carries 100)."""
     from whatsapp.models import AuditLog
 
-    q = (request.data.get("q") or "").strip()
+    q = text_field(request.data, "q").strip()
     qs = AuditLog.objects.all()
     if q:
         qs = qs.filter(Q(action__icontains=q) | Q(target__icontains=q) | Q(actor_id__icontains=q))
@@ -1143,7 +1145,7 @@ def wallet_credit(request):
     amount = parse_amount(request.data.get("amount"))
     if amount is None:
         return fail("Enter a valid amount")
-    reason = (request.data.get("reason") or "").strip()
+    reason = text_field(request.data, "reason").strip()
     if len(reason) < 5:
         return fail("A reason (min 5 characters) is required for manual credits")
     # Bound insider/abuse risk on the highest-value operator action: a per-credit
@@ -1167,14 +1169,17 @@ def wallet_credit(request):
         req = approvals.submit(
             "wallet.credit",
             payload={"uid": u.id, "amount": str(amount), "reason": reason,
-                     "idempotency_key": (request.data.get("idempotency_key") or "")},
+                     "idempotency_key": text_field(request.data, "idempotency_key")},
             requested_by=request.staff, reason=reason)
         audit(request, "wallet.manual_credit_requested", target=f"u_{u.id}",
               after={"amount": str(amount), "reason": reason, "approval_id": req.pk})
-        return ok(pending_approval=True, approval_id=req.pk, uid=u.id, amount=str(amount),
+        response = ok(pending_approval=True, approval_id=req.pk, uid=u.id, amount=str(amount),
                   message=("Above your single-credit limit — sent to a second operator "
-                           "for approval. Nothing has been credited yet."),
-                  status=202)
+                           "for approval. Nothing has been credited yet."))
+        # ok() puts keyword args in the body; the HTTP status is set here, as
+        # wa_broadcast does: "accepted, not performed" is what 202 means.
+        response.status_code = 202
+        return response
 
     return _perform_manual_credit(
         user=u, amount=amount, reason=reason,
@@ -1355,10 +1360,10 @@ def reversal_resolution(request):
                                  reversal_quarantine_evidence)
     from whatsapp.models import ApprovalRequest
 
-    reference = str(request.data.get("reference") or "").strip()
-    evidence_reference = str(request.data.get("evidence_reference") or "").strip()
-    disposition = str(request.data.get("disposition") or "").strip()
-    reason = str(request.data.get("reason") or "").strip()
+    reference = text_field(request.data, "reference").strip()
+    evidence_reference = text_field(request.data, "evidence_reference").strip()
+    disposition = text_field(request.data, "disposition").strip()
+    reason = text_field(request.data, "reason").strip()
     if disposition not in REVERSAL_RESOLUTION_DISPOSITIONS:
         return fail("Choose a valid reversal-resolution disposition")
     if len(reason) < 12:
@@ -1621,11 +1626,11 @@ def card_funding_resolution(request):
     from wallet.models import Transaction
     from whatsapp.models import ApprovalRequest
 
-    reference = str(request.data.get("reference") or "").strip()
-    disposition = str(request.data.get("disposition") or "").strip()
-    reason = str(request.data.get("reason") or "").strip()
-    evidence_reference = str(
-        request.data.get("evidence_reference") or ""
+    reference = text_field(request.data, "reference").strip()
+    disposition = text_field(request.data, "disposition").strip()
+    reason = text_field(request.data, "reason").strip()
+    evidence_reference = text_field(
+        request.data, "evidence_reference"
     ).strip()[:160]
     if disposition not in CARD_FUNDING_DISPOSITIONS:
         return fail("Choose a valid card-funding disposition")
@@ -1734,11 +1739,11 @@ def funding_resolution(request):
                                  hold_funding_review)
     from whatsapp.models import ApprovalRequest
 
-    reference = str(request.data.get("reference") or "").strip()
-    disposition = str(request.data.get("disposition") or "").strip()
-    reason = str(request.data.get("reason") or "").strip()
-    evidence_reference = str(
-        request.data.get("evidence_reference") or ""
+    reference = text_field(request.data, "reference").strip()
+    disposition = text_field(request.data, "disposition").strip()
+    reason = text_field(request.data, "reason").strip()
+    evidence_reference = text_field(
+        request.data, "evidence_reference"
     ).strip()[:160]
     if disposition not in FUNDING_REVIEW_DISPOSITIONS:
         return fail("Choose a valid funding-resolution disposition")
@@ -1982,7 +1987,7 @@ def mfa_enroll(request):
     row = OperatorTotp.objects.filter(user=request.staff).first()
     if row and row.confirmed:
         from accounts.totp import verify
-        code = (request.data.get("code") or "")
+        code = text_field(request.data, "code")
         step = verify(row.plaintext_secret(), code, after_step=row.last_step)
         if step is None:
             return fail("Enter a current code from your existing authenticator to replace it.",
@@ -2015,7 +2020,7 @@ def mfa_confirm(request):
     row = OperatorTotp.objects.filter(user=request.staff).first()
     if row is None:
         return fail("Start enrolment first", status=400, code="not_enrolled")
-    step = verify(row.plaintext_secret(), request.data.get("code") or "",
+    step = verify(row.plaintext_secret(), text_field(request.data, "code"),
                   after_step=row.last_step)
     if step is None:
         return fail("That code is not valid. Check your device clock and try the next code.",
@@ -2046,7 +2051,7 @@ def mfa_disable(request):
     row = OperatorTotp.objects.filter(user=request.staff, confirmed=True).first()
     if row is None:
         return ok(success=True, message="Two-factor authentication was not enabled.")
-    if verify(row.plaintext_secret(), request.data.get("code") or "",
+    if verify(row.plaintext_secret(), text_field(request.data, "code"),
               after_step=row.last_step) is None:
         return fail("Enter a current code to turn two-factor off.", status=403,
                     code="mfa_invalid")

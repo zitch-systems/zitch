@@ -124,7 +124,7 @@ class UserAdmin(BaseUserAdmin):
         which is why erase_user_data pseudonymises rather than deletes.
         """
         from compliance.models import DataSubjectRequest
-        from compliance.services import erase_user_data
+        from compliance.services import ErasureBlocked, erase_user_data
 
         for user in queryset:
             req = (DataSubjectRequest.objects
@@ -146,7 +146,12 @@ class UserAdmin(BaseUserAdmin):
             # Captured before the erasure: afterwards there is nothing left to derive it
             # from, and the request has to stay traceable to the person it concerned.
             label = user.email or user.phone or user.username or f"u_{user.pk}"
-            outcome = erase_user_data(user)
+            try:
+                outcome = erase_user_data(user)
+            except ErasureBlocked as exc:
+                # Nothing changed; the request stays open until these are settled.
+                self.message_user(request, f"{user}: {exc}", messages.ERROR)
+                continue
             req.subject_label = req.subject_label or label
             req.outcome = outcome
             req.status = DataSubjectRequest.COMPLETED

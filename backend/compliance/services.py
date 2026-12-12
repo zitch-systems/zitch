@@ -259,7 +259,72 @@ ERASE_FIELDS = ("first_name", "last_name", "email", "phone", "address", "avatar"
                 "bvn_last4", "nin_last4", "id_document_type")
 
 
+class ErasureBlocked(Exception):
+    """The subject still has money or obligations on the platform, so erasing them now
+    would strand it: the account is deactivated and the identifiers needed to return the
+    funds (or chase the debt) are gone. Nothing has been changed when this is raised.
+
+    `blockers` lists each reason, for the operator to resolve before retrying.
+    """
+
+    def __init__(self, blockers):
+        self.blockers = list(blockers)
+        super().__init__("Erasure refused — settle these first: " + "; ".join(self.blockers))
+
+
+def erasure_blockers(user):
+    """Everything that makes erasing `user` unsafe right now. Empty list = clear.
+
+    Read-only and local: no provider is called. An erasure deactivates the account and
+    clears the identifiers a refund, payout or collection would need, so any balance,
+    in-flight transaction, open loan, unpaid savings plan or live card has to be settled
+    first.
+    """
+    from cards.models import VirtualCard
+    from loans.models import Loan
+    from savings.models import FixedSave
+    from wallet.models import CurrencyWallet, Transaction, Wallet
+
+    blockers = []
+    wallet = Wallet.objects.filter(user=user).first()
+    if wallet is not None and wallet.balance != 0:
+        blockers.append(f"NGN wallet balance is {wallet.balance}")
+    for cw in CurrencyWallet.objects.filter(user=user).exclude(balance=0).order_by("currency"):
+        blockers.append(f"{cw.currency} wallet balance is {cw.balance}")
+    pending = Transaction.objects.filter(
+        user=user, transaction_status=Transaction.PENDING).count()
+    if pending:
+        blockers.append(f"{pending} pending transaction(s)")
+    loans = Loan.objects.filter(user=user, status=Loan.ACTIVE).count()
+    if loans:
+        blockers.append(f"{loans} open loan(s)")
+    # A matured plan is still owed until it has actually been paid out.
+    plans = FixedSave.objects.filter(user=user, paid_out=False).count()
+    if plans:
+        blockers.append(f"{plans} savings plan(s) not yet paid out")
+    for card in VirtualCard.objects.filter(user=user):
+        if card.status != VirtualCard.FROZEN:
+            blockers.append(f"virtual card ••{card.last4} is {card.status} (freeze it first)")
+        if card.balance != 0:
+            blockers.append(f"virtual card ••{card.last4} holds {card.balance}")
+    return blockers
+
+
 def erase_user_data(user, *, actor=None, note=""):
+    """Pseudonymise `user` — refusing with ErasureBlocked while money is still owed either
+    way (see erasure_blockers). The check and the erasure run under the wallet row lock,
+    so a credit cannot land between "balance is 0" and "account deactivated".
+    """
+    from django.db import transaction
+
+    from wallet.models import Wallet
+
+    with transaction.atomic():
+        list(Wallet.objects.select_for_update().filter(user=user).values_list("pk", flat=True))
+        return _erase_user_data(user, actor=actor, note=note)
+
+
+def _erase_user_data(user, *, actor=None, note=""):
     """Pseudonymise `user` and record exactly what was cleared and what was kept.
 
     Not a delete. Deleting the row would take the ledger with it (or orphan it), and the
@@ -274,6 +339,12 @@ def erase_user_data(user, *, actor=None, note=""):
     from banklink.models import LinkedBankAccount
     from whatsapp.models import WhatsAppLink
     from whatsapp.ops import record_audit
+
+    # Refuse before touching anything: an erasure that strands a balance or a debt is
+    # not recoverable — the identifiers needed to settle it are what it clears.
+    blockers = erasure_blockers(user)
+    if blockers:
+        raise ErasureBlocked(blockers)
 
     pseudonym = f"erased-{user.pk}"
     cleared = {}
