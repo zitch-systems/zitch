@@ -83,6 +83,8 @@ class Command(BaseCommand):
                   level="error" if last else "warning",
                   job=job.name, exit_code=code, attempt=attempt,
                   timed_out=code == schedule.TIMED_OUT,
+                  # A hang after a plain failure is a new incident, not a repeat.
+                  dedupe=f"{code}:{code == schedule.TIMED_OUT}",
                   next="its next slot" if last else "the next run")
         if problems and alarm:
             self.stderr.write("schedule: a job failed and no operator alert channel is "

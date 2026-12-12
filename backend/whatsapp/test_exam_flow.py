@@ -59,3 +59,62 @@ class WhatsAppExamPinTests(TestCase):
         self.assertIn("successful", str(outcome))
         self.assertIn("WAEC-ABC-123", str(receipt.call_args))
         purchase.assert_called_once()
+
+    @patch.object(router, "reply")
+    def test_jamb_asks_for_and_checks_the_profile_id(self, reply):
+        from exams import views as exam_rules
+
+        self.product.active = False
+        self.product.save()
+        ExamProduct.objects.create(code="jamb", name="JAMB", description="UTME PIN",
+                                   price=Decimal("6200"), service_id="jamb", active=True)
+        router._start_exam(self.user, MSISDN)
+        pa = PendingAction.objects.get(msisdn=MSISDN)
+        with patch.object(exam_rules.vtpass, "selected", return_value=True), \
+             patch.object(exam_rules, "vtu_verify_customer",
+                          return_value={"success": True}) as verify:
+            router._advance_exam(pa, self.user, MSISDN, "1")
+            pa.refresh_from_db()
+            self.assertEqual(pa.state, "profile")
+            router._advance_exam(pa, self.user, MSISDN, "12345")
+            pa.refresh_from_db()
+            self.assertEqual(pa.state, "profile")
+            router._advance_exam(pa, self.user, MSISDN, "1234567890")
+            pa.refresh_from_db()
+        verify.assert_called_once_with("jamb", "1234567890")
+        # One PIN per candidate: no quantity question.
+        self.assertEqual(pa.state, "phone")
+        self.assertEqual(pa.payload["quantity"], 1)
+        router._advance_exam(pa, self.user, MSISDN, "me")
+        pa.refresh_from_db()
+        self.assertEqual(pa.payload["meta"]["profile_id"], "1234567890")
+
+    @patch.object(router, "reply")
+    def test_waec_registration_on_vtpass_is_one_pin(self, reply):
+        from exams import views as exam_rules
+
+        router._start_exam(self.user, MSISDN)
+        pa = PendingAction.objects.get(msisdn=MSISDN)
+        with patch.object(exam_rules.vtpass, "selected", return_value=True):
+            router._advance_exam(pa, self.user, MSISDN, "1")
+            pa.refresh_from_db()
+        self.assertEqual(pa.state, "phone")
+        self.assertEqual(pa.payload["quantity"], 1)
+
+    @patch.object(router, "reply_receipt")
+    @patch.object(router, "vtu_purchase", return_value={"success": True, "pins": ["J-1"]})
+    def test_jamb_purchase_sends_the_profile_id(self, purchase, receipt):
+        pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="exam", state="pin",
+            payload={
+                "pin_attempts": 0, "exam_code": "jamb", "exam_name": "JAMB",
+                "description": "UTME PIN", "service_id": "jamb", "profile_id": "1234567890",
+                "quantity": 1, "phone": self.user.phone, "unit_price": "3500.00",
+                "amount": "3500.00", "meta": {"exam": "jamb"},
+            },
+            expires_at=router.timezone.now() + router.FLOW_TTL,
+        )
+        router._exec_exam(pa, self.user, MSISDN)
+        body = purchase.call_args.args[1]
+        self.assertEqual(body["billersCode"], "1234567890")
+        self.assertEqual(body["profile_id"], "1234567890")

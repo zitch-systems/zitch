@@ -642,6 +642,11 @@ def loan_remind(request):
 @api
 @require_cap("money")
 def maturities_run(request):
+    from common.products import product_available, unavailable_response
+
+    # Pay-out refuses while savings is unavailable; say so rather than 500.
+    if not product_available("savings"):
+        return unavailable_response("savings")
     n = run_maturities_service()
     record_audit("recon.maturities_run", actor=request.user_obj, after={"paid_out": n})
     return ok(success=True, paid_out=n)

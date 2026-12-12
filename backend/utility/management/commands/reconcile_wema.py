@@ -729,10 +729,11 @@ class Command(BaseCommand):
         # scheduled run. A successful process exit must not hide known gaps in
         # statement coverage or overdue money movements. Never infer a refund
         # or clear a financial hold just to make this operational signal green.
-        if ((scanned and fetch_failures == scanned) or
-            (options.get("fail_incomplete") and any((
+        # A full outage is already paged above (and fetch_failures is in this
+        # list), so it fails the run only when no alert channel exists.
+        if options.get("fail_incomplete") and any((
                 fetch_failures, history_blocked, history_backlog, pnd_failures,
                 recovery_failures, identity_pending, status_failures, vas_status_failures, address_failures,
-                stuck, quarantined, unmatched, card_stuck, vas_stuck)))):
+                stuck, quarantined, unmatched, card_stuck, vas_stuck)):
             self.stderr.write("Wema reconcile: INCOMPLETE; financial review or provider recovery required.")
             raise SystemExit(1)

@@ -15,7 +15,7 @@ from datetime import timedelta
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.db import IntegrityError, connections, transaction as db_transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from .models import Broadcast, BroadcastRecipient, WaMessageLog
@@ -340,10 +340,18 @@ def _inbound_concurrency() -> int:
 def process_inbound_batch(limit=20) -> int:
     now = timezone.now()
     stale = now - INBOUND_LEASE
+    # Only each sender's oldest unprocessed message is claimable (_claim_inbound
+    # refuses the rest as sender_busy). Selecting later rows let one sender's
+    # backlog fill every batch and starve everyone else's replies.
+    earlier_same_sender = WaMessageLog.objects.filter(
+        direction=WaMessageLog.IN, processed_at__isnull=True,
+        msisdn=OuterRef("msisdn"),
+    ).filter(Q(created__lt=OuterRef("created"))
+             | Q(created=OuterRef("created"), pk__lt=OuterRef("pk")))
     ids = list(
         WaMessageLog.objects.filter(
             direction=WaMessageLog.IN, processed_at__isnull=True,
-        ).filter(
+        ).filter(~Exists(earlier_same_sender)).filter(
             # Rows still under the attempt budget, OR a row that was claimed for
             # its FINAL attempt and never finished. _claim_inbound increments the
             # counter and commits BEFORE the work runs, so a hard kill (deploy,

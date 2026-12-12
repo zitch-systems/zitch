@@ -176,7 +176,8 @@ def debit_transfer_fee(user, payout, fee: Decimal):
 def settle_transfer_fee(payout) -> str:
     """Make the fee row follow its transfer. Idempotent; safe from any route.
 
-    Returns "none" (no fee), "confirmed", "released", "held" or "unchanged".
+    Returns "none" (no fee), "confirmed", "recharged", "short", "released", "held"
+    or "unchanged".
     """
     from wallet.models import Transaction, Wallet
     from wallet.services import _active_reversal_quarantine
@@ -194,6 +195,25 @@ def settle_transfer_fee(payout) -> str:
             fee_row.transaction_status = Transaction.SUCCESS
             fee_row.save(update_fields=["transaction_status"])
             return "confirmed"
+        if fee_row.transaction_status == Transaction.FAILED:
+            # The transfer was refunded (fee released with it) and later proved
+            # delivered: the bank charged the fee, so the ledger takes it back,
+            # mirroring the release exactly once by flipping the same row.
+            wallet = Wallet.objects.select_for_update().get(user_id=payout.user_id)
+            if wallet.balance < fee_row.amount:
+                log.error("transfer_fee_recharge_short payout=%s fee=%s",
+                          payout.reference, fee_row.amount)
+                from utility.alerts import alert
+                alert("Transfer confirmed delivered after refund, but the balance cannot "
+                      "cover its fee", level="error", reference=payout.reference,
+                      user_id=payout.user_id, fee=str(fee_row.amount))
+                return "short"
+            wallet.balance -= fee_row.amount
+            wallet.save(update_fields=["balance", "updated"])
+            fee_row.transaction_status = Transaction.SUCCESS
+            fee_row.save(update_fields=["transaction_status"])
+            log.info("transfer_fee_recharged payout=%s fee=%s", payout.reference, fee_row.amount)
+            return "recharged"
         return "unchanged"
     if payout.transaction_status == Transaction.FAILED:
         if fee_row.transaction_status in (Transaction.PENDING, Transaction.SUCCESS):
