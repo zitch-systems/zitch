@@ -109,9 +109,15 @@ def pay_out(plan: FixedSave) -> FixedSave | None:
     return plan
 
 
+#: Plans a maturity sweep may pay. Payment is decided by ``paid_out``, not by
+#: status: a plan marked MATURED by hand but never credited is still owed.
+PAYABLE_STATUSES = (FixedSave.ACTIVE, FixedSave.MATURED)
+
+
 def run_maturities() -> int:
-    """Pay out every active plan whose maturity date has passed. Returns count."""
-    due = FixedSave.objects.filter(status=FixedSave.ACTIVE, paid_out=False, matures_at__lte=timezone.now())
+    """Pay out every unpaid plan whose maturity date has passed. Returns count."""
+    due = FixedSave.objects.filter(status__in=PAYABLE_STATUSES, paid_out=False,
+                                   matures_at__lte=timezone.now())
     n = 0
     for plan in due:
         if _pay_out_or_hold(plan):
@@ -139,5 +145,6 @@ def settle_user_maturities(user) -> int:
     cron service. `run_maturities` still sweeps everyone (e.g. users who never
     open the app) when run on a paid plan.
     """
-    due = user.savings.filter(status=FixedSave.ACTIVE, paid_out=False, matures_at__lte=timezone.now())
+    due = user.savings.filter(status__in=PAYABLE_STATUSES, paid_out=False,
+                              matures_at__lte=timezone.now())
     return sum(1 for plan in due if _pay_out_or_hold(plan))

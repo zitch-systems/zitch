@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Max, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -209,7 +209,10 @@ def _txn_type(service: str) -> str:
 def summary(request):
     now = timezone.now()
     month_ago, week_ago = now - timedelta(days=30), now - timedelta(days=7)
-    success = Transaction.objects.filter(transaction_status=Transaction.SUCCESS)
+    # Money is summed in naira only: adding a USD amount to an NGN one is
+    # meaningless, and every conversion writes a leg in each currency, so an
+    # all-currency sum also counted each conversion twice.
+    success = Transaction.objects.filter(transaction_status=Transaction.SUCCESS, currency="NGN")
 
     # Bucket by the Lagos calendar day on both sides: TruncDate uses the
     # current time zone, so the day keys must too (a UTC date drops the last
@@ -224,6 +227,8 @@ def summary(request):
         .values_list("d")
         .annotate(v=Sum("amount"))
     )
+    # One leg per conversion: its naira leg (OUT when naira was sold, IN when
+    # it was bought). A conversion has exactly one, so none is counted twice.
     fx_30d = success.filter(
         Q(service__icontains="fx") | Q(service__icontains="convert"),
         created__gte=month_ago,
@@ -508,10 +513,12 @@ def fx(request):
         q = fx_quote(ccy, "NGN", Decimal("1"))
         provider = Decimal(str(q["rate"])) if q.get("success") else Decimal("0")
         customer = provider / (Decimal("1") - margin / Decimal("10000")) if provider else Decimal("0")
+        # Naira sold into this currency in the last day: the NGN OUT leg that
+        # wallet.forex writes with meta {"to": ccy}.
         vol = Transaction.objects.filter(
             Q(service__icontains="fx") | Q(service__icontains="convert"),
             transaction_status=Transaction.SUCCESS, created__gte=day_ago,
-            meta__to_currency=ccy,
+            currency="NGN", direction=Transaction.OUT, meta__to=ccy,
         ).aggregate(v=Sum("amount"))["v"] or 0
         rates.append({
             "pair": f"NGN/{ccy}",
@@ -681,9 +688,15 @@ def recon_run(request):
 @api
 @require_cap()
 def inbox(request):
-    msisdns = list(
-        WaMessageLog.objects.order_by().values_list("msisdn", flat=True).distinct()[:50]
+    # The 50 most recently active numbers, with each one's last message time,
+    # in one query (an unordered distinct picked an arbitrary 50, then each row
+    # cost a query of its own).
+    recent = list(
+        WaMessageLog.objects.order_by().values("msisdn")
+        .annotate(last=Max("created")).order_by("-last")[:50]
     )
+    msisdns = [r["msisdn"] for r in recent]
+    last_seen = {r["msisdn"]: r["last"] for r in recent}
     states = {c.msisdn: c for c in ConversationState.objects.filter(msisdn__in=msisdns)}
     links = {
         l.wa_msisdn: l
@@ -691,7 +704,7 @@ def inbox(request):
     }
     rows = []
     for m in msisdns:
-        last = WaMessageLog.objects.filter(msisdn=m).order_by("-created").first()
+        last = last_seen.get(m)
         st = states.get(m)
         link = links.get(m)
         rows.append({
@@ -700,7 +713,7 @@ def inbox(request):
             "status": (st.status if st else "bot"),
             "aiEnabled": (st.ai_enabled if st else True),
             "agent": (st.assigned_agent.username if st and st.assigned_agent else None),
-            "last": last.created.isoformat() if last else None,
+            "last": last.isoformat() if last else None,
         })
     rows.sort(key=lambda r: r["last"] or "", reverse=True)
     return ok(rows=rows)
@@ -953,7 +966,8 @@ def audit(request):
     if q:
         qs = qs.filter(Q(action__icontains=q) | Q(target__icontains=q) | Q(actor_id__icontains=q))
     rows = list(qs[:PAGE])
-    return ok(rows=[_audit_row(a, _actor_emails(rows)) for a in rows])
+    emails = _actor_emails(rows)
+    return ok(rows=[_audit_row(a, emails) for a in rows])
 
 
 @api
@@ -964,7 +978,8 @@ def recon(request):
             Q(action__startswith="webhook.") | Q(action__startswith="recon.")
         ).order_by("-created")[:PAGE]
     )
-    return ok(rows=[_audit_row(a, _actor_emails(rows)) for a in rows], providers=_providers())
+    emails = _actor_emails(rows)
+    return ok(rows=[_audit_row(a, emails) for a in rows], providers=_providers())
 
 
 SETTING_DESCRIPTIONS = {

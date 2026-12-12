@@ -361,6 +361,20 @@ class DisputeTests(TestCase):
         again = self._post("open/", {"reference": self.txn.reference, "reason": "duplicate"})
         self.assertEqual(again.status_code, 200)
 
+    def test_due_date_is_the_lagos_calendar_day(self):
+        from datetime import datetime, timezone as dt_timezone
+
+        # 23:30 UTC on 12 Dec is 00:30 on 13 Dec in Lagos, so the 14-day
+        # deadline falls on 27 Dec for the customer, not the UTC 26 Dec.
+        opened = datetime(2026, 12, 12, 23, 30, tzinfo=dt_timezone.utc)
+        with mock.patch.object(Dispute._meta.get_field("created"), "_get_default", lambda: opened):
+            body = self._post("open/", {"reference": self.txn.reference,
+                                        "reason": "not_received"}).json()
+        self.assertEqual(body["due"], "2026-12-27")
+        self.assertIn("27 Dec", body["message"])
+        rows = self._post("", {}).json()["rows"]
+        self.assertEqual(rows[0]["due"], "2026-12-27")
+
     def test_resolving_requires_a_reason(self):
         dispute = open_dispute(self.user, reference=self.txn.reference,
                                reason="wrong_amount")

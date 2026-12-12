@@ -8,15 +8,29 @@ from common.http import (
     provider_purchase_response, require_user, spend_key, verify_transaction_pin,
 )
 from common.ratelimit import ratelimit
+from utility import vtpass
 from utility.providers import bill_charge, vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
 from .models import BettingPlatform
 
+#: VTpass does not sell betting top-ups, so on that rail funding is refused
+#: before the wallet is debited rather than debited and refunded every time.
+BETTING_UNAVAILABLE = "Betting funding is not available right now. Your wallet has not been debited."
+
+
+def _betting_unavailable():
+    return fail(BETTING_UNAVAILABLE, status=503, code="product_unavailable",
+                product_available=False, unavailable_message=BETTING_UNAVAILABLE)
+
 
 @api
 def list_platforms(request):
-    """List platforms and their current bank fees."""
+    """List platforms and their current bank fees.
+
+    Empty on the VTpass rail, which cannot fund betting accounts."""
+    if vtpass.selected():
+        return ok(platforms=[])
     platforms = BettingPlatform.objects.filter(active=True)
     return ok(platforms=[
         {"code": p.code, "name": p.name, "color": p.color,
@@ -79,6 +93,8 @@ def fund_betting(request):
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
+    if vtpass.selected():
+        return _betting_unavailable()
     if not platform.active:
         return fail("Betting platform not found", status=404)
 

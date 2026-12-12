@@ -510,7 +510,8 @@ def idempotent_replay(prior):
         if isinstance(pins, (list, tuple)):
             extra["pins"] = list(pins)
         token = meta.get("token")
-        if not token and str(getattr(prior, "service", "")).casefold().startswith("electricity"):
+        if (not token and meta.get("vas_rail") != "vtpass"
+                and str(getattr(prior, "service", "")).casefold().startswith("electricity")):
             token = meta.get("provider_reference")
         if token:
             extra["token"] = str(token)
