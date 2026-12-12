@@ -25,6 +25,13 @@ from wallet.tests import make_user
 REFUSED = {"success": False, "pending": False, "status": "FAILED", "message": "declined"}
 
 
+def _create_at(when, **fields):
+    """Insert a ledger row stamped ``when``. The ledger's Postgres guard makes
+    ``created`` immutable, so the clock is set before the insert."""
+    with mock.patch("django.utils.timezone.now", return_value=when):
+        return Transaction.objects.create(**fields)
+
+
 class RefusedVTpassRefundTests(TestCase):
     def setUp(self):
         self.user, _ = make_user("08010000031", "refund@zitch.test", balance="19000")
@@ -111,12 +118,13 @@ class SettlementReportWindowTests(TestCase):
 
         user, _ = make_user("08010000032", "window@zitch.test")
         fixed_now = timezone.make_aware(datetime(2026, 12, 12, 6, 15))
-        row = Transaction.objects.create(
-            user=user, amount=Decimal("700"), service="Airtime — MTN",
-            direction=Transaction.OUT, transaction_status=Transaction.SUCCESS,
-            reference="ZTCHWINDOW1", currency="NGN")
         # 20:00 the previous evening (Lagos): outside "since midnight", inside 24h.
-        Transaction.objects.filter(pk=row.pk).update(created=fixed_now - timedelta(hours=10, minutes=15))
+        # Written at that time, not moved there: Postgres refuses to edit a
+        # ledger row's timestamp after insert.
+        _create_at(fixed_now - timedelta(hours=10, minutes=15),
+                   user=user, amount=Decimal("700"), service="Airtime — MTN",
+                   direction=Transaction.OUT, transaction_status=Transaction.SUCCESS,
+                   reference="ZTCHWINDOW1", currency="NGN")
         with mock.patch("django.utils.timezone.now", return_value=fixed_now):
             movement = Command()._day_movement()
         self.assertEqual(movement["vas_out"], Decimal("700"))
@@ -144,12 +152,10 @@ class AdminFxMarginDefaultTests(TestCase):
 class LagosDayChartTests(TestCase):
     def _row_at(self, created):
         user, _ = make_user("08010000033", "chart@zitch.test")
-        row = Transaction.objects.create(
-            user=user, amount=Decimal("2500000"), service="Transfer to bank",
-            direction=Transaction.OUT, transaction_status=Transaction.SUCCESS,
-            reference="ZTCHCHART1", currency="NGN")
-        Transaction.objects.filter(pk=row.pk).update(created=created)
-        return row
+        return _create_at(created, user=user, amount=Decimal("2500000"),
+                          service="Transfer to bank", direction=Transaction.OUT,
+                          transaction_status=Transaction.SUCCESS,
+                          reference="ZTCHCHART1", currency="NGN")
 
     def _late_evening_row(self, now):
         # 00:30 Lagos is still 23:30 UTC the previous day.
