@@ -773,6 +773,53 @@ def _mask_account(value: str) -> str:
     return "*" * max(0, len(s) - 4) + s[-4:]
 
 
+_LONG_DIGITS = re.compile(r"\d{6,}")
+
+
+def _refusal_evidence(exc: Exception, response) -> str:
+    """What the bank needs to trace a refused call, for the unreachable log line.
+
+    A 5xx (or 408/409/425/429) is raised by _raise_if_ambiguous before
+    _note_non_json can look at it, so from 10 to 12 December 2026, when every
+    call to the gateway came back 502 for more than a day, the log said only
+    "http_status=502": not which route, not whether the API gateway or something
+    in front of it answered, and no request id to give the bank.
+
+    Logs the route (never a reference or account segment), host, Server header,
+    content type, body size and the gateway request id. For a JSON 5xx it adds
+    the gateway's own message, with any run of six or more digits masked, since
+    those messages are written by the gateway, not about a customer. A connection
+    that never got a response logs the route alone.
+    """
+    request = getattr(response, "request", None) or getattr(exc, "request", None)
+    url = getattr(request, "url", None) or getattr(response, "url", None) or ""
+    try:
+        parts = urlsplit(str(url))
+    except ValueError:
+        parts = None
+    fields = [f"host={(parts.hostname if parts else '') or '-'}",
+              f"route={_gateway_route(parts.path) if parts else '/'}"]
+    if response is None:
+        return " " + " ".join(fields)
+    headers = getattr(response, "headers", None) or {}
+    body = getattr(response, "content", None)
+    size = len(body) if isinstance(body, (bytes, bytearray)) else -1
+    fields += [f"server={_log_safe(headers.get('Server', '') or '-', 60)}",
+               f"content_type={_log_safe(headers.get('Content-Type', '') or '-', 60)}",
+               f"bytes={size}",
+               f"request_id={_gateway_request_id(headers) or '-'}"]
+    status = getattr(response, "status_code", 0) or 0
+    if status >= 500 and size > 0:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            message = _LONG_DIGITS.sub("#", _msg(data))
+            fields.append(f"gateway_message={_log_safe(message, 120)!r}")
+    return " " + " ".join(fields)
+
+
 def _unreachable(exc: Exception, *, pending: bool = False) -> dict:
     """Return a safe provider-unavailable result.
 
@@ -786,8 +833,9 @@ def _unreachable(exc: Exception, *, pending: bool = False) -> dict:
     response = getattr(exc, "response", None)
     if response is not None:
         diagnostic["http_status"] = response.status_code
-    log.warning("wema_gateway_unreachable operation_pending=%s error_type=%s http_status=%s",
-                pending, type(exc).__name__, diagnostic.get("http_status"))
+    log.warning("wema_gateway_unreachable operation_pending=%s error_type=%s http_status=%s"
+                "%s", pending, type(exc).__name__, diagnostic.get("http_status"),
+                _refusal_evidence(exc, response))
     return {"success": False, "pending": pending,
             "message": "Bank gateway is temporarily unavailable",
             "diagnostic": diagnostic}
