@@ -219,6 +219,19 @@ class CardTests(TestCase):
         self.assertFalse(VirtualCard.objects.exists())
         self.assertEqual(CardIssuance.objects.get().state, CardIssuance.PENDING)
 
+    def test_funding_a_switched_off_product_is_a_refusal_not_a_500(self):
+        # 12 Dec 2026 audit: claim_card_funding raised ProductUnavailable, which
+        # nothing caught, so a live deploy answered an HTML 500.
+        self._create()
+        with patch("cards.views.product_available", return_value=False), \
+             patch("cards.views.issuer_fund_card") as fund:
+            res, body = self.post("/api/cards/fund/", {
+                "access_token": self.token, "amount": "1000", "transaction_pin": "1234"})
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(body["code"], "product_unavailable")
+        fund.assert_not_called()
+        self.assertEqual(self.balance(), Decimal("50000"))
+
     def test_definitive_failure_replays_but_a_new_key_can_start_fresh(self):
         rejected = {"success": False, "status": "rejected", "message": "Request rejected"}
         with patch("cards.views.card_issue", return_value=rejected) as first_issue:

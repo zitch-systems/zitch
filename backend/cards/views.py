@@ -18,6 +18,7 @@ from common.http import (
     spend_key,
     verify_transaction_pin,
 )
+from common.products import product_available, unavailable_response
 from common.ratelimit import ratelimit
 from utility.providers import (
     card_capabilities,
@@ -364,6 +365,12 @@ def fund_card(request):
     replay = idempotent_replay(existing_for_key(user, key))
     if replay:
         return replay
+
+    # claim_card_funding refuses a switched-off product by raising
+    # ProductUnavailable, which nothing caught: a live deploy (card funding off)
+    # answered an HTML 500, and the app held the attempt as "requires review".
+    if not product_available("card_funding"):
+        return unavailable_response("card_funding")
 
     provider = _provider_for_card(card)
     if not card_capabilities(provider)["can_fund"]:

@@ -9,7 +9,7 @@ import functools
 import json
 import logging
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
@@ -177,6 +177,34 @@ def _daily_spent(user, prefixes) -> Decimal:
     return agg["s"] or Decimal("0")
 
 
+FX_NGN_VALUE_KEY = "ngn_value"
+
+
+def _fx_ngn_spent(user) -> Decimal:
+    """Naira value of today's conversions sold from a foreign currency.
+
+    Their OUT rows are in that currency, so _daily_spent (NGN only) never saw
+    them and USD->GBP->CAD... ran uncapped past the first check. Each such row
+    records the naira value it was capped at (wallet.forex.execute_fx).
+    """
+    from wallet.models import Transaction
+
+    start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    total = Decimal("0")
+    rows = (Transaction.objects
+            .filter(user=user, direction=Transaction.OUT, service__startswith="Convert ",
+                    created__gte=start)
+            .exclude(currency="NGN")
+            .exclude(transaction_status=Transaction.FAILED)
+            .values_list("meta", flat=True))
+    for meta in rows:
+        try:
+            total += Decimal(str((meta or {}).get(FX_NGN_VALUE_KEY) or "0"))
+        except (InvalidOperation, ValueError):
+            continue
+    return total
+
+
 # Per-transaction minimums. One definition for both surfaces: these were
 # duplicated as literals in the app views and the WhatsApp router and had
 # drifted (WhatsApp accepted ₦10 transfers the app refused at ₦50, and ₦100
@@ -197,6 +225,8 @@ def daily_limit_error(user, amount, kind) -> "str | None":
     else:
         prefixes, cap, label = _BILL_PREFIXES, user.daily_bill_limit, "bill payment"
     spent = _daily_spent(user, prefixes)
+    if kind == "transfer":
+        spent += _fx_ngn_spent(user)
     if spent + amount > cap:
         remaining = cap - spent
         if remaining < 0:
