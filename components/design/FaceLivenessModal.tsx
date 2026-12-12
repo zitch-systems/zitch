@@ -137,7 +137,7 @@ const GUIDE: Record<Step, string> = {
   ready: 'Fit your face inside the oval, in good light.',
   countdown: 'Look straight at the camera and hold still.',
   straight: 'Hold still…',
-  turn: 'Now slowly turn your head to your left  ←',
+  turn: 'Now slowly turn your head to one side',
   checking: 'Checking your face…',
   failed: '',
 };

@@ -149,7 +149,7 @@
     .sheet h3 { font-size: 16px; font-weight: 800; margin: 0; text-align: center; }
     .sheet p { font-size: 12.5px; font-weight: 400; color: var(--ink3); margin: 7px 0 0; text-align: center; line-height: 20px; }
     .sheet .a-btn { border-radius: 16px; margin-top: 22px; }
-    .cam { background: var(--mask); color: #142621; overflow-y: auto; }
+    .cam { background: var(--mask); color: #142621; overflow-x: hidden; overflow-y: auto; }
     body.lv-flash .cam { background: #fff; }
     .cam-in { max-width: 480px; min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; }
     .cam-top { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; position: relative; z-index: 1; }
@@ -171,7 +171,7 @@
     .pick:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
     #check { flex: 1; padding: 0 20px; }
     /* The shared check's ring in this page's colours. */
-    .cam .lv-frame { border-color: var(--brand); }
+    .cam .lv-stage:not([data-lv-state]) .lv-frame { border-color: var(--brand); }
     .cam .lv-prompt { font-size: 15px; }
     .cam .lv-chips li.done { background: var(--brand); }
     @media (prefers-reduced-motion: reduce) { .oval .head, .a-coil { animation: none; } }
@@ -667,8 +667,8 @@
   }
   var STRAIGHT_FRAMES = 3, STRAIGHT_GAP = 250, STRAIGHT_LEAD = 1500;
   var TURN_FRAMES = 12, TURN_GAP = 450, TURN_LEAD = 1200;
-  var MODEL_WAIT_MS = 20000, VIDEO_WAIT_MS = 8000, STALE_PHOTO_MS = 10 * 60 * 1000;
-  var MANUAL_TEXT = 'Look straight at the camera, then slowly turn your head to the left when asked. The photos are taken for you.';
+  var MODEL_WAIT_MS = 20000, VIDEO_WAIT_MS = 8000, STALE_PHOTO_MS = 10 * 60 * 1000, DONE_HOLD_MS = 700;
+  var MANUAL_TEXT = 'Look straight at the camera, then slowly turn your head to one side when asked. The photos are taken for you.';
   var cam = $('cam'), check = $('check'), intro = $('cam-intro');
   var video = $('video'), shot = $('shot'), hint = $('hint'), moves = $('lv-moves');
   var chips = document.querySelector('.lv-chips');
@@ -677,6 +677,7 @@
   var stream = null, run = null, lock = null, sending = false, faceDone = false, waiting = 0;
   var frames = [], turns = [], mirrored = false, pickStep = 'straight';
   var capturing = 0, manualRunning = false, resumeManual = false;
+  var starting = 0, cameraLost = 0;
 
   // Start fetching the self-hosted model while the customer does steps 1 and 2.
   var engine = null, engineFailed = false, assets = null;
@@ -724,8 +725,8 @@
   }
   var PROMPTS = {
     frontal: ['Look straight at the camera and hold still', '•'],
-    left: ['Now slowly turn your head to the left', '←'],
-    back: ['Keep turning slowly, then come back', '←']
+    left: ['Now slowly turn your head to one side', '↔'],
+    back: ['Keep turning slowly, then come back', '↔']
   };
   function showPrompt(name) {
     show(moves, true); show(chips, false);
@@ -733,21 +734,29 @@
     var arrow = $('lv-arrow');
     arrow.textContent = PROMPTS[name][1];
     arrow.className = 'lv-arrow lv-' + name;
+    ring(name === 'frontal' ? 'frontal' : 'turn');
   }
   function clearPrompt() {
     $('lv-prompt').textContent = '';
     $('lv-arrow').textContent = '';
     $('lv-arrow').className = 'lv-arrow';
+    ring('');
+  }
+  // The ring animation (liveness.css): frontal, turn, checking, done or none.
+  function ring(state) {
+    var el = $('lv-stage');
+    if (state) el.setAttribute('data-lv-state', state); else el.removeAttribute('data-lv-state');
   }
 
   // The camera app, when the page's own camera cannot run: two photos.
   function usePicker(reason) {
+    starting += 1;  // a camera still being asked for must not open over the picker
     stopCamera();
     frames = []; turns = []; pickStep = 'straight';
     show(video, false); show(shot, false); show(moves, false); show(manualBtn, false);
     clearPrompt();
     pickLabel.textContent = 'Take a photo looking straight at the camera';
-    setHint(reason || 'Your camera opens twice: once looking straight, then with your head turned to the left.');
+    setHint(reason || 'Your camera opens twice: once looking straight, then with your head turned to one side.');
     show(pick, true);
   }
 
@@ -806,8 +815,10 @@
       frames = (result && result.frames) || [];
       turns = (result && result.turns) || [];
       if (!frames.length || !turns.length) return begin('Turn your head only part of the way, about a quarter turn, and try again.');
+      // Let the tick show for a moment before the check is sent.
       preview(frames[0], true);
-      submitFace();
+      ring('done');
+      setTimeout(submitFace, DONE_HOLD_MS);
     },
     error: function () { manual(MANUAL_TEXT); },
     slow: function () { show(manualBtn, true); }
@@ -832,10 +843,24 @@
     if (pickerOnly || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return usePicker();
     show(pick, false);
     setHint('Starting your front camera…');
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+    // Only the newest start may take the camera: an older one that answers
+    // late would leave a second camera running and a second check over it.
+    var mine = ++starting;
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then(function (s) {
-        if (faceDone || cam.classList.contains('hidden')) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        if (faceDone || mine !== starting || cam.classList.contains('hidden')) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream = s;
+        // A call, another app or the phone itself can take the camera away.
+        // The picture then freezes with nothing said: start it again, and
+        // after two losses use the camera app instead.
+        s.getVideoTracks().forEach(function (track) {
+          track.addEventListener('ended', function () {
+            if (stream !== s || sending || faceDone) return;
+            cameraLost += 1;
+            if (cameraLost > 2) usePicker('Your camera keeps stopping. Use your camera app instead.');
+            else begin('The camera stopped. Starting it again…');
+          });
+        });
         video.srcObject = s;
         if (video.play) { var p = video.play(); if (p && p.catch) p.catch(function () {}); }
         show(video, true);
@@ -859,6 +884,7 @@
         });
       })
       .catch(function () {
+        if (mine !== starting || cam.classList.contains('hidden')) return;
         usePicker('Camera access was blocked. Tap “Take a photo looking straight at the camera” to use your camera app instead.');
       });
   }
@@ -885,6 +911,7 @@
   }
   function closeCamera() {
     waiting += 1;
+    starting += 1;
     stopCamera();
     show(cam, false);
   }
@@ -926,9 +953,9 @@
         turns = [];
         preview(frames[0], false);
         pickStep = 'turn';
-        pickLabel.textContent = 'Now take one with your head turned to the left';
+        pickLabel.textContent = 'Now take one with your head turned to one side';
         show(pick, true);
-        say('Step 2 of 2: turn your head to the left, then take the photo.');
+        say('Step 2 of 2: turn your head to one side, then take the photo.');
       } else {
         turns = [jpeg(canvas, 0.8)];
         show(pick, false);
@@ -967,10 +994,11 @@
   async function submitFace() {
     if (!frames.length || !turns.length || sending || faceDone || isClosed) return;
     sending = true;
+    ring('checking');
     show(send, false); show(retake, false); show(pick, false);
     if (st.held && st.account_ready === false) {
       var ready = await waitForAccount();
-      if (!ready) { sending = false; return; }
+      if (!ready) { sending = false; ring(''); return; }
       show($('cam-later'), false);
     }
     say('Checking your face, then sending it to your bank. Please keep this page open…');
@@ -979,6 +1007,7 @@
     if (st.need_bvn) fields.bvn = digitsOf('bvn2');
     var data = await post('face', fields);
     sending = false;
+    ring('');
     if (isClosed) return;
     if (data.offline) {
       // It may have reached the bank: ask before anything is sent again.
