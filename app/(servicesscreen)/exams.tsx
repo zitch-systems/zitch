@@ -11,6 +11,7 @@ import { Label, Monogram, ConfirmSheet, BalanceHint } from '@/components/design/
 import { RecentField, type RecentItem } from '@/components/design/billkit';
 import { useBillRecents, refreshBillRecents, shortDate, groupPhone } from '@/lib/recents';
 import { notify } from '@/components/design/Notify';
+import ExamPins from '@/components/design/ExamPins';
 import Receipt from '@/components/design/Receipt';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
@@ -74,7 +75,8 @@ const Exams = () => {
   const maxQty = Math.max(1, Math.min(10, exam?.max_quantity ?? 10));
   const needsProfile = !!exam?.needs_profile_id;
   const [profileId, setProfileId] = useState('');
-  const [candidate, setCandidate] = useState<{ id: string; name: string } | null>(null);
+  const [candidate, setCandidate] = useState<{ product: string; id: string; name: string } | null>(null);
+  const [verificationAttempt, retryVerification] = useState(0);
   const [candidateError, setCandidateError] = useState('');
   useEffect(() => { if (qty > maxQty) setQty(maxQty); }, [qty, maxQty]);
   useEffect(() => {
@@ -85,13 +87,15 @@ const Exams = () => {
     examsService.verify(selected, profileId)
       .then((res) => {
         if (!current) return;
-        if (res.success !== false && res.customer_name) setCandidate({ id: profileId, name: String(res.customer_name) });
+        if (res.success === true && typeof res.customer_name === 'string' && res.customer_name.trim()) {
+          setCandidate({ product: selected, id: profileId, name: res.customer_name.trim() });
+        }
         else setCandidateError(res.message || 'Could not verify this Profile ID');
       })
       .catch(() => { if (current) setCandidateError('Could not verify this Profile ID'); });
     return () => { current = false; };
-  }, [needsProfile, profileId, selected]);
-  const profileReady = !needsProfile || candidate?.id === profileId;
+  }, [needsProfile, profileId, selected, verificationAttempt]);
+  const profileReady = !needsProfile || (candidate?.product === selected && candidate.id === profileId);
   const amount = exam ? Number(exam.price) * qty : 0;
   const valid = billPaymentsAvailable === true && !!exam && profileReady && qty <= maxQty && /^0[789]\d{9}$/.test(phone) && Number.isFinite(amount) && amount > 0 && amount <= balance;
 
@@ -121,7 +125,7 @@ const Exams = () => {
         const delivered = Array.isArray(res.pins)
           ? res.pins
           : (res.pins ? [res.pins] : []);
-        setPurchasedPins(delivered.map((value: unknown) => String(value)));
+        setPurchasedPins(delivered.map((value: unknown) => String(value ?? '').trim()).filter(Boolean));
         setStep(null);
         setDone(true);
         refreshBillRecents();
@@ -162,16 +166,14 @@ const Exams = () => {
   };
 
   if (done && exam) {
-    const pinRows: [string, string][] = purchasedPins.map((value, index) => [
-      purchasedPins.length === 1 ? 'PIN' : `PIN ${index + 1}`,
-      value,
-    ]);
     return (
       <Screen scroll={false}>
         <Receipt
-          title={pending ? 'Purchase processing' : recovered ? 'Earlier attempt confirmed' : 'PIN purchased'}
+          title={pending ? 'Purchase processing' : !purchasedPins.length ? 'Payment confirmed' : recovered ? 'Earlier attempt confirmed' : 'PIN purchased'}
           message={pending
             ? pendingMessage
+            : !purchasedPins.length
+              ? 'Your payment succeeded, but the PIN is missing from this receipt. Check History or contact support with the reference. Do not pay again.'
             : recovered
               ? 'This confirms your earlier exam PIN purchase. No new purchase was made. Start a new purchase to buy again.'
             : `Your ${exam.name} ${exam.description} (${qty}) purchase is complete. Keep your PIN details for use.`}
@@ -180,12 +182,18 @@ const Exams = () => {
             ['Item', exam.description],
             ['Quantity', String(qty)],
             ['Phone', phone],
-            ...pinRows,
             ['Total', money(amount), true],
           ]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
-          footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
+          footer={pending || !purchasedPins.length ? (
+            <Btn label="Check transaction history" variant="outline" onPress={() => txnRef
+              ? router.push({ pathname: '/txndetail', params: {
+                type: 'Exam PIN', amount: String(amount), dir: 'out', reference: txnRef,
+                status: pending ? 'Pending' : 'Successful',
+              } })
+              : router.push('/history')} />
+          ) : <ExamPins reference={txnRef} issued={purchasedPins} />}
           onDone={() => router.replace('/home')}
         />
       </Screen>
@@ -245,8 +253,11 @@ const Exams = () => {
             placeholder="10-digit Profile ID"
           />
           <Text style={{ color: candidateError ? c.red : c.ink3, fontFamily: font.regular, fontSize: 12.5, marginTop: 6, marginBottom: 12 }}>
-            {candidate?.id === profileId ? `Candidate: ${candidate.name}` : candidateError || 'We check the Profile ID with JAMB before you pay.'}
+            {profileReady && candidate ? `Candidate: ${candidate.name}` : candidateError || 'We check the Profile ID with JAMB before you pay.'}
           </Text>
+          {candidateError ? (
+            <Btn label="Retry verification" variant="outline" onPress={() => retryVerification((value) => value + 1)} />
+          ) : null}
         </>
       ) : null}
 

@@ -11,12 +11,12 @@ import { EP } from '@/lib/endpoints';
 import { Screen, Header, Btn, Sheet, PinPad, money } from '@/components/design/ui';
 import { ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
 import { NetworkCircles, NetDot, RecentField, PillTabs, PlanGrid, SectionTitle, NETWORK_LABELS, type RecentItem } from '@/components/design/billkit';
-import { useBillRecents, refreshBillRecents, shortDate, groupPhone, networkForPhone } from '@/lib/recents';
+import { refreshBillRecents, shortDate, groupPhone } from '@/lib/recents';
 import { notify } from '@/components/design/Notify';
 import Receipt from '@/components/design/Receipt';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
-import { purchasablePhoneNumber } from '@/lib/phone';
+import { useTopUpRecipient } from '@/hooks/useTopUpRecipient';
 
 const NETWORKS = [
   { id: '1', name: 'MTN', color: '#FFCC00', logo: require('@/assets/images/providers/mtn.png') },
@@ -38,31 +38,11 @@ const BuyData = () => {
   const sessionGeneration = useRef(getSessionGeneration());
   const isCurrentSession = () => sessionGeneration.current === getSessionGeneration();
   const { balance, reload, billPaymentsAvailable, phoneNumber } = useWallet();
-  const [phone, setPhone] = useState(() => purchasablePhoneNumber(phoneNumber));
-  const [net, setNet] = useState(() => networkForPhone(phone) || '1');
   const [planType, setPlanType] = useState('1');
   const [hasPlanTypes, setHasPlanTypes] = useState(true);
   const [plan, setPlan] = useState('');
-  const phoneEdited = useRef(false);
-  // As on Airtime: the network follows the number until the customer picks one.
-  const netPicked = useRef(false);
-  const recents = useBillRecents();
-  const own = purchasablePhoneNumber(phoneNumber);
-  useEffect(() => {
-    if (!phoneEdited.current) setPhone((current) => current || own);
-  }, [own]);
-  const changePhone = (raw: string) => {
-    phoneEdited.current = true;
-    const next = purchasablePhoneNumber(raw) || raw.replace(/\D/g, '').slice(0, 15);
-    setPhone(next);
-    const known = recents.phones.find((r) => r.phone === next)?.network || networkForPhone(next);
-    if (known && !netPicked.current) setNet(known);
-  };
-  useEffect(() => {
-    const known = recents.phones.find((r) => r.phone === phone)?.network;
-    if (known && !netPicked.current) setNet(known);
-  }, [recents, phone]);
-  const ownNet = recents.phones.find((r) => r.phone === own)?.network || networkForPhone(own);
+  const { recents, own, ownNet, phone, net, suggested, changePhone, pickNetwork, lockRecipient } =
+    useTopUpRecipient(phoneNumber);
   const phoneItems: RecentItem[] = [
     ...(own ? [{ value: own, title: groupPhone(own), sub: [NETWORK_LABELS[ownNet], 'My number'].filter(Boolean).join(' · '), leading: <NetDot net={ownNet} size={34} /> }] : []),
     ...recents.phones.filter((r) => r.phone !== own).slice(0, 5).map((r) => ({
@@ -73,6 +53,7 @@ const BuyData = () => {
   ];
   const [price, setPrice] = useState('');
   const [quoteRevision, setQuoteRevision] = useState(0);
+  const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceFor, setPriceFor] = useState('');
   const [plans, setPlans] = useState<{ id: string; label: string; sub?: string; price: number }[]>([]);
   const [plansFor, setPlansFor] = useState('');
@@ -121,6 +102,7 @@ const BuyData = () => {
   useEffect(() => {
     setPrice('');
     setPriceFor('');
+    setCheckingPrice(!!plan);
     if (!plan) return;
     const requestedFor = `${net}|${planType}|${plan}`;
     let current = true;
@@ -132,7 +114,8 @@ const BuyData = () => {
           setPriceFor(requestedFor);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (current) setCheckingPrice(false); });
     return () => { current = false; };
   }, [net, planType, plan, quoteRevision]);
 
@@ -140,9 +123,13 @@ const BuyData = () => {
   const currentPlanContext = `${net}|${planType}`;
   const currentPlans = plansFor === currentPlanContext ? plans : [];
   const planObj = currentPlans.find((p) => p.id === plan);
-  const currentPrice = priceFor === `${currentPlanContext}|${plan}` ? price : '';
+  const planLabel = [planObj?.label, planObj?.sub].filter(Boolean).join(' · ') || '—';
+  const currentPrice = !checkingPrice && priceFor === `${currentPlanContext}|${plan}` ? price : '';
   const amount = Number(currentPrice || 0);
-  const hasAuthoritativePrice = currentPrice !== '' && Number.isFinite(amount) && amount > 0;
+  const hasAuthoritativePrice = /^\d+(?:\.\d{1,2})?$/.test(currentPrice) && Number.isFinite(amount) && amount > 0;
+  const quotedPlans = hasAuthoritativePrice
+    ? currentPlans.map((item) => item.id === plan ? { ...item, price: amount } : item)
+    : currentPlans;
   const valid = billPaymentsAvailable === true && /^0[789]\d{9}$/.test(phone) && !!planObj && hasAuthoritativePrice && amount <= balance;
   const purchase = async (enteredPin: string) => {
     if (!isCurrentSession() || !valid || done || purchaseInFlight.current) return;
@@ -224,7 +211,7 @@ const BuyData = () => {
             : recovered
               ? 'This confirms your earlier data purchase. No new bundle was bought. Start a new purchase to buy again.'
             : `Your ${planObj?.label || 'data'} purchase to ${phone} was successful.`}
-          rows={[['Type', 'Data bundle'], ['Network', network.name], ['Phone', phone], ['Plan', planObj?.label || '—'], ['Total', money(amount), true]]}
+          rows={[['Type', 'Data bundle'], ['Network', network.name], ['Phone', phone], ['Plan', planLabel], ['Total', money(amount), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
           footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
@@ -248,7 +235,7 @@ const BuyData = () => {
       <Header title="Data" onBack={() => router.back()} />
 
       <SectionTitle>Select network</SectionTitle>
-      <NetworkCircles value={net} onPick={(id) => { netPicked.current = true; setNet(id); }} />
+      <NetworkCircles value={net} onPick={pickNetwork} />
 
       <RecentField
         label="Phone number"
@@ -261,6 +248,12 @@ const BuyData = () => {
         anotherLabel="Use another number"
         tag={phone && phone === own ? 'My number' : undefined}
         leading={<NetDot net={net} size={30} />}
+        below={phone.length === 11 && suggested !== net ? (
+          <Text accessibilityLiveRegion="polite" style={{ color: c.ink2, fontFamily: font.regular, marginTop: 6 }}>
+            {suggested ? `Check the network. This number suggests ${NETWORK_LABELS[suggested]}. Keep ${network.name} if the number was ported.`
+              : `Check that ${network.name} is correct for this number.`}
+          </Text>
+        ) : undefined}
         format={groupPhone}
         maxLength={15}
         placeholder="0801 234 5678"
@@ -280,22 +273,30 @@ const BuyData = () => {
       ) : currentPlans.length === 0 ? (
         <View><Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>No plans available for this selection.</Text><Btn label="Retry plans" variant="outline" onPress={() => setCatalogueRevision((value) => value + 1)} /></View>
       ) : (
-        <PlanGrid plans={currentPlans} value={plan} onPick={setPlan} />
+        <PlanGrid plans={quotedPlans} value={plan} onPick={setPlan} />
       )}
-      {!!planObj && !hasAuthoritativePrice ? <View style={{ marginVertical: 12 }}><Text style={{ color: c.ink3, fontFamily: font.regular }}>A confirmed price is needed before payment.</Text><Btn label="Refresh price" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} /></View> : null}
+      {planObj && !hasAuthoritativePrice ? (
+        <View style={{ marginTop: 12, gap: 8 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.ink2, fontFamily: font.regular }}>
+            {checkingPrice ? 'Checking the price…' : 'We couldn’t confirm this price. Refresh it before paying.'}
+          </Text>
+          {!checkingPrice && <Btn label="Refresh price" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} />}
+        </View>
+      ) : null}
       <View style={{ height: 14 }} />
       <BalanceHint amount={amount} balance={balance} />
       {billPaymentsAvailable !== true ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Bill payments are currently unavailable. Refresh your wallet or try again later.</Text> : null}
 
-      <Btn label="Continue" disabled={!valid} onPress={() => setStep('confirm')} />
+      <Btn label="Continue" disabled={!valid} onPress={() => { lockRecipient(); setStep('confirm'); }} />
 
       <ConfirmSheet
         open={step === 'confirm'}
         onClose={() => setStep(null)}
         title="Confirm data"
+        productIcon={network.logo}
         total={amount}
         balance={balance}
-        rows={[['Network', network.name], ['Phone', phone], ['Plan', planObj?.label || '—']]}
+        rows={[['Network', network.name], ['Phone', phone], ['Plan', planLabel]]}
         onPay={() => { reviewedPayment.current = JSON.stringify([[net, plan, phone.trim()].join('|'), amount]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 

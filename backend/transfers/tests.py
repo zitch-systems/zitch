@@ -128,6 +128,28 @@ class BankTransferTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(body["fee"], "0.00")
 
+    def test_changed_fee_requires_review_but_does_not_hide_a_completed_transfer(self):
+        payload = {
+            "access_token": self.token, "account_number": "0123456789", "bank": "gtb",
+            "name": "John Doe", "amount": "1000", "transaction_pin": "1234",
+            "idempotency_key": "reviewed-total", "expected_total": "1010.75",
+        }
+        with patch("transfers.views.transfer_fee", return_value=Decimal("12.00")), \
+                patch("transfers.views.execute_payout") as payout:
+            response, result = self.post("/api/transfers/send/", payload)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(result["code"], "price_changed")
+            payout.assert_not_called()
+        self.assertEqual(self.balance(), Decimal("50000"))
+        with patch("transfers.views.transfer_fee", return_value=Decimal("10.75")):
+            response, first = self.post("/api/transfers/send/", payload)
+            self.assertEqual(response.status_code, 200, first)
+        with patch("transfers.views.transfer_fee") as quote:
+            _, replay = self.post("/api/transfers/send/", payload)
+            quote.assert_not_called()
+            self.assertEqual(first["reference"], replay["reference"])
+        self.assertEqual(self.balance(), Decimal("48989.25"))
+
     def test_transfer_below_50_rejected(self):
         res, body = self.post("/api/transfers/send/", {
             "access_token": self.token, "account_number": "0123456789", "bank": "gtb",

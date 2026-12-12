@@ -325,6 +325,18 @@ class BillTypeTests(_MoneyBase):
         purchase.assert_not_called()
         self.assertFalse(Transaction.objects.filter(user=self.user, idempotency_key=f"wa-{pa.pk}").exists())
 
+    def test_withdrawn_package_stops_before_debit(self):
+        pa = self.open()
+        self.to_cable(pa)
+        with patch("whatsapp.router.vtu_verify_customer", return_value={"success": True, "customer_name": "ADA"}):
+            self.submit(pa, flows.CABLE_SCREEN, provider="1", smartcard="1234567890")
+            self.submit(pa, flows.CABLE_PLAN, package="gotv-max")
+        CablePlan.objects.filter(cable_plan_code="gotv-max").update(active=False)
+        with patch("whatsapp.router.reply"), patch("whatsapp.router.run_provider_purchase") as purchase:
+            done = _exchange(sign_flow_token(pa), {"pin": "1234"})
+        self.assertIn("unavailable", done["data"]["message"])
+        purchase.assert_not_called()
+
     def test_a_limit_ends_the_form(self):
         pa = self.open()
         self.to_cable(pa)

@@ -1409,6 +1409,15 @@ def transaction_status(request):
             # A provider reference is not proof of a recharge token. Only the
             # explicitly parsed and persisted token can be typed into a meter.
             row["token"] = receipt_text("token", 256)
+    # Only an explicit reveal on the owner's settled exam purchase may
+    # retrieve the codes. Normal polling and history lists never carry them.
+    if (request.data.get("include_exam_pins") is True
+            and row["transaction_status"] == Transaction.SUCCESS
+            and not row["under_review"] and txn.direction == Transaction.OUT
+            and txn.service.casefold().startswith("exam pin ")):
+        from exams.receipts import purchased_pins
+
+        row["pins"] = purchased_pins(txn.meta)
     response = ok(success=True, transaction=row)
     response["Cache-Control"] = "no-store"
     return response

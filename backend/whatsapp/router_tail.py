@@ -1245,6 +1245,16 @@ def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: s
     _clear_actions(msisdn)
     detail = _vtu_detail(pa, amount)
 
+    from wallet.review_state import transaction_review_map
+    if txn.pk in transaction_review_map([txn]):
+        from wallet.alerts import mark_awaiting_settlement
+
+        mark_awaiting_settlement(txn)
+        line = (f"Your {label} is under review. Do not pay again. "
+                f"We will confirm the outcome in this chat. Ref {txn.reference}.")
+        reply(msisdn, line)
+        return Outcome(line, OUTCOME_PENDING)
+
     if txn.transaction_status == Transaction.SUCCESS:
         title, rows = receipt(txn, result)
         caption, paid = _vtu_paid_lines(pa, title, result)
@@ -1291,7 +1301,7 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
             what = f"{_money(Decimal(p['amount']))} {net} airtime"
             return (f"*{title}*\n{what}", f"✅ *Airtime sent*\n\n{what} to {p.get('phone', '')}")
         if at == "data":
-            what = f"{p.get('plan_name', 'Data')} ({net})"
+            what = f"{_data_label(p)} ({net})"
             return (f"*{title}*\n{what}",
                     f"✅ *Data sent*\n\n{what} to {p.get('phone', '')} · {_money(Decimal(p['price']))}")
         if at == "electricity":
@@ -1313,6 +1323,38 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
     return "", ""
 
 
+def _catalogue_error(pa, amount):
+    """Recheck the reviewed product only for a new purchase, after ledger replay."""
+    p = pa.payload
+    unavailable = "This product has changed or is unavailable. Nothing was charged. Choose a product again."
+    changed = "The bill total changed. Nothing was charged. Start again to review the new total."
+    if pa.action_type == "data":
+        plan = DataPlan.available(network=p["net"], plan_code=p["plan_code"]).first()
+        if (not plan or plan.name != p["plan_name"]
+                or plan.validity != p.get("validity", plan.validity)):
+            return unavailable
+        if plan.price != amount:
+            return changed
+    elif pa.action_type == "cable":
+        plan = CablePlan.available_for_provider(p["prov"]).filter(cable_plan_code=p["plan_code"]).first()
+        if not plan or plan.name != p["plan_name"]:
+            return unavailable
+        fee = bill_charge(CABLE_NAMES[p["prov"]].lower(), {"variation_code": p["plan_code"]})
+        if plan.price != Decimal(p["price"]) or plan.price + fee != amount:
+            return changed
+    elif pa.action_type == "exam":
+        product = ExamProduct.objects.filter(code=p["exam_code"], active=True).first()
+        qty = int(p["quantity"])
+        if (not product or exam_rules._service(product) != p.get("service_id")
+                or product.name != p["exam_name"] or product.description != p["description"]
+                or not 1 <= qty <= exam_rules._max_quantity(product)
+                or (exam_rules._is_jamb(product) and not exam_rules._profile_id(p.get("profile_id")))):
+            return unavailable
+        if product.price * qty != amount:
+            return changed
+    return ""
+
+
 def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
              provider_call, receipt, *, current_total: Decimal | None = None) -> str:
     """Debit -> provider -> settle via the shared run_provider_purchase, then send
@@ -1330,9 +1372,11 @@ def _run_vtu(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
         return _vtu_outcome(
             pa, user, msisdn, amount, label, prior,
             _stored_provider_result(prior), receipt, replay=True)
+    line = _catalogue_error(pa, amount)
     if current_total is not None and current_total != amount:
-        _clear_actions(msisdn)
         line = "The bill total changed. Nothing was charged. Start again to review the new total."
+    if line:
+        _clear_actions(msisdn)
         reply(msisdn, line)
         return Outcome(line, OUTCOME_FAILED)
     detail = _vtu_detail(pa, amount)
@@ -1647,11 +1691,12 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
         head = f"{NETWORK_NAMES.get(net, '')}{' · ' + phone if phone else ''}\nWhich plan?"
         return reply_list(msisdn, head, rows, button_label="Choose a plan")
     if st == "plan":
-        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.available(plan_code=c).first())
+        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.available(network=pa.payload["net"], plan_code=c).first())
         if plan is None:
             return _reroute_or_reprompt(pa, msisdn, text,
                                        "Reply with a plan number from the list, or \"cancel\".")
-        pa.payload.update({"plan_code": plan.plan_code, "price": str(plan.price), "plan_name": plan.name})
+        pa.payload.update({"plan_code": plan.plan_code, "price": str(plan.price), "plan_name": plan.name,
+                           "validity": plan.validity})
         _touch(pa, state="phone", payload=pa.payload)
         if pa.payload.get("phone"):
             return _advance_data(pa, user, msisdn, pa.payload["phone"])
@@ -1675,7 +1720,7 @@ def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return
         return _send_confirm(
             pa, msisdn,
-            f"🌐 *Confirm data*\n{pa.payload['plan_name']} ({net}) -> {phone}\n{_money(price)}",
+            f"🌐 *Confirm data*\n{_data_label(pa.payload)} ({net}) -> {phone}\n{_money(price)}",
             logo=provider_logo(net))
     if st == "pin":
         if not _flow_pin_ok(pa, user, msisdn, text):
@@ -1701,7 +1746,7 @@ def _exec_data(pa: PendingAction, user, msisdn: str) -> str:
         lambda ref: vtu_purchase(f"{net.lower()}-data",
                                  {"billersCode": phone, "variation_code": plan_code, "phone": phone}, reference=ref),
         lambda txn, res: ("Data receipt", [
-            ("Network", net), ("Plan", pa.payload["plan_name"]), ("Phone", phone),
+            ("Network", net), ("Plan", _data_label(pa.payload)), ("Phone", phone),
             ("Amount", _money(price)), ("Reference", txn.reference),
             ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
     )
@@ -2073,7 +2118,6 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
     prov = CABLE_NAMES[pa.payload["prov"]].lower()
     prov_name = CABLE_NAMES[pa.payload["prov"]]
     iuc, plan_code, price = pa.payload["iuc"], pa.payload["plan_code"], Decimal(pa.payload["price"])
-    plan = CablePlan.available_for_provider(pa.payload["prov"]).filter(cable_plan_code=plan_code).first()
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, price), f"Cable - {prov_name} {pa.payload['plan_name']}",
         lambda ref: vtu_purchase(prov, {"billersCode": iuc, "variation_code": plan_code,
@@ -2082,7 +2126,6 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
             ("Provider", prov_name), ("Package", pa.payload["plan_name"]), ("Smartcard", iuc),
             *_fee_rows(pa, price), ("Reference", txn.reference),
             ("Date", timezone.localtime().strftime("%d %b %Y, %H:%M"))]),
-        current_total=plan.price + plan.wema_charge if plan is not None else None,
     )
 
 
@@ -2106,16 +2149,17 @@ def _start_exam(user, msisdn: str) -> None:
 
 
 def _exam_product(text: str, choices: list[str]):
-    product = _pick(text, choices, lambda code: ExamProduct.objects.filter(
-        code=code, active=True).first())
-    if product is not None:
-        return product
+    products = ExamProduct.objects.filter(active=True, code__in=choices).in_bulk(field_name="code")
     wanted = re.sub(r"\s", "", text.lower())
     if not wanted:
         return None
-    return next((item for item in ExamProduct.objects.filter(code__in=choices, active=True)
-                 if wanted in (re.sub(r"\s", "", item.code.lower()),
-                               re.sub(r"\s", "", item.name.lower()))), None)
+    if not wanted.rstrip(".)").isdecimal():
+        matches = [item for item in products.values()
+                   if wanted in (re.sub(r"\s", "", item.code.lower()),
+                                 re.sub(r"\s", "", item.name.lower()))]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return _pick(text, choices, products.get)
 
 
 def _advance_exam(pa: PendingAction, user, msisdn: str, text: str) -> None:
@@ -2218,10 +2262,9 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
     profile = pa.payload.get("profile_id") or ""
 
     def receipt(txn, result):
-        pins = result.get("pins") or result.get("Pin") or []
-        if isinstance(pins, (str, int)):
-            pins = [pins]
-        pin_text = ", ".join(str(value) for value in pins) or "Delivered"
+        from exams.receipts import purchased_pins
+
+        pin_text = ", ".join(purchased_pins(result)) or "Check Zitch app History or contact support with this reference."
         return ("Exam PIN receipt", [
             ("Exam", name), ("Product", pa.payload["description"]),
             ("Quantity", str(quantity)), ("Phone", phone),

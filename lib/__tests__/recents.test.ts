@@ -1,7 +1,11 @@
-import { shortDate, groupPhone, networkForPhone } from '@/lib/recents';
+import React from 'react';
+import renderer, { act } from 'react-test-renderer';
+import { recentsService } from '@/lib/services/bills';
+import { useBillRecents, loadBillRecents, shortDate, groupPhone, networkForPhone } from '@/lib/recents';
 
 jest.mock('@/lib/services/bills', () => ({ recentsService: { get: jest.fn() } }));
-jest.mock('@/lib/secureStore', () => ({ getSessionGeneration: () => 0 }));
+let mockGeneration = 0;
+jest.mock('@/lib/secureStore', () => ({ getSessionGeneration: () => mockGeneration }));
 
 describe('bill recents helpers', () => {
   it('dates a recent payment as "12 Nov", with the year only when it is not this year', () => {
@@ -24,4 +28,37 @@ describe('bill recents helpers', () => {
     expect(networkForPhone('0801')).toBe('');
     expect(networkForPhone('08')).toBe('');
   });
+});
+
+it('keeps the refreshed recipient when an older request finishes last', async () => {
+  const get = jest.mocked(recentsService.get);
+  let finish!: (result: Awaited<ReturnType<typeof get>>) => void;
+  get.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const initial = loadBillRecents();
+  const phones = [{ phone: '08031234567', network: '3', last_used: '2026-12-12' }];
+  get.mockResolvedValueOnce({ success: true, phones });
+  await loadBillRecents(true);
+  finish({ success: true, phones: [] });
+  expect((await initial).phones).toEqual(phones);
+  expect((await loadBillRecents()).phones).toEqual(phones);
+});
+
+it('hides the previous account’s phone list before the next account finishes loading', async () => {
+  mockGeneration++;
+  const get = jest.mocked(recentsService.get);
+  get.mockResolvedValueOnce({ success: true, phones: [{ phone: '08031234567', network: '1', last_used: '' }] });
+  const visible: string[] = [];
+  const Screen = () => {
+    visible.push(useBillRecents().phones[0]?.phone ?? '');
+    return null;
+  };
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(React.createElement(Screen)); });
+  expect(visible.at(-1)).toBe('08031234567');
+  visible.length = 0;
+  mockGeneration++;
+  get.mockReturnValueOnce(new Promise(() => {}));
+  await act(async () => { tree.update(React.createElement(Screen)); });
+  expect(visible).toEqual(['']);
+  act(() => tree.unmount());
 });

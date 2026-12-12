@@ -13,6 +13,7 @@ from utility.providers import vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
 from .models import ExamProduct
+from .receipts import purchased_pins
 
 
 @api
@@ -153,11 +154,11 @@ def buy_exam(request):
         return fail("Insufficient wallet balance", status=402)
     except LimitExceeded as exc:
         return fail(str(exc), status=403, code="limit_exceeded")
-    pins = result.get("pins") or result.get("Pin") or []
+    pins = purchased_pins(result) if status == "success" else []
     if status == "success" and not pins:
         # Settled by the callback while this call was waiting: the PINs are on
         # the row, not in this call's result.
         txn.refresh_from_db(fields=["meta"])
         meta = txn.meta or {}
-        pins = meta.get("pins") or meta.get("Pin") or []
+        pins = purchased_pins(meta)
     return provider_purchase_response(status, txn, result, success_message="Exam PIN purchased", pins=pins)

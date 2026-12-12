@@ -12,6 +12,8 @@ let mockGeneration = 0;
 let mockShowAllSheets = true;
 const mockNotify = jest.fn();
 const mockReceipt = jest.fn();
+const mockVerifyExam = jest.fn();
+const mockExamList = jest.fn(() => [{ code: 'waec', name: 'WAEC', description: 'Result checker', price: '1000', needs_profile_id: false }]);
 const mockSubmit = jest.fn();
 const mockAcquire = jest.fn();
 const mockClear = jest.fn();
@@ -34,11 +36,11 @@ jest.mock('@/lib/api', () => ({
       : path.includes('get_cable_plans_price') ? { cable_plans_price: '1000', bank_fee: '75.25' }
         : path.includes('get_cable_plans') ? { cable_plans: [{ cable_plan_code: 'cable-1', name: 'TV plan', price: 1000 }] }
           : path.includes('betting') ? { platforms: [{ code: 'book', name: 'Book', color: '#000', bank_fee: '75.25' }] }
-            : { exams: [{ code: 'waec', name: 'WAEC', description: 'Result checker', price: '1000' }] }),
+            : { exams: mockExamList() }),
 }));
 jest.mock('@/lib/services/bills', () => ({
   bettingService: { fund: (...args: unknown[]) => mockSubmit('betting', args), verify: async () => ({ success: false }) },
-  examsService: { buy: (...args: unknown[]) => mockSubmit('exam', args) },
+  examsService: { verify: (...args: unknown[]) => mockVerifyExam(...args), buy: (...args: unknown[]) => mockSubmit('exam', args) },
 }));
 jest.mock('@/components/design/Notify', () => ({ notify: (...args: unknown[]) => mockNotify(...args) }));
 jest.mock('@/components/design/Receipt', () => ({ __esModule: true, default: (props: any) => { mockReceipt(props); return props.footer || null; } }));
@@ -283,4 +285,67 @@ describe('number keyboard on airtime and bill fields', () => {
     }
     act(() => tree.unmount());
   });
+});
+
+it('retries JAMB verification without retyping the ID or submitting payment', async () => {
+  mockExamList.mockReturnValueOnce([{ code: 'jamb', name: 'JAMB', description: 'UTME', price: '1000', needs_profile_id: true }]);
+  mockVerifyExam.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ success: true, customer_name: 'Test Candidate' });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Exams />); });
+  await type(tree, '10-digit Profile ID', '1234567890');
+  await tap(tree, 'Retry verification');
+  expect(mockVerifyExam).toHaveBeenCalledTimes(2);
+  expect(mockVerifyExam).toHaveBeenLastCalledWith('jamb', '1234567890');
+  expect(JSON.stringify(tree.toJSON())).toContain('Candidate: Test Candidate');
+  expect(mockSubmit).not.toHaveBeenCalled();
+  act(() => tree.unmount());
+});
+
+it.each([BuyAirtime, BuyData])('uses a late wallet number and respects a ported number override', async (Component) => {
+  mockWallet.phoneNumber = '';
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Component />); });
+  mockWallet.phoneNumber = '+2348051234567';
+  await act(async () => { tree.update(<Component />); });
+  expect(control(tree, 'Phone number').props.value).toBe('08051234567');
+  const network = () => tree.root.findByType(jest.requireMock('@/components/design/billkit').NetworkCircles).props.value;
+  expect(network()).toBe('2');
+  await tap(tree, 'Airtel');
+  await type(tree, 'Phone number', '08051234568');
+  expect(network()).toBe('3');
+  expect(JSON.stringify(tree.toJSON())).toContain('ported');
+  act(() => tree.unmount());
+});
+
+it('shows recovery instructions for a settled exam transaction with no PIN', async () => {
+  mockSubmit.mockResolvedValue({ success: true, pins: [], reference: 'paid-exam' });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Exams />); });
+  await tap(tree, 'Authorize');
+  expect(mockReceipt).toHaveBeenLastCalledWith(expect.objectContaining({
+    status: 'Successful', reference: 'paid-exam', message: expect.stringContaining('Do not pay again'),
+  }));
+  expect(control(tree, 'Check transaction history')).toBeTruthy();
+  act(() => tree.unmount());
+});
+
+it('keeps newly issued codes outside the shareable exam receipt', async () => {
+  mockShowAllSheets = false;
+  mockSubmit.mockResolvedValue({ success: true, pins: ['PIN X42'], reference: 'issued-exam' });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Exams />); });
+  await tap(tree, 'Continue · ₦1000');
+  jest.useFakeTimers();
+  try {
+    await act(async () => { control(tree, 'Confirm payment').props.onPress(); jest.advanceTimersByTime(320); });
+    await tap(tree, 'Authorize');
+    const receipt = mockReceipt.mock.calls[mockReceipt.mock.calls.length - 1][0];
+    expect(JSON.stringify(receipt.rows)).not.toContain('X42');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('X42');
+    await tap(tree, 'View exam PINs');
+    expect(JSON.stringify(tree.toJSON())).toContain('PIN X42');
+  } finally {
+    act(() => tree.unmount());
+    jest.useRealTimers();
+  }
 });

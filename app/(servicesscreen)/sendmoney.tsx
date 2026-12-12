@@ -95,7 +95,7 @@ const SendMoney = () => {
   // opens and debited with the transfer. null = not known yet (or quote failed).
   const [fee, setFee] = useState<number | null>(null);
   const [feeLoading, setFeeLoading] = useState(false);
-  const feeQuote = useRef(0);
+  const [quoteRevision, setQuoteRevision] = useState(0);
   const sendInFlight = useRef(false);
   const reviewedPayment = useRef<string | null>(null);
 
@@ -235,27 +235,35 @@ const SendMoney = () => {
   const sendsToBank = (picked && picked.bank_name !== 'Zitch') || (!picked && mode === 'bank');
   const quoteBankCode = picked ? pickedBankCode : bank?.code || '';
 
+  const reviewTransfer = () => {
+    setFee(sendsToBank ? null : 0);
+    setFeeLoading(sendsToBank);
+    setStep('confirm');
+    setQuoteRevision((value) => value + 1);
+  };
   useEffect(() => {
-    if (step !== 'confirm') return;
-    if (!sendsToBank) { setFee(0); setFeeLoading(false); return; }
-    const quote = ++feeQuote.current;
+    if (step !== 'confirm' || !sendsToBank) return;
+    let current = true;
     setFee(null);
     setFeeLoading(true);
     transfersService.charge(amount, quoteBankCode).then((res) => {
-      if (quote !== feeQuote.current || !isCurrentSession()) return;
-      const quoted = Number(res?.fee);
-      setFee(res?.success === true && Number.isFinite(quoted) && quoted >= 0 ? quoted : null);
+      if (!current || !isCurrentSession()) return;
+      const raw = String(res?.fee ?? '').trim();
+      if (res?.success === true && /^\d+(?:\.\d{1,2})?$/.test(raw) && Number.isFinite(Number(raw))) {
+        setFee(Number(raw));
+      }
     }).catch(() => {
-      if (quote === feeQuote.current) setFee(null);
+      // Keep the quote unavailable until the customer retries.
     }).finally(() => {
-      if (quote === feeQuote.current) setFeeLoading(false);
+      if (current && isCurrentSession()) setFeeLoading(false);
     });
-    // Quoted once per opening: amount and bank cannot change while the sheet is open.
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step]);
+  }, [step, sendsToBank, amount, quoteBankCode, quoteRevision]);
 
-  const feeLabel = feeLoading ? 'Checking…' : fee === null ? 'Charged by the bank' : fee > 0 ? money(fee) : 'Free';
-  const totalWithFee = amount + (fee || 0);
+  const feeLabel = fee ? money(fee) : 'Free';
+  const totalWithFee = amount + (fee ?? 0);
+  const needsQuote = sendsToBank && (feeLoading || fee === null);
 
   const resolveZitch = async () => {
     if (!isCurrentSession()) return;
@@ -325,6 +333,7 @@ const SendMoney = () => {
       const bankCode = picked ? pickedBankCode : bank?.code;
       return transfersService.send({
         account_number: accountNumber, bank: bankCode, name: recipientName, amount: amt,
+        expected_total: totalWithFee.toFixed(2),
         transaction_pin: pin, note, idempotency_key: idempotencyKey,
       });
     }
@@ -337,10 +346,10 @@ const SendMoney = () => {
   };
 
   const send = async (pin: string) => {
-    if (!isCurrentSession() || !valid || done || sendInFlight.current) return;
+    if (!isCurrentSession() || !valid || needsQuote || done || sendInFlight.current) return;
     const attempt = transferAttempt();
-    if (reviewedPayment.current !== null && reviewedPayment.current !== JSON.stringify([attempt.scope, attempt.fingerprint, note])) {
-      setStep('confirm');
+    if (reviewedPayment.current !== null && reviewedPayment.current !== JSON.stringify([attempt.scope, attempt.fingerprint, recipientName, note, totalWithFee])) {
+      reviewTransfer();
       notify('Review transfer again', 'The transfer details changed. Check them before entering your PIN.');
       return;
     }
@@ -664,7 +673,7 @@ const SendMoney = () => {
         </>
       ) : null}
 
-      <Btn label="Continue" disabled={!valid} onPress={() => setStep('confirm')} />
+      <Btn label="Continue" disabled={!valid} onPress={reviewTransfer} />
 
       {/* Recent transfers first, saved recipients a tab away; tap one to fill the form above */}
       {!picked && (
@@ -771,6 +780,8 @@ const SendMoney = () => {
         open={step === 'confirm'}
         onClose={() => setStep(null)}
         title="Confirm transfer"
+        quoteState={needsQuote ? (feeLoading ? 'loading' : 'failed') : undefined}
+        onRetryQuote={reviewTransfer}
         total={totalWithFee}
         balance={balance}
         rows={[
@@ -780,14 +791,13 @@ const SendMoney = () => {
           ...(sendsToBank ? [['Amount', money(amount)] as [string, string], ['Bank fee', feeLabel] as [string, string]] : []),
         ]}
         onPay={() => {
-          // The bank takes its fee from the same balance, so the balance has to
-          // cover both. Without a quote the server makes this check after the PIN.
+          if (needsQuote) return;
           if (fee !== null && totalWithFee > balance) {
             setStep(null);
             notify('Error', `You need ${money(totalWithFee)} for this transfer: ${money(amount)} plus the ${money(fee)} bank fee. Your balance is ${money(balance)}.`);
             return;
           }
-          const attempt = transferAttempt(); reviewedPayment.current = JSON.stringify([attempt.scope, attempt.fingerprint, note]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
+          const attempt = transferAttempt(); reviewedPayment.current = JSON.stringify([attempt.scope, attempt.fingerprint, recipientName, note, totalWithFee]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 
       <Sheet protectScreen open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN">

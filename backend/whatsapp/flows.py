@@ -2665,7 +2665,8 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
             return refuse("Pick a plan from the list.")
         amount = plan.price
         meta = {"phone": phone, "network": net, "plan_code": plan.plan_code}
-        extra = {"plan_code": plan.plan_code, "price": str(plan.price), "plan_name": plan.name}
+        extra = {"plan_code": plan.plan_code, "price": str(plan.price), "plan_name": plan.name,
+                 "validity": plan.validity}
 
     # Airtime and data accrue against the BILL cap, not the transfer one.
     limit_msg = send_limit_error(user, amount, biller=True) or daily_limit_error(user, amount, "bill")

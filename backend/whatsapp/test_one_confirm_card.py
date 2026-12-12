@@ -57,6 +57,15 @@ class TheFlowCardIsTheOnlyCardTests(TestCase):
         self.assertIn("₦5,000.00", said)
         self.assertIn("Open the Zitch app", said)
 
+    def test_chat_fallback_includes_bill_fee_and_total(self):
+        pa = _airtime_action(self.user, "pin")
+        for service, key in (("electricity", "amount"), ("cable", "price")):
+            pa.action_type = service
+            pa.payload = {key: "1000", "charge": "75.25", "app_approval_only": True}
+            with patch.object(router, "reply") as reply:
+                router._send_confirm(pa, MSISDN, "Review ₦1,000.00")
+            self.assertIn("Bank fee ₦75.25\nTotal ₦1,075.25", reply.call_args.args[1])
+
     def test_the_logo_card_is_used_when_one_is_given(self):
         pa = _airtime_action(self.user, "pin")
         with patch.object(router, "reply_image") as image, patch.object(router, "reply"):

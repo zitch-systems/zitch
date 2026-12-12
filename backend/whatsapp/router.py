@@ -708,6 +708,10 @@ def _fee_lines(p: dict, amount: Decimal) -> list:
     return [f"Bank fee {_money(charge)}", f"Total {_money(amount + charge)}"]
 
 
+def _data_label(p):
+    return " · ".join(filter(None, (p.get("plan_name") or "Data", p.get("validity"))))
+
+
 def _flow_summary(pa: PendingAction) -> str:
     """One-line human summary of a pending money action - shown on the secure
     Flow's PIN screen and reused as the Flow message body."""
@@ -728,7 +732,7 @@ def _flow_summary(pa: PendingAction) -> str:
             return (f"{_money(Decimal(p['amount']))} {NETWORK_NAMES.get(p.get('net', ''), '')} airtime"
                     f"\n{_phone_label(pa, p.get('phone', ''))}")
         if at == "data":
-            return (f"{p.get('plan_name', 'Data')} ({NETWORK_NAMES.get(p.get('net', ''), '')})"
+            return (f"{_data_label(p)} ({NETWORK_NAMES.get(p.get('net', ''), '')})"
                     f"\n{_phone_label(pa, p.get('phone', ''))}\n{_money(Decimal(p['price']))}")
         if at == "electricity":
             amount = Decimal(p["amount"])
@@ -914,7 +918,7 @@ def _flow_fields(pa: PendingAction) -> dict:
             price = Decimal(p["price"])
             return _with_context({
                 "amount": _money(price),
-                "recipient": _detail_lines([("Plan", p.get("plan_name", "Data"))]),
+                "recipient": _detail_lines([("Plan", _data_label(p))]),
                 "details": _detail_lines([("Network", NETWORK_NAMES.get(p.get("net", ""), "")),
                                           ("Phone", _phone_label(pa, p.get("phone", ""))),
                                           ("Total (no fee)", _money(price))])})
@@ -1338,6 +1342,11 @@ def _send_confirm(pa: PendingAction, msisdn: str, body: str, logo: str = "") -> 
     # customer confirms what they wrote alongside what it will cost. Every chat
     # confirm card is built by a different function; this is the one funnel they
     # all pass through, so it is the only place that cannot be forgotten.
+    if body and pa.action_type in ("electricity", "cable"):
+        # The chat fallback needs the same fee and total as the secure PIN screen.
+        key = "price" if pa.action_type == "cable" else "amount"
+        if pa.payload.get("charge") and pa.payload.get(key):
+            body = "\n".join([body, *_fee_lines(pa.payload, Decimal(pa.payload[key]))])
     note = _narration(pa)
     if body and note:
         body = f"{body}\n📝 {note}"

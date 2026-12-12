@@ -344,6 +344,8 @@ export const ConfirmSheet = ({
   methodTitle = 'Payment Method',
   methodSub,
   productIcon,
+  quoteState,
+  onRetryQuote,
 }: {
   open: boolean;
   onClose: () => void;
@@ -362,8 +364,20 @@ export const ConfirmSheet = ({
   methodSub?: string;      // sub-line under "Zitch Wallet" (default: "Available ₦…")
   /** Logo for the first review row (the network/provider being bought from). */
   productIcon?: any;
+  quoteState?: 'loading' | 'failed';
+  onRetryQuote?: () => void;
 }) => {
   const { c, theme } = useTheme();
+  if (quoteState) {
+    return (
+      <Sheet open={open} onClose={onClose} title={title}>
+        <Text accessibilityLiveRegion="polite" style={{ fontSize: 15, fontFamily: font.regular, color: c.ink2, marginBottom: 18 }}>
+          {quoteState === 'loading' ? 'Checking the bank fee…' : 'We couldn’t confirm the bank fee. Try again to see the total before you send.'}
+        </Text>
+        {quoteState === 'failed' && onRetryQuote ? <Btn label="Retry fee check" onPress={onRetryQuote} /> : null}
+      </Sheet>
+    );
+  }
   // Never let a wallet-funded payment proceed past confirm when the funds (or,
   // for a loan, the available credit) can't cover it — the server rejects it
   // anyway, but the user should be blocked here, not after entering their PIN.

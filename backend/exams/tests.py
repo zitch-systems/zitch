@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from django.test import Client, TestCase
 
-from wallet.services import get_or_create_wallet
+from wallet.models import Transaction
+from wallet.services import get_or_create_wallet, settle_or_refund
 from wallet.tests import make_user
 
 from .models import ExamProduct
@@ -24,6 +25,42 @@ class ExamTests(TestCase):
 
     def balance(self):
         return get_or_create_wallet(self.user).balance
+
+    def test_history_recovers_late_pins_only_for_owner_on_explicit_request(self):
+        txn = Transaction.objects.create(
+            user=self.user, service="Exam PIN - WAEC x2", amount=Decimal("7000"),
+            direction=Transaction.OUT, reference="EXAM-LATE", transaction_status=Transaction.PENDING,
+            meta={"exam": "waec", "quantity": 2, "profile_id": "1234567890"})
+        payload = {"access_token": self.token, "reference": txn.reference, "include_exam_pins": True}
+        url = "/api/transaction/status/"
+        self.assertNotIn("pins", self.post(url, payload)[1]["transaction"])
+        codes = ["Serial 100 · PIN ABC", "Serial 101 · PIN DEF"]
+        settle_or_refund(txn, {"success": True, "pins": codes})
+        res, data = self.post(url, payload)
+        self.assertEqual(res["Cache-Control"], "no-store")
+        self.assertEqual(data["transaction"]["pins"], codes)
+        self.assertNotIn("profile_id", data["transaction"])
+        for flag in (False, "true"):
+            self.assertNotIn("pins", self.post(url, {**payload, "include_exam_pins": flag})[1]["transaction"])
+        _, bulk = self.post("/api/user-transaction-history/", {"access_token": self.token})
+        self.assertNotIn("pins", bulk["all_site_transactions"][0])
+        _, other = make_user("08040000002", "other@zitch.test")
+        self.assertEqual(self.post(url, {**payload, "access_token": other})[0].status_code, 404)
+
+    def test_only_settled_outgoing_exam_products_can_reveal_codes(self):
+        for index, (service, direction, status, held) in enumerate([
+            ("Exam PIN · WAEC x1", Transaction.OUT, Transaction.SUCCESS, True),
+            ("Exam PIN · WAEC x1", Transaction.OUT, Transaction.FAILED, False),
+            ("Exam PIN · WAEC x1", Transaction.IN, Transaction.SUCCESS, False),
+            ("Airtime", Transaction.OUT, Transaction.SUCCESS, False),
+        ]):
+            txn = Transaction.objects.create(
+                user=self.user, service=service, amount=Decimal("3500"), direction=direction,
+                reference=f"EXAM-HIDDEN-{index}", transaction_status=status,
+                meta={"Pin": "private-code", "wema_reversal_quarantine": {"active": held}})
+            _, data = self.post("/api/transaction/status/", {
+                "access_token": self.token, "reference": txn.reference, "include_exam_pins": True})
+            self.assertNotIn("pins", data["transaction"])
 
     def test_list_exams(self):
         res, body = self.post("/api/exams/list/", {})

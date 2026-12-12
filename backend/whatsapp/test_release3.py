@@ -331,10 +331,22 @@ class VtuFormTests(_VtuBase):
         self.assertIn("Pick a plan", bad["data"]["error"])
         confirm = self.submit(pa, standing_on=flows.VTU_PLAN, plan="mtn-1gb")
         self.assertEqual(confirm["screen"], flows.PIN_CHAIN)
-        self.assertEqual(confirm["data"]["recipient"], "Plan: 1GB")
+        self.assertEqual(confirm["data"]["recipient"], "Plan: 1GB · 30 days")
         pa.refresh_from_db()
         self.assertEqual(pa.payload["plan_code"], "mtn-1gb")
         self.assertEqual(pa.state, flows.FLOW_PIN_STATE)
+
+    def test_data_price_change_between_review_and_pin_stops_before_debit(self):
+        pa, _ = self.open()
+        self.submit(pa, kind="data", phone=OWN, network="1")
+        confirm = self.submit(pa, standing_on=flows.VTU_PLAN, plan="mtn-1gb")
+        self.assertEqual(confirm["data"]["amount"], "₦500.00")
+        DataPlan.objects.filter(plan_code="mtn-1gb").update(price=600)
+        with patch("whatsapp.router.reply"), patch("whatsapp.router.run_provider_purchase") as purchase:
+            done = _exchange(sign_flow_token(pa), {"pin": "1234"})
+        self.assertIn("bill total changed", done["data"]["message"])
+        purchase.assert_not_called()
+        self.assertFalse(Transaction.objects.filter(user=self.user, idempotency_key=f"wa-{pa.pk}").exists())
 
     def test_back_from_the_plan_page_resubmits_the_first_page(self):
         """The device's back arrow does not tell the endpoint; a submit without

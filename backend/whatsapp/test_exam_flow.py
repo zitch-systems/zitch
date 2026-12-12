@@ -18,6 +18,27 @@ class WhatsAppExamPinTests(TestCase):
             code="waec", name="WAEC", description="Result Checker PIN",
             price=Decimal("3500"), service_id="waec-registration", active=True)
 
+    def test_shared_exam_name_requires_a_number(self):
+        ExamProduct.objects.create(code="waec-reg", name="WAEC", description="Registration",
+                                   price=Decimal("4000"), active=True)
+        choices = ["waec", "waec-reg"]
+        self.assertIsNone(router._exam_product("WAEC", choices))
+        self.assertEqual(router._exam_product("2", choices).code, "waec-reg")
+
+    @patch.object(router, "reply")
+    def test_exam_repriced_after_confirmation_is_not_purchased(self, reply):
+        router._start_exam(self.user, MSISDN)
+        pa = PendingAction.objects.get(msisdn=MSISDN)
+        for answer in ("1", "2", "me"):
+            router._advance_exam(pa, self.user, MSISDN, answer)
+            pa.refresh_from_db()
+        self.product.price = Decimal("4000")
+        self.product.save()
+        with patch.object(router, "run_provider_purchase") as purchase:
+            outcome = router._exec_exam(pa, self.user, MSISDN)
+        self.assertIn("bill total changed", outcome)
+        purchase.assert_not_called()
+
     def test_exam_pin_is_a_numbered_menu_action(self):
         self.assertIn("*5.*  🎓  Exam PIN", router.menu_text())
 
@@ -104,6 +125,8 @@ class WhatsAppExamPinTests(TestCase):
     @patch.object(router, "reply_receipt")
     @patch.object(router, "vtu_purchase", return_value={"success": True, "pins": ["J-1"]})
     def test_jamb_purchase_sends_the_profile_id(self, purchase, receipt):
+        ExamProduct.objects.create(code="jamb", name="JAMB", description="UTME PIN",
+                                   price=Decimal("3500"), service_id="jamb")
         pa = PendingAction.objects.create(
             user=self.user, msisdn=MSISDN, action_type="exam", state="pin",
             payload={

@@ -3,7 +3,7 @@
 // fields on a soft tint with no border, the "Last used" / "My number" field with
 // its list of recent values, and the amount and plan grids.
 import React, { useRef, useState } from 'react';
-import { View, Text, Pressable, Image, TextInput, ScrollView } from 'react-native';
+import { View, Text, Pressable, Image, TextInput, ScrollView, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import ZIcon from '@/components/design/ZIcon';
 import { Naira } from '@/components/design/Naira';
@@ -340,9 +340,12 @@ export const PlanGrid = ({ plans, value, onPick }: {
 }) => {
   const { c } = useTheme();
   const tint = useFieldTint();
+  const { width, fontScale } = useWindowDimensions();
+  const room = (width - 40) / Math.max(1, fontScale);
+  const columns = room < 205 ? 1 : room < 310 ? 2 : PLANS_PER_ROW;
   return (
     <View style={{ gap: 8 }}>
-      {rowsOf(plans, PLANS_PER_ROW).map((row, r) => (
+      {rowsOf(plans, columns).map((row, r) => (
         <View key={r} style={{ flexDirection: 'row', gap: 8 }}>
           {row.map((p) => {
             const on = p.id === value;
@@ -353,20 +356,20 @@ export const PlanGrid = ({ plans, value, onPick }: {
                 accessibilityRole="radio"
                 accessibilityLabel={`${p.label}${p.sub ? ` for ${p.sub}` : ''}, ${money(p.price)}`}
                 accessibilityState={{ selected: on }}
-                style={{ flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: 11, borderRadius: 14, backgroundColor: on ? c.brand : tint }}
+                style={{ flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: 9, borderRadius: 14, backgroundColor: on ? c.brand : tint }}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ flexShrink: 1, fontSize: 15.5, fontFamily: font.extrabold, color: on ? c.inkOnBrand : c.ink1 }}>{p.label}</Text>
+                  <Text numberOfLines={2} style={{ flexShrink: 1, fontSize: 15.5, fontFamily: font.extrabold, color: on ? c.inkOnBrand : c.ink1 }}>{p.label}</Text>
                   {on ? <Tick size={15} bg="rgba(255,255,255,0.25)" /> : null}
                 </View>
-                {p.sub ? <Text numberOfLines={1} style={{ fontSize: 11, marginTop: 1, fontFamily: font.medium, color: on ? 'rgba(255,255,255,0.8)' : c.ink3 }}>{p.sub}</Text> : null}
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 13, marginTop: 4, fontFamily: font.extrabold, color: on ? c.inkOnBrand : c.brand, fontVariant: ['tabular-nums'] }}>
+                {p.sub ? <Text numberOfLines={2} style={{ fontSize: 11, marginTop: 1, fontFamily: font.medium, color: on ? 'rgba(255,255,255,0.8)' : c.ink3 }}>{p.sub}</Text> : null}
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 13, paddingTop: 4, marginTop: 'auto', fontFamily: font.extrabold, color: on ? c.inkOnBrand : c.brand, fontVariant: ['tabular-nums'] }}>
                   <Naira />{p.price.toLocaleString()}
                 </Text>
               </Pressable>
             );
           })}
-          {Array.from({ length: PLANS_PER_ROW - row.length }, (_, k) => <View key={`pad-${k}`} style={{ flex: 1 }} />)}
+          {Array.from({ length: columns - row.length }, (_, k) => <View key={`pad-${k}`} style={{ flex: 1 }} />)}
         </View>
       ))}
     </View>
