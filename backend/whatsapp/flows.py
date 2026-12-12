@@ -1275,6 +1275,18 @@ def _handle_flow_request(payload: dict) -> dict:
         # session, and sniffing for a field name would misroute the moment a
         # screen gains or loses one.
         pa = resolve_flow_token(token)
+        # The PIN pad is armed, but what arrived is not a PIN: the customer tapped
+        # back from PIN_CHAIN to the form and pressed Continue again. That is the
+        # form, and checking it as a PIN would burn a shared lockout attempt on a
+        # blank one (and cancel the payment on the second) for nothing they typed.
+        if (pa is not None and pa.state == FLOW_PIN_STATE and "pin" not in data
+                and pa.action_type != "setpin"):
+            if not _return_to_form(pa):
+                # No form behind this pad (armed from the chat, or a ladder that
+                # does not record one): show the pad again, uncounted.
+                return _pin_screen(_pa_screen_fields(pa), screen=_flow_screen(pa, PIN_SCREEN),
+                                   error="Enter your PIN to confirm this payment, or close "
+                                         "this and start again in the chat to change it.")
         # A form opened from the menu sits on a chained twin (TRANSFER_CHAIN,
         # VTU_CHAIN); its error re-renders must answer that twin, not the root.
         # Read BEFORE the handler runs: _submit_vtu mutates this same payload.
@@ -1301,6 +1313,32 @@ def _handle_flow_request(payload: dict) -> dict:
     pa = resolve_flow_token(token)
     return (_pin_screen(_pa_screen_fields(pa), screen=_flow_screen(pa, PIN_SCREEN))
             if pa else _success_screen("Session ended."))
+
+
+#: Payload key: the state and page of the form that armed this PIN pad.
+_FORM_BEHIND_PIN = "form_behind_pin"
+
+
+def _remember_form(pa) -> None:
+    """Record the form arming the PIN pad, so a resubmit from it (the device's
+    back arrow leaves PIN_CHAIN without telling the endpoint) can be handed back
+    to that form. Called before flow_screen is moved on to PIN_CHAIN."""
+    pa.payload[_FORM_BEHIND_PIN] = {"state": pa.state, "screen": _flow_screen(pa, "")}
+
+
+def _return_to_form(pa) -> bool:
+    """Put `pa` back on the form recorded by _remember_form, so the ordinary
+    dispatch below re-runs every check on what was resubmitted and re-arms the
+    pad with it. The session's PIN tries are kept: going back does not refill
+    them. False when no form armed this pad."""
+    from .router import _touch
+
+    form = pa.payload.get(_FORM_BEHIND_PIN)
+    if not isinstance(form, dict) or form.get("state") not in (FLOW_FORM_STATE, FLOW_VTU_STATE):
+        return False
+    pa.payload["flow_screen"] = form.get("screen") or ""
+    _touch(pa, state=form["state"], payload=pa.payload)
+    return True
 
 
 def _open_pin_screen(pa) -> dict:
@@ -2595,9 +2633,7 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
     Shared by the four-page ladder and the Release 3 one-page form, so the two
     entry points cannot disagree about what a valid purchase is.
     """
-    from decimal import Decimal, InvalidOperation
-
-    from common.http import daily_limit_error, send_limit_error
+    from common.http import daily_limit_error, parse_amount, send_limit_error
     from utility.models import DataPlan
 
     from .router import (MIN_AIRTIME, _clear_actions, _flow_fields,
@@ -2612,9 +2648,11 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
         return refuse("Enter a valid phone number.")
 
     if kind == "airtime":
-        try:
-            amount = Decimal(str(data.get("amount", "")).strip())
-        except InvalidOperation:
+        # The one money parser, as the transfer form uses: NaN/Infinity refused,
+        # "1e2" read as 100.00, and whole kobo only (rounded down) - a sub-kobo
+        # amount would be stored rounded while the wallet moved by the raw value.
+        amount = parse_amount(str(data.get("amount", "")).strip())
+        if amount is None:
             return refuse("Enter the amount as a number, e.g. 500.")
         if amount < MIN_AIRTIME:
             return refuse(f"Minimum airtime is NGN {MIN_AIRTIME:,.0f}.")
@@ -2653,6 +2691,7 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
     # ship a response missing properties the published screen declares.
     fields = _flow_fields(pa)
     pa.payload["flow_fields"] = fields
+    _remember_form(pa)
     pa.payload["flow_screen"] = PIN_CHAIN   # routed into, so never the root
     _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)
     return _pin_screen(fields, screen=PIN_CHAIN)
@@ -2851,6 +2890,7 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
                        "narration": clean_narration(data.get("narration"))})
     fields = _flow_fields(pa)
     pa.payload["flow_fields"] = fields
+    _remember_form(pa)
     # The form routes to PIN_CHAIN, not PIN_SCREEN - see the PIN_CHAIN comment.
     pa.payload["flow_screen"] = PIN_CHAIN
     _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)

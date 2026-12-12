@@ -462,9 +462,18 @@ def _log_out(msisdn: str, text: str, result: dict | None) -> None:
 _OUT_LINK_RE = re.compile(r"(https?://[^\s]*?/(?:a|s|scan|wa/approve|wa/verify|wa/face)/)[^\s?#)>\]*_]+")
 # Electricity token: 20 digits, usually grouped in fours.
 _OUT_TOKEN_RE = re.compile(r"(Token:\*?\s*)(\d[\d -]{8,}\d)")
-# Exam PINs come back from the biller as "PIN <value>" (utility/vtpass._exam_pins).
-# A value always has a digit, so ordinary copy ("your PIN whenever ...") is kept.
-_OUT_EXAM_PIN_RE = re.compile(r"(\bPIN\s+)(?=[0-9A-Za-z-]*\d)([0-9A-Za-z][0-9A-Za-z-]{5,})")
+# Exam PINs come back from the biller as "PIN <value>" (utility/vtpass._exam_pins),
+# and reach the receipt as a "PIN: <value>" row - a bare WAEC registration token,
+# or the biller's own "Token : <value>" text. A value always has a digit and at
+# least six characters, so ordinary copy ("your PIN whenever ...", "PIN: 1234")
+# is kept.
+_OUT_EXAM_PIN_RE = re.compile(
+    r"(\b(?:PIN|Token)(?:\s*:\s*|\s+))(?=[0-9A-Za-z-]*\d)([0-9A-Za-z][0-9A-Za-z-]{5,})")
+# The receipt's "PIN: " row carries every PIN of the purchase, comma-joined, so
+# the second WAEC token has no label in front of it. Every PIN-shaped value on
+# that row goes.
+_OUT_PIN_ROW_RE = re.compile(r"^(PIN:[ \t]*)(.+)$", re.M)
+_OUT_PIN_VALUE_RE = re.compile(r"(?<![0-9A-Za-z-])(?=[0-9A-Za-z-]*\d)[0-9A-Za-z][0-9A-Za-z-]{5,}")
 
 
 def redact_outbound_log(text: str) -> str:
@@ -480,7 +489,9 @@ def redact_outbound_log(text: str) -> str:
         return f"{m.group(1)}[token …{digits[-4:]}]"
 
     safe = _OUT_TOKEN_RE.sub(_token, safe)
-    return _OUT_EXAM_PIN_RE.sub(r"\g<1>[redacted]", safe)
+    safe = _OUT_EXAM_PIN_RE.sub(r"\g<1>[redacted]", safe)
+    return _OUT_PIN_ROW_RE.sub(
+        lambda m: m.group(1) + _OUT_PIN_VALUE_RE.sub("[redacted]", m.group(2)), safe)
 
 
 def reply_image(msisdn: str, image_url: str | None, caption: str) -> None:
@@ -3156,7 +3167,7 @@ def _txn_line(t) -> str:
     sign = "＋" if t.direction == Transaction.IN else "－"
     label = (t.service or "").strip() or ("Credit" if t.direction == Transaction.IN else "Debit")
     icon = {"success": "✅", "pending": "⏳", "failed": "❌"}[_status_of(t)]
-    return f"{icon} {sign}{_money(t.amount)}  ·  {label}\n     _{t.created:%d %b, %I:%M %p}_"
+    return f"{icon} {sign}{_money(t.amount)}  ·  {label}\n     _{timezone.localtime(t.created):%d %b, %I:%M %p}_"
 
 
 def _do_history(user, msisdn: str, count=None, *, amount=None, days_ago=None,
@@ -3194,7 +3205,7 @@ def _do_history(user, msisdn: str, count=None, *, amount=None, days_ago=None,
             ConversationState.for_msisdn(msisdn).remember_txn(t.reference)
             head = f"Your {_money(t.amount)} {(t.service or 'transaction').strip()} was {_STATUS_LABEL[_status_of(t)]}"
             body = (f"{head}\n\n"
-                    f"🗓️ {t.created:%d %b %Y, %I:%M %p}\n"
+                    f"🗓️ {timezone.localtime(t.created):%d %b %Y, %I:%M %p}\n"
                     f"🔖 Ref {t.reference}")
             if _status_of(t) == "pending":
                 body += ("\n\nIt's still with the provider. These usually settle within a few "
@@ -3400,8 +3411,8 @@ def _do_report_problem(user, msisdn: str, *, amount=None, days_ago=None, kind=No
             msisdn,
             f"📌 There's already an open case for that {_money(txn.amount)} "
             f"{(txn.service or 'transaction').strip()}.\n\n"
-            f"🔖 Case #{case.id} · raised {case.created:%d %b}\n"
-            f"⏳ We'll come back to you by {case.due:%d %b %Y}.\n\n"
+            f"🔖 Case #{case.id} · raised {timezone.localtime(case.created):%d %b}\n"
+            f"⏳ We'll come back to you by {timezone.localtime(case.due):%d %b %Y}.\n\n"
             "You don't need to do anything else - we'll message you here as soon as there's "
             "an update.")
     try:
@@ -3423,8 +3434,8 @@ def _do_report_problem(user, msisdn: str, *, amount=None, days_ago=None, kind=No
         f"✅ I've opened a support case for your {_money(txn.amount)} "
         f"{(txn.service or 'transaction').strip()}.\n\n"
         f"🔖 Case #{case.id}\n"
-        f"🧾 Transaction {txn.reference} · {txn.created:%d %b %Y, %I:%M %p}\n"
-        f"⏳ Our team will come back to you by {case.due:%d %b %Y}.\n\n"
+        f"🧾 Transaction {txn.reference} · {timezone.localtime(txn.created):%d %b %Y, %I:%M %p}\n"
+        f"⏳ Our team will come back to you by {timezone.localtime(case.due):%d %b %Y}.\n\n"
         "You'll get an update here - no need to send it again. If it's urgent you can also "
         "reach our team directly:\n" + (_more_info_block() or ""))
 
