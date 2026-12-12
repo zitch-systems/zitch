@@ -137,7 +137,11 @@ export const classifyKycResponse = (response: {
 };
 
 export const kycService = {
-  getStatus: () => apiJson<KycStatus>(EP.kyc.status),
+  // `background` for the screen's own polling: it must not count as the customer
+  // using the app, or a KYC screen left open would never reach the idle lock.
+  getStatus: (options?: { background?: boolean }) => (options?.background
+    ? apiJson<KycStatus>(EP.kyc.status, {}, undefined, { background: true })
+    : apiJson<KycStatus>(EP.kyc.status)),
   startEmail: (email: string, proof?: { current_password?: string; transaction_pin?: string }) =>
     apiJson<KycStatus>(EP.auth.emailVerifyStart, { email, ...proof }),
   confirmEmail: (otp: string) => apiJson<KycStatus>(EP.auth.emailVerifyConfirm, { otp }),

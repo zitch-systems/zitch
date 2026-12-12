@@ -122,10 +122,16 @@ const TxnDetail = () => {
     await clearSpendAttempt(spendAttempt.scope, spendAttempt.fingerprint, spendAttempt.key);
   }, [referenceParam, spendAttempt.fingerprint, spendAttempt.key, spendAttempt.scope]);
 
-  const requestStatus = useCallback(async (isActive: () => boolean = () => true) => {
+  const requestStatus = useCallback(async (isActive: () => boolean = () => true, background = false) => {
     if (!referenceParam) return null;
     const generation = ++requestGeneration.current;
-    const res = await apiJson<TransactionStatusResult>(EP.wallet.transactionStatus, { reference: referenceParam });
+    const res = await apiJson<TransactionStatusResult>(
+      EP.wallet.transactionStatus,
+      { reference: referenceParam },
+      undefined,
+      // The automatic poll is not the customer using the app; a manual refresh is.
+      background ? { background: true } : undefined,
+    );
     if (!isActive() || currentReference.current !== referenceParam) return null;
     const transaction = res?.success ? res.transaction : undefined;
     if (!transaction) return null;
@@ -155,7 +161,7 @@ const TxnDetail = () => {
     const poll = async () => {
       let nextStatus: unknown = p.status;
       try {
-        const next = await requestStatus(() => alive);
+        const next = await requestStatus(() => alive, true);
         if (!alive) return;
         if (next) nextStatus = next;
       } catch {
@@ -258,7 +264,9 @@ const TxnDetail = () => {
     ...from,
     ...(narration && !/^transfer to /i.test(narration) ? ([['Note', narration]] as ReceiptRow[]) : []),
     ...electricityRows,
-    ...(fee && Number.isFinite(amount) ? ([['Fee', fee], ['Total debited', money(Math.abs(amount) + feeValue)]] as ReceiptRow[]) : []),
+    // Fee and total only on a settled debit: on a failed or reversed transfer
+    // nothing was taken, and "Total debited" would read as proof it was.
+    ...(state === 'success' && fee && Number.isFinite(amount) ? ([['Fee', fee], ['Total debited', money(Math.abs(amount) + feeValue)]] as ReceiptRow[]) : []),
     ...(stamp ? ([['Date', stamp.date], ['Time', stamp.time]] as ReceiptRow[]) : detail ? ([['Date', detail]] as ReceiptRow[]) : []),
     ...(reference ? ([['Reference', reference]] as ReceiptRow[]) : []),
   ];

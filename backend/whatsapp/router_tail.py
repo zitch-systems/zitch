@@ -995,7 +995,7 @@ def _amount_answer(text: str):
 
 
 def _ask_transfer_amount(user, msisdn: str, acct: str, bank_query: str,
-                         *, bank_is_name: bool = False) -> bool:
+                         *, bank_is_name: bool = False, question: str | None = None) -> bool:
     """Open a transfer that knows its account (and maybe its bank), at the amount.
 
     The bank is resolved again once the amount arrives, from the same words, so
@@ -1009,7 +1009,7 @@ def _ask_transfer_amount(user, msisdn: str, acct: str, bank_query: str,
               {"account": acct, "bank_query": str(bank_query or "")[:300],
                "bank_is_name": bool(bank_is_name), "pin_attempts": 0})
     where = f"{res.bank.name} {acct}" if res.bank is not None else acct
-    reply(msisdn, f"How much would you like to send to {where}? (e.g. 5000 or 5k)")
+    reply(msisdn, question or f"How much would you like to send to {where}? (e.g. 5000 or 5k)")
     return True
 
 
@@ -2622,16 +2622,24 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
         # can't settle it. bank_name is the model's reading of the bank ("gt",
         # "Access Bank"), so it is matched as a name, not as a sentence.
         if acct:
-            try:
-                amount = Decimal(str(amt)) if amt not in (None, "", 0) else None
-            except (InvalidOperation, TypeError):
-                amount = None
+            # The one money parser the app and the Flow form use: NaN/Infinity is
+            # None rather than a crash on the comparison below, and a sub-kobo
+            # amount is whole kobo before it reaches the confirm or the ledger.
+            # Imported under its own name: this file runs in router's globals,
+            # where `parse_amount` is the chat's shorthand reader.
+            from common.http import parse_amount as parse_money
+
+            amount = parse_money(amt) if amt not in (None, "", 0) else None
             if amount is not None and amount > 0:
                 if _begin_bank_transfer(user, msisdn, amount, acct, bank, bank_is_name=True):
                     return True
-            elif amt in (None, "", 0) and len(acct) in (10, 11):
-                # The account and bank without an amount: ask only for the amount.
-                return _ask_transfer_amount(user, msisdn, acct, bank, bank_is_name=True)
+            elif len(acct) in (10, 11):
+                # The account and bank without a usable amount: ask only for the
+                # amount - saying so when the one we were given was not a number.
+                return _ask_transfer_amount(
+                    user, msisdn, acct, bank, bank_is_name=True,
+                    question=None if amt in (None, "", 0) else
+                    f"Please enter a valid amount, at least ₦{MIN_TRANSFER:,.0f} (e.g. 5000 or 5k).")
         _start_transfer(user, msisdn)  # partial details -> guided flow
         return True
     if name == "buy_airtime":

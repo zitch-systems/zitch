@@ -258,3 +258,40 @@ describe('session replacement during a request', () => {
     expect(calledPaths().filter(p => p === '/api/token/refresh/')).toHaveLength(1);
   });
 });
+
+describe('idle-lock activity', () => {
+  // The idle lock is only a lock if a screen left open stops counting as "in use".
+  // A background poll (KYC status, a pending transaction) answering every few
+  // seconds must not keep resetting the timer the way a customer's own taps do.
+  const touch = () => (jest.requireMock('../session') as { touchActivity: jest.Mock }).touchActivity;
+
+  it('counts a foreground authenticated response as activity', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(json(200, { success: true }));
+    await apiPost('/api/wallet/');
+    expect(touch()).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a background poll as activity', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(json(200, { success: true }));
+    await apiPost('/api/kyc/status/', {}, undefined, { background: true });
+    expect(touch()).not.toHaveBeenCalled();
+  });
+
+  it('does not count a background poll as activity after a refresh retry either', async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce(json(401, {}))
+      .mockResolvedValueOnce(json(200, { access_token: 'new-access', refresh_token: 'refresh-2' }))
+      .mockResolvedValueOnce(json(200, { success: true }));
+    const res = await apiPost('/api/kyc/status/', {}, undefined, { background: true });
+    expect(res.status).toBe(200);
+    expect(touch()).not.toHaveBeenCalled();
+  });
+
+  it('passes the background flag through apiJson', async () => {
+    const { apiJson } = jest.requireActual('../api') as typeof import('../api');
+    (global.fetch as jest.Mock).mockResolvedValueOnce(json(200, { success: true }));
+    const body = await apiJson('/api/kyc/status/', {}, undefined, { background: true });
+    expect(body.success).toBe(true);
+    expect(touch()).not.toHaveBeenCalled();
+  });
+});

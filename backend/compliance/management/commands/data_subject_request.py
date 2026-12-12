@@ -41,7 +41,8 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from accounts.models import User
         from compliance.models import DataSubjectRequest
-        from compliance.services import erase_user_data, export_user_data, record_request
+        from compliance.services import (ErasureBlocked, erase_user_data, export_user_data,
+                                         record_request)
 
         if options["export"] == options["erase"]:
             raise CommandError("Choose exactly one of --export or --erase")
@@ -87,7 +88,12 @@ class Command(BaseCommand):
         # Captured before the erasure: afterwards there is nothing left to derive it
         # from, and the request has to stay traceable to the person who made it.
         label = user.email or user.phone or user.username or f"u_{user.pk}"
-        outcome = erase_user_data(user, note=options["note"])
+        try:
+            outcome = erase_user_data(user, note=options["note"])
+        except ErasureBlocked as exc:
+            # Nothing was changed and nothing is recorded: the request stays with the
+            # operator until the balance/obligations are settled.
+            raise CommandError(str(exc)) from exc
         req = record_request(user=user, kind=DataSubjectRequest.ERASE,
                             note=options["note"], completed=True, outcome=outcome,
                             subject_label=label)

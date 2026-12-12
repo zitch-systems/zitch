@@ -20,6 +20,10 @@ describe('kycService', () => {
     await kycService.getStatus();
     expect(mockApiJson).toHaveBeenCalledWith(EP.kyc.status);
   });
+  it('getStatus can be a background poll that does not count as activity', async () => {
+    await kycService.getStatus({ background: true });
+    expect(mockApiJson).toHaveBeenCalledWith(EP.kyc.status, {}, undefined, { background: true });
+  });
   it('starts and confirms the authenticated email challenge', async () => {
     await kycService.startEmail('ada@example.com');
     expect(mockApiJson).toHaveBeenLastCalledWith(EP.auth.emailVerifyStart, { email: 'ada@example.com' });

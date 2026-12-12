@@ -241,6 +241,84 @@ class DataSubjectErasureTests(TestCase):
         self.user.bvn_hash = "deadbeef"
         self.user.bvn_last4 = "1234"
         self.user.save()
+        # The seed credit stays in the ledger (that is what "retained" is checked
+        # against) but the balance is settled: erasure refuses while money is held.
+        Wallet.objects.filter(user=self.user).update(balance=Decimal("0"))
+
+    def _assert_untouched(self):
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+        self.assertEqual(self.user.email, "erase@zitch.app")
+        self.assertEqual(self.user.phone, "08088880005")
+        self.assertEqual(self.user.bvn_hash, "deadbeef")
+        from accounts.models import AccessToken
+        self.assertIsNotNone(AccessToken.resolve(self.token))
+
+    def test_erasure_refuses_while_the_wallet_holds_money(self):
+        # Erasing a funded account strands the money: the account is deactivated and the
+        # identifiers needed to pay it back out are the ones that get cleared.
+        from compliance.services import ErasureBlocked
+        Wallet.objects.filter(user=self.user).update(balance=Decimal("7000"))
+        with self.assertRaises(ErasureBlocked) as ctx:
+            erase_user_data(self.user)
+        self.assertIn("NGN wallet balance is 7000", str(ctx.exception))
+        self._assert_untouched()
+
+    def test_erasure_lists_every_blocker(self):
+        from cards.models import VirtualCard
+        from compliance.services import ErasureBlocked
+        from loans.models import Loan
+        from savings.models import FixedSave
+        from wallet.models import CurrencyWallet
+
+        now = timezone.now()
+        CurrencyWallet.objects.create(user=self.user, currency="USD", balance=Decimal("5"))
+        Transaction.objects.create(user=self.user, service="Transfer", amount=Decimal("10"),
+                                   reference="PEND-ERASE-1",
+                                   transaction_status=Transaction.PENDING)
+        Loan.objects.create(user=self.user, principal=Decimal("1000"),
+                            interest=Decimal("50"), reference="LN-ERASE-1",
+                            due_date=now + timedelta(days=30))
+        FixedSave.objects.create(user=self.user, principal=Decimal("1000"),
+                                 interest=Decimal("10"), rate=Decimal("0.12"),
+                                 duration_days=30, reference="FS-ERASE-1",
+                                 matures_at=now + timedelta(days=30))
+        VirtualCard.objects.create(user=self.user, last4="4242", expiry="12/29")
+        with self.assertRaises(ErasureBlocked) as ctx:
+            erase_user_data(self.user)
+        msg = str(ctx.exception)
+        for part in ("USD wallet balance is 5", "1 pending transaction", "1 open loan",
+                     "1 savings plan", "••4242 is active"):
+            self.assertIn(part, msg)
+        self.assertEqual(len(ctx.exception.blockers), 5)
+        self._assert_untouched()
+
+    def test_settled_obligations_do_not_block(self):
+        from cards.models import VirtualCard
+        from loans.models import Loan
+        from savings.models import FixedSave
+
+        now = timezone.now()
+        Loan.objects.create(user=self.user, principal=Decimal("1000"), interest=Decimal("50"),
+                            reference="LN-ERASE-2", due_date=now, status=Loan.REPAID)
+        FixedSave.objects.create(user=self.user, principal=Decimal("1000"),
+                                 interest=Decimal("10"), rate=Decimal("0.12"),
+                                 duration_days=30, reference="FS-ERASE-2", matures_at=now,
+                                 status=FixedSave.MATURED, paid_out=True)
+        VirtualCard.objects.create(user=self.user, last4="4243", expiry="12/29",
+                                   status=VirtualCard.FROZEN)
+        erase_user_data(self.user)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+
+    def test_the_command_reports_the_blockers_and_records_nothing(self):
+        Wallet.objects.filter(user=self.user).update(balance=Decimal("7000"))
+        with self.assertRaises(CommandError) as ctx:
+            call_command("data_subject_request", "--user", str(self.user.pk), "--erase",
+                         "--confirm", stdout=StringIO())
+        self.assertIn("NGN wallet balance is 7000", str(ctx.exception))
+        self.assertFalse(DataSubjectRequest.objects.exists())
+        self._assert_untouched()
 
     def test_erasure_clears_identifiers_and_keeps_the_ledger(self):
         # The whole tension: NDPR erasure vs a 5+ year retention commitment. Resolved by
@@ -487,6 +565,21 @@ class DsrFromAdminTests(TestCase):
         self.assertEqual(req.status, DataSubjectRequest.COMPLETED)
         self.assertTrue(req.completed)
         self.assertTrue(req.subject_label)      # the only handle left on the request
+
+    def test_carry_out_refuses_a_funded_account_and_leaves_the_request_open(self):
+        from wallet.services import get_or_create_wallet
+        wallet = get_or_create_wallet(self.subject)
+        wallet.balance = Decimal("250")
+        wallet.save(update_fields=["balance"])
+        self.admin.dsr_request_erasure(self._req(self.op_a), self._subjects())
+        self.admin.dsr_carry_out_erasure(self._req(self.op_b), self._subjects())
+        self.subject.refresh_from_db()
+        self.assertEqual(self.subject.email, "subject@zitch.test")
+        self.assertTrue(self.subject.is_active)
+        self.assertIn("NGN wallet balance is 250", self._said())
+        req = DataSubjectRequest.objects.get(kind=DataSubjectRequest.ERASE)
+        self.assertEqual(req.status, DataSubjectRequest.RECEIVED)
+        self.assertEqual(req.outcome, {})
 
     def test_erasure_refuses_without_a_request(self):
         self.admin.dsr_carry_out_erasure(self._req(self.op_b), self._subjects())

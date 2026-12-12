@@ -961,7 +961,7 @@ class ManualCreditCapTests(TestCase):
                 self.skipTest("dual approval not enabled in this configuration")
             # Maker requests 400k (over the 100k single ceiling -> held for approval).
             res = self.credit("400000", key="mk1")
-            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.status_code, 202)   # held for approval, not performed
             approval_id = res.json()["approval_id"]
             decided = self.client.post(
                 "/api/admin/approvals/decide",
@@ -988,3 +988,54 @@ class ManualCreditCapTests(TestCase):
             res = self.credit("400000", key="d2")
             self.assertEqual(res.status_code, 403)
             self.assertEqual(res.json().get("code"), "credit_daily_cap")
+
+
+class NonStringJsonFieldTests(TestCase):
+    """JSON bodies are typed. A number or object where a string was expected used to
+    reach .strip() and answer an HTML 500; it must be a normal JSON 4xx instead."""
+
+    def setUp(self):
+        self.client = Client()
+        self.admin = make_staff("amara", superuser=True)
+        self.admin.set_password("pw12345")
+        self.admin.save()
+        self.token = AccessToken.issue(self.admin, scope=AccessToken.ADMIN).key
+        self.customer = make_customer()
+
+    def post(self, path, body, token=None):
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"} if token else {}
+        res = self.client.post(f"/api/admin/{path}", data=json.dumps(body),
+                               content_type="application/json", **headers)
+        self.assertTrue(res["Content-Type"].startswith("application/json"))
+        return res
+
+    def test_login_with_a_numeric_username(self):
+        res = self.post("login", {"username": 123, "password": "x"})
+        self.assertGreaterEqual(res.status_code, 400)
+        self.assertLess(res.status_code, 500)
+
+    def test_login_with_a_numeric_password(self):
+        res = self.post("login", {"username": "amara", "password": 12345})
+        self.assertGreaterEqual(res.status_code, 400)
+        self.assertLess(res.status_code, 500)
+
+    def test_login_still_falls_back_to_email(self):
+        res = self.post("login", {"email": "amara@zitch.test", "password": "pw12345"})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["token"])
+
+    def test_user_status_with_a_numeric_status(self):
+        res = self.post("users/status", {"uid": self.customer.id, "status": 1}, self.token)
+        self.assertEqual(res.status_code, 400)
+        self.customer.refresh_from_db()
+        self.assertTrue(self.customer.is_active)
+
+    def test_wallet_credit_with_a_numeric_reason(self):
+        res = self.post("wallet/credit",
+                        {"uid": self.customer.id, "amount": "100", "reason": 12345}, self.token)
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Wallet.objects.get(user=self.customer).balance, Decimal("0"))
+
+    def test_txn_flag_with_a_numeric_ref(self):
+        res = self.post("txn/flag", {"ref": 5}, self.token)
+        self.assertEqual(res.status_code, 404)

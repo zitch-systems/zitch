@@ -51,7 +51,7 @@ const LinkWhatsApp = () => {
   const actionBusy = useRef(false);
   const statusGeneration = useRef(0);
 
-  const refreshStatus = useCallback(async (manual = false): Promise<boolean> => {
+  const refreshStatus = useCallback(async (manual = false, background = !manual): Promise<boolean> => {
     if (statusBusy.current || actionBusy.current || !focusedRef.current) return false;
     const generation = ++statusGeneration.current;
     statusBusy.current = true;
@@ -59,6 +59,9 @@ const LinkWhatsApp = () => {
     try {
       const res = await apiJson<{ success?: boolean; linked?: boolean; masked_number?: string; message?: string }>(
         '/api/whatsapp/link/status/', {}, 10000,
+        // Only a tap is the customer's activity; the interval poll must not hold
+        // the idle lock off while the link code is waiting.
+        background ? { background: true } : undefined,
       );
       if (!focusedRef.current || generation !== statusGeneration.current) return false;
       if (!res?.success) {
@@ -214,7 +217,7 @@ const LinkWhatsApp = () => {
       )}
 
       {error ? <Text accessibilityRole="alert" style={{ color: c.red, marginBottom: 14 }}>{error}</Text> : null}
-      {stage === 'error' && <Btn label="Try again" disabled={checking} onPress={() => void refreshStatus()} />}
+      {stage === 'error' && <Btn label="Try again" disabled={checking} onPress={() => void refreshStatus(false, false)} />}
 
       {stage === 'unlinked' && (
         <>

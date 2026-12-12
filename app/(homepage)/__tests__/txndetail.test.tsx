@@ -326,6 +326,24 @@ describe('the receipt from history is the new receipt design', () => {
     act(() => tree.unmount());
   });
 
+  it.each(['FAILED', 'REVERSED', 'PENDING'])(
+    'shows no fee or total debited on a %s transfer',
+    async (status) => {
+      mockApiJson.mockResolvedValue({ success: false });
+      mockParams.status = status;
+      let tree!: renderer.ReactTestRenderer;
+      await act(async () => { tree = renderer.create(<TxnDetail />); });
+      const text = JSON.stringify(tree.toJSON());
+      // Nothing was debited (or not yet): a "Total debited" line would read as
+      // proof the money left the wallet.
+      expect(text).not.toContain('Total debited');
+      expect(text).not.toContain('"Fee"');
+      expect(text).not.toContain('15,010');
+      act(() => tree.unmount());
+      mockParams.status = 'SUCCESSFUL';
+    },
+  );
+
   it('copies the reference', async () => {
     mockApiJson.mockResolvedValue({ success: false });
     let tree!: renderer.ReactTestRenderer;

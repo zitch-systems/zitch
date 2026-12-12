@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
+from banklink.models import LinkedBankAccount
 from utility import mono
 from wallet.models import FundingIntent, Transaction, Wallet
 from wallet.tests import make_user
@@ -495,6 +496,22 @@ class BanklinkEndpointTests(TestCase):
         intent = FundingIntent.objects.get()
         self.assertEqual(intent.status, FundingIntent.PENDING)
         self.assertEqual(intent.meta["directpay_state"], "pending")
+
+    def test_account_webhook_does_not_reactivate_an_unlinked_account(self):
+        # Mono keeps sending account.updated for an account after the user unlinked it
+        # here; that must not silently bring it back into the user's list.
+        lid = self._connect("relink-guard").json()["account"]["id"]
+        acct = LinkedBankAccount.objects.get(pk=lid)
+        self._post("/api/banklink/unlink/", {"linked_id": lid})
+        acct.refresh_from_db()
+        self.assertEqual(acct.status, LinkedBankAccount.UNLINKED)
+        event = {"event": "mono.events.account_updated",
+                 "data": {"id": acct.mono_account_id}}
+        r = self.client.post("/api/banklink/webhook/", data=json.dumps(event),
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        acct.refresh_from_db()
+        self.assertEqual(acct.status, LinkedBankAccount.UNLINKED)
 
     def test_webhook_payment_success_credits_wallet_once(self):
         lid = self._connect("c").json()["account"]["id"]

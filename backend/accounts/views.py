@@ -1930,7 +1930,10 @@ def set_transaction_limit(request):
     from common.http import evaluate_transaction_pin
 
     user = request.user_obj
-    raw = str(request.data.get("limit") or "").strip().lower()
+    # Not `str(value or "")`: a JSON 0 is falsy, and that turned "freeze my spending
+    # at 0" into "" = remove the limit entirely.
+    value = request.data.get("limit")
+    raw = "" if value is None else str(value).strip().lower()
     pin = text_field(request.data, "pin").strip()
 
     if not user.transaction_pin:
