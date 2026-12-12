@@ -620,6 +620,21 @@ def _gateway_route(path: str) -> str:
     return "/" + "/".join(kept)
 
 
+def _url_route(path: str) -> str:
+    """_gateway_route for a whole URL path, keeping the product mount whole.
+
+    The URL path starts with the product's mount (/ws-acct-mgt), which used one
+    of the four segments: on 12 December 2026 every refused statement and
+    balance read logged as route=/ws-acct-mgt/api/AccountMaintenance/
+    CustomerAccount, so the line could not say which of the two had failed.
+    """
+    path = str(path or "")
+    for mount in sorted(set(_PATH.values()), key=len, reverse=True):
+        if path == mount or path.startswith(mount + "/"):
+            return mount + _gateway_route(path[len(mount):])
+    return _gateway_route(path)
+
+
 def _note_non_json(product: str, path: str, resp: requests.Response) -> requests.Response:
     """Record what the gateway sent when it was not JSON.
 
@@ -798,7 +813,7 @@ def _refusal_evidence(exc: Exception, response) -> str:
     except ValueError:
         parts = None
     fields = [f"host={(parts.hostname if parts else '') or '-'}",
-              f"route={_gateway_route(parts.path) if parts else '/'}"]
+              f"route={_url_route(parts.path) if parts else '/'}"]
     if response is None:
         return " " + " ".join(fields)
     headers = getattr(response, "headers", None) or {}

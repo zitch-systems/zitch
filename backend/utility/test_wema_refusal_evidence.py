@@ -74,3 +74,29 @@ class RefusalEvidenceTests(SimpleTestCase):
         line = _log_line(requests.Timeout("slow"))
         self.assertIn("error_type=Timeout", line)
         self.assertIn("host=-", line)
+
+
+class ProductMountTests(SimpleTestCase):
+    """12 Dec 2026: the mount used one of the four route segments, so a refused
+    statement read and a refused balance read logged the same route."""
+
+    def test_statement_and_balance_reads_log_different_routes(self):
+        for url, route, hidden in (
+            ("https://prism.alat.ng/ws-acct-mgt/api/AccountMaintenance/CustomerAccount/transhistoryV2",
+             "route=/ws-acct-mgt/api/AccountMaintenance/CustomerAccount/transhistoryV2 ", None),
+            ("https://prism.alat.ng/ws-acct-mgt/api/AccountMaintenance/CustomerAccount/"
+             "GetAccountV2/accountNumber/0123456789",
+             "route=/ws-acct-mgt/api/AccountMaintenance/CustomerAccount/GetAccountV2 ", "0123456789"),
+        ):
+            resp = _response(502, b"<html>502</html>", {"Content-Type": "text/html"}, url=url)
+            line = _log_line(requests.HTTPError("x", response=resp))
+            self.assertIn(route, line)
+            if hidden:
+                self.assertNotIn(hidden, line)
+
+    def test_a_card_token_after_the_mount_is_still_not_logged(self):
+        url = ("https://prism.alat.ng/card-management/api/Partner/partnerCard/"
+               "virtual-card-details/tokenwithoutdigits")
+        line = _log_line(requests.HTTPError("x", response=_response(502, b"", url=url)))
+        self.assertIn("route=/card-management/api/Partner/partnerCard/virtual-card-details ", line)
+        self.assertNotIn("tokenwithoutdigits", line)
