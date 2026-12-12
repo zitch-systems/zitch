@@ -635,12 +635,13 @@ class AmountAndPinEdgeSimulation(LiveSimulationCase):
         recipient = self.recipient()
         invalid = [0, "0", "0.00", -100, "-100", "abc", "", None, True, [], {"gt": 0},
                    "NaN", "Infinity", "-Infinity", "1e500", "12,000", "0.004", "49.99"]
+        # Too large for the ledger column: refused as not an amount (they were
+        # refused by the spend limit, 403, and raised where no limit applied).
         absurd = ["99999999999999999999", 1e15]
         for amount in invalid + absurd:
             for response in self.both_endpoints(recipient, amount=amount):
                 with self.subTest(amount=amount, path=response.request["PATH_INFO"]):
-                    expected = 403 if amount in absurd else 400
-                    self.assertEqual(response.status_code, expected, response.json())
+                    self.assertEqual(response.status_code, 400, response.json())
         self.assert_nothing_moved(recipient)
 
     def test_a_sub_kobo_amount_is_truncated_once_and_the_same_everywhere(self):

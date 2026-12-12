@@ -1937,7 +1937,7 @@ def approvals_decide(request):
 
     try:
         req = ApprovalRequest.objects.get(pk=int(request.data.get("id") or 0))
-    except (ApprovalRequest.DoesNotExist, TypeError, ValueError):
+    except (ApprovalRequest.DoesNotExist, TypeError, ValueError, OverflowError):
         return fail("Approval request not found", status=404)
     capability = _approvals.capability_for(req.action)
     if not capability or capability not in CAN.get(request.role, set()):

@@ -119,10 +119,16 @@ def _notification_business_date(body: dict):
     ).strip()
     if not raw:
         return timezone.localdate()
-    parsed_dt = parse_datetime(raw)
-    if parsed_dt is not None:
-        return timezone.localtime(parsed_dt).date() if timezone.is_aware(parsed_dt) else parsed_dt.date()
-    parsed_date = parse_date(raw)
+    # Both parsers RAISE on a well-formed but impossible date (30 February),
+    # and localtime overflows at the calendar's ends.
+    try:
+        parsed_dt = parse_datetime(raw)
+        if parsed_dt is not None:
+            return (timezone.localtime(parsed_dt).date() if timezone.is_aware(parsed_dt)
+                    else parsed_dt.date())
+        parsed_date = parse_date(raw)
+    except (ValueError, OverflowError):
+        return timezone.localdate()
     if parsed_date is not None:
         return parsed_date
     for fmt in ("%d %b %Y", "%d %B %Y"):
@@ -305,7 +311,8 @@ def wema_callback(kind: str, token_required: bool = True):
                 if not isinstance(body, dict):
                     body = {}
                 parsed = True
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                # RecursionError: a body of nothing but "[" nests past the parser.
                 log.warning("wema_cb_bad_json kind=%s ip=%s", kind, ip)
                 body = {}
                 parsed = False
@@ -324,7 +331,11 @@ def wema_callback(kind: str, token_required: bool = True):
                 return response
             except Exception:
                 request.wema_action = "handler_error"
-                raise
+                # Answered here, not re-raised: Django logs an unhandled error
+                # with the request path, and this path ends in the shared value
+                # that authenticates the bank.
+                log.exception("wema_cb_handler_error kind=%s ip=%s", kind, ip)
+                return JsonResponse({"message": "Server error"}, status=500)
             finally:
                 record_webhook(
                     source,
@@ -975,8 +986,13 @@ def wema_notification_callback(request):
         return _notification_ok()
 
     business_date = _notification_business_date(body)
-    applied, error = reconcile_recent_credits(
-        wallet, business_date - timedelta(days=2), business_date + timedelta(days=1))
+    try:
+        window = (business_date - timedelta(days=2), business_date + timedelta(days=1))
+    except OverflowError:
+        # A date at the calendar's edge cannot have days added to it.
+        today = timezone.localdate()
+        window = (today - timedelta(days=2), today + timedelta(days=1))
+    applied, error = reconcile_recent_credits(wallet, *window)
     request.wema_action = f"pending:{error}" if error else f"reconciled:{applied}"
     log.info("wema_notify_reconciled account_suffix=%s applied=%s result=%s",
              account[-4:], applied, error or "ok")

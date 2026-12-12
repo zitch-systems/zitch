@@ -44,10 +44,12 @@ capture_output = True
 # Some URLs carry their credential in the path: the bank callbacks' shared value,
 # and the one-time WhatsApp approval, verification and scan links. The access log
 # prints the request line, so each of those reached the log stream and every drain
-# behind it. Keep the route, drop the last segment.
+# behind it. Keep the route, drop the last segment. The address callback carries
+# the same shared value as the others and was missing from this list, as were the
+# face-check link and the short approval and sign-up links.
 _CREDENTIAL_PATH = re.compile(
-    r"(/webhooks/wema/(?:account|authorize|transaction|notification)/"
-    r"|/wa/(?:approve|verify)/|/scan/)[^/\s?]+")
+    r"(/webhooks/wema/(?:account|authorize|transaction|notification|address|face)/"
+    r"|/wa/(?:approve|verify|face)/|/scan/|(?<=\s)/[as]/)[^/\s?]+")
 
 
 class _RedactPathCredentials(logging.Filter):

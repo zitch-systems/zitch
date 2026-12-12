@@ -92,7 +92,10 @@ def verify_signature(raw_body: bytes, header: str) -> bool:
     if not header or not header.startswith("sha256="):
         return False
     expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header.split("=", 1)[1])
+    # Bytes, not str: compare_digest raises TypeError on a non-ASCII str, which
+    # turned a forged header into a 500 instead of a refusal.
+    return hmac.compare_digest(
+        expected.encode(), header.split("=", 1)[1].encode("utf-8", "surrogatepass"))
 
 
 def _message_result(response) -> dict:

@@ -16,7 +16,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from accounts.models import AccessToken, User, user_by_unique_email
-from common.http import api, fail, ok
+from common.http import api, fail, id_field, ok, text_field
 from common.ratelimit import ratelimit
 from loans.models import Loan
 from cards.models import VirtualCard
@@ -58,21 +58,34 @@ def login(request):
     from common.http import mask_pii
     from common.ratelimit import clear_login_failures, login_locked, note_login_failure
 
-    ident = (request.data.get("identifier") or "").strip()
-    password = request.data.get("password") or ""
+    # text_field: a JSON number here raised, and it raised only when no account
+    # matched, so a 500 against a 401 told a caller whether the account existed.
+    ident = text_field(request.data, "identifier").strip()
+    password = text_field(request.data, "password")
     if not ident or not password:
         return fail("identifier and password required")
-    # Per-account lockout on top of the per-IP ratelimit (@ratelimit above) — a
-    # distributed brute force against one operator account is capped here.
-    if login_locked("ops", ident):
-        record_audit("ops.login_locked", target=mask_pii(ident), actor_type="system")
-        return fail("Too many failed attempts. Try again later.", status=429, code="locked")
     user = (User.objects.filter(Q(username__iexact=ident) | Q(phone=ident)).first()
             or user_by_unique_email(ident))
+    # Per-account lockout on top of the per-IP ratelimit (@ratelimit above) — a
+    # distributed brute force against one operator account is capped here. Counted
+    # against every identifier the account answers to: keyed on the spelling
+    # typed, the username, the email and the phone each had their own five tries.
+    idents = {ident.lower()}
+    if user is not None:
+        idents |= {value.strip().lower() for value in (user.username, user.email, user.phone)
+                   if value and value.strip()}
+
+    def note_failure():
+        for value in idents:
+            note_login_failure("ops", value)
+
+    if any(login_locked("ops", value) for value in idents):
+        record_audit("ops.login_locked", target=mask_pii(ident), actor_type="system")
+        return fail("Too many failed attempts. Try again later.", status=429, code="locked")
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.check_password(password):
-        note_login_failure("ops", ident)
+        note_failure()
         # Mask the identifier in the audit trail — a failed-login log must not be
         # a plaintext list of real operator emails/phones.
         record_audit("ops.login_failed", target=mask_pii(ident), actor_type="system")
@@ -81,18 +94,20 @@ def login(request):
         # Answered and counted exactly like a wrong password. A distinct reply
         # told anyone with a customer's phone whether they had guessed that
         # customer's password, on a budget apart from the customer lockout.
-        note_login_failure("ops", ident)
+        note_failure()
         record_audit("ops.login_denied", actor=user, target=mask_pii(ident))
         return fail("Invalid credentials", status=401)
     # Second factor, shared with /api/admin/ so the two operator surfaces cannot
     # diverge — an MFA gate on one login form and not the other is no gate at all.
     from admin_api.views import _mfa_login_error
-    mfa_error = _mfa_login_error(user, request.data.get("code") or request.data.get("mfa_code") or "")
+    mfa_error = _mfa_login_error(
+        user, text_field(request.data, "code") or text_field(request.data, "mfa_code"))
     if mfa_error is not None:
-        note_login_failure("ops", ident)
+        note_failure()
         record_audit("ops.login_mfa_failed", target=mask_pii(ident), actor_type="system")
         return mfa_error
-    clear_login_failures("ops", ident)
+    for value in idents:
+        clear_login_failures("ops", value)
     # Admin-scoped, short-lived token so it never resolves on the mobile surface.
     token = AccessToken.issue(user, scope=AccessToken.ADMIN)
     record_audit("ops.login", actor=user, target=user.username)
@@ -300,7 +315,7 @@ def _user_rows(qs):
 @api
 @require_cap()
 def users(request):
-    q = (request.data.get("q") or "").strip()
+    q = text_field(request.data, "q").strip()
     qs = User.objects.filter(is_staff=False).order_by("-date_joined")
     if q:
         qs = qs.filter(
@@ -317,7 +332,7 @@ def users(request):
 @require_cap("users")
 def user_action(request):
     action = request.data.get("action")
-    user = User.objects.filter(id=request.data.get("user_id"), is_staff=False).first()
+    user = User.objects.filter(id=id_field(request.data, "user_id"), is_staff=False).first()
     if user is None:
         return fail("User not found", status=404)
     if action == "freeze":
@@ -445,8 +460,8 @@ def kyc_review(request):
 def transactions(request):
     from wallet.review_state import transaction_review_map
 
-    q = (request.data.get("q") or "").strip()
-    typ = (request.data.get("type") or "all").lower()
+    q = text_field(request.data, "q").strip()
+    typ = (text_field(request.data, "type") or "all").lower()
     qs = Transaction.objects.select_related("user").order_by("-created")
     if typ != "all":
         if typ == "fx":
@@ -468,7 +483,7 @@ def transactions(request):
 def txn_requery(request):
     """Requery a provider-timeout PENDING purchase and settle it — the same
     idempotent path the reconcile cron takes, for one transaction on demand."""
-    ref = (request.data.get("reference") or "").strip()
+    ref = text_field(request.data, "reference").strip()
     txn = Transaction.objects.filter(reference=ref).first()
     if txn is None:
         return fail("Transaction not found", status=404)
@@ -538,7 +553,7 @@ def fx(request):
 def fx_margin(request):
     try:
         bps = int(request.data.get("bps"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return fail("bps must be an integer")
     if not 0 <= bps <= 1000:
         return fail("bps must be between 0 and 1000")
@@ -552,7 +567,7 @@ def fx_margin(request):
 @api
 @require_cap("money")
 def fx_corridor(request):
-    ccy = (request.data.get("currency") or "").upper()
+    ccy = text_field(request.data, "currency").upper()
     if ccy not in FX_CORRIDORS or ccy == "CNY":
         return fail("Corridor not toggleable" if ccy == "CNY" else "Unknown corridor")
     enabled = bool(request.data.get("enabled"))
@@ -616,7 +631,7 @@ def products(request):
 def card_action(request):
     from utility.providers import card_set_status
 
-    card = VirtualCard.objects.filter(id=request.data.get("card_id")).first()
+    card = VirtualCard.objects.filter(id=id_field(request.data, "card_id")).first()
     if card is None:
         return fail("Card not found", status=404)
     going_active = card.status == VirtualCard.FROZEN
@@ -722,7 +737,7 @@ def inbox(request):
 @api
 @require_cap()
 def thread(request):
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
     if not msisdn:
         return fail("msisdn required")
     # LATEST 200, oldest-first for display. Slicing the ascending queryset (as
@@ -746,7 +761,7 @@ def thread(request):
 @api
 @require_cap("wa")
 def conv_ai(request):
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -851,7 +866,7 @@ def ai_config_save(request):
     require re-pasting the credential (and does not silently wipe it)."""
     from whatsapp import llm
 
-    provider = (request.data.get("provider") or "").strip()
+    provider = text_field(request.data, "provider").strip()
     if provider not in llm.PROVIDERS:
         return fail("Unknown provider")
     if provider == "custom" and not llm.custom_endpoint_allowed():
@@ -961,7 +976,7 @@ def _actor_emails(rows):
 @api
 @require_cap()
 def audit(request):
-    q = (request.data.get("q") or "").strip()
+    q = text_field(request.data, "q").strip()
     qs = AuditLog.objects.order_by("-created")
     if q:
         qs = qs.filter(Q(action__icontains=q) | Q(target__icontains=q) | Q(actor_id__icontains=q))

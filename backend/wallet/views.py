@@ -1891,7 +1891,7 @@ def wema_statement(request):
     (defaults to the last 30 days). Distinct from the Zitch ledger history — this is
     the raw bank-account movement."""
     import re
-    from datetime import date, timedelta
+    from datetime import date, datetime, timedelta
 
     from django.utils import timezone
 
@@ -1907,8 +1907,16 @@ def wema_statement(request):
         return fail("Set up your Zitch account to view your statement", status=404)
 
     def _date(v, default):
-        v = (v or "").strip()
-        return v if re.match(r"^\d{4}-\d{2}-\d{2}$", v) else default
+        # A number or list here made .strip() raise, and 2026-99-99 passed the
+        # pattern and went to the bank as a date.
+        v = v.strip() if isinstance(v, str) else ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            return default
+        try:
+            datetime.strptime(v, "%Y-%m-%d")
+        except ValueError:
+            return default
+        return v
 
     # The customer's calendar day, not UTC's: between midnight and 1 am in Lagos
     # the UTC date is still yesterday, and the rows after midnight would be cut
@@ -1941,6 +1949,12 @@ def wema_statement(request):
         })
     return ok(success=True, account_number=wallet.account_number,
               from_date=date_from, to_date=date_to, transactions=rows)
+
+
+# The most transactions one statement holds, and the most a PDF does: each PDF
+# page is an image, so 300 rows is already an 8 MB attachment.
+STATEMENT_MAX_ROWS = 1000
+STATEMENT_PDF_MAX_ROWS = 300
 
 
 @api
@@ -2009,7 +2023,18 @@ def statement_request(request):
     # dropped everything after midnight on the 14th would look like missing money.
     txns = list(customer_visible_transactions(
         user.transactions.filter(created__gte=start, created__lt=end)
-    ).order_by("-created")[:1000])
+    ).order_by("-created")[:STATEMENT_MAX_ROWS + 1])
+    # One row past the limit is fetched so a longer period is refused. It was
+    # cut at 1,000 without a word, and a statement that leaves transactions out
+    # while saying nothing is worse than no statement.
+    if len(txns) > STATEMENT_MAX_ROWS:
+        return fail(
+            f"That period has more than {STATEMENT_MAX_ROWS:,} transactions. "
+            "Choose a shorter date range and request it in parts.", status=400)
+    if file_type == "pdf" and len(txns) > STATEMENT_PDF_MAX_ROWS:
+        return fail(
+            f"That period has more than {STATEMENT_PDF_MAX_ROWS} transactions, which is "
+            "too many for a PDF. Choose Excel, or a shorter date range.", status=400)
     reviews = _transaction_reviews(txns)
 
     from .models import Transaction
@@ -2081,7 +2106,10 @@ def _find_recipient(identifier: str):
     from accounts.models import User
     from django.db.models import Q
 
-    identifier = (identifier or "").strip().lstrip("@")
+    # A JSON number or list is not a phone or a tag; .strip() on it raised.
+    if not isinstance(identifier, str):
+        return None
+    identifier = identifier.strip().lstrip("@")
     if not identifier:
         return None
     # An unverified email is whatever its holder typed at sign-up: resolving it let

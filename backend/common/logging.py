@@ -34,4 +34,8 @@ class RedactingFormatter(logging.Formatter):
     """Final log-line scrubber for messages missed by call-site masking."""
 
     def format(self, record):
-        return redact_log_text(super().format(record))
+        from .telemetry import scrub_text
+
+        # Django's own "Internal Server Error: <path>" line prints the callback
+        # path, and with it the bank callbacks' shared value.
+        return scrub_text(redact_log_text(super().format(record)))

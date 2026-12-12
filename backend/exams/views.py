@@ -78,11 +78,13 @@ def buy_exam(request):
     if product is None:
         return fail("Exam product not found", status=404)
 
-    try:
-        quantity = int(data.get("quantity", 1))
-    except (TypeError, ValueError):
-        quantity = 1
-    quantity = max(1, min(10, quantity))
+    # A quantity the server quietly rewrites is still charged: "50" bought ten
+    # and "abc" bought one. Refuse anything that is not a whole number 1 to 10.
+    quantity = data.get("quantity", 1)
+    if isinstance(quantity, str) and quantity.strip().isdigit():
+        quantity = int(quantity.strip())
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= 10:
+        return fail("Choose a quantity from 1 to 10", code="quantity_not_allowed")
     if quantity > _max_quantity(product):
         return fail(f"{product.name} PINs are bought one per candidate", code="quantity_not_allowed")
     phone = data.get("phone") or ""
@@ -152,4 +154,10 @@ def buy_exam(request):
     except LimitExceeded as exc:
         return fail(str(exc), status=403, code="limit_exceeded")
     pins = result.get("pins") or result.get("Pin") or []
+    if status == "success" and not pins:
+        # Settled by the callback while this call was waiting: the PINs are on
+        # the row, not in this call's result.
+        txn.refresh_from_db(fields=["meta"])
+        meta = txn.meta or {}
+        pins = meta.get("pins") or meta.get("Pin") or []
     return provider_purchase_response(status, txn, result, success_message="Exam PIN purchased", pins=pins)

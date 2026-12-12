@@ -290,15 +290,23 @@ def record_flow_endpoint(action: str, screen: str, error: str = "") -> None:
         logging.getLogger("whatsapp").debug("could not record flow endpoint call", exc_info=True)
 
 
+def _rows(value) -> list:
+    """value when it is a list, else nothing to iterate.
+
+    The webhook's shape is Meta's to choose: {"entry": 1} made the loop raise.
+    """
+    return value if isinstance(value, list) else []
+
+
 def _iter_messages(event: dict):
-    for entry in event.get("entry", []) or []:
+    for entry in _rows(event.get("entry")):
         if not isinstance(entry, dict):
             continue
-        for change in entry.get("changes", []) or []:
+        for change in _rows(entry.get("changes")):
             value = change.get("value", {}) if isinstance(change, dict) else {}
             if not isinstance(value, dict):
                 continue
-            for msg in value.get("messages", []) or []:
+            for msg in _rows(value.get("messages")):
                 if isinstance(msg, dict):
                     yield msg
 
@@ -309,12 +317,14 @@ def _live_metadata_valid(event: dict) -> bool:
         return True
     expected = str(settings.WHATSAPP.get("PHONE_NUMBER_ID") or "")
     seen = False
-    for entry in event.get("entry", []) or []:
+    for entry in _rows(event.get("entry")):
         if not isinstance(entry, dict):
             return False
-        for change in entry.get("changes", []) or []:
+        for change in _rows(entry.get("changes")):
             value = change.get("value", {}) if isinstance(change, dict) else {}
             metadata = value.get("metadata", {}) if isinstance(value, dict) else {}
+            if not isinstance(metadata, dict):
+                return False
             seen = True
             if str(metadata.get("phone_number_id") or "") != expected:
                 return False
@@ -322,14 +332,14 @@ def _live_metadata_valid(event: dict) -> bool:
 
 
 def _iter_statuses(event: dict):
-    for entry in event.get("entry", []) or []:
+    for entry in _rows(event.get("entry")):
         if not isinstance(entry, dict):
             continue
-        for change in entry.get("changes", []) or []:
+        for change in _rows(entry.get("changes")):
             value = change.get("value", {}) if isinstance(change, dict) else {}
             if not isinstance(value, dict):
                 continue
-            for st in value.get("statuses", []) or []:
+            for st in _rows(value.get("statuses")):
                 if isinstance(st, dict):
                     yield st
 
@@ -354,7 +364,7 @@ def _apply_status(st: dict) -> None:
         # often because the customer's 24-hour window had closed: reopen it so
         # it goes again (as the template, for a closed window). Never allowed to
         # break the webhook, which Meta retries for every non-200.
-        errors = st.get("errors") or []
+        errors = _rows(st.get("errors"))
         first = errors[0] if errors and isinstance(errors[0], dict) else {}
         try:
             from wallet.alerts import whatsapp_alert_failed
@@ -380,7 +390,7 @@ def _apply_status(st: dict) -> None:
             return
         rec.status = status
         if status == "failed":
-            errors = st.get("errors") or []
+            errors = _rows(st.get("errors"))
             first_error = errors[0] if errors and isinstance(errors[0], dict) else {}
             rec.error = str(first_error.get("code") or "delivery_failed")[:200]
         rec.save(update_fields=["status", "error"])
@@ -466,7 +476,10 @@ def _process(msg: dict) -> None:
         return
     msg_type = msg.get("type") or ""
     is_text = msg_type == "text"
-    body = (msg.get("text") or {}).get("body", "") if is_text else ""
+    text = msg.get("text")
+    body = text.get("body", "") if is_text and isinstance(text, dict) else ""
+    if not isinstance(body, str):
+        body = ""
     is_flow_reply = False
     is_list_reply = False
     # A voice note or a photo is a message, not an unsupported event. Only the

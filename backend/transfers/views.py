@@ -11,7 +11,7 @@ import re
 from django.db.models import F
 
 from common.http import (
-    MIN_TRANSFER, api, check_daily_limit, check_send_limits, fail, idempotent_replay, ok,
+    MIN_TRANSFER, api, check_daily_limit, check_send_limits, fail, id_field, idempotent_replay, ok,
     parse_amount, require_user, spend_key, verify_transaction_pin,
 )
 from common.ratelimit import ratelimit
@@ -156,10 +156,9 @@ def _own_beneficiary(request):
     """(row, error_response). Always resolved through the caller's own related
     manager, so a guessed id belonging to somebody else is a 404 and never a
     read of another customer's recipient."""
-    try:
-        pk = int(request.data.get("beneficiary_id") or 0)
-    except (TypeError, ValueError):
-        pk = 0
+    # id_field, not int(): int(float("inf")) raises OverflowError, and a float
+    # or bool is not a row id.
+    pk = id_field(request.data, "beneficiary_id") or 0
     row = request.user_obj.beneficiaries.filter(pk=pk).first() if pk else None
     if row is None:
         return None, fail("That recipient is no longer in your list.", status=404)

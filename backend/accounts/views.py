@@ -43,6 +43,7 @@ from wallet.services import (attach_existing_bank_account, get_or_create_wallet,
                              wema_account_reference)
 
 from .models import (
+    same_device,
     email_in_use,
     user_by_unique_email,
     IdentityProof, LoginChallenge, OTP, AccessToken, PushDevice, RefreshToken, User, hash_identifier,
@@ -261,6 +262,11 @@ def _signup_contacts(data):
     phone, email = raw_phone.strip(), raw_email.strip()
     if not re.fullmatch(r"\+?[0-9]{8,15}", phone):
         return "", "", fail("Enter a valid phone number")
+    # One number, one spelling. +234..., 234... and 080... were three different
+    # sign-ups: a second account that could never sign in by phone (sign-in
+    # resolves to the first), and three sets of codes sent to one handset.
+    from common.phones import normalize_nigerian_mobile
+    phone = normalize_nigerian_mobile(phone) or phone
     if email:
         from django.core.exceptions import ValidationError
         from django.core.validators import validate_email
@@ -373,7 +379,7 @@ def _open_challenge(request):
     row = LoginChallenge.objects.select_related("user").filter(key=_challenge_hash(raw.strip())).first()
     if (row is None or row.consumed_at is not None or row.expires_at <= timezone.now()
             or row.failed_checks >= LoginChallenge.MAX_FAILED_CHECKS or not row.user.is_active
-            or not hmac.compare_digest(row.device_id, parse_device(request)["id"])):
+            or not same_device(row.device_id, parse_device(request)["id"])):
         return None, refusal
     return row, None
 
@@ -697,11 +703,22 @@ def resend_verify_otp(request):
     #     only to its OWN email on file — never a client-supplied address.
     existing = User.objects.filter(phone=phone).first()
     if existing is not None and existing.has_usable_password():
+        # No code is issued for an established account, so nothing put it on the
+        # cooldown above: asked twice, a registered number answered 200 and 200
+        # where an unregistered one answered 200 and 429. Give it the same wait.
+        if not cache.add(f"signup_resend_wait:{phone}", 1, 20):
+            return fail("Please wait a moment before requesting another code", status=429)
         return ok(message="OTP resent")
     if existing is not None:
         email = existing.email or ""
     else:
         email = _signup_email(phone, supplied_email, resend=True)
+        # The hourly cap on codes to new numbers was only on the first request,
+        # so a run across many numbers went through this endpoint uncapped.
+        if not _signup_sms_budget_ok():
+            log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
+            return fail("SMS verification is temporarily unavailable. Please try again later.",
+                        status=503)
     code = _otp_code()
     OTP.issue(phone=phone, code=code, email=email)
     # SMS ONLY, same reason as phone_verification: a signup OTP authenticates into
@@ -846,7 +863,14 @@ def logout(request):
     device_id = _session_device_id(request)
     if device_id:
         PushDevice.objects.filter(user=request.user_obj, device_id=device_id).update(enabled=False)
-    AccessToken.objects.filter(key=AccessToken._hash(resolve_token(request))).delete()
+    presented_access = AccessToken.objects.filter(
+        key=AccessToken._hash(resolve_token(request))).first()
+    if presented_access is not None:
+        # Every access token of this sign-in, not only the one presented: each
+        # refresh mints a new one and the earlier ones stayed valid after
+        # "sign out" until they expired.
+        AccessToken.revoke_session(request.user_obj.pk, presented_access.session_started_at)
+        presented_access.delete()
     # Deleting only the access token would leave the refresh chain live, so
     # "sign out" would mean "signed out for a few hours". Revoke the presented
     # chain when the client sends it, and fall back to this install's chains
@@ -1430,7 +1454,7 @@ def avatar_upload(request):
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     user = request.user_obj
-    raw = (request.data.get("image") or request.data.get("avatar") or "").strip()
+    raw = (text_field(request.data, "image") or text_field(request.data, "avatar")).strip()
     if not raw:
         return fail("No image provided")
 
@@ -1467,7 +1491,8 @@ def avatar_upload(request):
             output = BytesIO()
             image.save(output, format="JPEG", quality=88, optimize=True)
             blob = output.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        # DecompressionBombError: a 69-byte file whose header claims 30000x30000.
         return fail("Invalid image data")
 
     # Store and persist the replacement before deleting the previous object. A
@@ -2106,7 +2131,7 @@ def kyc_claim_tier(request):
     user = request.user_obj
     try:
         wanted = int(request.data.get("tier"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return fail("Choose Tier 2 or Tier 3", code="tier_required")
     if wanted not in (2, 3):
         return fail("Choose Tier 2 or Tier 3", code="tier_required")
