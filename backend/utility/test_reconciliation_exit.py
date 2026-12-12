@@ -297,3 +297,108 @@ class UnconfiguredCronNamesTheCauseTests(TestCase):
         err, pages = self._sweep()
         self.assertNotIn("not live", err)
         self.assertTrue(any("unreachable or auth rejected" in m for m in pages))
+
+
+class Phase1BudgetTests(TestCase):
+    """A slow deposit sweep must not stop settlement in the same run.
+
+    utility/schedule.py kills reconcile_wema at 480s. Phases 0/1 used to have no
+    time limit and ran first, so a slow bank or a large wallet count meant
+    payouts were never settled or reversed, failed VAS never refunded and the
+    stuck alerts never fired.
+    """
+
+    module = "utility.management.commands.reconcile_wema."
+
+    def setUp(self):
+        cache.clear()
+        self.wallets = []
+        for n in range(3):
+            user, _ = make_user(f"0803333195{n}", f"recon-budget-{n}@example.test")
+            wallet = Wallet.objects.get(user=user)
+            wallet.pnd_lifted = True
+            wallet.save(update_fields=["pnd_lifted"])
+            self.wallets.append(wallet)
+        self.clock = 0.0
+        self.seen = []
+
+    def tearDown(self):
+        cache.clear()
+
+    def _history(self, seconds_per_wallet):
+        def sweep(wallet, **kwargs):
+            self.seen.append(wallet.pk)
+            self.clock += seconds_per_wallet     # each statement read is slow
+            return dict(credited=0, windows=1, error_code="", fetch_failed=False,
+                        backlog=False, diagnostic={})
+        return sweep
+
+    def run_sweep(self, seconds_per_wallet, budget=240, **extra):
+        err = StringIO()
+        out = StringIO()
+        # Newest first, so the test also proves the sweep orders by pk.
+        wallets = Wallet.objects.filter(
+            pk__in=[w.pk for w in self.wallets]).order_by("-pk")
+        with patch(self.module + "monotonic", side_effect=lambda: self.clock), \
+             patch(self.module + "wema_provisioned_wallets", return_value=wallets), \
+             patch(self.module + "reconcile_account_history",
+                   side_effect=self._history(seconds_per_wallet)), \
+             patch(self.module + "wema.probe_history_to_forms", return_value=[]), \
+             patch(self.module + "pending_vas_purchases", return_value=[]) as vas, \
+             patch(self.module + "pending_bank_payouts", return_value=[]) as payouts, \
+             patch(self.module + "pending_card_fundings", return_value=[]) as cards, \
+             patch("utility.alerts.alert"):
+            call_command("reconcile_wema", account_recovery_limit=0,
+                         phase1_budget_seconds=budget, stdout=out, stderr=err, **extra)
+        return SimpleNamespace(err=err.getvalue(), out=out.getvalue(),
+                               vas=vas, payouts=payouts, cards=cards)
+
+    def test_slow_sweep_stops_starting_wallets_and_settlement_still_runs(self):
+        # 200s a wallet against a 240s budget: two wallets start, the third waits.
+        run = self.run_sweep(seconds_per_wallet=200)
+
+        self.assertEqual(len(self.seen), 2)
+        # Phase 3 (VAS), Phase 2 (payouts) and the stuck alerts all ran.
+        self.assertGreaterEqual(run.vas.call_count, 2)       # settle + stuck alert
+        self.assertGreaterEqual(run.payouts.call_count, 2)   # settle + stuck alert
+        self.assertEqual(run.cards.call_count, 1)
+        self.assertIn("wema_reconcile_budget_exhausted", run.err)
+        self.assertIn("wallets_deferred=1 wallets_swept=2", run.err)
+        self.assertIn("1 deferred to next run (budget)", run.out)
+        report = AuditLog.objects.get(action="recon.wema_run").after
+        self.assertEqual((report["wallets"], report["wallets_deferred"]), (2, 1))
+
+    @override_settings(WEMA_RECONCILE_FAIL_INCOMPLETE=True)
+    def test_a_deferred_wallet_alone_does_not_fail_the_run(self):
+        # Deferred work is next-run work, like a rate-limited recovery; a slow
+        # bank that actually fails reads still fails the run via fetch_failures.
+        self.run_sweep(seconds_per_wallet=300)
+        self.assertEqual(len(self.seen), 1)
+
+    def test_budget_comes_from_settings_when_no_option_is_given(self):
+        with override_settings(WEMA_RECONCILE_PHASE1_BUDGET_SECONDS=50):
+            self.run_sweep(seconds_per_wallet=60, budget=None)
+        self.assertEqual(len(self.seen), 1)
+
+    def test_deferred_wallets_are_swept_first_on_the_next_run(self):
+        first, second, third = sorted(w.pk for w in self.wallets)
+
+        self.run_sweep(seconds_per_wallet=300)               # only the first fits
+        self.assertEqual(self.seen, [first])
+
+        self.seen = []
+        self.run_sweep(seconds_per_wallet=1)                 # resumes after it, wraps
+        self.assertEqual(self.seen, [second, third, first])
+
+        self.seen = []
+        self.run_sweep(seconds_per_wallet=1)                 # a full pass resets
+        self.assertEqual(self.seen, [first, second, third])
+
+    def test_every_wallet_is_reached_even_when_every_run_is_cut_short(self):
+        reached = set()
+        for _ in range(3):
+            self.seen = []
+            self.run_sweep(seconds_per_wallet=300)
+            self.assertEqual(len(self.seen), 1)
+            reached.update(self.seen)
+        self.assertEqual(reached, {w.pk for w in self.wallets})

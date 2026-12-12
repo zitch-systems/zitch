@@ -27,8 +27,10 @@ Schedule frequently (see render.yaml); each phase only does work when Wema
 is the relevant rail, so it's harmless otherwise.
 """
 import logging
+import os
 import secrets
 from datetime import timedelta
+from time import monotonic
 
 from django.conf import settings
 from django.core.cache import cache
@@ -54,6 +56,52 @@ log = logging.getLogger("wallet")
 
 #: Set for an hour after the statement probe (which spelling of `to` reaches today).
 HISTORY_PROBE_KEY = "wema:history-probe:recent"
+
+#: The pk of the last wallet Phase 1 started before its time budget ran out.
+#: The next run starts with the wallet after it, so the tail of the list is never
+#: starved by a slow head. Cleared once a run gets through every wallet.
+PHASE1_CURSOR_KEY = "wema:reconcile:phase1-cursor"
+
+#: Seconds Phases 0 and 1 (account recovery and the per-wallet statement sweep)
+#: may use before the run moves on to settlement. utility/schedule.py kills the
+#: whole job at 480s; without a budget, a slow bank or a growing wallet count
+#: kept payouts and VAS purchases from ever being settled or refunded, and the
+#: stuck-payout/VAS alerts from ever firing. A wallet already started is
+#: finished, so leave headroom for one wallet's worth of bank calls.
+DEFAULT_PHASE1_BUDGET_SECONDS = 180
+
+
+def phase1_budget_seconds(value=None) -> float:
+    """The Phase 0/1 time budget: the option, else the setting/env, else 180s."""
+    for raw in (value,
+                getattr(settings, "WEMA_RECONCILE_PHASE1_BUDGET_SECONDS", None),
+                os.environ.get("WEMA_RECONCILE_PHASE1_BUDGET_SECONDS")):
+        if raw in (None, ""):
+            continue
+        try:
+            seconds = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if seconds > 0:
+            return seconds
+    return float(DEFAULT_PHASE1_BUDGET_SECONDS)
+
+
+def rotate_wallets(wallets, after_pk):
+    """Wallets in pk order, starting with the first one after ``after_pk``.
+
+    Deterministic, and a run cut short by the budget resumes where it stopped
+    instead of re-reading the same head of the list every time.
+    """
+    if hasattr(wallets, "order_by"):
+        wallets = wallets.order_by("pk")
+    wallets = list(wallets)
+    if after_pk is None:
+        return wallets
+    for index, wallet in enumerate(wallets):
+        if wallet.pk > after_pk:
+            return wallets[index:] + wallets[:index]
+    return wallets
 
 
 def coverage_review_context(rows) -> dict:
@@ -112,6 +160,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--account-recovery-limit", type=int, default=20,
             help="Maximum recent async account creations to recover per run (default: 20).",
+        )
+        parser.add_argument(
+            "--phase1-budget-seconds", type=float, default=None,
+            help="Seconds account recovery and the deposit sweep may use before "
+                 "settlement runs (default: WEMA_RECONCILE_PHASE1_BUDGET_SECONDS or 180). "
+                 "Wallets not reached are swept first on the next run.",
         )
 
     def handle(self, *args, **options):
@@ -198,6 +252,14 @@ class Command(BaseCommand):
                         pass
 
     def _run_unlocked(self, **options):
+        started = monotonic()
+        budget = phase1_budget_seconds(options.get("phase1_budget_seconds"))
+
+        def over_budget():
+            # Phases 0 and 1 only. Settlement (Phases 3 and 2) and the alerts
+            # always run: they are what a killed run used to lose.
+            return monotonic() - started >= budget
+
         today = timezone.localdate()
         # Without its own Wema channel id and wallet key this cron never reaches
         # the bank: every history read below comes back unconfigured in
@@ -256,7 +318,15 @@ class Command(BaseCommand):
         recovery_skipped = 0
         recovered_accounts = 0
         recovery_failures = 0
+        # Recovery work left for the next run because the budget ran out. Not a
+        # failure: nothing was tried, so it is retried exactly like a
+        # rate-limited candidate (recovery_skipped), which also does not fail.
+        recovery_deferred = 0
         for user, identity_type, source, attempt_id, attempt_version in candidates:
+            if over_budget():
+                # Before the retry guard is claimed, so the next run tries it.
+                recovery_deferred += 1
+                continue
             # A successful face callback can precede the bank making its account
             # number available.  The old behaviour queried the account-details
             # endpoint on *every* reconciliation tick for the same customer.  That
@@ -310,6 +380,9 @@ class Command(BaseCommand):
                 otp_verified_at__isnull=False,
                 user__wallet__account_number__gt="")
                 .order_by("otp_verified_at")[:recovery_limit]):
+            if over_budget():
+                recovery_deferred += 1
+                continue
             try:
                 if finish_accepted_identity(attempt) not in {"verified", "ignored"}:
                     identity_pending += 1
@@ -399,7 +472,18 @@ class Command(BaseCommand):
         except Exception:  # noqa: BLE001 - a diagnostic must not stop the sweep
             log.exception("wema_connection_report_failed")
 
-        for wallet in wema_provisioned_wallets():
+        try:
+            resume_after = cache.get(PHASE1_CURSOR_KEY)
+        except Exception:  # noqa: BLE001 - start from the first wallet instead
+            resume_after = None
+        wallets = rotate_wallets(wema_provisioned_wallets(), resume_after)
+        wallets_deferred = 0
+        last_started = None
+        for position, wallet in enumerate(wallets):
+            if over_budget():
+                wallets_deferred = len(wallets) - position
+                break
+            last_started = wallet.pk
             scanned += 1
             if scanned == 1 and probe_due():
                 probe_history(wallet)
@@ -464,6 +548,29 @@ class Command(BaseCommand):
                     f"wema_history_coverage_blocked wallet={wallet.pk} "
                     f"error_code={res['error_code']}")
 
+        if wallets_deferred or recovery_deferred:
+            elapsed = monotonic() - started
+            message = (
+                f"wema_reconcile_budget_exhausted elapsed={elapsed:.0f}s budget={budget:.0f}s "
+                f"wallets_deferred={wallets_deferred} wallets_swept={scanned} "
+                f"recovery_deferred={recovery_deferred}; settlement continues and "
+                f"deferred wallets are swept first next run")
+            self.stderr.write(message)
+            log.warning(message)
+        try:
+            if wallets_deferred and last_started is not None:
+                cache.set(PHASE1_CURSOR_KEY, last_started, timeout=7 * 24 * 3600)
+            elif not wallets_deferred and wallets:
+                # A full pass: the next run starts from the first wallet again.
+                cache.delete(PHASE1_CURSOR_KEY)
+        except Exception:  # noqa: BLE001 - rotation is best effort
+            log.warning("wema_reconcile_cursor_unavailable")
+
+        # Phases 3 and 2 stay AFTER Phase 1 instead of moving ahead of it: the
+        # deposit sweep can apply bank-return credits for payouts (reversal
+        # evidence / quarantine), and the alerts below should see this run's
+        # result. The budget above is what guarantees settlement still runs.
+        #
         # Phase 3 - settle PENDING partner-bank VAS purchases. These are customer
         # debits whose provider response timed out or returned "processing"; the
         # same fast reconciler must resolve them so airtime/data/bill purchases do
@@ -566,6 +673,8 @@ class Command(BaseCommand):
                             "accounts_recovery_checked": recovery_checked,
                             "accounts_recovery_skipped": recovery_skipped,
                             "accounts_recovered": recovered_accounts,
+                            "account_recovery_deferred": recovery_deferred,
+                            "wallets_deferred": wallets_deferred,
                             "account_recovery_pending": recovery_failures,
                             "identity_completion_pending": identity_pending,
                             "payouts_settled": settled, "payouts_reversed": reversed_,
@@ -717,7 +826,9 @@ class Command(BaseCommand):
             f"{recovery_checked} checked ({recovery_failures} still pending, "
             f"{recovery_skipped} rate-limited); "
             f"identity completion pending {identity_pending}; "
-            f"{credited} credit(s) / {scanned} wallet(s); "
+            f"{credited} credit(s) / {scanned} wallet(s), "
+            f"{wallets_deferred} deferred to next run (budget), "
+            f"recovery deferred {recovery_deferred}; "
             f"history windows {history_windows}, review {history_blocked}, "
             f"backlog {history_backlog}; "
             f"PND lifted {pnd_lifted}, retry failures {pnd_failures}; "
