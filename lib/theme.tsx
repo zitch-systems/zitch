@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // The fonts are loaded from assets/fonts, not from @expo-google-fonts: those
-// copies are Figtree's files with one glyph added, the naira sign (U+20A6),
-// which Figtree lacks. Without it every amount would draw its symbol in the
-// phone's fallback font, at a different weight, height and baseline from the
-// digits. scripts/build-naira-fonts.py makes the copies.
+// copies are Figtree's files with three glyphs added that Figtree lacks, the
+// naira sign (U+20A6), the check mark (U+2713) and "almost equal" (U+2248).
+// Without them each would be drawn in the phone's fallback font, at a
+// different weight, height and baseline from the text beside it.
+// scripts/build-app-fonts.py makes the copies.
 /* eslint-disable @typescript-eslint/no-require-imports */
 const Figtree_400Regular = require('../assets/fonts/Figtree_400Regular.ttf');
 const Figtree_500Medium = require('../assets/fonts/Figtree_500Medium.ttf');
