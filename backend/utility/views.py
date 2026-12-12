@@ -274,6 +274,12 @@ def buycable(request):
     # The package and bank fee are charged together from the customer's account.
     charge = bill_charge(CABLE_NAMES[prov].lower(), {"variation_code": plan.cable_plan_code})
     total = plan.price + charge
+    # A fee the customer has not been shown is not one they agreed to. Betting
+    # already refuses this; an older build that sends no total was charged the
+    # bill plus the bank fee without seeing the fee.
+    if charge > 0 and "expected_total" not in data:
+        return fail("Update Zitch to review the bank fee before paying.", status=409,
+                    code="price_changed", current_price=str(total))
     price_error = check_confirmed_price(data, total, field="expected_total")
     if price_error is not None:
         return price_error
@@ -354,6 +360,12 @@ def buyelectricity(request):
     charge = bill_charge(f"{DISCO_NAMES[disco].lower()}-electric",
                          {"variation_code": meter_type, "amount": str(amount)})
     total = amount + charge
+    # A fee the customer has not been shown is not one they agreed to. Betting
+    # already refuses this; an older build that sends no total was charged the
+    # bill plus the bank fee without seeing the fee.
+    if charge > 0 and "expected_total" not in data:
+        return fail("Update Zitch to review the bank fee before paying.", status=409,
+                    code="price_changed", current_price=str(total))
     price_error = check_confirmed_price(data, total, field="expected_total")
     if price_error is not None:
         return price_error
@@ -380,6 +392,11 @@ def buyelectricity(request):
         return outcome
     status, txn, result = outcome
     token = result.get("token", "") if status == "success" else ""
+    if status == "success" and not token:
+        # The bank's callback can settle the row while this call is still
+        # waiting; the token is then on the row and not in this call's result.
+        txn.refresh_from_db(fields=["meta"])
+        token = str((txn.meta or {}).get("token") or "")
     return provider_purchase_response(status, txn, result,
                                       success_message="Electricity purchase successful", token=token,
                                       customer_name=customer_name,
@@ -397,6 +414,8 @@ def validate_rrr(request):
     if not isinstance(rrr, str) or not rrr.strip():
         return fail("Enter the Remita RRR")
     rrr = rrr.strip()
+    if len(rrr) > 40:
+        return fail("Enter the Remita RRR")
     res = remita_validate(rrr)
     if not res.get("success"):
         return fail(res.get("message", "Could not validate this RRR"), status=400)
@@ -418,6 +437,8 @@ def payremita(request):
     if not isinstance(rrr, str) or not rrr.strip():
         return fail("Enter the Remita RRR")
     rrr = rrr.strip()
+    if len(rrr) > 40:
+        return fail("Enter the Remita RRR")
     amount = _amount(data.get("amount"))
     if amount is None or amount < 100:
         return fail("Enter a valid amount")

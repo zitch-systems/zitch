@@ -374,12 +374,16 @@ def parse_amount(value):
 
     try:
         d = Decimal(str(value))
-        if not d.is_finite() or d <= 0:
+        # At or above 10^12 the amount no longer fits the ledger's
+        # DecimalField(max_digits=14), and saving it raised.
+        if not d.is_finite() or d <= 0 or d >= Decimal("1000000000000"):
             return None
         # quantize can still raise InvalidOperation for a finite-but-absurd value
         # (e.g. "1e500" exceeds the default context precision), so keep it inside
         # the guard — a clean None (-> 400) beats a 500.
-        return d.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        d = d.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        # 0.004 is positive and rounds down to nothing: a zero amount is not one.
+        return d if d > 0 else None
     except (InvalidOperation, TypeError, ValueError):
         return None
 
@@ -790,6 +794,10 @@ def parse_json_object(request, *, limit: int | None = None):
     except (ValueError, TypeError, UnicodeDecodeError):
         return None, fail("Invalid JSON body", status=400)
     if not isinstance(data, dict):
+        return None, fail("Invalid request body", status=400)
+    # PostgreSQL cannot store or compare a NUL character; one anywhere in the
+    # body became a database error at whichever query met it first.
+    if b"\\u0000" in body or b"\x00" in body:
         return None, fail("Invalid request body", status=400)
     return data, None
 

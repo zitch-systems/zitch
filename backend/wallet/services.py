@@ -349,7 +349,7 @@ def debit(user, amount, service: str, meta: dict | None = None, reference: str |
         with db_transaction.atomic():  # savepoint: contain the unique violation
             txn = Transaction.objects.create(
                 user=user,
-                service=service,
+                service=str(service)[:80],  # the column is 80 wide; a long plan name raised
                 amount=amount,
                 direction=Transaction.OUT,
                 transaction_status=Transaction.PENDING,

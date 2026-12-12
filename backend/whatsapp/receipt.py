@@ -168,19 +168,26 @@ def _diagonal(w: int, h: int, start, end) -> Image.Image:
     return tile.resize((w, h), Image.BICUBIC)
 
 
+_WATERMARK_INK = (15, 162, 149)
+
+
 def _watermark(size, font) -> Image.Image:
-    """Tiled diagonal ZITCH wordmarks, for the statement.
+    """Tiled diagonal ZITCH wordmarks for the statement, as an alpha mask.
 
     Deliberately faint. A watermark that competes with the figures makes the
     document harder to read, which defeats it; this is here to mark provenance
     on a screenshot, not to defend against a determined forger. The reference
     and our records are what actually prove a payment.
+
+    Returns a mode "L" mask to paste _WATERMARK_INK through. It was an RGBA
+    layer the size of the page diagonal squared, alpha-composited over an RGBA
+    copy of the body: four bytes a pixel, three such images alive at once.
     """
     W, H = size
     # Drawn oversized, then rotated and centre-cropped, so the rotation has no
     # bare corners.
     diag = int((W ** 2 + H ** 2) ** 0.5) + _px(80)
-    layer = Image.new("RGBA", (diag, diag), (0, 0, 0, 0))
+    layer = Image.new("L", (diag, diag), 0)
     d = ImageDraw.Draw(layer)
     word = "ZITCH  •  ZITCH  •  "
     step_x = int(d.textlength(word, font=font))
@@ -189,7 +196,7 @@ def _watermark(size, font) -> Image.Image:
         # Offset alternate rows so the tiling reads as a texture, not a grid.
         x0 = -(row % 2) * step_x // 2
         for x in range(x0, diag, max(1, step_x)):
-            d.text((x, y), word, font=font, fill=(15, 162, 149, 16))
+            d.text((x, y), word, font=font, fill=16)
     layer = layer.rotate(-30, resample=Image.BILINEAR)
     left, top = (diag - W) // 2, (diag - H) // 2
     return layer.crop((left, top, left + W, top + H))
@@ -983,7 +990,13 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
                          heading: str = "", holder: str = "",
                          account: str = "", period: str = "",
                          address: str = "") -> bytes:
-    """Return single-page PDF bytes for a transaction-history statement.
+    """Return PDF bytes for a transaction-history statement.
+
+    One page holds STATEMENT_PAGE_ROWS rows; a longer statement continues on
+    further pages, each with the same header. It was one image as tall as the
+    whole list: on 12 Dec 2026 a 30-row statement was measured at 784 MB and a
+    50-row one at 1.8 GB, on a service that runs in 512 MiB, so one request for
+    a busy month could kill the process and every request in flight on it.
 
     `rows` = [{"date", "label", "amount", "sign", "status", "reference"}], newest
     first. Drawn with the same brand header/watermark as the receipt, then a
@@ -1031,6 +1044,33 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
                  ("Statement period", period), ("Address", address)) if v]
     id_h = (_px(30) + _px(38) * len(id_lines)) if id_lines else 0
 
+    all_rows = list(rows)
+    pages = [all_rows[i:i + STATEMENT_PAGE_ROWS]
+             for i in range(0, len(all_rows), STATEMENT_PAGE_ROWS)] or [[]]
+    buf = io.BytesIO()
+    for page_no, page_rows in enumerate(pages, start=1):
+        img = _statement_page(
+            page_rows, total=len(all_rows), page_no=page_no, page_count=len(pages),
+            fonts=(reg, bold, wordmark, small, tiny, mark_font),
+            dims=(W, pad, band_h, title_h, row_h, foot_h, id_h), id_lines=id_lines,
+            balance=money_safe(balance), generated=generated, heading=heading,
+            amount_text=lambda row: (f"{sign_safe(row.get('sign', ''))}"
+                                     f"{money_safe(row.get('amount', ''))}"))
+        # Pages are appended to the file one at a time, so only one is ever in
+        # memory.
+        img.save(buf, format="PDF", resolution=100.0 * SCALE, append=page_no > 1)
+        img.close()
+    return buf.getvalue()
+
+
+# Rows on one statement page. 20 keeps a page near 100 MB while it is drawn.
+STATEMENT_PAGE_ROWS = 20
+
+
+def _statement_page(rows, *, total, page_no, page_count, fonts, dims, id_lines,
+                    balance, generated, heading, amount_text) -> Image.Image:
+    reg, bold, wordmark, small, tiny, mark_font = fonts
+    W, pad, band_h, title_h, row_h, foot_h, id_h = dims
     H = band_h + title_h + id_h + row_h * max(1, len(rows)) + foot_h
 
     img = Image.new("RGB", (W, H), _BG)
@@ -1054,9 +1094,9 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
     # --- title / balance -------------------------------------------------
     y = band_h
     d.text((pad, y + _px(20)),
-           heading or f"Last {len(rows)} transaction{'s' if len(rows) != 1 else ''}",
+           heading or f"Last {total} transaction{'s' if total != 1 else ''}",
            font=bold, fill=_INK)
-    bal_line = f"Balance {money_safe(balance)}"
+    bal_line = f"Balance {balance}"
     d.text((W - pad - d.textlength(bal_line, font=small), y + _px(26)), bal_line,
            font=small, fill=_MUTED)
     d.line([0, y + title_h, W, y + title_h], fill=_LINE, width=max(1, _px(1)))
@@ -1077,14 +1117,12 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
     body_box = (0, band_h + title_h + id_h, W, H - foot_h)
     body_h = body_box[3] - body_box[1]
     if body_h > 0:
-        body = img.crop(body_box).convert("RGBA")
-        body.alpha_composite(_watermark((W, body_h), mark_font))
-        img.paste(body.convert("RGB"), body_box[:2])
+        img.paste(_WATERMARK_INK, body_box, mask=_watermark((W, body_h), mark_font))
     d = ImageDraw.Draw(img)
 
     # --- rows ------------------------------------------------------------
     for row in rows:
-        amount_str = f"{sign_safe(row.get('sign', ''))}{money_safe(row.get('amount', ''))}"
+        amount_str = amount_text(row)
         colour = _BRAND_DEEP if row.get("sign") == "＋" else _INK
         d.text((pad, y + _px(14)), row.get("label", ""), font=bold, fill=_INK)
         d.text((pad, y + _px(46)), row.get("date", ""), font=tiny, fill=_MUTED)
@@ -1107,7 +1145,7 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
     note = "Generated by Zitch · zitch.ng"
     d.text((W - pad - d.textlength(note, font=small), fy + _px(26)), note,
            font=small, fill=_BRAND_DEEP)
-
-    buf = io.BytesIO()
-    img.save(buf, format="PDF", resolution=100.0 * SCALE)
-    return buf.getvalue()
+    if page_count > 1:
+        d.text((pad, fy + _px(58)), f"Page {page_no} of {page_count}", font=tiny,
+               fill=_MUTED)
+    return img

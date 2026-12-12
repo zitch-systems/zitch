@@ -143,7 +143,7 @@ def convert_airtime(request):
         return fail("Select a valid network")
 
     phone = str(data.get("phone", "")).strip()
-    if len(phone) < 10:
+    if not 10 <= len(phone) <= 20:
         return fail("Enter a valid phone number")
 
     airtime = _amount(data.get("amount"))

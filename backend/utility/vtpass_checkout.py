@@ -221,7 +221,7 @@ def _refund(txn):
     state = _reserve_refund(txn)
     if state is None:
         return vtpass.pending("The Wema refund is awaiting reconciliation.")
-    result = wema.credit_wallet(
+    result = wema.refund_collected_order(
         txn.amount, state["refund_reference"], state["refund_token"],
         destination_account=state["source"],
     )
@@ -229,8 +229,12 @@ def _refund(txn):
 
 
 def _after_refund(txn, result, reference=None):
+    # "partnership_archived" is our own guard answering, not the bank: the
+    # request was never sent, so it is not one of the bank's refusals. Counting
+    # it used up all five attempts during a pause without one call to the bank.
     if (reference and not result.get("mock") and not result.get("success")
-            and result.get("pending") is False):
+            and result.get("pending") is False
+            and result.get("code") != "partnership_archived"):
         # The bank named this refund failed (refused on submit, or a status
         # lookup reporting a failed status): nothing reached the customer.
         # Retire the reference; the next reconcile reserves a new one.
@@ -309,7 +313,9 @@ def authorize_refund(reference, max_age):
         meta__vas_rail="vtpass", meta__vtpass_mode="live",
         transaction_status=Transaction.PENDING,
     ).only("reference", "user_id").first()
-    if candidate is None or not live_funding_ready():
+    # reconciliation=True: a refund already reserved must be confirmable while
+    # new business is paused, or the bank's check on it is refused.
+    if candidate is None or not live_funding_ready(reconciliation=True):
         return False, "unknown_vtpass_refund"
     wallet = Wallet.objects.select_for_update().get(user_id=candidate.user_id)
     txn = _locked(candidate.reference)

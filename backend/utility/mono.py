@@ -378,7 +378,10 @@ def verify_webhook(payload: dict, signature: str) -> bool:
     secret = settings.MONO.get("WEBHOOK_SECRET", "")
     if not secret:
         return not mock_disabled_in_prod()
-    return hmac.compare_digest(str(signature or ""), secret)
+    # Bytes, not str: compare_digest raises TypeError on a non-ASCII str.
+    return hmac.compare_digest(
+        str(signature or "").encode("utf-8", "surrogatepass"),
+        str(secret).encode("utf-8", "surrogatepass"))
 
 
 # ---------------------------------------------------------------------------

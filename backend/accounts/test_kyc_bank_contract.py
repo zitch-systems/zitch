@@ -264,7 +264,9 @@ class BankUpgradeContractsTests(TestCase):
             with self.subTest(data=data), patch("utility.wema.upgrade_tier3") as bank, \
                     patch("accounts.views.kyc_verify_address") as document:
                 response = self.post_address(**data)
-                self.assertEqual(response.status_code, 503)
+                # A NUL character is refused when the body is read, before any view.
+                expected = 400 if "\x00" in "".join(data.values()) else 503
+                self.assertEqual(response.status_code, expected)
                 bank.assert_not_called()
                 document.assert_not_called()
         self.user.refresh_from_db()

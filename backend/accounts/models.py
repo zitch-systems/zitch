@@ -105,6 +105,16 @@ def hash_identifier(value: str) -> str:
     return hmac.new(key.encode(), value.encode(), hashlib.sha256).hexdigest()
 
 
+def same_device(stored: str, presented: str) -> bool:
+    """Constant-time comparison of two device ids.
+
+    As bytes: hmac.compare_digest raises TypeError on a non-ASCII str, which
+    made a header such as "café" a server error on every signed-in request.
+    """
+    return hmac.compare_digest(str(stored or "").encode("utf-8", "surrogatepass"),
+                               str(presented or "").encode("utf-8", "surrogatepass"))
+
+
 class User(AbstractUser):
     """Custom user keyed by phone, with a hashed transaction PIN.
 
@@ -645,6 +655,14 @@ class AccessToken(models.Model):
         return hashlib.sha256((raw or "").encode()).hexdigest()
 
     @classmethod
+    def revoke_session(cls, user_id: int, session_started_at) -> int:
+        """Delete every access token minted for one sign-in. Returns the count."""
+        if session_started_at is None:
+            return 0
+        return cls.objects.filter(user_id=user_id,
+                                  session_started_at=session_started_at).delete()[0]
+
+    @classmethod
     def issue(cls, user, scope: str = APP, device_id: str = "", session_started_at=None) -> "AccessToken":
         """Create a session token. The DB stores only the hash; the returned
         instance carries the RAW token on `.key` (in memory, unsaved) for the
@@ -684,7 +702,7 @@ class AccessToken(models.Model):
         # header cannot bypass a binding.
         if tok.device_id and device_id is not None:
             presented_device = (device_id or "").strip()[:64]
-            if not hmac.compare_digest(tok.device_id, presented_device):
+            if not same_device(tok.device_id, presented_device):
                 log.warning("session_device_mismatch user=%s token=%s", tok.user_id,
                             tok.pk)
                 return None
@@ -799,7 +817,15 @@ class RefreshToken(models.Model):
 
     @classmethod
     def revoke_family(cls, user_id: int, family: str) -> int:
-        """Kill every token in one sign-in's chain. Returns the number closed."""
+        """Kill every token in one sign-in's chain. Returns the number closed.
+
+        The chain's access tokens go with it. They were left alone, so when a
+        stolen refresh token was detected and the chain closed, the access token
+        the thief had already minted kept working until it expired.
+        """
+        started = cls.objects.filter(user_id=user_id, family=family).values_list(
+            "family_started", flat=True).first()
+        AccessToken.revoke_session(user_id, started)
         return cls.objects.filter(user_id=user_id, family=family,
                                   revoked_at__isnull=True).update(
             revoked_at=timezone.now())
@@ -840,8 +866,7 @@ class RefreshToken(models.Model):
             # compatibility path for internal callers and tests. HTTP always
             # passes a string, so stripping the header cannot bypass a binding.
             if tok.device_id and device_id is not None:
-                if not hmac.compare_digest(tok.device_id,
-                                           (device_id or "").strip()[:64]):
+                if not same_device(tok.device_id, (device_id or "").strip()[:64]):
                     log.warning("refresh_device_mismatch user=%s family=%s",
                                 tok.user_id, tok.family)
                     return None, cls.DEVICE

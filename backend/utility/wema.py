@@ -2890,6 +2890,18 @@ def confirm_transfer_status(reference: str, *, platform_reference: str = "") -> 
     )
     return result
 
+def refund_collected_order(amount_naira, reference: str, narration: str, *,
+                           destination_account: str) -> dict:
+    """credit_wallet for returning money an order already collected.
+
+    Not new business, so it is not stopped while the partnership is paused or
+    archived: the customer has paid and received nothing, and this is the only
+    thing that gives the money back.
+    """
+    send = getattr(credit_wallet, "__wrapped__", credit_wallet)
+    return send(amount_naira, reference, narration, destination_account=destination_account)
+
+
 @_new_partnership_instruction
 def credit_wallet(amount_naira, reference: str, narration: str, *, destination_account: str) -> dict:
     """FundWallet — push a credit into a wallet from the channel funding account.
