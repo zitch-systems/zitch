@@ -36,6 +36,27 @@ class TransactionAlertTests(TestCase):
     def setUp(self):
         self.user = _user()
 
+    def test_held_alert_waits_without_using_attempts_then_sends_after_review(self):
+        from .alerts import _dispatch_alert
+
+        with patch("utility.providers.send_email", return_value={"success": True}) as email, \
+                patch("utility.providers.send_sms") as sms:
+            with self.captureOnCommitCallbacks(execute=True):
+                txn = Transaction.objects.create(
+                    user=self.user, service="Exam PIN - WAEC x1", direction=Transaction.OUT,
+                    amount=Decimal("3000"), reference="ALERT-REVIEW", transaction_status=Transaction.SUCCESS,
+                    meta={"wema_reversal_quarantine": {"active": True}})
+            email.assert_not_called()
+            sms.assert_not_called()
+            delivery = TransactionAlertDelivery.objects.get(transaction=txn, channel="email")
+            self.assertEqual(delivery.error_code, "transaction_under_review")
+            self.assertEqual(delivery.attempts, 0)
+            Transaction.objects.filter(pk=txn.pk).update(meta={})
+            TransactionAlertDelivery.objects.filter(pk=delivery.pk).update(next_attempt_at=timezone.now())
+            _dispatch_alert(delivery.pk)
+            _dispatch_alert(delivery.pk)
+            email.assert_called_once()
+
     def test_a_credit_alerts_on_both_channels(self):
         with patch("utility.providers.send_email") as email, \
              patch("utility.providers.send_sms") as sms:

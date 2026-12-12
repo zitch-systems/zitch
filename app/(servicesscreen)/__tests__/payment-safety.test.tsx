@@ -328,3 +328,24 @@ it('shows recovery instructions for a settled exam transaction with no PIN', asy
   expect(control(tree, 'Check transaction history')).toBeTruthy();
   act(() => tree.unmount());
 });
+
+it('keeps newly issued codes outside the shareable exam receipt', async () => {
+  mockShowAllSheets = false;
+  mockSubmit.mockResolvedValue({ success: true, pins: ['PIN X42'], reference: 'issued-exam' });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<Exams />); });
+  await tap(tree, 'Continue · ₦1000');
+  jest.useFakeTimers();
+  try {
+    await act(async () => { control(tree, 'Confirm payment').props.onPress(); jest.advanceTimersByTime(320); });
+    await tap(tree, 'Authorize');
+    const receipt = mockReceipt.mock.calls[mockReceipt.mock.calls.length - 1][0];
+    expect(JSON.stringify(receipt.rows)).not.toContain('X42');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('X42');
+    await tap(tree, 'View exam PINs');
+    expect(JSON.stringify(tree.toJSON())).toContain('PIN X42');
+  } finally {
+    act(() => tree.unmount());
+    jest.useRealTimers();
+  }
+});

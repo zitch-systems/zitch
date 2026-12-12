@@ -46,15 +46,17 @@ export const refreshBillRecents = () => { void loadBillRecents(true); };
 
 export const useBillRecents = (): BillRecents => {
   const generation = getSessionGeneration();
-  const [value, setValue] = useState<BillRecents>(() => (cache && cache.generation === generation ? cache.value : EMPTY_RECENTS));
+  const [snapshot, setSnapshot] = useState(() => cache);
   useEffect(() => {
     let alive = true;
-    const on = (next: BillRecents) => { if (alive) setValue(next); };
+    const on = (value: BillRecents) => {
+      if (alive && generation === getSessionGeneration()) setSnapshot({ generation, value });
+    };
     listeners.add(on);
     loadBillRecents().then(on);
     return () => { alive = false; listeners.delete(on); };
-  }, []);
-  return value;
+  }, [generation]);
+  return snapshot?.generation === generation ? snapshot.value : EMPTY_RECENTS;
 };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

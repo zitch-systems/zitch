@@ -1245,6 +1245,16 @@ def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: s
     _clear_actions(msisdn)
     detail = _vtu_detail(pa, amount)
 
+    from wallet.review_state import transaction_review_map
+    if txn.pk in transaction_review_map([txn]):
+        from wallet.alerts import mark_awaiting_settlement
+
+        mark_awaiting_settlement(txn)
+        line = (f"Your {label} is under review. Do not pay again. "
+                f"We will confirm the outcome in this chat. Ref {txn.reference}.")
+        reply(msisdn, line)
+        return Outcome(line, OUTCOME_PENDING)
+
     if txn.transaction_status == Transaction.SUCCESS:
         title, rows = receipt(txn, result)
         caption, paid = _vtu_paid_lines(pa, title, result)
@@ -2252,10 +2262,9 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
     profile = pa.payload.get("profile_id") or ""
 
     def receipt(txn, result):
-        pins = result.get("pins") or result.get("Pin") or []
-        if isinstance(pins, (str, int)):
-            pins = [pins]
-        pin_text = ", ".join(str(value) for value in pins) or "PIN unavailable. Check History or contact support with this reference."
+        from exams.receipts import purchased_pins
+
+        pin_text = ", ".join(purchased_pins(result)) or "Check Zitch app History or contact support with this reference."
         return ("Exam PIN receipt", [
             ("Exam", name), ("Product", pa.payload["description"]),
             ("Quantity", str(quantity)), ("Phone", phone),

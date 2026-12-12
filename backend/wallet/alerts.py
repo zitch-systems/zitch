@@ -1050,7 +1050,12 @@ def _prepare_alert(pk):
             row.save(update_fields=["state", "error_code", "updated"])
             return None
         else:
-            reason = _channel_available(txn, row.channel, reversal=row.reversal)
+            # A terminal ledger flag can coexist with a disputed outcome.
+            # Leave the alert due for a later sweep without spending a send attempt.
+            from .review_state import transaction_review_map
+
+            reason = ("transaction_under_review" if txn.pk in transaction_review_map([txn])
+                      else _channel_available(txn, row.channel, reversal=row.reversal))
         if (row.channel == "whatsapp" and row.error_code == "template_unconfigured"
                 and not (getattr(settings, "WHATSAPP", {}) or {}).get("TXN_ALERT_TEMPLATE")):
             reason = "template_unconfigured"

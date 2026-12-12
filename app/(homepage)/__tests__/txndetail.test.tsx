@@ -1,10 +1,13 @@
 import React, { type ReactNode } from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { Share } from 'react-native';
-import { notify, notifyError } from '@/components/design/Notify';
+import * as Clipboard from 'expo-clipboard';
+import { notifyError } from '@/components/design/Notify';
 
-import TxnDetail from '@/app/(homepage)/txndetail';
+import TxnDetail, { receiptWhen } from '@/app/(homepage)/txndetail';
 
+let mockSession = 1;
+jest.mock('@/lib/secureStore', () => ({ getSessionGeneration: () => mockSession }));
 const mockApiJson = jest.fn();
 const mockClearSpendAttempt = jest.fn();
 const mockParams = {
@@ -169,6 +172,7 @@ describe('transaction-detail pending refresh', () => {
     const rendered = JSON.stringify(tree.toJSON());
     expect(rendered).toContain('Under review');
     expect(rendered).toContain('Do not retry');
+    expect(rendered).not.toContain('₦1,000 sent');
     expect(tree.root.findByProps({ accessibilityLabel: 'Share status' })).toBeTruthy();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Share' })).toHaveLength(0);
     act(() => tree.unmount());
@@ -251,7 +255,7 @@ describe('transaction-detail pending refresh', () => {
     expect(JSON.stringify(tree.toJSON())).toContain('1234-5678-9012-3456-7890');
     expect(JSON.stringify(tree.toJSON())).toContain('42.5 kWh');
     await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Copy electricity token' }).props.onPress(); });
-    expect(require('expo-clipboard').setStringAsync).toHaveBeenCalledWith('1234-5678-9012-3456-7890');
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith('1234-5678-9012-3456-7890');
     act(() => tree.unmount());
   });
 
@@ -276,6 +280,38 @@ describe('transaction-detail pending refresh', () => {
       await pick;
     });
   };
+
+  it('retrieves purchased PINs only on request and keeps them out of PDF receipts', async () => {
+    const row = { ...transaction('Successful').transaction, service: 'Exam PIN · WAEC x1', under_review: false };
+    mockApiJson.mockResolvedValueOnce({ success: true, transaction: row })
+      .mockResolvedValueOnce({ success: true, transaction: { ...row, pins: ['PIN ABC123'] } });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<TxnDetail />); });
+    expect(mockApiJson.mock.calls[0][1]).toEqual({ reference: row.reference });
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'View exam PINs' }).props.onPress(); });
+    expect(mockApiJson.mock.calls[1][1]).toEqual({ reference: row.reference, include_exam_pins: true });
+    expect(JSON.stringify(tree.toJSON())).toContain('PIN ABC123');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Close' }).props.onPress(); });
+    expect(JSON.stringify(tree.toJSON())).not.toContain('PIN ABC123');
+    mockShareReceipt.mockResolvedValue('shared');
+    await shareAs(tree, 'PDF document');
+    expect(mockShareReceipt).toHaveBeenLastCalledWith('pdf', expect.objectContaining({ html: expect.not.stringContaining('ABC123') }));
+    act(() => tree.unmount());
+  });
+
+  it('ignores an exam PIN response that arrives after an account change', async () => {
+    const row = { ...transaction('Successful').transaction, service: 'Exam PIN - JAMB x1', under_review: false };
+    let finish!: () => void;
+    mockApiJson.mockResolvedValueOnce({ success: true, transaction: row })
+      .mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ success: true, transaction: { ...row, pins: ['PIN OTHER'] } }); }));
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<TxnDetail />); });
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'View exam PINs' }).props.onPress(); });
+    mockSession++;
+    await act(async () => { finish(); });
+    expect(JSON.stringify(tree.toJSON())).not.toContain('PIN OTHER');
+    act(() => tree.unmount());
+  });
 
   it('reports a receipt sharing error instead of silently ignoring it', async () => {
     mockApiJson.mockResolvedValue(transaction('SUCCESSFUL'));
@@ -349,7 +385,7 @@ describe('the receipt from history is the new receipt design', () => {
     let tree!: renderer.ReactTestRenderer;
     await act(async () => { tree = renderer.create(<TxnDetail />); });
     await act(async () => { await tree.root.findByProps({ accessibilityLabel: 'Copy ref' }).props.onPress(); });
-    expect(require('expo-clipboard').setStringAsync).toHaveBeenCalledWith('ZTC-POLL-1');
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith('ZTC-POLL-1');
     act(() => tree.unmount());
   });
 
@@ -367,7 +403,6 @@ describe('the receipt from history is the new receipt design', () => {
 });
 
 describe('receiptWhen', () => {
-  const { receiptWhen } = require('../txndetail');
   it('formats the server date as day, month, year and a 12-hour time', () => {
     expect(receiptWhen('', '2026-11-14 18:40')).toBe('14 Nov 2026, 6:40 PM');
   });

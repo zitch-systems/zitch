@@ -5,6 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { notify, flash, notifyError } from '@/components/design/Notify';
 import { Screen, Header, Btn, money } from '@/components/design/ui';
 import { ReceiptTicket, ReceiptActionRow } from '@/components/design/Receipt';
+import ExamPins from '@/components/design/ExamPins';
 import ReceiptExport, { type ExportAction } from '@/components/design/ReceiptExport';
 import { receiptHtml, receiptStamp, senderRows, type ReceiptRow } from '@/lib/receipt';
 import { useWallet } from '@/lib/wallet';
@@ -87,7 +88,7 @@ const TxnDetail = () => {
     spendScope?: string; spendFingerprint?: string; spendKey?: string;
   }>();
 
-  const [liveTxn, setLiveTxn] = useState<TransactionStatusRow | null>(null);
+  const [loadedTxn, setLiveTxn] = useState<TransactionStatusRow | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
   const refreshInFlight = useRef(false);
@@ -96,6 +97,7 @@ const TxnDetail = () => {
   const displayedState = useRef(txnState(p.status));
 
   const referenceParam = String(p.reference || '').trim();
+  const liveTxn = loadedTxn?.reference === referenceParam ? loadedTxn : null;
   const currentReference = useRef(referenceParam);
   currentReference.current = referenceParam;
   const spendAttempt = {
@@ -222,7 +224,9 @@ const TxnDetail = () => {
   const headline = state === 'failed' ? 'Transaction failed'
     : state === 'pending' ? (underReview ? 'Under review' : 'Processing')
       : inflow ? 'Money received' : isTransfer ? 'Money sent' : 'Payment successful';
-  const subline = absAmount
+  const subline = state === 'pending'
+    ? [absAmount, type].filter(Boolean).join(' · ')
+    : absAmount
     ? (recipientNameForLine(liveTxn?.recipient_name ?? p.recipientName, inflow)
       ? `${absAmount} ${state === 'failed' ? 'not ' : ''}sent to ${recipientNameForLine(liveTxn?.recipient_name ?? p.recipientName, inflow)}.`
       : `${absAmount} ${state === 'failed' ? 'not ' : ''}${inflow ? 'received' : isTransfer ? 'sent' : 'paid'} · ${type}`)
@@ -301,6 +305,8 @@ const TxnDetail = () => {
       ) : null}
 
       <View style={{ marginTop: 16 }}>
+        {state === 'success' && !underReview && !inflow && referenceParam && /^exam pin\b/i.test(type)
+          ? <ExamPins key={referenceParam} reference={referenceParam} /> : null}
         {electricityToken ? <View style={{ marginBottom: 10 }}><Btn label="Copy electricity token" icon="copy" onPress={() => {
           void Clipboard.setStringAsync(electricityToken).then(() => notify('Copied', 'Electricity token copied.')).catch(() => notify('Could not copy', 'Please try again.'));
         }} /></View> : null}

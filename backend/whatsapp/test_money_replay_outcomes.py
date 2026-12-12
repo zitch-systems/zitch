@@ -165,6 +165,21 @@ class DuplicateMoneyOutcomeTests(TestCase):
                     self.assertEqual(receipt_builder.call_args.args[1]["token"],
                                      "1234-5678-9012")
 
+    def test_purchase_under_review_never_sends_a_terminal_receipt_or_refund_claim(self):
+        for status in (Transaction.SUCCESS, Transaction.FAILED):
+            with self.subTest(status=status):
+                pa = self._vtu_action()
+                self._ledger(pa, status, service="Airtime - MTN",
+                             meta={"wema_reversal_quarantine": {"active": True}})
+                provider, build = Mock(), Mock()
+                with patch.object(router, "reply"), patch.object(router, "reply_receipt") as receipt:
+                    result = router._run_vtu(pa, self.user, MSISDN, Decimal("500"), "Airtime", provider, build)
+                self.assertEqual(result.status, router.OUTCOME_PENDING)
+                self.assertIn("under review", result)
+                provider.assert_not_called()
+                build.assert_not_called()
+                receipt.assert_not_called()
+
     def test_duplicate_without_a_visible_ledger_row_is_not_called_success(self):
         pa = self._vtu_action()
         provider_call = Mock()

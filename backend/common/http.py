@@ -510,9 +510,10 @@ def idempotent_replay(prior):
         # provider-returned secrets the original success endpoints expose; raw
         # provider payloads and unrelated metadata are never replayed.
         extra = {}
-        pins = meta.get("pins") or meta.get("Pin")
-        if isinstance(pins, (list, tuple)):
-            extra["pins"] = list(pins)
+        if str(getattr(prior, "service", "")).casefold().startswith("exam pin "):
+            from exams.receipts import purchased_pins
+
+            extra["pins"] = purchased_pins(meta)
         token = meta.get("token")
         if (not token and meta.get("vas_rail") != "vtpass"
                 and str(getattr(prior, "service", "")).casefold().startswith("electricity")):

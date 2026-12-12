@@ -11,6 +11,7 @@ import { Label, Monogram, ConfirmSheet, BalanceHint } from '@/components/design/
 import { RecentField, type RecentItem } from '@/components/design/billkit';
 import { useBillRecents, refreshBillRecents, shortDate, groupPhone } from '@/lib/recents';
 import { notify } from '@/components/design/Notify';
+import ExamPins from '@/components/design/ExamPins';
 import Receipt from '@/components/design/Receipt';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
@@ -165,10 +166,6 @@ const Exams = () => {
   };
 
   if (done && exam) {
-    const pinRows: [string, string][] = purchasedPins.map((value, index) => [
-      purchasedPins.length === 1 ? 'PIN' : `PIN ${index + 1}`,
-      value,
-    ]);
     return (
       <Screen scroll={false}>
         <Receipt
@@ -185,12 +182,18 @@ const Exams = () => {
             ['Item', exam.description],
             ['Quantity', String(qty)],
             ['Phone', phone],
-            ...pinRows,
             ['Total', money(amount), true],
           ]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
-          footer={pending || !purchasedPins.length ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
+          footer={pending || !purchasedPins.length ? (
+            <Btn label="Check transaction history" variant="outline" onPress={() => txnRef
+              ? router.push({ pathname: '/txndetail', params: {
+                type: 'Exam PIN', amount: String(amount), dir: 'out', reference: txnRef,
+                status: pending ? 'Pending' : 'Successful',
+              } })
+              : router.push('/history')} />
+          ) : <ExamPins reference={txnRef} issued={purchasedPins} />}
           onDone={() => router.replace('/home')}
         />
       </Screen>
