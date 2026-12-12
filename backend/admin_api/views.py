@@ -42,7 +42,7 @@ SETTING_DEFS = [
     # this console reported it as live.
     ("ai_enabled_global", "false", "Master switch for the WhatsApp AI intent layer. Off ⇒ channel is fully menu-driven."),
     ("wa_reauth_idle_minutes", "15", "Minutes of silence before WhatsApp re-confirms identity (biometric in the app, or PIN) before revealing balance or account details. 0 disables."),
-    ("fx_margin_bps", "60", "Margin (basis points) added over the provider rate on every conversion quote."),
+    ("fx_margin_bps", "0", "Margin (basis points) added over the provider rate on every conversion quote."),
     ("fx_quote_ttl_seconds", "60", "How long a conversion quote stays valid. Expired quotes are never settled."),
     ("wa_pin_max_attempts", "1", "Wrong-PIN attempts before a WhatsApp flow is cancelled."),
     ("cny_settlement_enabled", "false", "CNY corridor — quote/display only until a settlement partner is live."),
@@ -527,7 +527,8 @@ def bootstrap(request):
     # 14-day outflow volume (₦m/day) for the bar chart.
     volume_14d = []
     for i in range(13, -1, -1):
-        start = (now - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0)
+        # Lagos calendar days, not UTC ones (settings.TIME_ZONE).
+        start = timezone.localtime(now - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0)
         end = start + timedelta(days=1)
         v = Transaction.objects.filter(created__gte=start, created__lt=end, direction=Transaction.OUT).aggregate(s=Sum("amount"))["s"] or Decimal("0")
         volume_14d.append(round(_num(v) / 1_000_000, 1))
@@ -549,13 +550,15 @@ def bootstrap(request):
     # is currently *enabled*) ---
     from utility.providers import fx_quote
 
-    margin_bps = int(SystemSetting.get("fx_margin_bps", "60") or "60")
+    margin_bps = int(SystemSetting.get("fx_margin_bps", "0") or "0")
     flags = {"USD": "🇺🇸", "GBP": "🇬🇧", "CAD": "🇨🇦", "CNY": "🇨🇳"}
     rates = []
     for c in ["USD", "GBP", "CAD", "CNY"]:
         q = fx_quote(c, "NGN", Decimal("1"))
         provider = _num(q.get("rate", 0)) if q.get("success") else 0.0
-        customer = provider * (1 + margin_bps / 10000.0)
+        # Same spread the quote path applies (wallet.forex: the user is credited
+        # rate × (1 − m)), expressed as naira per unit of foreign currency.
+        customer = provider / (1 - margin_bps / 10000.0) if provider else 0.0
         rates.append({
             "pair": f"NGN/{c}", "flag": flags.get(c, "🏳️"), "margin": margin_bps,
             "provider": provider, "customer": customer,
@@ -850,7 +853,7 @@ def fx_margin(request):
         return fail("bps must be an integer")
     if not 0 <= bps <= 1000:
         return fail("bps must be between 0 and 1000")
-    before = SystemSetting.get("fx_margin_bps", "60")
+    before = SystemSetting.get("fx_margin_bps", "0")
     SystemSetting.set("fx_margin_bps", str(bps))
     audit(request, "fx.margin_update", target="fx_margin_bps", before={"bps": before}, after={"bps": bps})
     return ok(success=True, margin=bps)

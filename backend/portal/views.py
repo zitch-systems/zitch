@@ -6,7 +6,7 @@ send_text, SystemSetting) so the portal can never take a code path money
 doesn't already take. Every mutation is appended to the AuditLog with
 before/after (hard-rule #10).
 """
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.hashers import make_password
@@ -211,9 +211,15 @@ def summary(request):
     month_ago, week_ago = now - timedelta(days=30), now - timedelta(days=7)
     success = Transaction.objects.filter(transaction_status=Transaction.SUCCESS)
 
-    days = [(now - timedelta(days=i)).date() for i in range(13, -1, -1)]
+    # Bucket by the Lagos calendar day on both sides: TruncDate uses the
+    # current time zone, so the day keys must too (a UTC date drops the last
+    # hour of each Lagos day), and the window starts at a Lagos midnight so
+    # the oldest bar is a whole day.
+    today = timezone.localdate(now)
+    days = [today - timedelta(days=i) for i in range(13, -1, -1)]
+    window_start = timezone.make_aware(datetime.combine(days[0], time.min))
     by_day = dict(
-        success.filter(created__gte=now - timedelta(days=14))
+        success.filter(created__gte=window_start)
         .annotate(d=TruncDate("created"))
         .values_list("d")
         .annotate(v=Sum("amount"))

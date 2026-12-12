@@ -48,6 +48,7 @@ Read-only: it takes no money decisions and writes nothing but an AuditLog row.
 Runs from a cron daily; see docs/settlement-operating-model.md for thresholds and
 who owns the response.
 """
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings as dj_settings
@@ -162,9 +163,14 @@ class Command(BaseCommand):
                 "pool_failure": pool_failure, "pool_http_status": pool_http_status}
 
     def _day_movement(self) -> dict:
-        """Today's outflow split by what it was spent ON — the explanation for a
-        change in the position, and the line an unexplained surplus is read against."""
-        start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+        """The last 24 hours' outflow split by what it was spent ON — the
+        explanation for a change in the position, and the line an unexplained
+        surplus is read against.
+
+        A trailing 24 hours, not "since Lagos midnight": the report runs at
+        06:15, so a since-midnight window only ever saw the quiet early hours
+        and left out almost the whole previous trading day."""
+        start = timezone.now() - timedelta(hours=24)
         today = Transaction.objects.filter(created__gte=start, currency="NGN").exclude(
             transaction_status=Transaction.FAILED)
 
@@ -358,6 +364,6 @@ class Command(BaseCommand):
             self.stdout.write(f"        includes archived liability ₦{owed['archived_liability']:,.2f}; "
                               "excluded from active wallet balances, not settled or forgiven")
         self.stdout.write(
-            f"TODAY   in ₦{movement['funded_in']:,.2f} | bank out ₦{movement['bank_payouts_out']:,.2f} "
+            f"LAST 24H in ₦{movement['funded_in']:,.2f} | bank out ₦{movement['bank_payouts_out']:,.2f} "
             f"| VAS out ₦{movement['vas_out']:,.2f} | internal ₦{movement['internal_transfers_out']:,.2f} "
             f"| other ₦{movement['other_out']:,.2f}")

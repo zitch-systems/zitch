@@ -135,9 +135,11 @@ def _reserve_refund(txn):
     if (state.get("destination") != settings.VTPASS["SETTLEMENT_ACCOUNT"]
             or state.get("approval") != settings.VTPASS["WEMA_APPROVAL_REFERENCE"]):
         return None
-    digest = sha256(txn.reference.encode()).hexdigest().upper()
+    attempt = int(state.get("refund_attempts") or 0)
+    if attempt >= MAX_REFUND_ATTEMPTS:
+        return None
     token = "ZSET" + "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(8))
-    refund_reference = "ZVRF" + digest[:16]
+    refund_reference = refund_reference_for(txn.reference, attempt)
     SettlementFunding.objects.create(
         wallet=wallet, account_number=wallet.account_number, amount=txn.amount, token=token,
         operator_reference=f"VTpass refund {txn.reference}",
@@ -145,6 +147,63 @@ def _reserve_refund(txn):
     state = {**state, "stage": "refunding", "stage_at": timezone.now().isoformat(),
              "refund_token": token, "refund_reference": refund_reference}
     _save(current, state)
+    return state
+
+
+#: Refund requests Wema may definitively refuse before the order stops retrying
+#: and waits for an operator. Each attempt is a new FundWallet reference: a
+#: reference the bank has refused cannot be sent again, and the old one is only
+#: retired once the bank has named it failed, so no two can both land.
+MAX_REFUND_ATTEMPTS = 5
+
+
+def refund_reference_for(reference, attempt):
+    """The FundWallet reference for refund ``attempt`` of a VTpass order.
+
+    Attempt 0 keeps the original form, so orders already in flight resolve
+    against the reference they were reserved with."""
+    seed = reference if attempt == 0 else f"{reference}:refund:{attempt}"
+    return "ZVRF" + sha256(seed.encode()).hexdigest().upper()[:16]
+
+
+@transaction.atomic
+def _refund_refused(txn, refused, result):
+    """Retire a refund the bank definitively refused, so the next pass retries.
+
+    Before this, a refused refund stayed in "refunding" for good: the status
+    lookup kept reporting the failure, nothing moved the order on, and the
+    customer's money sat neither delivered nor returned."""
+    from .alerts import alert
+
+    wallet = Wallet.objects.select_for_update().get(user_id=txn.user_id)
+    current = _locked(txn.reference)
+    if current is None:
+        return None
+    state = current.meta.get(STATE) or {}
+    if state.get("stage") != "refunding" or state.get("refund_reference") != refused:
+        return None
+    # Only a reservation still PENDING can be retired. MATCHED means the
+    # statement already shows the money arrived, whatever the lookup said.
+    cancelled = SettlementFunding.objects.filter(
+        wallet=wallet, token=state.get("refund_token"), amount=current.amount,
+        status=SettlementFunding.PENDING,
+    ).update(status=SettlementFunding.CANCELLED)
+    if not cancelled:
+        return None
+    attempts = int(state.get("refund_attempts") or 0) + 1
+    history = [*(state.get("refused_refunds") or []),
+               {"reference": refused, "status": str(result.get("status") or ""),
+                "message": str(result.get("message") or "")[:200]}]
+    state = {**state, "stage": "refund_due", "stage_at": timezone.now().isoformat(),
+             "refund_attempts": attempts, "refused_refunds": history,
+             "refund_token": None, "refund_reference": None}
+    _save(current, state)
+    if attempts >= MAX_REFUND_ATTEMPTS:
+        alert("VTpass refund refused by Wema on every attempt; the customer has not been "
+              "repaid", level="error", reference=txn.reference, user=txn.user_id,
+              amount=str(txn.amount), attempts=attempts,
+              next="read the refusals in the order's vtpass_checkout.refused_refunds, fix the "
+                   "cause with Wema, then reset refund_attempts to retry")
     return state
 
 
@@ -156,10 +215,17 @@ def _refund(txn):
         txn.amount, state["refund_reference"], state["refund_token"],
         destination_account=state["source"],
     )
-    return _after_refund(txn, result)
+    return _after_refund(txn, result, state["refund_reference"])
 
 
-def _after_refund(txn, result):
+def _after_refund(txn, result, reference=None):
+    if (reference and not result.get("mock") and not result.get("success")
+            and result.get("pending") is False):
+        # The bank named this refund failed (refused on submit, or a status
+        # lookup reporting a failed status): nothing reached the customer.
+        # Retire the reference; the next reconcile reserves a new one.
+        _refund_refused(txn, reference, result)
+        return vtpass.pending("The Wema refund was refused and will be retried.")
     if result.get("mock") or not result.get("success"):
         return vtpass.pending("Awaiting confirmation of the Wema refund.")
     failure = vtpass.rejected("The bill did not go through. Your money has been returned.")
@@ -196,7 +262,8 @@ def reconcile(reference):
         if SettlementFunding.objects.filter(token=state["refund_token"], wallet__user_id=txn.user_id,
                                             amount=txn.amount, status=SettlementFunding.MATCHED).exists():
             return _after_refund(txn, {"success": True})
-        return _after_refund(txn, wema.confirm_credit_status(state["refund_reference"]))
+        return _after_refund(txn, wema.confirm_credit_status(state["refund_reference"]),
+                             state["refund_reference"])
     if stage == "finished":
         return state["result"]
     return vtpass.pending()
