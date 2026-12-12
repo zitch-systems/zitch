@@ -478,6 +478,25 @@ class BvnTests(_LinkBase):
 
 class FaceTests(_LinkBase):
 
+    def test_the_pages_camera_matches_the_whatsapp_face_page(self):
+        """Audited 12 Dec: this page had fallen behind the face page it copies."""
+        body = self.tap().content.decode()
+        # Either side counts, so the page never names one.
+        self.assertNotIn("to the left", body)
+        self.assertIn("Now slowly turn your head to one side", body)
+        # The ring follows the move in the timed capture too, and clears after.
+        self.assertIn("ring(name === 'frontal' ? 'frontal' : 'turn');", body)
+        self.assertIn("ring('checking');", body)
+        self.assertIn("setTimeout(submitFace, DONE_HOLD_MS);", body)
+        # Each move keeps its own colour; the brand border is only the idle one.
+        self.assertNotIn(".cam .lv-frame { border-color", body)
+        # The turning ring is wider than a small phone: no sideways scroll.
+        self.assertIn("overflow-x: hidden; overflow-y: auto;", body)
+        self.assertIn("width: { ideal: 1920 }, height: { ideal: 1080 }", body)
+        # A camera taken away restarts; a late camera never opens over a newer one.
+        self.assertIn("track.addEventListener('ended'", body)
+        self.assertIn("var mine = ++starting;", body)
+
     def test_the_face_check_waits_for_the_bvn(self):
         answer = self.face()
         self.assertEqual((answer.status_code, answer.json()["status"]), (409, "retry"))
