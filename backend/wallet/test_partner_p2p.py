@@ -69,6 +69,28 @@ class PartnerBankP2PTests(TestCase):
         self.assertEqual(self.balance(self.recipient), Decimal("1000"))
         self.assertEqual(Transaction.objects.filter(user=self.recipient).count(), 1)
 
+    def test_a_refusal_the_callback_records_during_the_send_is_not_money_sent(self):
+        """12 Dec 2026 audit: the bank's callback can refund the row while the
+        transfer request is still open; the view answered "Money sent"."""
+        from wallet.services import settle_or_refund
+
+        def bank(*args, **kwargs):
+            row = Transaction.objects.get(user=self.sender, transaction_status=Transaction.PENDING,
+                                          )
+            settle_or_refund(row, {"success": False, "status": "failed",
+                                   "message": "Beneficiary account is dormant"})
+            return {"success": False, "pending": True, "status": "PROCESSING"}
+
+        with patch("utility.providers.payout_resolve_account",
+                   return_value={"success": True, "name": "ADA EZE"}), \
+                patch("transfers.services.payout_send", side_effect=bank):
+            response = self.post()
+        body = response.json()
+        self.assertEqual(response.status_code, 422, body)
+        self.assertNotEqual(body.get("message"), "Money sent")
+        self.assertTrue(body.get("refunded"))
+        self.assertEqual(self.balance(self.sender), Decimal("5000"))
+
     def test_ambiguous_result_holds_sender_and_replays_without_resending(self):
         with patch("utility.providers.payout_resolve_account", return_value={"success": True, "name": "ADA EZE"}) as enquiry, \
                 patch("transfers.services.payout_send", return_value={"success": False, "pending": True}) as provider:

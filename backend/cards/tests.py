@@ -231,7 +231,8 @@ class CardTests(TestCase):
         with patch("cards.views.card_issue") as retry_issue:
             replay, replay_body = self.post("/api/cards/create/", {
                 "access_token": self.token, "idempotency_key": "issue-failed-1"})
-        self.assertEqual(replay.status_code, 409)
+        self.assertEqual(replay.status_code, 422)
+        self.assertEqual(replay_body["code"], "card_issuance_failed")
         self.assertTrue(replay_body["duplicate"])
         retry_issue.assert_not_called()
 

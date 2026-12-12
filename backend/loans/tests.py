@@ -101,8 +101,10 @@ class LoanTests(TestCase):
 
     def test_only_one_active_loan(self):
         self.post("/api/loans/request/", {"access_token": self.token, "amount": "100000", "tenure_days": 30, "transaction_pin": "1234"})
-        res, _ = self.post("/api/loans/request/", {"access_token": self.token, "amount": "20000", "tenure_days": 30, "transaction_pin": "1234"})
+        res, body = self.post("/api/loans/request/", {"access_token": self.token, "amount": "20000", "tenure_days": 30, "transaction_pin": "1234"})
         self.assertEqual(res.status_code, 409)
+        # Named, so the app treats it as a refusal and drops its retry key.
+        self.assertEqual(body["code"], "active_loan")
 
     def test_request_rejects_below_minimum(self):
         res, _ = self.post("/api/loans/request/", {"access_token": self.token, "amount": "5000", "tenure_days": 30, "transaction_pin": "1234"})

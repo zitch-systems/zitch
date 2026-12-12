@@ -10,6 +10,7 @@ from common.http import (
     check_daily_limit,
     check_send_limits,
     fail,
+    id_field,
     idempotent_replay,
     ok,
     parse_amount,
@@ -85,9 +86,12 @@ def _issuance_replay(intent: CardIssuance):
             message="Your card was already created",
         )
     if intent.state == CardIssuance.FAILED:
+        # 422, like the first answer and common.http.idempotent_replay: the app
+        # keeps its retry key on every 409, so a 409 here made each later tap
+        # replay this refusal and no card could ever be created on that device.
         return fail(
             intent.message or "Card creation failed; start a new request to try again",
-            status=409,
+            status=422,
             code="card_issuance_failed",
             duplicate=True,
             reference=intent.reference,
@@ -219,8 +223,11 @@ def toggle_freeze(request):
     lockout as the money endpoints.
     """
     user = request.user_obj
-    card_id = request.data.get("card_id")
-    card = user.cards.filter(id=card_id).first() if card_id else user.cards.first()
+    if request.data.get("card_id") in (None, ""):
+        card = user.cards.first()
+    else:
+        # A malformed id finds no card (filter(id=None)), never the first one.
+        card = user.cards.filter(id=id_field(request.data, "card_id")).first()
     if card is None:
         return fail("No card found", status=404)
 
@@ -307,8 +314,11 @@ def card_details(request):
     if pin_err:
         return pin_err
 
-    card_id = request.data.get("card_id")
-    card = user.cards.filter(id=card_id).first() if card_id else user.cards.first()
+    if request.data.get("card_id") in (None, ""):
+        card = user.cards.first()
+    else:
+        # A malformed id finds no card (filter(id=None)), never the first one.
+        card = user.cards.filter(id=id_field(request.data, "card_id")).first()
     if card is None:
         return fail("No card found", status=404)
 
@@ -329,8 +339,11 @@ def fund_card(request):
     Debits the wallet ledger and loads the card. Refunds on issuer failure.
     """
     user = request.user_obj
-    card_id = request.data.get("card_id")
-    card = user.cards.filter(id=card_id).first() if card_id else user.cards.first()
+    if request.data.get("card_id") in (None, ""):
+        card = user.cards.first()
+    else:
+        # A malformed id finds no card (filter(id=None)), never the first one.
+        card = user.cards.filter(id=id_field(request.data, "card_id")).first()
     if card is None:
         return fail("No card found", status=404)
 

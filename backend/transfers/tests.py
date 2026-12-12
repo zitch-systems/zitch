@@ -463,6 +463,35 @@ class BankTransferTests(TestCase):
         self.assertFalse(
             Transaction.objects.filter(user=self.user, transaction_status=Transaction.FAILED).exists())
 
+    def test_a_refusal_that_lands_while_we_wait_is_not_money_sent(self):
+        """12 Dec 2026 audit: the bank answered PROCESSING, then refused it within
+        the settlement wait (its callback refunded the row). The answer was
+        success=True "Money sent", so the app showed a receipt for money that
+        never left. It must be a refusal the app drops its key on."""
+        from wallet.services import settle_or_refund
+
+        def bank_refuses_during_wait(txn, budget):
+            settle_or_refund(txn, {"success": False, "status": "failed",
+                                   "message": "Beneficiary account is dormant"})
+            txn.refresh_from_db()
+
+        with patch("transfers.services.payout_send",
+                   return_value={"success": False, "pending": True, "status": "pending",
+                                 "message": "Transfer is processing"}), \
+             patch("transfers.services.await_payout_settlement",
+                   side_effect=bank_refuses_during_wait):
+            res, body = self.post("/api/transfers/send/", {
+                "access_token": self.token, "account_number": "0123456789", "bank": "gtb",
+                "name": "John Doe", "amount": "10000", "transaction_pin": "1234",
+            })
+        self.assertEqual(res.status_code, 422)
+        self.assertFalse(body.get("success"))
+        self.assertTrue(body.get("refunded"))
+        self.assertNotEqual(body.get("message"), "Money sent")
+        txn = Transaction.objects.get(reference=body["reference"])
+        self.assertEqual(txn.transaction_status, Transaction.FAILED)
+        self.assertEqual(self.balance(), Decimal("50000"))
+
     def test_accepted_unknown_status_holds_debit_and_reports_pending(self):
         """CRITICAL: a payout Wema ACCEPTED but reported with a status this code
         doesn't recognise must be treated exactly like PENDING — debit held,

@@ -147,7 +147,7 @@ def loan_request(request):
         return pin_err
 
     if user.loans.filter(status=Loan.ACTIVE).exists():
-        return fail("You already have an active loan", status=409)
+        return fail("You already have an active loan", status=409, code="active_loan")
     if principal > credit_limit(user):
         return fail("Amount exceeds your available credit", status=403)
 
@@ -162,7 +162,7 @@ def loan_request(request):
         return fail(str(e), status=409, code="bank_account_required")
     except IntegrityError:
         # DB partial-unique backstop: a concurrent disbursement won the race.
-        return fail("You already have an active loan", status=409)
+        return fail("You already have an active loan", status=409, code="active_loan")
     wallet = get_or_create_wallet(user)
     return ok(
         success=True,

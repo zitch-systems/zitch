@@ -364,6 +364,21 @@ class AdminApiTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertTrue(AuditLog.objects.filter(action="loan.reminder").exists())
 
+    def test_loan_remind_states_the_lagos_due_date(self):
+        from datetime import datetime, timezone as dt_timezone
+        from unittest.mock import patch
+        # 00:30 Lagos on 15 Jan is 23:30 UTC on 14 Jan.
+        due = datetime(2027, 1, 14, 23, 30, tzinfo=dt_timezone.utc)
+        Loan.objects.create(user=self.customer, principal=Decimal("50000"),
+                            interest=Decimal("2250"), tenure_days=30,
+                            reference="LN-TZ", due_date=due)
+        WhatsAppLink.objects.create(user=self.customer, wa_msisdn="2348011112223",
+                                    status=WhatsAppLink.ACTIVE)
+        with patch("whatsapp.router.reply") as send:
+            res, _ = self.post("loans/remind", self.finance_token, {"ref": "LN-TZ"})
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("due Jan 15", send.call_args.args[1])
+
     def test_run_maturities_and_recon(self):
         res, body = self.post("ops/maturities", self.finance_token)
         self.assertEqual(res.status_code, 200)

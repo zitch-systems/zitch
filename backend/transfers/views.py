@@ -469,6 +469,20 @@ def bank_transfer(request):
                            else
                            "Your transfer is processing. Its final status will be updated "
                            "after the bank confirms the outcome."))
+    if txn.transaction_status == Transaction.FAILED:
+        # The bank refused it while we waited (its callback, or the status read in
+        # await_payout_settlement, refunded the amount and fee). Never a receipt:
+        # 422 like the provider refusal above, so the app drops its retry key and
+        # shows the reason instead of "Money sent".
+        from wallet.services import customer_safe_failure
+
+        meta = txn.meta or {}
+        return fail(
+            customer_safe_failure(
+                {"message": meta.get("message") or meta.get("failure") or ""},
+                service="Transfer", fallback="the bank did not complete it"),
+            status=422, code="transfer_failed", reference=txn.reference,
+            wallet=str(wallet.balance), refunded=True)
     return ok(success=True, wallet=str(wallet.balance), reference=txn.reference, name=name,
               fee=fee, narration=(txn.meta or {}).get("narration", ""),
               # So the receipt can offer "save this recipient" and act on the tap

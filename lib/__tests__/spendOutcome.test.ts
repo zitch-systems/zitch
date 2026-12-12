@@ -80,6 +80,23 @@ describe('classifySpendResponse', () => {
     expect(classifySpendResponse({ success: false, code: 'name_enquiry_unavailable' }, 502)).toBe('unknown');
   });
 
+  it('treats a switched-off product as refused, and only on HTTP 503', () => {
+    expect(classifySpendResponse({ success: false, code: 'product_unavailable' }, 503)).toBe('failed');
+    expect(classifySpendResponse({ success: false, code: 'product_unavailable' }, 502)).toBe('unknown');
+  });
+
+  it.each(['active_loan', 'bank_account_required'])(
+    'treats the pre-disbursement loan refusal %s on HTTP 409 as failed',
+    (code) => {
+      expect(classifySpendResponse({ success: false, code }, 409)).toBe('failed');
+      expect(classifySpendResponse({ success: false, code }, 500)).toBe('unknown');
+    },
+  );
+
+  it('drops the key for a replayed failed card issuance (HTTP 422)', () => {
+    expect(classifySpendResponse({ success: false, code: 'card_issuance_failed', duplicate: true }, 422)).toBe('failed');
+  });
+
   it.each(['account_mismatch', 'recipient_changed', 'rrr_amount_changed'])(
     'treats the pre-debit transfer refusal %s on HTTP 409 as failed',
     (code) => {
