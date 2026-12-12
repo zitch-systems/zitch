@@ -2106,16 +2106,17 @@ def _start_exam(user, msisdn: str) -> None:
 
 
 def _exam_product(text: str, choices: list[str]):
-    product = _pick(text, choices, lambda code: ExamProduct.objects.filter(
-        code=code, active=True).first())
-    if product is not None:
-        return product
+    products = ExamProduct.objects.filter(active=True, code__in=choices).in_bulk(field_name="code")
     wanted = re.sub(r"\s", "", text.lower())
     if not wanted:
         return None
-    return next((item for item in ExamProduct.objects.filter(code__in=choices, active=True)
-                 if wanted in (re.sub(r"\s", "", item.code.lower()),
-                               re.sub(r"\s", "", item.name.lower()))), None)
+    if not wanted.rstrip(".)").isdecimal():
+        matches = [item for item in products.values()
+                   if wanted in (re.sub(r"\s", "", item.code.lower()),
+                                 re.sub(r"\s", "", item.name.lower()))]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return _pick(text, choices, products.get)
 
 
 def _advance_exam(pa: PendingAction, user, msisdn: str, text: str) -> None:

@@ -18,6 +18,13 @@ class WhatsAppExamPinTests(TestCase):
             code="waec", name="WAEC", description="Result Checker PIN",
             price=Decimal("3500"), service_id="waec-registration", active=True)
 
+    def test_shared_exam_name_requires_a_number(self):
+        ExamProduct.objects.create(code="waec-reg", name="WAEC", description="Registration",
+                                   price=Decimal("4000"), active=True)
+        choices = ["waec", "waec-reg"]
+        self.assertIsNone(router._exam_product("WAEC", choices))
+        self.assertEqual(router._exam_product("2", choices).code, "waec-reg")
+
     def test_exam_pin_is_a_numbered_menu_action(self):
         self.assertIn("*5.*  🎓  Exam PIN", router.menu_text())
 

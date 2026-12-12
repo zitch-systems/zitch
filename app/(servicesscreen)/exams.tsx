@@ -74,7 +74,8 @@ const Exams = () => {
   const maxQty = Math.max(1, Math.min(10, exam?.max_quantity ?? 10));
   const needsProfile = !!exam?.needs_profile_id;
   const [profileId, setProfileId] = useState('');
-  const [candidate, setCandidate] = useState<{ id: string; name: string } | null>(null);
+  const [candidate, setCandidate] = useState<{ product: string; id: string; name: string } | null>(null);
+  const [verificationAttempt, retryVerification] = useState(0);
   const [candidateError, setCandidateError] = useState('');
   useEffect(() => { if (qty > maxQty) setQty(maxQty); }, [qty, maxQty]);
   useEffect(() => {
@@ -85,13 +86,15 @@ const Exams = () => {
     examsService.verify(selected, profileId)
       .then((res) => {
         if (!current) return;
-        if (res.success !== false && res.customer_name) setCandidate({ id: profileId, name: String(res.customer_name) });
+        if (res.success === true && typeof res.customer_name === 'string' && res.customer_name.trim()) {
+          setCandidate({ product: selected, id: profileId, name: res.customer_name.trim() });
+        }
         else setCandidateError(res.message || 'Could not verify this Profile ID');
       })
       .catch(() => { if (current) setCandidateError('Could not verify this Profile ID'); });
     return () => { current = false; };
-  }, [needsProfile, profileId, selected]);
-  const profileReady = !needsProfile || candidate?.id === profileId;
+  }, [needsProfile, profileId, selected, verificationAttempt]);
+  const profileReady = !needsProfile || (candidate?.product === selected && candidate.id === profileId);
   const amount = exam ? Number(exam.price) * qty : 0;
   const valid = billPaymentsAvailable === true && !!exam && profileReady && qty <= maxQty && /^0[789]\d{9}$/.test(phone) && Number.isFinite(amount) && amount > 0 && amount <= balance;
 
@@ -245,8 +248,11 @@ const Exams = () => {
             placeholder="10-digit Profile ID"
           />
           <Text style={{ color: candidateError ? c.red : c.ink3, fontFamily: font.regular, fontSize: 12.5, marginTop: 6, marginBottom: 12 }}>
-            {candidate?.id === profileId ? `Candidate: ${candidate.name}` : candidateError || 'We check the Profile ID with JAMB before you pay.'}
+            {profileReady && candidate ? `Candidate: ${candidate.name}` : candidateError || 'We check the Profile ID with JAMB before you pay.'}
           </Text>
+          {candidateError ? (
+            <Btn label="Retry verification" variant="outline" onPress={() => retryVerification((value) => value + 1)} />
+          ) : null}
         </>
       ) : null}
 
