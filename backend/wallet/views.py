@@ -2235,6 +2235,7 @@ def transfer_send(request):
             **({"refunded": True} if exc.kind == "provider" else {"not_charged": True}),
         )
 
+    debit_txn.refresh_from_db(fields=["transaction_status", "meta"])
     wallet = get_or_create_wallet(sender)
     quarantine = (debit_txn.meta or {}).get("wema_reversal_quarantine") or {}
     under_review = isinstance(quarantine, dict) and quarantine.get("active") is True
@@ -2245,5 +2246,14 @@ def transfer_send(request):
                   message=("Your transfer is under review. Do not send it again."
                            if under_review else
                            "Your transfer is processing. We will update its final status after the bank confirms it."))
+    if debit_txn.transaction_status == Transaction.FAILED:
+        # Refused by the bank before we answered (and refunded): not "Money sent".
+        meta = debit_txn.meta or {}
+        return fail(
+            customer_safe_failure(
+                {"message": meta.get("message") or meta.get("failure") or ""},
+                service="Transfer", fallback="the bank did not complete it"),
+            status=422, code="transfer_provider", reference=debit_txn.reference,
+            wallet=str(wallet.balance), refunded=True)
     return ok(success=True, wallet=str(wallet.balance), reference=debit_txn.reference,
               narration=(debit_txn.meta or {}).get("narration", ""), message="Money sent")

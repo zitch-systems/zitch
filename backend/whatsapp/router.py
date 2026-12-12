@@ -2908,9 +2908,11 @@ def _do_add_money(user, msisdn: str) -> None:
     return _start_add_account(user, msisdn)
 
 
-#: Proving who you are before replacing the credential that authorises payments.
-#: Deliberately the contact channels AND an identity number: a SIM swap defeats
-#: the phone alone, and a mailbox breach defeats the email alone.
+#: Verified flags required before replacing the credential that authorises
+#: payments (plus a verified BVN or NIN, checked in _start_pin_reset). These are
+#: flags on the account, not live factors: the only live proof is the SMS code
+#: to the account phone, so a SIM swap that also takes over this chat is enough
+#: to replace the PIN. The customer is emailed when it happens (flows.py).
 _PIN_RESET_CHECKS = (("email_verified", "email address"),
                      ("phone_verified", "phone number"))
 

@@ -18,7 +18,7 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from common.http import api, evaluate_transaction_pin, fail, ok, require_user
+from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
 from common.ratelimit import opaque_cache_identifier, ratelimit
 
 from . import media
@@ -598,7 +598,7 @@ def link_start(request):
 
     credential_proof = credentials(user)
     pin_ok, pin_code, pin_message = evaluate_transaction_pin(
-        user, (request.data.get("transaction_pin") or "").strip())
+        user, text_field(request.data, "transaction_pin").strip())
     if not pin_ok:
         return fail(pin_message, status=429 if pin_code == "pin_locked" else 400)
     link = issue_link(user, credential_proof)
@@ -830,7 +830,7 @@ def approve_execute(request):
         from .router import _unlock_proof
         pa._unlock_proof = _unlock_proof(user, pa.msisdn)
     pin_ok, pin_code, pin_message = evaluate_transaction_pin(
-        user, (request.data.get("transaction_pin") or "").strip())
+        user, text_field(request.data, "transaction_pin").strip())
     if not pin_ok:
         return fail(pin_message, status=429 if pin_code == "pin_locked" else 400)
     from .router import run_flow_execution

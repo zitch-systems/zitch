@@ -892,7 +892,7 @@ def loan_remind(request):
         return fail("Borrower has no linked WhatsApp", status=409)
     wa_send(link.wa_msisdn,
             f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
-            f"({loan.reference}) has ₦{loan.outstanding:,.2f} outstanding, due {loan.due_date:%b %d}. "
+            f"({loan.reference}) has ₦{loan.outstanding:,.2f} outstanding, due {timezone.localtime(loan.due_date):%b %d}. "
             "Open the app to repay.")
     audit(request, "loan.reminder", target=ref)
     return ok(success=True, ref=ref)

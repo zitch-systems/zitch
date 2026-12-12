@@ -9,7 +9,7 @@ import functools
 import json
 import logging
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
@@ -89,11 +89,15 @@ def velocity_exceeded(user) -> bool:
     from django.db.models import Q
     from wallet.models import Transaction
 
+    from wallet.transfer_fees import FEE_FOR_KEY
+
+    # A transfer to another bank writes its fee as a second OUT row; counting it
+    # halved the brake (blocked on the 11th transfer, not the 21st).
     recent = (Transaction.objects.filter(
         Q(meta__internal_movement__isnull=True) | Q(meta__internal_movement=False),
         user=user, direction=Transaction.OUT,
         created__gte=timezone.now() - timedelta(minutes=10),
-    ).count())
+    ).exclude(meta__has_key=FEE_FOR_KEY).count())
     if recent >= cap:
         log.warning("velocity_blocked user=%s recent_out=%s cap=%s", user.id, recent, cap)
         return True
@@ -173,6 +177,34 @@ def _daily_spent(user, prefixes) -> Decimal:
     return agg["s"] or Decimal("0")
 
 
+FX_NGN_VALUE_KEY = "ngn_value"
+
+
+def _fx_ngn_spent(user) -> Decimal:
+    """Naira value of today's conversions sold from a foreign currency.
+
+    Their OUT rows are in that currency, so _daily_spent (NGN only) never saw
+    them and USD->GBP->CAD... ran uncapped past the first check. Each such row
+    records the naira value it was capped at (wallet.forex.execute_fx).
+    """
+    from wallet.models import Transaction
+
+    start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    total = Decimal("0")
+    rows = (Transaction.objects
+            .filter(user=user, direction=Transaction.OUT, service__startswith="Convert ",
+                    created__gte=start)
+            .exclude(currency="NGN")
+            .exclude(transaction_status=Transaction.FAILED)
+            .values_list("meta", flat=True))
+    for meta in rows:
+        try:
+            total += Decimal(str((meta or {}).get(FX_NGN_VALUE_KEY) or "0"))
+        except (InvalidOperation, ValueError):
+            continue
+    return total
+
+
 # Per-transaction minimums. One definition for both surfaces: these were
 # duplicated as literals in the app views and the WhatsApp router and had
 # drifted (WhatsApp accepted ₦10 transfers the app refused at ₦50, and ₦100
@@ -193,6 +225,8 @@ def daily_limit_error(user, amount, kind) -> "str | None":
     else:
         prefixes, cap, label = _BILL_PREFIXES, user.daily_bill_limit, "bill payment"
     spent = _daily_spent(user, prefixes)
+    if kind == "transfer":
+        spent += _fx_ngn_spent(user)
     if spent + amount > cap:
         remaining = cap - spent
         if remaining < 0:
@@ -519,7 +553,7 @@ def evaluate_transaction_pin(user, raw_pin):
         if u.pin_locked:
             _sync_lock_state(user, u)
             return False, "pin_locked", _pin_lock_message(u)
-        if u.check_transaction_pin((raw_pin or "").strip()):
+        if u.check_transaction_pin((raw_pin if isinstance(raw_pin, str) else "").strip()):
             # Correct PIN: clear any accumulated failures / stale lock, AND the
             # escalation strikes. Proving you know the PIN is what separates a
             # customer who forgot it from someone working through the keyspace,
@@ -680,6 +714,33 @@ def mask_pii(value: str) -> str:
 
 def fail(message, status=400, **extra):
     return JsonResponse({"message": message, **extra}, status=status)
+
+
+def text_field(data, key) -> str:
+    """data[key] when it is a string, else "".
+
+    JSON bodies are typed: {"pin": 1234} or {"refresh_token": 5} would make a
+    bare .strip() raise and answer an HTML 500. A non-string credential is
+    treated as missing, so the caller answers its normal 400/401.
+    """
+    value = data.get(key) if hasattr(data, "get") else None
+    return value if isinstance(value, str) else ""
+
+
+def id_field(data, key):
+    """data[key] as a row id (an int, or a string of digits), else None.
+
+    A list, dict, bool or float reaching .filter(id=...) raises TypeError (an
+    HTML 500); a missing or malformed id is treated as "no such row".
+    """
+    value = data.get(key) if hasattr(data, "get") else None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 def check_confirmed_price(data, amount, *, field="expected_amount"):

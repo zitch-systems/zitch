@@ -41,6 +41,10 @@ const PRE_EXECUTION_CONFLICT_CODES = new Set([
   'account_mismatch',
   'recipient_changed',
   'rrr_amount_changed',
+  // loans/views.py: refused before any disbursement (an active loan already
+  // exists, or no bank account backs the credit; nothing was credited).
+  'active_loan',
+  'bank_account_required',
 ]);
 
 export function classifySpendResponse(
@@ -63,6 +67,9 @@ export function classifySpendResponse(
   if (response?.pending === true) return 'pending';
   // An explicit name-enquiry refusal happens before a payout is submitted.
   if (status === 503 && response?.code === 'name_enquiry_unavailable') return 'failed';
+  // A product switched off (common/products.py) is refused after the replay
+  // check and before the PIN or any debit.
+  if (status === 503 && response?.code === 'product_unavailable') return 'failed';
   // These conflicts are rejected before execution. Other conflicts can represent
   // an in-flight duplicate and must keep their durable retry marker.
   if (status === 409

@@ -1608,6 +1608,30 @@ class FxSettlementGateTests(TestCase):
         with self.assertRaises(FxError):
             execute_fx(self.user, second.quote_ref)
 
+    def test_foreign_source_conversions_count_toward_the_daily_cap(self):
+        # 12 Dec 2026 audit: a USD->GBP sale wrote its OUT row in USD, which the
+        # NGN-only daily total never saw, so USD->GBP->CAD... each passed against
+        # "spent today = 0". The row now carries its naira value.
+        from wallet.forex import execute_fx
+
+        CurrencyWallet.objects.create(user=self.user, currency="USD", balance=Decimal("500"))
+        with patch("wallet.forex._ngn_equivalent", return_value=Decimal("30000")):
+            first = create_fx_quote(self.user, "USD", "GBP", Decimal("20"))
+            second = create_fx_quote(self.user, "USD", "GBP", Decimal("20"))
+            execute_fx(self.user, first.quote_ref)
+            with self.assertRaises(FxError):
+                execute_fx(self.user, second.quote_ref)
+
+    def test_a_sale_the_balance_no_longer_covers_never_reaches_the_provider(self):
+        from wallet.forex import execute_fx
+
+        quote = self._quote("10000")
+        Wallet.objects.filter(user=self.user).update(balance=Decimal("100"))
+        with patch("wallet.forex.fx_execute") as provider:
+            with self.assertRaises(FxError):
+                execute_fx(self.user, quote.quote_ref)
+        provider.assert_not_called()
+
     def test_a_single_quote_within_the_cap_still_settles(self):
         from wallet.forex import execute_fx
 

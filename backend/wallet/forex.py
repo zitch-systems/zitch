@@ -9,7 +9,7 @@ is time-boxed, so a stale rate is never settled.
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
-from common.http import (daily_limit_error, send_limit_error, unverified_error,
+from common.http import (FX_NGN_VALUE_KEY, daily_limit_error, send_limit_error, unverified_error,
                          velocity_exceeded)
 from common.products import MESSAGES, product_available
 
@@ -58,7 +58,7 @@ def _fx_margin() -> Decimal:
         return Decimal("0")
 
 
-def _assert_conversion_allowed(user, frm: str, sell: Decimal, ngn_equiv=None) -> None:
+def _assert_conversion_allowed(user, frm: str, sell: Decimal, ngn_equiv=None) -> Decimal:
     """Every money-out gate a conversion has to clear. Raises FxError on the first
     that refuses.
 
@@ -108,6 +108,7 @@ def _assert_conversion_allowed(user, frm: str, sell: Decimal, ngn_equiv=None) ->
     daily = daily_limit_error(user, capped, "transfer")
     if daily:
         raise FxError(daily)
+    return capped
 
 
 def create_fx_quote(user, frm: str, to: str, sell_amount) -> FxQuote:
@@ -223,16 +224,19 @@ def execute_fx(user, quote_ref: str, idempotency_key: str = "", channel: str = "
     #
     # A foreign-source quote already carries its naira value when the target is
     # NGN, so pass it rather than re-pricing over the network under the lock.
-    _assert_conversion_allowed(
+    ngn_value = _assert_conversion_allowed(
         user, quote.from_currency, quote.sell_amount,
         ngn_equiv=quote.receive_amount if quote.to_currency == "NGN" else None)
+
+    # Move the balances first, inside this transaction: a balance that no longer
+    # covers the sale (or an unbacked NGN credit) is refused before the provider
+    # converts anything. A provider refusal raises and rolls both moves back.
+    _move(user, quote.from_currency, -quote.sell_amount)
+    _move(user, quote.to_currency, quote.receive_amount)
 
     result = fx_execute(quote_ref)
     if not result.get("success"):
         raise FxError(result.get("message", "Conversion failed at the provider."))
-
-    _move(user, quote.from_currency, -quote.sell_amount)
-    _move(user, quote.to_currency, quote.receive_amount)
     quote.used = True
     quote.save(update_fields=["used"])
 
@@ -243,7 +247,10 @@ def execute_fx(user, quote_ref: str, idempotency_key: str = "", channel: str = "
         direction=Transaction.OUT, transaction_status=Transaction.SUCCESS, reference=ref,
         idempotency_key=idempotency_key,
         meta={"to": quote.to_currency, "receive": str(quote.receive_amount),
-              "rate": str(quote.rate), "channel": channel},
+              "rate": str(quote.rate), "channel": channel,
+              # The naira value the daily transfer cap counts this sale at
+              # (common.http._fx_ngn_spent) when it is not sold from NGN.
+              FX_NGN_VALUE_KEY: str(ngn_value)},
     )
     Transaction.objects.create(
         user=user, service=label, amount=quote.receive_amount, currency=quote.to_currency,

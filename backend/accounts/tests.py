@@ -948,6 +948,19 @@ class UserLoginLockoutTests(TestCase):
             self.assertEqual(self.signin("wrong-password").status_code, 401)
         self.assertEqual(self.signin("Correct#pass1").status_code, 429)
 
+    def test_guesses_by_phone_and_by_email_share_one_allowance(self):
+        # 12 Dec 2026 audit: each spelling of the account had its own bucket, so
+        # knowing the phone and the email doubled the guesses per window.
+        def by(ident, password):
+            return self.client.post(
+                "/api/sigin/", data=json.dumps({"email_or_phone": ident, "password": password}),
+                content_type="application/json")
+        self.assertEqual(by("08012345678", "wrong-1").status_code, 401)
+        self.assertEqual(by("+234 801 234 5678", "wrong-2").status_code, 401)
+        self.assertEqual(by("ada@zitch.test", "wrong-3").status_code, 401)
+        self.assertEqual(by("ADA@zitch.test", "Correct#pass1").status_code, 429)
+        self.assertEqual(by("08012345678", "Correct#pass1").status_code, 429)
+
     def test_failed_signin_log_masks_identifier(self):
         with patch("accounts.views.log.warning") as warning:
             self.signin("wrong-password")
