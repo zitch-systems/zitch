@@ -141,10 +141,12 @@ class PinPadWithoutAFormBehindItTests(TestCase):
 class ChatTimesAreLocalTests(TestCase):
 
     def setUp(self):
-        self.user = _make_user()
+        # The PostgreSQL ledger guard makes `created` immutable, so the row is
+        # written at the late-UTC instant instead of being backdated afterwards.
+        with patch("django.utils.timezone.now", return_value=LATE_UTC):
+            self.user = _make_user()
         self.txn = Transaction.objects.filter(user=self.user).first()
-        Transaction.objects.filter(pk=self.txn.pk).update(created=LATE_UTC)
-        self.txn.refresh_from_db()
+        self.assertEqual(self.txn.created, LATE_UTC)
 
     def test_history_line(self):
         line = router._txn_line(self.txn)
