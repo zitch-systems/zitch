@@ -174,3 +174,31 @@ class FxRatesTests(TestCase):
         mock_get.return_value = _FakeResp({"result": "error"})
         res, _ = self.post("/api/convert/fx/")
         self.assertEqual(res.status_code, 502)
+
+    @patch("convert.views.requests.get")
+    def test_fx_rates_malformed_reply_is_not_a_500_or_cached(self, mock_get):
+        from convert.views import FX_CACHE_KEY
+
+        for bad in (["not", "a", "dict"], {"result": "success", "rates": None},
+                    {"result": "success", "rates": ["USD"]}, {"result": "success"}):
+            with self.subTest(reply=bad):
+                cache.clear()
+                mock_get.return_value = _FakeResp(bad)
+                res, _ = self.post("/api/convert/fx/")
+                self.assertEqual(res.status_code, 502)
+                self.assertIsNone(cache.get(FX_CACHE_KEY))
+        # The next good reply is fetched and served, not a cached bad payload.
+        mock_get.return_value = _FakeResp(FX_OK)
+        res, body = self.post("/api/convert/fx/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(body["currencies"][0]["code"], "USD")
+
+    @patch("convert.views.requests.get")
+    def test_fx_rates_ignore_an_already_cached_bad_payload(self, mock_get):
+        from convert.views import FX_CACHE_KEY
+
+        cache.set(FX_CACHE_KEY, {"rates": None, "updated": None}, 600)
+        mock_get.return_value = _FakeResp(FX_OK)
+        res, body = self.post("/api/convert/fx/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(body["currencies"]), 3)

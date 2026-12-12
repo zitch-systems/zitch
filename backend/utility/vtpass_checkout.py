@@ -11,19 +11,26 @@ from django.utils.dateparse import parse_datetime
 
 from wallet.models import SettlementFunding, Transaction, Wallet
 
-from . import vtpass, wema
+from . import providers, vtpass, wema
 
 STATE = "vtpass_checkout"
 
 
 def live_funding_ready(*, reconciliation=False):
+    """Whether live VTpass orders can be collected through Wema.
+
+    ``reconciliation`` asks only whether orders already in flight can be read
+    back and refunded. Pausing or archiving the Wema partnership stops new
+    business, not that: an in-flight order must still reach its outcome, or the
+    customer's debit is held with nothing able to return it.
+    """
     from .providers import _callbacks_authenticated, partnership_new_business_allowed
 
     config = settings.VTPASS
     account = config["SETTLEMENT_ACCOUNT"]
     return bool(
         wema.wema_live()
-        and partnership_new_business_allowed()
+        and (reconciliation or partnership_new_business_allowed())
         and (reconciliation or _callbacks_authenticated())
         and re.fullmatch(r"[0-9]{10}", account)
         and account == settings.WEMA.get("SOURCE_ACCOUNT")
@@ -93,7 +100,10 @@ def _after_collection(txn, result):
         if _transition(txn.reference, "collecting", "collected") is None:
             return vtpass.pending()
         return _fulfil(txn)
-    if result.get("pending") or not result.get("status"):
+    # A result Wema named terminal (pending=False) without success is a refusal,
+    # even with no status string: the debit did not happen. Only a result that
+    # is pending, or that says nothing either way, waits for a status lookup.
+    if result.get("pending") or (result.get("pending") is not False and not result.get("status")):
         platform = result.get("platform_reference")
         if platform:
             _transition(txn.reference, "collecting", "collecting", platform_reference=platform)
@@ -250,6 +260,15 @@ def reconcile(reference):
             return failure
     if stage == "collecting":
         outcome = wema.confirm_transfer_status(reference, platform_reference=state.get("platform_reference") or "")
+        if (not outcome.get("success") and outcome.get("pending") is not False
+                and providers.vas_never_authorised(reference, txn.meta, txn.created)):
+            # The bank never asked to authorise the debit and can no longer
+            # ask (its authorisation window has passed), so no money left the
+            # customer's account: finish the order failed so it is released.
+            failure = vtpass.rejected("This payment did not reach the bank. Your money has been returned.")
+            if _transition(reference, "collecting", "finished", result=failure) is None:
+                return vtpass.pending()
+            return failure
         return _after_collection(txn, outcome)
     if stage == "collected":
         return _fulfil(txn)

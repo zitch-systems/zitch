@@ -1136,3 +1136,99 @@ class PerUserAiToggleTests(TestCase):
     def test_an_unlinked_customer_is_refused_rather_than_silently_ignored(self):
         self.link.delete()
         self.assertEqual(self._act("ai_on").status_code, 404)
+
+
+class DashboardAggregateTests(PortalTestCase):
+    """Money figures on the dashboard are naira sums with each conversion counted once."""
+
+    def setUp(self):
+        super().setUp()
+        self.admin = AccessToken.issue(make_staff("ngozi", superuser=True), scope=AccessToken.ADMIN).key
+        self.customer = User.objects.create(username="08011110000", phone="08011110000")
+
+    def _txn(self, reference, amount, currency, direction, service, meta):
+        Transaction.objects.create(
+            user=self.customer, service=service, amount=Decimal(amount), currency=currency,
+            direction=direction, transaction_status=Transaction.SUCCESS, reference=reference,
+            meta=meta)
+
+    def _conversions(self):
+        # NGN -> USD, written as wallet.forex writes it: an OUT leg in the sold
+        # currency with meta "to", an IN leg in the bought one with meta "from".
+        self._txn("ZFX1", "1500000", "NGN", Transaction.OUT, "Convert NGN→USD",
+                  {"to": "USD", "receive": "1000", "rate": "1500", "channel": "app"})
+        self._txn("ZFX1-C", "1000", "USD", Transaction.IN, "Convert NGN→USD",
+                  {"from": "NGN", "rate": "1500", "channel": "app"})
+        # USD -> NGN.
+        self._txn("ZFX2", "100", "USD", Transaction.OUT, "Convert USD→NGN",
+                  {"to": "NGN", "receive": "150000", "rate": "1500", "channel": "app"})
+        self._txn("ZFX2-C", "150000", "NGN", Transaction.IN, "Convert USD→NGN",
+                  {"from": "USD", "rate": "1500", "channel": "app"})
+
+    def test_fx_vol24_counts_naira_sold_into_each_corridor(self):
+        self._conversions()
+        with patch("portal.views.fx_quote", return_value={"success": True, "rate": 1500}):
+            res = self.post("fx", token=self.admin)
+        self.assertEqual(res.status_code, 200)
+        vol = {r["pair"]: r["vol24"] for r in res.json()["rates"]}
+        self.assertEqual(vol["NGN/USD"], 1500000.0)
+        self.assertEqual(vol["NGN/GBP"], 0.0)
+
+    def test_summary_sums_naira_only_and_each_conversion_once(self):
+        self._conversions()
+        self._txn("ZTRF1", "5000", "NGN", Transaction.OUT, "Transfer to Ada", {})
+        self._txn("ZUSD1", "40", "USD", Transaction.OUT, "Card payment", {})
+        body = self.post("summary", token=self.admin).json()
+        naira = 1500000 + 150000 + 5000
+        self.assertEqual(body["volume_all"], float(naira))
+        self.assertEqual(body["volume_week"], float(naira))
+        self.assertEqual(sum(body["volume_14d"]), float(naira))
+        self.assertEqual(body["fx_30d"], float(1500000 + 150000))
+
+
+class InboxAndAuditQueryTests(PortalTestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = AccessToken.issue(make_staff("tunde", superuser=True), scope=AccessToken.ADMIN).key
+
+    def test_inbox_lists_the_most_recent_numbers_in_constant_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from whatsapp.models import WaMessageLog
+
+        base = timezone.now() - timedelta(days=1)
+        for i in range(60):
+            log = WaMessageLog.objects.create(msisdn=f"234800000{i:04d}", direction=WaMessageLog.IN)
+            WaMessageLog.objects.filter(pk=log.pk).update(created=base + timedelta(minutes=i))
+        with CaptureQueriesContext(connection) as many:
+            res = self.post("inbox", token=self.admin)
+        rows = res.json()["rows"]
+        self.assertEqual(len(rows), 50)
+        # The newest 50 numbers, newest first; the 10 oldest drop off.
+        self.assertEqual([r["msisdn"] for r in rows],
+                         [f"234800000{i:04d}" for i in range(59, 9, -1)])
+        self.assertTrue(rows[0]["last"].startswith((base + timedelta(minutes=59)).isoformat()[:16]))
+        WaMessageLog.objects.filter(msisdn__gt="2348000000001").delete()
+        with CaptureQueriesContext(connection) as one:
+            self.post("inbox", token=self.admin)
+        self.assertEqual(len(many), len(one))
+
+    def test_audit_and_recon_look_up_actors_once(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from whatsapp.ops import record_audit
+
+        actor = make_staff("auditor")
+
+        def count(path):
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.post(path, token=self.admin).status_code, 200)
+            return len(ctx)
+
+        record_audit("recon.vas_run", actor=actor)
+        few = {path: count(path) for path in ("audit", "recon")}
+        for _ in range(10):
+            record_audit("recon.vas_run", actor=actor)
+        self.assertEqual({path: count(path) for path in ("audit", "recon")}, few)

@@ -288,3 +288,159 @@ class VTpassCheckoutTests(TestCase):
         self.assertEqual(Wallet.objects.get(user=self.user).balance, 20000)
         refund.assert_called_once()
         lookup.assert_called_once()
+
+
+@override_settings(VAS_PROVIDER="vtpass", VTPASS={
+    **CREDENTIALS, "MODE": "live", "SETTLEMENT_ACCOUNT": "0120000001",
+    "SETTLEMENT_ACCOUNT_NAME": "Zitch Test", "SETTLEMENT_BANK_CODE": "000017",
+    "WEMA_APPROVAL_REFERENCE": "test-approval",
+})
+class VTpassCollectionOutcomeTests(TestCase):
+    def setUp(self):
+        self.user, _ = make_user("08010000002", "vtpasscollect@zitch.test", balance="19000")
+        Wallet.objects.filter(user=self.user).update(account_number="0120000002")
+        self.txn = Transaction.objects.create(
+            user=self.user, amount=Decimal("1000"), service="Airtime — MTN",
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference="ZTCHVTPASS456", currency="NGN",
+            meta={"vas_rail": "vtpass", "vtpass_mode": "live", "reconcile": True,
+                  providers.BANK_AUTH_WINDOW_KEY: 900},
+        )
+        BillFundingBinding.objects.create(transaction=self.txn, source_account="0120000002")
+        self.body = {"serviceID": "mtn", "phone": "08011111111", "amount": "1000"}
+
+    def _stage(self):
+        return Transaction.objects.get(pk=self.txn.pk).meta["vtpass_checkout"]["stage"]
+
+    @patch("utility.vtpass_checkout.live_funding_ready", return_value=True)
+    @patch("wallet.services.biller_source_for_transaction", return_value="0120000002")
+    @patch("utility.vtpass.submit")
+    def test_definitive_wema_refusal_without_status_is_declined(self, submit, *_):
+        from utility import wema
+
+        refused = wema._parse_transfer({"hasError": True, "errorMessage": "Account is restricted"},
+                                       self.txn.reference, http_status=400)
+        self.assertIs(refused["pending"], False)
+        self.assertFalse(refused.get("status"))
+        with patch("utility.vtpass_checkout.wema.transfer", return_value=refused):
+            result = vtpass_checkout.start(self.txn, self.body)
+        self.assertFalse(result["pending"])
+        self.assertFalse(result["success"])
+        self.assertEqual(self._stage(), "finished")
+        self.assertEqual(settle_or_refund(self.txn, result), "failed")
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, 20000)
+        submit.assert_not_called()
+
+    @patch("utility.vtpass_checkout.live_funding_ready", return_value=True)
+    @patch("wallet.services.biller_source_for_transaction", return_value="0120000002")
+    def test_unknown_collection_result_stays_pending(self, *_):
+        with patch("utility.vtpass_checkout.wema.transfer",
+                   return_value={"success": False, "message": "timeout"}):
+            self.assertTrue(vtpass_checkout.start(self.txn, self.body)["pending"])
+        self.assertEqual(self._stage(), "collecting")
+
+    @patch("utility.vtpass_checkout.live_funding_ready", return_value=True)
+    @patch("wallet.services.biller_source_for_transaction", return_value="0120000002")
+    @patch("utility.vtpass_checkout.wema.transfer", return_value={"pending": True})
+    @patch("utility.vtpass_checkout.wema.confirm_transfer_status",
+           return_value={"success": False, "pending": True, "lookup_error": True, "status": ""})
+    @patch("utility.vtpass.submit")
+    def test_collection_never_authorised_by_bank_is_released(self, submit, *_):
+        self.assertTrue(vtpass_checkout.start(self.txn, self.body)["pending"])
+        # Inside the bank's authorisation window it stays pending.
+        self.assertTrue(vtpass_checkout.reconcile(self.txn.reference)["pending"])
+        Transaction.objects.filter(pk=self.txn.pk).update(
+            created=datetime.now(utc.utc) - timedelta(seconds=900 + 301))
+        result = vtpass_checkout.reconcile(self.txn.reference)
+        self.assertFalse(result["pending"])
+        self.assertFalse(result["success"])
+        self.assertEqual(self._stage(), "finished")
+        txn = Transaction.objects.get(pk=self.txn.pk)
+        self.assertEqual(settle_or_refund(txn, result), "failed")
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, 20000)
+        submit.assert_not_called()
+
+    @patch("utility.vtpass_checkout.live_funding_ready", return_value=True)
+    @patch("wallet.services.biller_source_for_transaction", return_value="0120000002")
+    @patch("utility.vtpass_checkout.wema.transfer", return_value={"pending": True})
+    @patch("utility.vtpass_checkout.wema.confirm_transfer_status",
+           return_value={"success": False, "pending": True, "status": ""})
+    def test_collection_the_bank_authorised_is_not_released(self, *_):
+        self.assertTrue(vtpass_checkout.start(self.txn, self.body)["pending"])
+        Transaction.objects.filter(pk=self.txn.pk).update(
+            created=datetime.now(utc.utc) - timedelta(seconds=900 + 301),
+            meta={**Transaction.objects.get(pk=self.txn.pk).meta, "wema_auth": {"approved": True}})
+        self.assertTrue(vtpass_checkout.reconcile(self.txn.reference)["pending"])
+        self.assertEqual(self._stage(), "collecting")
+
+
+@override_settings(VAS_PROVIDER="vtpass", VTPASS={
+    **CREDENTIALS, "MODE": "live", "SETTLEMENT_ACCOUNT": "0120000001",
+    "SETTLEMENT_ACCOUNT_NAME": "Zitch Test", "SETTLEMENT_BANK_CODE": "000017",
+    "WEMA_APPROVAL_REFERENCE": "test-approval",
+})
+class VTpassPartnershipPauseTests(TestCase):
+    def setUp(self):
+        from django.conf import settings
+
+        self.wema = {**settings.WEMA, "SOURCE_ACCOUNT": "0120000001"}
+        self.user, _ = make_user("08010000003", "vtpasspause@zitch.test", balance="19000")
+        Wallet.objects.filter(user=self.user).update(account_number="0120000002")
+        state = {"stage": "fulfilling", "request_id": "202612121200abc", "source": "0120000002",
+                 "destination": "0120000001", "approval": "test-approval",
+                 "body": {"serviceID": "mtn", "phone": "08011111111", "amount": "1000"}}
+        self.txn = Transaction.objects.create(
+            user=self.user, amount=Decimal("1000"), service="Airtime — MTN",
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference="ZTCHVTPASS789", currency="NGN",
+            meta={"vas_rail": "vtpass", "vtpass_mode": "live", "reconcile": True,
+                  "vtpass_checkout": state})
+
+    @patch("utility.wema.wema_live", return_value=True)
+    @patch("utility.providers._callbacks_authenticated", return_value=True)
+    @patch("utility.vtpass.status", return_value={"success": True, "status": "SUCCESS"})
+    def test_paused_partnership_still_reconciles_inflight_orders(self, status, *_):
+        with self.settings(WEMA=self.wema, WEMA_PARTNERSHIP_MODE="paused"):
+            # New purchases are refused while paused...
+            self.assertFalse(vtpass_checkout.live_funding_ready())
+            self.assertFalse(vtpass.ready())
+            # ...but in-flight orders are still read back and settled.
+            self.assertTrue(vtpass_checkout.live_funding_ready(reconciliation=True))
+            self.assertTrue(vtpass.ready(reconciliation=True))
+            txn = Transaction.objects.get(pk=self.txn.pk)
+            result = providers.vas_requery(txn.reference, txn.meta, service=txn.service,
+                                           created=txn.created)
+        self.assertTrue(result["success"])
+        status.assert_called_once()
+        with self.settings(WEMA=self.wema, WEMA_PARTNERSHIP_MODE="active"):
+            self.assertTrue(vtpass_checkout.live_funding_ready())
+
+
+class VTpassReplayTokenTests(TestCase):
+    """A replayed electricity purchase never shows VTpass's request id as a meter token."""
+
+    @staticmethod
+    def _replay(meta):
+        import json
+        from types import SimpleNamespace
+
+        from common.http import idempotent_replay
+
+        response = idempotent_replay(SimpleNamespace(
+            transaction_status=Transaction.SUCCESS, reference="ZTCHVTPASSREPLAY",
+            service="Electricity — Ikeja", meta=meta))
+        return json.loads(response.content)
+
+    def test_vtpass_request_id_is_not_replayed_as_a_token(self):
+        body = self._replay({"vas_rail": "vtpass", "provider_reference": "202612121200abcdef"})
+        self.assertTrue(body["success"])
+        self.assertNotIn("token", body)
+
+    def test_vtpass_real_token_is_still_replayed(self):
+        body = self._replay({"vas_rail": "vtpass", "token": "12341234123412341234",
+                             "provider_reference": "202612121200abcdef"})
+        self.assertEqual(body["token"], "12341234123412341234")
+
+    def test_bank_rail_provider_reference_fallback_is_kept(self):
+        body = self._replay({"provider_reference": "WEMA-TOKEN-1"})
+        self.assertEqual(body["token"], "WEMA-TOKEN-1")

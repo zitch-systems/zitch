@@ -165,3 +165,35 @@ class BettingTests(TestCase):
         self.assertTrue(retry_body["duplicate"])
         self.assertEqual(retry_body["reference"], first_body["reference"])
         self.assertEqual(self.balance(), Decimal("8000"))
+
+    def test_vtpass_rail_refuses_betting_before_any_debit(self):
+        from unittest.mock import patch
+
+        from wallet.models import Transaction
+
+        payload = {"access_token": self.token, "platform": "bet9ja", "user_id": "ZB12345",
+                   "amount": "2000", "transaction_pin": "1234", "idempotency_key": "bet-vtpass-1"}
+        with patch("utility.vtpass.selected", return_value=True), \
+             patch("utility.vtpass.ready", return_value=True), \
+             patch("utility.vtpass.mode", return_value="sandbox"):
+            listing, listing_body = self.post("/api/betting/list/", {})
+            res, body = self.post("/api/betting/fund/", payload)
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing_body["platforms"], [])
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(body.get("code"), "product_unavailable")
+        self.assertEqual(self.balance(), Decimal("10000"))
+        self.assertFalse(Transaction.objects.filter(user=self.user, service__startswith="Betting").exists())
+
+    def test_vtpass_rail_still_replays_an_earlier_funding(self):
+        from unittest.mock import patch
+
+        payload = {"access_token": self.token, "platform": "bet9ja", "user_id": "ZB12345",
+                   "amount": "2000", "transaction_pin": "1234", "idempotency_key": "bet-vtpass-2"}
+        first, first_body = self.post("/api/betting/fund/", payload)
+        with patch("utility.vtpass.selected", return_value=True):
+            retry, retry_body = self.post("/api/betting/fund/", payload)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(retry.status_code, 200)
+        self.assertTrue(retry_body["duplicate"])
+        self.assertEqual(retry_body["reference"], first_body["reference"])

@@ -212,6 +212,34 @@ class SavingsTests(TestCase):
         self.assertEqual(get_or_create_wallet(self.user).balance, after)
 
 
+    def test_plan_marked_matured_but_unpaid_is_still_paid(self):
+        """An operator setting status=MATURED by hand must not strand the payout."""
+        from .services import settle_user_maturities
+
+        for sweep in (run_maturities, lambda: settle_user_maturities(self.user)):
+            with self.subTest(sweep=sweep):
+                FixedSave.objects.filter(user=self.user).delete()
+                self.post("/api/savings/create/", {"access_token": self.token, "amount": "50000",
+                                                   "days": 365, "transaction_pin": "1234"})
+                plan = FixedSave.objects.get(user=self.user)
+                FixedSave.objects.filter(pk=plan.pk).update(
+                    status=FixedSave.MATURED, paid_out=False,
+                    matures_at=timezone.now() - timezone.timedelta(days=1))
+                before = get_or_create_wallet(self.user).balance
+                self.assertEqual(sweep(), 1)
+                self.assertEqual(get_or_create_wallet(self.user).balance - before,
+                                 plan.maturity_value)
+                self.assertTrue(FixedSave.objects.get(pk=plan.pk).paid_out)
+                self.assertEqual(sweep(), 0)
+
+    def test_admin_cannot_edit_money_or_payout_state(self):
+        from django.contrib import admin as django_admin
+
+        model_admin = django_admin.site._registry[FixedSave]
+        readonly = set(model_admin.get_readonly_fields(None))
+        self.assertTrue({"status", "paid_out", "principal", "interest"} <= readonly)
+
+
 class SavingsSpendGateTests(TestCase):
     """Locking funds is a customer-initiated debit and answers to the same gate.
 

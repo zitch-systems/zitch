@@ -5,6 +5,8 @@ AML cases are deliberately invisible to the subject — telling someone they are
 investigation is tipping off, which is an offence — and data-subject exports go through
 a management command rather than a token (see that command's docstring).
 """
+from django.utils import timezone
+
 from common.http import api, fail, ok, require_user
 from common.ratelimit import ratelimit
 
@@ -28,11 +30,14 @@ def open_dispute(request):
             detail=request.data.get("detail") or "")
     except ValueError as exc:
         return fail(str(exc), status=400)
+    # The customer's calendar day (Lagos), not the UTC one: a deadline that
+    # falls just after Lagos midnight is still on the previous UTC date.
+    due = timezone.localdate(dispute.due)
     return ok(success=True, dispute_id=dispute.pk, status=dispute.status,
               reference=dispute.reference,
-              due=dispute.due.date().isoformat(),
+              due=due.isoformat(),
               message=("We've logged your dispute and will come back to you by "
-                       f"{dispute.due:%d %b}."))
+                       f"{due:%d %b}."))
 
 
 @api
@@ -45,7 +50,7 @@ def my_disputes(request):
     return ok(rows=[{
         "id": d.pk, "reference": d.reference, "reason": d.reason, "detail": d.detail,
         "status": d.status, "resolution": d.resolution,
-        "created": d.created.isoformat(), "due": d.due.date().isoformat(),
+        "created": d.created.isoformat(), "due": timezone.localdate(d.due).isoformat(),
     } for d in rows])
 
 

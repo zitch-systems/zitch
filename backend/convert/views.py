@@ -49,16 +49,21 @@ FX_CURRENCIES = [
 def _fetch_fx_rates():
     """NGN-based rates, cached. Returns {'rates': {...}, 'updated': str} or None."""
     cached = cache.get(FX_CACHE_KEY)
-    if cached:
+    # A payload cached before replies were validated may lack a rates mapping.
+    if isinstance(cached, dict) and isinstance(cached.get("rates"), dict):
         return cached
     try:
         resp = requests.get(FX_API_URL, timeout=8)
         data = resp.json()
     except (requests.RequestException, ValueError):
         return None
-    if data.get("result") != "success":
+    # Only a well-formed reply is cached: anything else would be served for the
+    # whole TTL (or raise here) instead of being retried on the next request.
+    if not isinstance(data, dict) or data.get("result") != "success":
         return None
-    payload = {"rates": data.get("rates", {}), "updated": data.get("time_last_update_utc")}
+    if not isinstance(data.get("rates"), dict):
+        return None
+    payload = {"rates": data["rates"], "updated": data.get("time_last_update_utc")}
     cache.set(FX_CACHE_KEY, payload, FX_CACHE_TTL)
     return payload
 
