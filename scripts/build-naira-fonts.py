@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Add a naira sign (U+20A6) to the app's fonts.
 
-Manrope, Sora and DM Sans ship without the naira sign, so every amount in the
-app drew its symbol in whatever font the phone falls back to: a different
+Figtree, the app's font, ships without the naira sign, so every amount in the
+app would draw its symbol in whatever font the phone falls back to: a different
 weight, height and baseline from the digits beside it, and a different shape
 on each phone maker's system font.
 
@@ -31,18 +31,11 @@ BAR_WEIGHT = 0.72     # bar thickness, as a share of the equals sign's
 
 # The font files lib/theme.tsx loads.
 SOURCES = [
-    'manrope/400Regular/Manrope_400Regular.ttf',
-    'manrope/500Medium/Manrope_500Medium.ttf',
-    'manrope/600SemiBold/Manrope_600SemiBold.ttf',
-    'manrope/700Bold/Manrope_700Bold.ttf',
-    'manrope/800ExtraBold/Manrope_800ExtraBold.ttf',
-    'sora/600SemiBold/Sora_600SemiBold.ttf',
-    'sora/700Bold/Sora_700Bold.ttf',
-    'sora/800ExtraBold/Sora_800ExtraBold.ttf',
-    'dm-sans/400Regular/DMSans_400Regular.ttf',
-    'dm-sans/500Medium/DMSans_500Medium.ttf',
-    'dm-sans/600SemiBold/DMSans_600SemiBold.ttf',
-    'dm-sans/700Bold/DMSans_700Bold.ttf',
+    'figtree/400Regular/Figtree_400Regular.ttf',
+    'figtree/500Medium/Figtree_500Medium.ttf',
+    'figtree/600SemiBold/Figtree_600SemiBold.ttf',
+    'figtree/700Bold/Figtree_700Bold.ttf',
+    'figtree/800ExtraBold/Figtree_800ExtraBold.ttf',
 ]
 
 

@@ -17,7 +17,7 @@ import { rememberWhatsAppApprovalUrl } from "@/lib/pendingApproval";
 import { subscribeToNotificationOpens, takePendingNotificationOpen } from "@/lib/notifications";
 import { protectAppSwitcher } from "@/lib/screenCapture";
 
-// Default every Text/TextInput to Manrope so nothing can fall back to the
+// Default every Text/TextInput to Figtree so nothing can fall back to the
 // platform font. An explicit fontFamily on a component still wins, since the
 // component's own style is merged after this default. On Android we also drop
 // the extra font padding the OS adds above/below glyphs — gives noticeably
@@ -56,7 +56,7 @@ const RootStack = () => {
 };
 
 const RootLayout = () => {
-  // The whole app uses Manrope (see lib/theme `font`). Only these are loaded.
+  // The whole app uses Figtree (see lib/theme `font`). Only these are loaded.
   const [fontsLoaded, error] = useFonts(appFonts);
 
   const [fontWaitOver, setFontWaitOver] = useState(false);

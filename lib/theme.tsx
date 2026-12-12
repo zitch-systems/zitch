@@ -1,62 +1,48 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // The fonts are loaded from assets/fonts, not from @expo-google-fonts: those
-// copies are the same files with one glyph added, the naira sign (U+20A6),
-// which Manrope, Sora and DM Sans all lack. Without it every amount drew its
-// symbol in the phone's fallback font, at a different weight, height and
-// baseline from the digits. scripts/build-naira-fonts.py makes the copies.
-// Home (design A) pairs Sora for headings and figures with DM Sans for text.
+// copies are Figtree's files with one glyph added, the naira sign (U+20A6),
+// which Figtree lacks. Without it every amount would draw its symbol in the
+// phone's fallback font, at a different weight, height and baseline from the
+// digits. scripts/build-naira-fonts.py makes the copies.
 /* eslint-disable @typescript-eslint/no-require-imports */
-const Manrope_400Regular = require('../assets/fonts/Manrope_400Regular.ttf');
-const Manrope_500Medium = require('../assets/fonts/Manrope_500Medium.ttf');
-const Manrope_600SemiBold = require('../assets/fonts/Manrope_600SemiBold.ttf');
-const Manrope_700Bold = require('../assets/fonts/Manrope_700Bold.ttf');
-const Manrope_800ExtraBold = require('../assets/fonts/Manrope_800ExtraBold.ttf');
-const Sora_600SemiBold = require('../assets/fonts/Sora_600SemiBold.ttf');
-const Sora_700Bold = require('../assets/fonts/Sora_700Bold.ttf');
-const Sora_800ExtraBold = require('../assets/fonts/Sora_800ExtraBold.ttf');
-const DMSans_400Regular = require('../assets/fonts/DMSans_400Regular.ttf');
-const DMSans_500Medium = require('../assets/fonts/DMSans_500Medium.ttf');
-const DMSans_600SemiBold = require('../assets/fonts/DMSans_600SemiBold.ttf');
-const DMSans_700Bold = require('../assets/fonts/DMSans_700Bold.ttf');
+const Figtree_400Regular = require('../assets/fonts/Figtree_400Regular.ttf');
+const Figtree_500Medium = require('../assets/fonts/Figtree_500Medium.ttf');
+const Figtree_600SemiBold = require('../assets/fonts/Figtree_600SemiBold.ttf');
+const Figtree_700Bold = require('../assets/fonts/Figtree_700Bold.ttf');
+const Figtree_800ExtraBold = require('../assets/fonts/Figtree_800ExtraBold.ttf');
 /* eslint-enable @typescript-eslint/no-require-imports */
 
-// ---- App font map (Manrope; loaded in app/_layout.tsx) ----
-// The design system (tokens.css) specifies Manrope with a default body weight
-// of 500 — see lib base text default in app/_layout.tsx.
+// ---- App font map (Figtree; loaded in app/_layout.tsx) ----
+// Figtree replaced Manrope (the design system's tokens.css font) on the same
+// weights, with the same default body weight of 500 — see lib base text default in app/_layout.tsx.
 export const appFonts = {
-  Manrope_400Regular,
-  Manrope_500Medium,
-  Manrope_600SemiBold,
-  Manrope_700Bold,
-  Manrope_800ExtraBold,
-  Sora_600SemiBold,
-  Sora_700Bold,
-  Sora_800ExtraBold,
-  DMSans_400Regular,
-  DMSans_500Medium,
-  DMSans_600SemiBold,
-  DMSans_700Bold,
+  Figtree_400Regular,
+  Figtree_500Medium,
+  Figtree_600SemiBold,
+  Figtree_700Bold,
+  Figtree_800ExtraBold,
 };
 
 // font-family by weight — RN needs the exact variant, not a numeric weight
 export const font = {
-  regular: 'Manrope_400Regular',
-  medium: 'Manrope_500Medium',
-  semibold: 'Manrope_600SemiBold',
-  bold: 'Manrope_700Bold',
-  extrabold: 'Manrope_800ExtraBold',
+  regular: 'Figtree_400Regular',
+  medium: 'Figtree_500Medium',
+  semibold: 'Figtree_600SemiBold',
+  bold: 'Figtree_700Bold',
+  extrabold: 'Figtree_800ExtraBold',
 };
 
-// Home design A: Sora (display) and DM Sans (body).
+// Home design A: display and body text, both in Figtree (it replaced Sora and
+// DM Sans), at the weights those used.
 export const fontA = {
-  displaySemi: 'Sora_600SemiBold',
-  display: 'Sora_700Bold',
-  displayX: 'Sora_800ExtraBold',
-  body: 'DMSans_400Regular',
-  bodyMed: 'DMSans_500Medium',
-  bodySemi: 'DMSans_600SemiBold',
-  bodyBold: 'DMSans_700Bold',
+  displaySemi: 'Figtree_600SemiBold',
+  display: 'Figtree_700Bold',
+  displayX: 'Figtree_800ExtraBold',
+  body: 'Figtree_400Regular',
+  bodyMed: 'Figtree_500Medium',
+  bodySemi: 'Figtree_600SemiBold',
+  bodyBold: 'Figtree_700Bold',
 };
 
 // ---- Brand ramp (from docs/design_handoff_zitch_revamp/assets/tokens.css) ----
