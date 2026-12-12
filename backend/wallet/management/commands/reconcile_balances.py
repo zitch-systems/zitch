@@ -81,6 +81,7 @@ class Command(BaseCommand):
 
         checked = 0
         unreachable = 0
+        unreachable_users = []
         over = []   # ledger > bank  (dangerous — float risk)
         under = []  # bank > ledger  (operator review; no automatic correction)
         # A migrated wallet can contain historical credits and late legacy credits.
@@ -96,6 +97,7 @@ class Command(BaseCommand):
             bank = res.get("balance_naira") if res.get("success") else None
             if bank is None:
                 unreachable += 1
+                unreachable_users.append(w.user_id)
                 continue
             ledger = wallet_expected_balance(w.user_id)
             delta = ledger - bank  # +ve => ledger exceeds bank
@@ -156,6 +158,18 @@ class Command(BaseCommand):
         if checked and unreachable == checked:
             alert(f"reconcile_balances: all {checked} NUBAN balance reads failed — Wema "
                   f"unreachable or auth rejected", level="error", wallets=checked)
+        elif unreachable:
+            # A partial failure used to be visible only as a bare exit code: the
+            # wallets it skipped were never compared, so a real divergence on one
+            # of them stayed hidden until a run happened to read it. Name them.
+            from utility.reconciliation import alert_due
+            if alert_due("balance-unreadable", [str(u) for u in unreachable_users]):
+                alert(f"reconcile_balances: {unreachable} of {checked} NUBAN balance reads "
+                      f"failed; those wallets were not compared this run", level="warning",
+                      wallets=checked, unreachable=unreachable,
+                      sample=unreachable_users[:25],
+                      next="nothing to correct; if the same wallets keep failing, check "
+                           "their account numbers with Wema")
 
         self.stdout.write(
             f"Balance recon: {checked} wallet(s), {len(over)} over / {len(under)} under / "
