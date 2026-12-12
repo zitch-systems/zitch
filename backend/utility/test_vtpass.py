@@ -349,9 +349,11 @@ class VTpassCollectionOutcomeTests(TestCase):
         self.assertTrue(vtpass_checkout.start(self.txn, self.body)["pending"])
         # Inside the bank's authorisation window it stays pending.
         self.assertTrue(vtpass_checkout.reconcile(self.txn.reference)["pending"])
-        Transaction.objects.filter(pk=self.txn.pk).update(
-            created=datetime.now(utc.utc) - timedelta(seconds=900 + 301))
-        result = vtpass_checkout.reconcile(self.txn.reference)
+        # Past the window by moving the clock, not the row: the PostgreSQL
+        # ledger guard makes a transaction's created time immutable.
+        later = datetime.now(utc.utc) + timedelta(seconds=900 + 301)
+        with patch("django.utils.timezone.now", return_value=later):
+            result = vtpass_checkout.reconcile(self.txn.reference)
         self.assertFalse(result["pending"])
         self.assertFalse(result["success"])
         self.assertEqual(self._stage(), "finished")
@@ -368,9 +370,10 @@ class VTpassCollectionOutcomeTests(TestCase):
     def test_collection_the_bank_authorised_is_not_released(self, *_):
         self.assertTrue(vtpass_checkout.start(self.txn, self.body)["pending"])
         Transaction.objects.filter(pk=self.txn.pk).update(
-            created=datetime.now(utc.utc) - timedelta(seconds=900 + 301),
             meta={**Transaction.objects.get(pk=self.txn.pk).meta, "wema_auth": {"approved": True}})
-        self.assertTrue(vtpass_checkout.reconcile(self.txn.reference)["pending"])
+        later = datetime.now(utc.utc) + timedelta(seconds=900 + 301)
+        with patch("django.utils.timezone.now", return_value=later):
+            self.assertTrue(vtpass_checkout.reconcile(self.txn.reference)["pending"])
         self.assertEqual(self._stage(), "collecting")
 
 
