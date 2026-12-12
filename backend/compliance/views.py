@@ -5,7 +5,7 @@ AML cases are deliberately invisible to the subject — telling someone they are
 investigation is tipping off, which is an offence — and data-subject exports go through
 a management command rather than a token (see that command's docstring).
 """
-from common.http import api, fail, ok, require_user
+from common.http import api, fail, id_field, ok, require_user, text_field
 from common.ratelimit import ratelimit
 
 
@@ -23,9 +23,9 @@ def open_dispute(request):
     try:
         dispute = service_open(
             request.user_obj,
-            reference=request.data.get("reference"),
-            reason=(request.data.get("reason") or "").strip(),
-            detail=request.data.get("detail") or "")
+            reference=text_field(request.data, "reference"),
+            reason=text_field(request.data, "reason").strip(),
+            detail=text_field(request.data, "detail"))
     except ValueError as exc:
         return fail(str(exc), status=400)
     return ok(success=True, dispute_id=dispute.pk, status=dispute.status,
@@ -57,7 +57,7 @@ def withdraw_dispute(request):
     from compliance.services import resolve_dispute
 
     dispute = Dispute.objects.filter(
-        pk=request.data.get("dispute_id"), user=request.user_obj,
+        pk=id_field(request.data, "dispute_id"), user=request.user_obj,
         status__in=(Dispute.OPEN, Dispute.INVESTIGATING)).first()
     if dispute is None:
         return fail("No open dispute with that id", status=404)

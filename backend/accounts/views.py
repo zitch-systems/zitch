@@ -18,7 +18,7 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
 from common.phones import normalize_nigerian_mobile
-from common.http import (api, fail, mask_pii, ok, require_user, resolve_token,
+from common.http import (api, fail, mask_pii, ok, require_user, resolve_token, text_field,
                          verify_transaction_pin)
 from common.ratelimit import (
     clear_login_failures,
@@ -434,8 +434,8 @@ def signin_face_status(request):
 @api
 def signin(request):
     """POST /api/sigin/  {email_or_phone, password} -> {access_token}"""
-    raw_ident = (request.data.get("email_or_phone") or "").strip()
-    password = request.data.get("password") or ""
+    raw_ident = text_field(request.data, "email_or_phone").strip()
+    password = text_field(request.data, "password")
     if not raw_ident or not password:
         return fail("Email/phone and password are required")
     # +234 / 234 / spaced forms are the same phone: one lookup, one lockout bucket.
@@ -447,16 +447,25 @@ def signin(request):
 
     user = (User.objects.filter(Q(phone__in={ident, raw_ident}) | Q(username=raw_ident)).first()
             or user_by_unique_email(raw_ident))
+    # The lockout belongs to the account, not to the spelling typed: a guess by
+    # phone also counts against the email and username, so knowing all three
+    # buys no extra guesses (each had its own 8 per window).
+    account_idents = _account_login_identifiers(user) if user is not None else set()
+    if any(login_locked("user", i, settings.USER_LOGIN_MAX_FAILS) for i in account_idents):
+        log.warning("signin_locked ident=%r ip=%s", mask_pii(ident), client_ip(request))
+        return fail("Too many failed attempts. Please wait before trying again.", status=429)
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.is_active or not user.check_password(password):
         # Security event: surfaces credential-stuffing / targeted brute force in
         # the logs (the per-IP rate limiter caps it; this makes it observable).
-        note_login_failure("user", ident, settings.USER_LOGIN_LOCKOUT_SECONDS)
+        for bucket in {ident} | account_idents:
+            note_login_failure("user", bucket, settings.USER_LOGIN_LOCKOUT_SECONDS)
         log.warning("signin_failed ident=%r ip=%s", mask_pii(ident), client_ip(request))
         return fail("Incorrect details", status=401)
 
-    clear_login_failures("user", ident)
+    for bucket in {ident} | account_idents:
+        clear_login_failures("user", bucket)
     get_or_create_wallet(user)
     # A device this account has never used gets no session until a face check
     # proves it is the customer (decided Nov 2026: every new-device sign-in).
@@ -873,7 +882,7 @@ def token_refresh(request):
     a `refresh_token_reuse` line is a theft signal worth alerting on) and out of
     the response.
     """
-    presented = (request.data.get("refresh_token") or "").strip()
+    presented = text_field(request.data, "refresh_token").strip()
     fresh, outcome = RefreshToken.rotate(presented, device_id=_session_device_id(request))
     if fresh is None:
         log.info("token_refresh_refused reason=%s ip=%s", outcome, client_ip(request))
@@ -954,6 +963,12 @@ def push_register(request):
     return ok(message="Notifications enabled")
 
 
+def _account_login_identifiers(user) -> set[str]:
+    """Every identifier the sign-in form finds this account by (lockout buckets)."""
+    return {value.strip().lower() for value in (user.phone, user.email, user.username)
+            if value and value.strip()}
+
+
 def _session_password_check(request, user, password: str):
     """(accepted, refusal) for the account password presented inside a session.
 
@@ -963,8 +978,7 @@ def _session_password_check(request, user, password: str):
     counts. The sign-in lockout is kept per identifier typed, so the check reads
     and counts every identifier the sign-in form finds this account by.
     """
-    identifiers = {value.strip().lower() for value in (user.phone, user.email, user.username)
-                   if value and value.strip()}
+    identifiers = _account_login_identifiers(user)
     if any(login_locked("user", ident, settings.USER_LOGIN_MAX_FAILS) for ident in identifiers):
         log.warning("session_password_locked user=%s ip=%s", user.pk, client_ip(request))
         return False, fail("Too many failed attempts. Please wait before trying again.", status=429)
@@ -1917,7 +1931,7 @@ def set_transaction_limit(request):
 
     user = request.user_obj
     raw = str(request.data.get("limit") or "").strip().lower()
-    pin = (request.data.get("pin") or "").strip()
+    pin = text_field(request.data, "pin").strip()
 
     if not user.transaction_pin:
         return fail("Set a transaction PIN first", status=403, code="no_pin")
@@ -3243,7 +3257,7 @@ def kyc_id_document(request):
     if gate:
         return gate
     image = request.data.get("image") or request.data.get("document") or ""
-    doc_type = (request.data.get("doc_type") or "").strip()[:32]
+    doc_type = text_field(request.data, "doc_type").strip()[:32]
     image_error = _kyc_image_error(image)
     if image_error:
         return fail(image_error)

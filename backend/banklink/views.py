@@ -19,7 +19,7 @@ from django.db import IntegrityError, transaction as db_transaction
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from common.http import api, fail, ok, parse_amount, require_user, spend_key
+from common.http import api, fail, id_field, ok, parse_amount, require_user, spend_key
 from common.http import fail as _fail
 from utility import mono
 from wallet.models import FundingIntent, Transaction
@@ -487,7 +487,7 @@ def refresh(request):
     Re-pulls the linked account's balance from Mono and caches it.
     """
     acct = request.user_obj.linked_banks.filter(
-        id=request.data.get("linked_id"), status=LinkedBankAccount.ACTIVE).first()
+        id=id_field(request.data, "linked_id"), status=LinkedBankAccount.ACTIVE).first()
     if acct is None:
         return fail("Linked account not found", status=404)
     res = mono.get_balance(acct.mono_account_id)
@@ -502,7 +502,7 @@ def refresh(request):
 @require_user
 def unlink(request):
     """POST /api/banklink/unlink/ {access_token, linked_id} -> {success}"""
-    acct = request.user_obj.linked_banks.filter(id=request.data.get("linked_id")).first()
+    acct = request.user_obj.linked_banks.filter(id=id_field(request.data, "linked_id")).first()
     if acct is None:
         return fail("Linked account not found", status=404)
     acct.status = LinkedBankAccount.UNLINKED

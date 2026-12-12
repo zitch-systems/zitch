@@ -85,6 +85,16 @@ class VelocityGuardTests(TestCase):
         )
         self.assertIsNone(check_velocity(self.user))
 
+    @override_settings(VELOCITY_MAX_OUT_10MIN=2)
+    def test_a_transfer_fee_row_is_not_a_second_outgoing_payment(self):
+        # One transfer to another bank = the transfer row + its fee row.
+        debit(self.user, Decimal("1000"), "Transfer to JOHN DOE")
+        debit(self.user, Decimal("76.88"), "Transfer fee",
+              meta={"transfer_fee_for": "ZTCHX1"}, enforce_limits=False)
+        self.assertIsNone(check_velocity(self.user))
+        debit(self.user, Decimal("1000"), "Transfer to JOHN DOE")
+        self.assertIsNotNone(check_velocity(self.user))
+
     @override_settings(VELOCITY_MAX_OUT_10MIN=0)
     def test_disabled_when_zero(self):
         for _ in range(5):
