@@ -1137,6 +1137,23 @@ def _whatsapp_template_for_owner(txn, *, reversal=False):
     return _whatsapp_alert_via_template(txn, link.wa_msisdn, reversal=reversal)
 
 
+def confirm_whatsapp_delivery(message_id: str) -> bool:
+    """A delivery/read supersedes a refusal for the same send, up to dispatch."""
+    from .models import TransactionAlertDelivery as Delivery
+
+    if not message_id or len(message_id) > 128:
+        return False
+    now = timezone.now()
+    # The conditional transition also prevents an already prepared retry from
+    # crossing the dispatch boundary. Never cancel an unrelated/newer attempt.
+    changed = Delivery.objects.filter(
+        channel="whatsapp", provider_reference=message_id, delivery_confirmed_at__isnull=True,
+        state__in=(Delivery.ACCEPTED, Delivery.RETRY, Delivery.PREPARING, Delivery.EXHAUSTED),
+    ).update(state=Delivery.ACCEPTED, delivery_confirmed_at=now, error_code="",
+             next_attempt_at=None, lease_expires_at=None, updated=now)
+    return bool(changed)
+
+
 def whatsapp_alert_failed(message_id: str, error_code=None) -> bool:
     """Meta accepted a WhatsApp alert and then reported it undelivered.
 
@@ -1159,8 +1176,8 @@ def whatsapp_alert_failed(message_id: str, error_code=None) -> bool:
     now = timezone.now()
     window = code in _WINDOW_CLOSED_CODES
     changed = TransactionAlertDelivery.objects.filter(
-        channel="whatsapp", provider_reference=str(message_id)[:128],
-        state=TransactionAlertDelivery.ACCEPTED,
+        channel="whatsapp", provider_reference=str(message_id),
+        state=TransactionAlertDelivery.ACCEPTED, delivery_confirmed_at__isnull=True,
     ).update(state=TransactionAlertDelivery.RETRY,
              error_code=WINDOW_CLOSED if window else f"{DELIVERY_FAILED}{code or 'unknown'}"[:64],
              next_attempt_at=now if window else now + timedelta(seconds=60), updated=now)

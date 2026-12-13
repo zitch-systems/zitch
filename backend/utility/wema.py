@@ -1483,7 +1483,7 @@ def get_account_details(phone: str, *, bvn: bool = False) -> dict:
     opened, so asking one product missed accounts the others created: the face
     route reported "customer already exists" while the BVN lookup said "not
     found". Ask each live product, the customer's own route first, and return
-    the first that holds an account; otherwise the primary product's answer.
+    the first that holds an account. Absence requires a clear answer on every lookup.
     """
     if not wema_live():
         if _mock_blocked():
@@ -1491,18 +1491,27 @@ def get_account_details(phone: str, *, bvn: bool = False) -> dict:
         return _mock_account(f"phone:{phone}", "")
     order = (("wallet_bvn", "face_account", "wallet_nin") if bvn
              else ("wallet_nin", "face_account", "wallet_bvn"))
-    first = None
+    misses = []
     for product in order:
         if product != order[0] and not _product_live(product):
             continue
         result = _get_account_details_from(product, phone)
-        if first is None:
-            first = result
+        misses.append(result)
         if result.get("success") and result.get("account_number"):
             if product != order[0]:
                 log.info("wema_account_details_found_via product=%s", product)
             return result
-    return first
+    return _account_lookup_miss(misses)
+
+
+def _account_lookup_miss(results):
+    # The operator recovery command and face callback use "not_found" to
+    # permit a fresh account request. One incomplete read must block it.
+    for result in results:
+        if (result.get("account_lookup_state") != "not_found"
+                or result.get("account_number") or result.get("mock")):
+            return {**result, "account_lookup_state": "unknown"}
+    return results[0]
 
 
 def _safe_bank_text(text: str) -> str:
@@ -1552,18 +1561,17 @@ def _lookup_phone_spellings(phone: str) -> list[str]:
 
 
 def _get_account_details_from(product: str, phone: str) -> dict:
-    first = None
+    misses = []
     for spelling in _lookup_phone_spellings(phone):
         result = _get_account_details_once(product, spelling)
-        if first is None:
-            first = result
+        misses.append(result)
         if result.get("success") and result.get("account_number"):
             if spelling != phone:
                 log.info("wema_account_details_found_by_spelling product=%s", product)
             return result
         if (result.get("diagnostic") or {}).get("error_type"):
             break  # the gateway did not answer; asking again in another spelling won't help
-    return first
+    return _account_lookup_miss(misses)
 
 
 def _get_account_details_once(product: str, phone: str) -> dict:

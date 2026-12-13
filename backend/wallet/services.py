@@ -1086,8 +1086,19 @@ def repair_missing_funding_accounts(*, email: str = "", limit: int = 20) -> dict
 
     from django.core.cache import cache
 
+    # A fixed first page starves later customers when the first accounts
+    # remain pending. Rotate the bounded scan, retaining the per-user lease.
+    page_size = max(1, min(int(limit or 20), 100))
+    cursor_key = "partner-bank-account-repair:cursor"
+    cursor = 0 if requested else cache.get(cursor_key, 0)
+    page = list(users.filter(pk__gt=cursor)[:page_size])
+    if not page and cursor:
+        page = list(users[:page_size])
+    if page and not requested:
+        cache.set(cursor_key, page[-1].pk, timeout=None)
+
     checked = repaired = failed = skipped = 0
-    for user in users[:max(1, min(int(limit or 20), 100))]:
+    for user in page:
         # A read-back is useful when a provider callback was missed; repeatedly
         # calling the same endpoint for an account the provider has not minted is
         # not. The customer-facing face recovery route clears this cache by using

@@ -75,6 +75,57 @@ class WebhookTests(TestCase):
         self.assertEqual(alert.call_args.kwargs["level"], "error")
         self.assertIn("at character", alert.call_args.kwargs["problem"])
 
+    def test_mixed_signed_batch_routes_only_our_messages_and_receipts(self):
+        event = _event("menu")
+        changes = event["entry"][0]["changes"]
+        changes[0]["value"]["statuses"] = [{"id": "ours", "status": "read"}]
+        changes.insert(0, {"value": {"metadata": {"phone_number_id": "other"},
+                                    "messages": [{"id": "other", "from": "2348011111111", "type": "text"}],
+                                    "statuses": [{"id": "foreign", "status": "failed"}]}})
+        changes.append({"value": {"metadata": 4}})
+        event["entry"].append({"changes": [{"value": {"messages": [{"id": "unscoped"}]}}]})
+        with mock.patch("whatsapp.views._process") as process, mock.patch(
+                "whatsapp.views._apply_status") as apply:
+            self.assertEqual(self.post(json.dumps(event).encode()).status_code, 200)
+        process.assert_called_once()
+        self.assertEqual(process.call_args.args[0]["id"], "wamid.body-1")
+        apply.assert_called_once_with({"id": "ours", "status": "read"})
+
+    def test_bad_siblings_do_not_block_the_worker_or_get_logged(self):
+        event = _event("menu")
+        value = event["entry"][0]["changes"][0]["value"]
+        base = {"id": "bad", "from": "2348011111111"}
+        value["messages"][:0] = [
+            {**base, "type": "interactive", "interactive": {"list_reply": ["bad"]}},
+            {**base, "type": "image", "image": True},
+            {**base, "id": "a" * 129}, {**base, "from": ["bad"]},
+        ]
+        value["statuses"] = [{"id": [], "status": "failed"}]
+        with mock.patch("whatsapp.views._process") as process, mock.patch(
+                "whatsapp.views._apply_status") as apply:
+            self.assertEqual(self.post(json.dumps(event).encode()).status_code, 200)
+        process.assert_called_once()
+        self.assertEqual(process.call_args.args[0]["id"], "wamid.body-1")
+        apply.assert_not_called()
+
+    def test_bare_codes_are_masked_in_caption_log_too(self):
+        from whatsapp.views import _redact_chat_log
+
+        for caption in ("1234", " 123 456 ", "123-456"):
+            self.assertEqual(_redact_chat_log(caption), "[PIN]")
+
+    def test_malformed_graph_ack_is_uncertain(self):
+        from whatsapp.providers import _message_result
+
+        response = mock.Mock(ok=True, status_code=200, content=b"response")
+        for messages in (None, [], ["bad"], {"id": "invalid"}, [{"id": "  "}], [{"id": "x" * 129}]):
+            response.json.return_value = {"messages": messages}
+            result = _message_result(response)
+            self.assertFalse(result["success"])
+            self.assertTrue(result["uncertain"])
+        response.json.return_value = {"messages": [{"id": "wamid.ok"}]}
+        self.assertTrue(_message_result(response)["success"])
+
     def test_an_unsigned_body_is_still_refused(self):
         response = self.client.post("/webhooks/whatsapp", data=b"not json",
                                     content_type="application/json",

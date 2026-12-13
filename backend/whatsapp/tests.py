@@ -1459,6 +1459,21 @@ class OperatorTests(TestCase):
         self.assertEqual(broadcast.count_unknown, 1)
         self.assertEqual(broadcast.status, Broadcast.DONE)
 
+    def test_late_sent_does_not_erase_failure_but_read_clears_the_error(self):
+        from .views import _apply_status
+
+        broadcast = Broadcast.objects.create(
+            template_name="txn_alert", category=Broadcast.UTILITY, status=Broadcast.DONE)
+        rec = BroadcastRecipient.objects.create(
+            broadcast=broadcast, user=self.user, wa_msisdn=MSISDN, status="sent",
+            wa_message_id="wamid.order", processed_at=timezone.now())
+        for status, expected in (("failed", "failed"), ("sent", "failed"),
+                                 ("read", "read"), ("failed", "read")):
+            _apply_status({"id": "wamid.order", "status": status})
+            rec.refresh_from_db()
+            self.assertEqual(rec.status, expected)
+            self.assertEqual(bool(rec.error), expected == "failed")
+
     def test_sent_delivery_callback_advances_recipient(self):
         broadcast = Broadcast.objects.create(
             template_name="txn_alert", category=Broadcast.UTILITY,
@@ -2070,7 +2085,7 @@ class WhatsAppWebhookReachabilityTests(TestCase):
         self.assertEqual(report["webhook"]["rejected_signature"], 1)
         self.assertIn("WHATSAPP_APP_SECRET", report["verdict"])
 
-    def test_an_accepted_call_moves_the_verdict_past_the_webhook(self):
+    def test_status_callbacks_and_internal_flow_jobs_do_not_prove_chat_ingestion(self):
         from whatsapp.health import whatsapp_diagnostics
         from whatsapp.models import WebhookEvent
 
@@ -2079,7 +2094,17 @@ class WhatsAppWebhookReachabilityTests(TestCase):
              patch("whatsapp.providers.wa_live", return_value=True):
             report = whatsapp_diagnostics()
         self.assertTrue(report["webhook"]["ever_accepted_a_call"])
-        self.assertIn("processing inbound messages", report["verdict"])
+        self.assertIn("no inbound customer message", report["verdict"])
+        WaMessageLog.objects.create(msisdn=MSISDN, direction="in", text="[flow]",
+                                    wa_message_id="flowexec-1", processed_at=timezone.now())
+        with patch("whatsapp.providers.wa_mode", return_value="live"):
+            self.assertIsNone(whatsapp_diagnostics()["last_inbound_age_seconds"])
+            WaMessageLog.objects.create(msisdn=MSISDN, direction="in", text="hi",
+                                        wa_message_id="wamid.chat", processed_at=timezone.now())
+            self.assertIn("within the last 24 hours", whatsapp_diagnostics()["verdict"])
+            WaMessageLog.objects.filter(wa_message_id="wamid.chat").update(
+                created=timezone.now() - timedelta(days=2))
+            self.assertIn("test message", whatsapp_diagnostics()["verdict"])
 
 
 class WrongPhoneNumberIdTests(TestCase):
@@ -3182,6 +3207,21 @@ class LinkCodeTests(TestCase):
         res, body = self.start()
         self.assertEqual(res.status_code, 200)
         self.assertTrue(body["code"])
+
+    def test_link_status_distinguishes_retired_codes_without_returning_the_code(self):
+        def status():
+            return self.client.post("/api/whatsapp/link/status/",
+                                    data=json.dumps({"access_token": self.token}),
+                                    content_type="application/json").json()
+
+        _, first = self.start()
+        current = status()
+        self.assertEqual(current["pending_link_id"], first["pending_link_id"])
+        self.assertNotIn(first["code"], str(current))
+        _, second = self.start()
+        self.assertNotEqual(first["pending_link_id"], status()["pending_link_id"])
+        self.inbound(f"LINK {second['code']}", "retired", msisdn="2349088888888")
+        self.assertEqual(status()["pending_link_id"], "")
 
     def test_the_code_expires_in_thirty_minutes(self):
         _, body = self.start()

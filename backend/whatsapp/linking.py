@@ -47,6 +47,20 @@ def _lock_actions(user_id):
                 .exclude(action_type__in=("verification_web", "signup_web")))
 
 
+def _valid_code(user, link):
+    code = link.link_code
+    return bool(code and re.fullmatch(r"[A-F0-9]{64}", code)
+                and link.expires_at and link.expires_at > timezone.now()
+                and user.is_active and not user.pin_locked and not user.pin_reset_required
+                and secrets.compare_digest(code, _signed_code(user, code[:32])))
+
+
+def pending_link_id(user):
+    """Report whether the app's current code is still usable without returning it."""
+    link = user.whatsapp_links.filter(status=WhatsAppLink.PENDING).order_by("-pk").first()
+    return str(link.pk) if link and _valid_code(user, link) else ""
+
+
 def redeem_link(code, msisdn):
     """Return (outcome, user); consumption and channel replacement are atomic."""
     if not code:
@@ -65,10 +79,7 @@ def redeem_link(code, msisdn):
         # Burn every attempted capability, including unsigned pre-release codes.
         # Credentials are checked on the current locked account, never the
         # snapshot loaded with the original incoming WhatsApp message.
-        valid = (re.fullmatch(r"[A-F0-9]{64}", code) is not None
-                 and link.expires_at is not None and link.expires_at > timezone.now()
-                 and user.is_active and not user.pin_locked and not user.pin_reset_required
-                 and secrets.compare_digest(code, _signed_code(user, code[:32])))
+        valid = _valid_code(user, link)
         link.link_code = ""
         link.save(update_fields=["link_code"])
         if not valid:

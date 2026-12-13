@@ -18,7 +18,6 @@ import Bnpl from '@/app/(servicesscreen)/bnpl';
 import SafetyTips from '@/app/(servicesscreen)/safetytips';
 import { router } from 'expo-router';
 import { BANK_WHATSAPP } from '@/components/configFiles/links';
-import { isBiometricAvailable, setBiometricEnabled, authenticate } from '@/lib/biometrics';
 import { clearSession } from '@/lib/secureStore';
 
 jest.mock('react-native/Libraries/Components/Pressable/Pressable', () => {
@@ -169,11 +168,41 @@ it('expires WhatsApp codes using the server TTL and permits regeneration without
   await act(async () => { jest.advanceTimersByTime(15000); });
   expect(button('Open WhatsApp').props.disabled).toBe(true);
   expect(output()).toContain('This code has expired');
+  expect(output()).not.toContain('A'.repeat(32));
   const count = mockApiJson.mock.calls.length;
   await act(async () => { jest.advanceTimersByTime(60000); });
   expect(mockApiJson).toHaveBeenCalledTimes(count);
   await press('Generate a new code');
   expect(tree!.root.findByType(PinSheet).props.open).toBe(true);
+});
+
+it.each(['', 'newer'])('clears a retired or replaced WhatsApp link code (%s)', async (activeId) => {
+  const code = 'A'.repeat(64);
+  mockApiJson.mockImplementation(async (path: string) => path.endsWith('/start/')
+    ? { success: true, code, pending_link_id: 'original', expires_in: 1800 }
+    : { success: true, linked: false, pending_link_id: activeId });
+  await render(<LinkWhatsApp />);
+  await press('Generate link code');
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('246810'); });
+  expect(output()).toContain('number registered with Zitch');
+  expect(output()).toContain(code);
+  await press("I've sent it — check now");
+  expect(output()).not.toContain(code);
+  expect(output()).toContain('no longer active');
+  expect(button('Open WhatsApp').props.disabled).toBe(true);
+});
+
+it('discards a link response arriving after a session change', async () => {
+  mockApiJson.mockResolvedValueOnce({ success: true, linked: false });
+  await render(<LinkWhatsApp />);
+  await press('Generate link code');
+  mockApiJson.mockImplementationOnce(async () => {
+    mockSessionGeneration += 1;
+    return { success: true, code: 'B'.repeat(64), expires_in: 1800 };
+  });
+  await act(async () => { await tree!.root.findByType(PinSheet).props.onComplete('246810'); });
+  expect(output()).not.toContain('B'.repeat(64));
+  expect(button('Open WhatsApp')).toBeUndefined();
 });
 
 it('shows a retry after WhatsApp status fails instead of claiming the account is unlinked', async () => {

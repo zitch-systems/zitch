@@ -16,6 +16,16 @@ class NinAccountRecoveryTests(TestCase):
         User.objects.filter(pk=self.user.pk).update(bvn_verified=False, nin_verified=True)
         self.user.refresh_from_db()
 
+    def test_unresolved_first_page_cannot_starve_later_accounts(self):
+        second, _ = make_user("08010009202", "second@example.test")
+        User.objects.filter(pk=second.pk).update(nin_verified=True)
+        with patch("wallet.services.attach_existing_bank_account", return_value=(None, "pending")) as recover:
+            for _ in range(2):
+                repair_missing_funding_accounts(limit=1)
+            self.assertEqual([call.args[0].pk for call in recover.call_args_list], [self.user.pk, second.pk])
+            self.assertEqual(repair_missing_funding_accounts(limit=1)["skipped"], 1)
+            self.assertEqual(recover.call_count, 2)
+
     def test_recovery_sweep_includes_nin_only_customer_and_keeps_correct_rail(self):
         with patch("wallet.services.attach_existing_bank_account", return_value=(None, "pending")) as recover:
             result = repair_missing_funding_accounts()
