@@ -73,6 +73,7 @@ class ConfirmedPurchasePriceTests(TestCase):
                     replay = self.post(path, {**payload, "transaction_pin": "0000"})
                     self.assertEqual(replay.status_code, 200, replay.content)
                     self.assertTrue(replay.json().get("duplicate"), replay.content)
+                    self.assertEqual(Decimal(replay.json()["debited_amount"]), amount)
                     self.assertEqual(replay.json()["reference"], first.json()["reference"])
                     self.assertEqual(Transaction.objects.get(reference=first.json()["reference"]).amount, amount)
                     total += amount

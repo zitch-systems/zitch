@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { publicPost } from '@/lib/api';
 import { getSessionGeneration } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
-import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
+import { classifySpendResponse, recoveredBill } from '@/lib/spendOutcome';
 import { bettingService } from '@/lib/services/bills';
 import ZIcon from '@/components/design/ZIcon';
 import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
@@ -39,7 +39,7 @@ const Betting = () => {
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingMessage, setPendingMessage] = useState('');
-  const [recovered, setRecovered] = useState(false);
+  const [recovered, setRecovered] = useState<ReturnType<typeof recoveredBill>>(null);
   const [txnRef, setTxnRef] = useState('');
   const [pinError, setPinError] = useState('');
   useEffect(() => {
@@ -119,7 +119,7 @@ const Betting = () => {
       if (outcome === 'success') {
         await clearSpendAttempt('betting', fingerprint, requestKey);
         if (!isCurrentSession()) return;
-        setRecovered(isRecoveredSpendResponse(res));
+        setRecovered(recoveredBill(res));
         setTxnRef(String(res.reference || ''));
         setStep(null);
         setDone(true);
@@ -170,7 +170,8 @@ const Betting = () => {
             : recovered
               ? 'This confirms your earlier betting-wallet funding. No new funding was made. Start a new purchase to fund again.'
             : `${money(amount)} added to your ${platform.name} account ${userId}.`}
-          rows={pending || recovered ? [['Platform', platform.name], ['User ID', userId]]
+          rows={recovered?.total ? [['Platform', platform.name], ['User ID', userId], ['Total', money(recovered.total), true]]
+            : pending || recovered ? [['Platform', platform.name], ['User ID', userId]]
             : [['Platform', platform.name], ['User ID', userId], ['Bank fee', money(bankFee)], ['Total', money(total), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}

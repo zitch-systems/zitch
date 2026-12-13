@@ -211,6 +211,16 @@ class PrepaidMeterWithoutTokenTests(TestCase):
         return {t.reference for t in prepaid_meters_without_token(
             now - timedelta(minutes=10), since=now - timedelta(hours=24))}
 
+    def test_limit_counts_missing_tokens_not_all_purchases(self):
+        self._paid(minutes_ago=60, token=METER_TOKEN)
+        self._paid(minutes_ago=50, meter_type=" Postpaid ")
+        missing = self._paid(minutes_ago=40, token="  ")
+        self._paid(minutes_ago=30)
+        now = timezone.now()
+        found = prepaid_meters_without_token(
+            now - timedelta(minutes=10), since=now - timedelta(hours=24), limit=1)
+        self.assertEqual([t.reference for t in found], [missing.reference])
+
     def test_a_paid_prepaid_meter_without_a_token_is_found(self):
         txn = self._paid()
         self.assertEqual(self._found(), {txn.reference})

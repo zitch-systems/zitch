@@ -808,7 +808,7 @@ class Command(BaseCommand):
                                               since=timezone.now() - timedelta(hours=24))
         if meters and alert_due("meter-token", [t.reference for t in meters]):
             alert(f"reconcile_wema: {len(meters)} prepaid electricity purchase(s) paid with "
-                  "no meter token recorded - get each token from Wema and send it to the "
+                  "no meter token recorded - check each purchase with its provider and send the token to the "
                   "customer", level="error", purchases=len(meters),
                   references=[t.reference for t in meters[:10]])
 

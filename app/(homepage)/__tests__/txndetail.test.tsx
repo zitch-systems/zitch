@@ -245,6 +245,33 @@ describe('transaction-detail pending refresh', () => {
     act(() => tree.unmount());
   });
 
+  it('keeps postpaid meter details without offering a token', async () => {
+    mockApiJson.mockResolvedValue({ success: true, transaction: {
+      ...transaction('SUCCESSFUL').transaction, service: 'Electricity', meter_type: 'Postpaid',
+      meter: '12345678901', token: 'invalid-token',
+    } });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<TxnDetail />); });
+    const content = JSON.stringify(tree.toJSON());
+    expect(content).toContain('12345678901');
+    expect(content).not.toContain('invalid-token');
+    expect(content).not.toContain('Check for token');
+    act(() => tree.unmount());
+  });
+
+  it('lets a customer refresh a settled prepaid purchase for a late token', async () => {
+    const paid = { ...transaction('SUCCESSFUL').transaction, service: 'Electricity', meter_type: 'prepaid' };
+    mockApiJson.mockResolvedValueOnce({ success: true, transaction: paid })
+      .mockResolvedValueOnce({ success: true, transaction: { ...paid, token: '1234-5678' } });
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<TxnDetail />); });
+    expect(JSON.stringify(tree.toJSON())).toContain('Do not pay again');
+    await act(async () => { tree.root.findByProps({ accessibilityLabel: 'Check for token' }).props.onPress(); });
+    expect(JSON.stringify(tree.toJSON())).toContain('1234-5678');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Check for token');
+    act(() => tree.unmount());
+  });
+
   it('recovers and allows copying a confirmed electricity token from history', async () => {
     mockApiJson.mockResolvedValue({ ...transaction('SUCCESSFUL'), transaction: {
       ...transaction('SUCCESSFUL').transaction, service: 'Electricity', token: '1234-5678-9012-3456-7890',

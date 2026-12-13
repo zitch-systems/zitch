@@ -1405,10 +1405,12 @@ def transaction_status(request):
             customer_address=receipt_text("customer_address", 320) or receipt_text("address", 320),
             electricity_units=receipt_text("electricity_units", 40) or receipt_text("units", 40),
         )
-        if row["meter_type"] != "postpaid":
+        from .electricity import is_postpaid, prepaid_token
+
+        if not is_postpaid(row["meter_type"]):
             # A provider reference is not proof of a recharge token. Only the
             # explicitly parsed and persisted token can be typed into a meter.
-            row["token"] = receipt_text("token", 256)
+            row["token"] = prepaid_token(meta)
     # Only an explicit reveal on the owner's settled exam purchase may
     # retrieve the codes. Normal polling and history lists never carry them.
     if (request.data.get("include_exam_pins") is True

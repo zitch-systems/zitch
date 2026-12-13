@@ -231,8 +231,11 @@ const TxnDetail = () => {
       ? `${absAmount} ${state === 'failed' ? 'not ' : ''}sent to ${recipientNameForLine(liveTxn?.recipient_name ?? p.recipientName, inflow)}.`
       : `${absAmount} ${state === 'failed' ? 'not ' : ''}${inflow ? 'received' : isTransfer ? 'sent' : 'paid'} · ${type}`)
     : type;
-  const electricityToken = state === 'success' && !underReview ? String(liveTxn?.token || '').trim() : '';
-  const electricityRows: ReceiptRow[] = electricityToken ? ([
+  const paidElectricity = state === 'success' && !underReview && !inflow && /^electricity\b/i.test(type);
+  const prepaid = paidElectricity && String(liveTxn?.meter_type || '').trim().toLowerCase() !== 'postpaid';
+  const electricityToken = prepaid ? String(liveTxn?.token || '').trim() : '';
+  const checkMeter = paidElectricity && (!liveTxn || (prepaid && !electricityToken));
+  const electricityRows: ReceiptRow[] = paidElectricity ? ([
     // "Token" gets the ticket's highlighted box: the one value typed into the meter.
     ['Token', electricityToken],
     ['Meter', liveTxn?.meter], ['Meter type', liveTxn?.meter_type],
@@ -310,10 +313,17 @@ const TxnDetail = () => {
         {electricityToken ? <View style={{ marginBottom: 10 }}><Btn label="Copy electricity token" icon="copy" onPress={() => {
           void Clipboard.setStringAsync(electricityToken).then(() => notify('Copied', 'Electricity token copied.')).catch(() => notify('Could not copy', 'Please try again.'));
         }} /></View> : null}
-        {state === 'pending' && referenceParam ? (
+        {(state === 'pending' || checkMeter) && referenceParam ? (
           <View style={{ marginBottom: 10 }}>
+            {checkMeter ? (
+              <Text selectable style={{ color: c.ink3, fontFamily: font.regular, fontSize: 14, lineHeight: 20, marginBottom: 10 }}>
+                {liveTxn
+                  ? 'Payment confirmed. Your token is not available yet. Check again or contact support with the reference. Do not pay again.'
+                  : 'If meter details do not appear, refresh the status.'}
+              </Text>
+            ) : null}
             <Btn
-              label={refreshing ? 'Refreshing status…' : 'Refresh status'}
+              label={refreshing ? 'Refreshing status…' : checkMeter && liveTxn ? 'Check for token' : 'Refresh status'}
               icon="history"
               disabled={refreshing}
               onPress={() => void refreshStatus()}

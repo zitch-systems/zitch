@@ -510,16 +510,25 @@ def idempotent_replay(prior):
         # provider-returned secrets the original success endpoints expose; raw
         # provider payloads and unrelated metadata are never replayed.
         extra = {}
-        if str(getattr(prior, "service", "")).casefold().startswith("exam pin "):
+        # Restore original prices and separately charged bank fees after a lost response.
+        if getattr(prior, "amount", None) is not None:
+            extra["debited_amount"] = str(prior.amount)
+        if meta.get("transfer_fee") is not None:
+            extra["fee"] = str(meta["transfer_fee"])
+        service = str(getattr(prior, "service", "")).casefold()
+        if service.startswith("exam pin "):
             from exams.receipts import purchased_pins
 
             extra["pins"] = purchased_pins(meta)
-        token = meta.get("token")
-        if (not token and meta.get("vas_rail") != "vtpass"
-                and str(getattr(prior, "service", "")).casefold().startswith("electricity")):
-            token = meta.get("provider_reference")
-        if token:
-            extra["token"] = str(token)
+        if service.startswith("electricity"):
+            from wallet.electricity import is_postpaid, prepaid_token
+
+            token = prepaid_token(meta)
+            if (not token and not is_postpaid(meta.get("meter_type"))
+                    and str(meta.get("vas_rail") or "").strip().casefold() in ("", "wema")):
+                token = meta.get("provider_reference")
+            if token:
+                extra["token"] = str(token)
         return ok(success=True, reference=prior.reference, message="Already processed",
                   duplicate=True, **extra)
     # Transaction.status has model choices, but fail closed if legacy or corrupt

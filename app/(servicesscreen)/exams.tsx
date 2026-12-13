@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { publicPost } from '@/lib/api';
 import { getSessionGeneration } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
-import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
+import { classifySpendResponse, recoveredBill } from '@/lib/spendOutcome';
 import { examsService } from '@/lib/services/bills';
 import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
 import { Label, Monogram, ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
@@ -56,7 +56,7 @@ const Exams = () => {
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingMessage, setPendingMessage] = useState('');
-  const [recovered, setRecovered] = useState(false);
+  const [recovered, setRecovered] = useState<ReturnType<typeof recoveredBill>>(null);
   const [txnRef, setTxnRef] = useState('');
   const [purchasedPins, setPurchasedPins] = useState<string[]>([]);
   const [pinError, setPinError] = useState('');
@@ -120,7 +120,7 @@ const Exams = () => {
       if (outcome === 'success') {
         await clearSpendAttempt('exam', fingerprint, requestKey);
         if (!isCurrentSession()) return;
-        setRecovered(isRecoveredSpendResponse(res));
+        setRecovered(recoveredBill(res));
         setTxnRef(String(res.reference || ''));
         const delivered = Array.isArray(res.pins)
           ? res.pins
@@ -166,6 +166,7 @@ const Exams = () => {
   };
 
   if (done && exam) {
+    const receiptTotal = recovered ? recovered.total : amount;
     return (
       <Screen scroll={false}>
         <Receipt
@@ -182,14 +183,14 @@ const Exams = () => {
             ['Item', exam.description],
             ['Quantity', String(qty)],
             ['Phone', phone],
-            ['Total', money(amount), true],
+            ['Total', receiptTotal == null ? 'Check History' : money(receiptTotal), true],
           ]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
           footer={pending || !purchasedPins.length ? (
             <Btn label="Check transaction history" variant="outline" onPress={() => txnRef
               ? router.push({ pathname: '/txndetail', params: {
-                type: 'Exam PIN', amount: String(amount), dir: 'out', reference: txnRef,
+                type: 'Exam PIN', amount: String(receiptTotal ?? ''), dir: 'out', reference: txnRef,
                 status: pending ? 'Pending' : 'Successful',
               } })
               : router.push('/history')} />

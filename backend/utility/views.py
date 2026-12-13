@@ -391,12 +391,15 @@ def buyelectricity(request):
     if not isinstance(outcome, tuple):
         return outcome
     status, txn, result = outcome
-    token = result.get("token", "") if status == "success" else ""
-    if status == "success" and not token:
+    from wallet.electricity import prepaid_token
+
+    prepaid = status == "success" and meter_type == "prepaid"
+    token = prepaid_token(result) if prepaid else ""
+    if prepaid and not token:
         # The bank's callback can settle the row while this call is still
         # waiting; the token is then on the row and not in this call's result.
         txn.refresh_from_db(fields=["meta"])
-        token = str((txn.meta or {}).get("token") or "")
+        token = prepaid_token(txn.meta)
     return provider_purchase_response(status, txn, result,
                                       success_message="Electricity purchase successful", token=token,
                                       customer_name=customer_name,

@@ -1,3 +1,4 @@
+from wallet.electricity import is_postpaid, prepaid_token  # noqa: E402
 from transfers import bank_resolver  # noqa: E402 - router_tail runs inside router's globals
 from exams import views as exam_rules  # noqa: E402
 
@@ -1307,11 +1308,13 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
         if at == "electricity":
             disco = f"{DISCO_NAMES.get(p.get('disco', ''), '')} Electric"
             amount = _money(Decimal(p["amount"]))
-            token = str((result or {}).get("token") or "").strip()
+            token = "" if is_postpaid(p.get("meter_type")) else prepaid_token(result)
             units = str((result or {}).get("units") or "").strip()
             paid = f"✅ *Electricity paid*\n\n{amount} · {disco} · Meter {p.get('meter', '')}"
             if token:
                 paid += f"\n\n🔑 *Token:* {token}" + (f"\n{units} kWh" if units else "")
+            elif not is_postpaid(p.get("meter_type")):
+                paid += "\n\nToken not available yet. Check History or contact support with the reference. Do not pay again."
             return (f"*{title}*\n{amount} · {disco}", paid)
         if at == "cable":
             prov = CABLE_NAMES.get(p.get("prov", ""), "")
@@ -1988,7 +1991,7 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
     bill = {"billersCode": meter, "variation_code": mt, "amount": str(amount)}
 
     def _receipt_rows(txn, res):
-        token = res.get("token", "")
+        token = "" if is_postpaid(mt) else prepaid_token(res)
         rows = [("Disco", disco_name), ("Meter", f"{meter} ({mt})"),
                 ("Customer", pa.payload.get("customer") or "Verified customer"),
                 ("Address", pa.payload.get("customer_address")
@@ -3134,9 +3137,13 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
             if txn.transaction_status == Transaction.SUCCESS:
                 verb = _SETTLED_VERB.get(action_type, "Done")
                 line = success or verb
-                token = str((txn.meta or {}).get("token") or "").strip()
-                if token and action_type == "electricity":
-                    line += f".\n\nYour token: {token}"
+                if action_type == "electricity":
+                    token = prepaid_token(txn.meta)
+                    if token:
+                        line += f".\n\nYour token: {token}"
+                    elif not is_postpaid((txn.meta or {}).get("meter_type")):
+                        return Outcome(f"{line}. Token not available yet. Check History or contact "
+                                       "support with the reference. Do not pay again.", OUTCOME_SUCCESS)
                 return Outcome(f"{line} - the receipt is in your chat.", OUTCOME_SUCCESS)
             # A failure is worth waiting for too: it is the one outcome the
             # customer should see BEFORE the screen closes, not only in a chat
