@@ -305,7 +305,8 @@ def _user_rows(qs):
     users = list(qs[:PAGE])
     ids = [u.id for u in users]
     links = {l.user_id: l for l in WhatsAppLink.objects.filter(user_id__in=ids, status=WhatsAppLink.ACTIVE)}
-    wallets = dict(Wallet.objects.filter(user_id__in=ids).values_list("user_id", "balance"))
+    from wallet.services import customer_ngn_total
+    wallets = {w.user_id: customer_ngn_total(w) for w in Wallet.objects.filter(user_id__in=ids)}
     cws = {}
     for cw in CurrencyWallet.objects.filter(user_id__in=ids):
         cws.setdefault(cw.user_id, []).append((cw.currency, cw.balance))
@@ -542,10 +543,13 @@ def fx(request):
             "vol24": float(vol),
             "settle": _corridor_enabled(ccy),
         })
-    float_rows = [{"cur": "NGN", "bal": float(Wallet.objects.aggregate(v=Sum("balance"))["v"] or 0), "provider": "Wema"}]
+    from wallet.unbacked import wallet_reporting_totals
+    totals = wallet_reporting_totals()
+    float_rows = [{"cur": "NGN", "bal": float(totals["live"]), "provider": "Wema"}]
     for row in CurrencyWallet.objects.values("currency").annotate(v=Sum("balance")).order_by("currency"):
         float_rows.append({"cur": row["currency"], "bal": float(row["v"] or 0), "provider": "Fincra"})
-    return ok(margin=int(margin), rates=rates, float=float_rows)
+    return ok(margin=int(margin), rates=rates, float=float_rows,
+              ngn_test_balance=float(totals["testing"]), ngn_test_wallets=totals["test_count"])
 
 
 @api

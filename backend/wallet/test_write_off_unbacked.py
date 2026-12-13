@@ -74,6 +74,23 @@ class WriteOffUnbackedTests(TestCase):
             self._apply("459.00", "x", "--apply")
         self.assertEqual(self._balance(), Decimal("459.00"))
 
+    def test_accounting_drift_blocks_any_write_off(self):
+        Wallet.objects.filter(user=self.user).update(balance=Decimal("450.00"))
+        with self.assertRaisesMessage(CommandError, "ledger disagree"):
+            self._apply("450.00", "reviewed", "--apply")
+        self.assertEqual(self._balance(), Decimal("450.00"))
+
+    def test_failed_audit_rolls_back_the_debit_and_never_reports_success(self):
+        from unittest.mock import patch
+
+        from django.db import IntegrityError
+
+        with patch("wallet.management.commands.write_off_unbacked_balance.record_audit",
+                   side_effect=IntegrityError("unavailable")), self.assertRaises(CommandError):
+            self._apply("459.00", "reviewed", "--apply")
+        self.assertEqual(self._balance(), Decimal("459.00"))
+        self.assertFalse(Transaction.objects.filter(service="Test balance written off").exists())
+
     def test_a_pending_transaction_blocks_it(self):
         Transaction.objects.create(user=self.user, amount=Decimal("10"), direction=Transaction.OUT,
                                    service="Airtime", reference="PEND-1",

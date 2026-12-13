@@ -57,7 +57,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from utility import wema
-from wallet.models import Transaction, Wallet, RetiredFundingArchive
+from wallet.models import Transaction, RetiredFundingArchive
 from wallet.services import is_bank_payout, wema_provisioned_wallets
 from wallet.funding_holds import reconciliation_scope
 
@@ -106,11 +106,16 @@ class Command(BaseCommand):
         debits = _sum(Transaction.objects.filter(
             direction=Transaction.OUT, currency="NGN",
             transaction_status__in=(Transaction.PENDING, Transaction.SUCCESS)))
-        stored = (Wallet.objects.aggregate(s=Sum("balance"))["s"] or Decimal("0"))
+        from wallet.unbacked import wallet_reporting_totals
+        totals = wallet_reporting_totals()
+        stored = totals["gross"]
         archived = RetiredFundingArchive.objects.filter(funding__resolution__isnull=True).aggregate(
             s=Sum("funding__amount"))["s"] or Decimal("0")
         return {"ledger_liability": credits - debits + archived,
                 "stored_liability": stored + archived,
+                "live_wallet_balance": totals["live"],
+                "test_wallet_balance": totals["testing"],
+                "test_wallet_count": totals["test_count"],
                 "active_wallet_liability": credits - debits,
                 "archived_liability": archived}
 
@@ -256,6 +261,7 @@ class Command(BaseCommand):
         position = None if incomplete else held_total - owed["ledger_liability"]
 
         snapshot = {**owed, **held, **movement, **legacy_scope,
+                    "wallets_without_account_total": unbacked,
                     "known_held_total": held_total,
                     "held_total": None if incomplete else held_total,
                     "position": position,
@@ -315,10 +321,14 @@ class Command(BaseCommand):
             cent = Decimal("0.01")
             unexplained = max(Decimal("0"), -position - unbacked).quantize(cent)
             explained = min(unbacked, -position).quantize(cent)
-            alert("settlement_report: SHORTFALL — customer liability exceeds every asset rail "
-                  "combined", level="error",
-                  shortfall=str(-position), liability=str(owed["ledger_liability"]),
+            alert("settlement_report: SHORTFALL — gross ledger including test balances exceeds assets",
+                  level="error",
+                  shortfall=str((-position).quantize(cent)), liability=str(owed["ledger_liability"].quantize(cent)),
                   held=str(held_total), incomplete=incomplete,
+                  live_wallet_balance=str(owed["live_wallet_balance"].quantize(cent)),
+                  test_wallet_balance=str(owed["test_wallet_balance"].quantize(cent)),
+                  wallets_without_account_total=str(unbacked.quantize(cent)),
+                  net_offset_elsewhere=str((unbacked - explained).quantize(cent)),
                   from_wallets_without_wema_account=str(explained),
                   unexplained=str(unexplained))
             breached = True
@@ -352,14 +362,18 @@ class Command(BaseCommand):
         self.stdout.write(f"UNBACKED {len(rows)} wallet(s) hold ₦{total:,.2f} with no Wema account")
         for r in rows:
             self.stdout.write("        " + summary_line(r))
-        alert("settlement_report: customer balances with no Wema account behind them",
-              level="error", wallets=len(rows), amount=str(total),
+        alert("settlement_report: test balances excluded from live wallets, retained in gross ledger",
+              level="error", wallets=len(rows), amount=str(total), classification="test wallets",
               wallet_detail=" | ".join(summary_line(r) for r in rows))
         return total
 
     def _print_owed(self, owed, movement):
         self.stdout.write(f"OWED    ledger liability ₦{owed['ledger_liability']:,.2f} "
                           f"(stored balances ₦{owed['stored_liability'] - owed['archived_liability']:,.2f})")
+        if owed["test_wallet_count"]:
+            self.stdout.write(f"        live wallets ₦{owed['live_wallet_balance']:,.2f} | "
+                              f"test funds ₦{owed['test_wallet_balance']:,.2f} "
+                              f"({owed['test_wallet_count']} wallets). Gross ledger includes both.")
         if owed["archived_liability"]:
             self.stdout.write(f"        includes archived liability ₦{owed['archived_liability']:,.2f}; "
                               "excluded from active wallet balances, not settled or forgiven")

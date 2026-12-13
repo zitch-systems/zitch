@@ -392,6 +392,9 @@ export function readWalletSnapshot(raw: string | null): WalletSnapshot | null {
   try {
     const snap = JSON.parse(raw);
     if (snap?.v !== 1 || !snap.balances || !Array.isArray(snap.txns)) return null;
+    // An older build may have cached test funds as live money. Wait for
+    // fresh account data before showing a wallet without a real bank number.
+    if (!/^\d{10}$/.test(String(snap.accountNumber ?? '')) || /\(demo\)/i.test(snap.bankName ?? '')) return null;
     return snap as WalletSnapshot;
   } catch {
     return null;

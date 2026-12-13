@@ -154,6 +154,34 @@ BANK_HISTORY_REVIEW_MESSAGE = (
     "can still reach your account.")
 
 
+UNBACKED_REVIEW_MESSAGE = (
+    "Complete bank account setup to use live funds. Test funds cannot be spent.")
+
+
+def live_test_balance(wallet) -> bool:
+    """Only positive historical balances with no account or a marked demo account.
+
+    A failed bank query says nothing about the account's existence. Never use
+    provider availability, KYC status or customer age to infer a test wallet.
+    """
+    from utility import wema
+
+    return (wallet.balance > 0 and (not wallet.account_number or is_demo_account(wallet))
+            and wema.wema_live())
+
+
+def customer_ngn_total(wallet) -> Decimal:
+    return Decimal("0.00") if live_test_balance(wallet) else wallet.balance
+
+
+def unbacked_balance_held(wallet) -> bool:
+    """Keep the accounting total intact without treating it as live purchasing power."""
+    from utility import wema
+
+    return (wallet.balance > 0 and not wallet_holds_live_money(wallet)
+            and wema.wema_live())
+
+
 def bank_history_review_required(wallet) -> bool:
     """Mirror the opening-balance spend hold without changing review evidence.
 
@@ -180,14 +208,17 @@ def customer_funding_account(user) -> dict:
 
     wallet = get_or_create_wallet(user)
     review = bool(legacy_funding_blockers(user))
-    valid_account = partnership_account_number(wallet.account_number)
+    from utility import wema
+    valid_account = partnership_account_number(wallet.account_number) and not (
+        is_demo_account(wallet) and wema.wema_live())
     # A retained retired number in Wallet is evidence to review, not a new NUBAN.
     invalid_account = bool(wallet.account_number) and not valid_account
     review = review or invalid_account
     allowed = user.is_active and not review and partnership_new_business_allowed(user)
     has_account = allowed and valid_account
     history_review = has_account and bank_history_review_required(wallet)
-    spending = allowed and not history_review
+    unbacked = unbacked_balance_held(wallet)
+    spending = allowed and not history_review and not unbacked
     account_state = ("legacy_funding_review" if review else
                      "bank_history_review" if history_review else
                      "partnership_unavailable" if not allowed else "ready" if has_account else "")
@@ -205,6 +236,7 @@ def customer_funding_account(user) -> dict:
             "bill_payments_available": spending and biller_spending_available(user),
             "transfers_available": spending, "spending_available": spending,
             "migration_message": (REVIEW_MESSAGE if review else
+                                  UNBACKED_REVIEW_MESSAGE if unbacked else
                                   BANK_HISTORY_REVIEW_MESSAGE if history_review else ""),
             **({"account_setup_state": account_state} if account_state else {}),
             "partnership_setup_required": allowed and first_partnership_setup(user)}
@@ -244,13 +276,13 @@ def wallet_balance_payload(user, wallet=None) -> dict:
     from wallet.partnership import partnership_allowed, partnership_account_number
 
     wallet = wallet or get_or_create_wallet(user)
-    total = wallet.balance
+    total = customer_ngn_total(wallet)
     from wallet.models import UnsettledFunding
     historical = UnsettledFunding.objects.filter(user_id=user.pk, archive__isnull=True).aggregate(
         value=Sum("amount"))["value"] or Decimal("0.00")
     invalid_account = bool(wallet.account_number) and not partnership_account_number(wallet.account_number)
     held = (not user.is_active or not partnership_allowed(user) or invalid_account
-            or bank_history_review_required(wallet))
+            or unbacked_balance_held(wallet) or bank_history_review_required(wallet))
     available = Decimal("0.00") if held else max(Decimal("0.00"), total)
     return {"balance": total, "available_balance": available,
             "historical_balance": max(Decimal("0.00"), total - available),
@@ -3866,23 +3898,25 @@ def provision_wema_account(user, *, account_number: str, account_name: str = "",
         # pre-existing/imported attachments must retain an opening review flag.
         from .models import BankHistoryCheckpoint
 
-        BankHistoryCheckpoint.objects.get_or_create(
+        checkpoint, _ = BankHistoryCheckpoint.objects.get_or_create(
             wallet=wallet, account_number=number,
             # "otp_recovery" is the same brand-new account as "otp", read back by
             # the reconcile job after the bank accepted the SMS code (2 Dec 2026).
             defaults={"opening_review_required":
-                      source not in {"otp", "otp_recovery", "callback"}},
+                      wallet.balance > 0 or source not in {"otp", "otp_recovery", "callback"}},
         )
+        # A newly issued number does not convert earlier test credits into cash.
+        if wallet.balance > 0 and not checkpoint.opening_review_required:
+            checkpoint.opening_review_required = True
+            checkpoint.save(update_fields=["opening_review_required"])
     log.info("wema_account_provisioned user=%s account=%s source=%s", user.id, number, source)
     if wallet.balance > 0:
-        # A balance from before the account existed is money no bank holds yet.
-        # It can now be settled into this account: tell the operator exactly how.
+        # Keep any pre-existing amount on hold until its source is verified.
         from utility.alerts import alert
 
         alert("Customer opened a Wema account carrying a balance no bank holds yet",
               level="error", user_id=user.id, amount=str(wallet.balance),
-              next_step=f"python manage.py prepare_settlement_funding --user-id {user.id} --apply "
-                        "--operator-reference '<who approved>'")
+              next_step="Verify pre-existing test credits and bank evidence before approving the opening balance.")
     # A customer given a new account number usually pays into it at once.
     from wallet.deposit_sync import expect_deposit
     expect_deposit(wallet=wallet, minutes=30)
@@ -3964,6 +3998,8 @@ def assert_customer_spending_available(user) -> None:
         raise LimitExceeded(REVIEW_MESSAGE)
     if not user.is_active or not partnership_new_business_allowed(user):
         raise LimitExceeded(PARTNERSHIP_ARCHIVED_MESSAGE)
+    if unbacked_balance_held(wallet):
+        raise LimitExceeded(UNBACKED_REVIEW_MESSAGE)
 
 
 def biller_transaction_type(service) -> str:
@@ -4000,6 +4036,8 @@ def _biller_funding_context(user, amount=Decimal("0"), *, wallet=None, rail=None
     if rail == "vtpass" and vtpass.mode() == "sandbox":
         if source and not is_demo_account(wallet):
             raise LimitExceeded("Use a sandbox wallet for VTpass sandbox payments.")
+    if unbacked_balance_held(wallet):
+        raise LimitExceeded(UNBACKED_REVIEW_MESSAGE)
     if partnership_account_number(source):
         return source, ""
     # A retained retired number can never become a simulation funding source.

@@ -3251,7 +3251,7 @@ def _do_history(user, msisdn: str, count=None, *, amount=None, days_ago=None,
                          "amount": _money(t.amount), "sign": sign, "status": _status_of(t),
                          "reference": t.reference})
 
-    balance = _money(get_or_create_wallet(user).balance)
+    balance = _money(wallet_balance_payload(user)["balance"])
     generated = timezone.localtime().strftime("%d %b %Y, %I:%M %p")
     if count == 1:
         # "Was my last transaction successful?" names one payment as surely as a

@@ -136,6 +136,15 @@ class ReconcileBalancesTests(TestCase):
         alert_mock.assert_called_once()
         self.assertEqual(code, 1)
 
+    def test_gateway_failures_are_distinguished_from_authentication_errors(self):
+        for status, reason in ((502, "gateway/server errors"), (401, "access refused")):
+            failure = {"success": False, "diagnostic": {"http_status": status}}
+            with mock.patch("utility.wema.get_balance", return_value=failure):
+                _, _, alert, code = self._run("--fail-nonzero")
+            self.assertEqual(code, 1)
+            self.assertIn(reason, alert.call_args.args[0])
+            self.assertEqual(alert.call_args.kwargs["http_status_counts"], f"{status}=1")
+
     def test_fail_over_fails_when_all_bank_reads_are_unreachable(self):
         with mock.patch("utility.wema.get_balance",
                         return_value={"success": False, "message": "unreachable"}):

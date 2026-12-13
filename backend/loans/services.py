@@ -157,7 +157,8 @@ def repay(user, loan: Loan, amount, idempotency_key: str = "") -> Loan:
         else:
             pay = min(amount, loan.outstanding)
             wallet = Wallet.objects.select_for_update().get(user=user)
-            if wallet.balance < pay:
+            from wallet.services import customer_spendable_balance
+            if customer_spendable_balance(user, wallet=wallet) < pay:
                 raise InsufficientFunds("Insufficient wallet balance")
 
             wallet.balance -= pay

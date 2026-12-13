@@ -270,9 +270,9 @@ class UnconfiguredCronNamesTheCauseTests(TestCase):
         self.wallet.pnd_lifted = True
         self.wallet.save(update_fields=["pnd_lifted"])
 
-    def _sweep(self):
+    def _sweep(self, diagnostic=None):
         failed = dict(credited=0, windows=1, error_code="history_fetch_failed",
-                      fetch_failed=True, backlog=False, diagnostic={})
+                      fetch_failed=True, backlog=False, diagnostic=diagnostic or {})
         err = StringIO()
         module = "utility.management.commands.reconcile_wema."
         with patch(module + "wema_provisioned_wallets", return_value=[self.wallet]), \
@@ -291,6 +291,11 @@ class UnconfiguredCronNamesTheCauseTests(TestCase):
         self.assertEqual(len(fetch_pages), 1)
         self.assertIn("channel_id_missing", fetch_pages[0])
         self.assertNotIn("unreachable", fetch_pages[0])
+
+    @override_settings(WEMA_RECONCILE_FAIL_INCOMPLETE=True, WEMA=_LIVE_WEMA)
+    def test_gateway_outage_is_not_reported_as_a_credential_failure(self):
+        _, pages = self._sweep({"http_status": 502})
+        self.assertTrue(any("gateway/server errors" in m for m in pages))
 
     @override_settings(WEMA_RECONCILE_FAIL_INCOMPLETE=True, WEMA=_LIVE_WEMA)
     def test_a_real_outage_is_still_reported_as_one(self):

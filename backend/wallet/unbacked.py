@@ -1,13 +1,8 @@
-"""Customer balances that no bank account holds, and where each came from.
+"""Balances in wallets without a bank account.
 
-A live customer's money sits in their own partner-bank account; the settlement
-report compares the total of those accounts with the ledger. A wallet with a
-balance but no account is money no bank holds: the whole of it is a settlement
-shortfall, and no reconciliation run can close it.
-
-New ones are refused at the source (``wallet.services.assert_backed_credit``).
-This module explains the ones that already exist, so the alert says what each
-is and which reviewed command resolves it, instead of a bare total.
+For operational reporting, positive wallet balances with a missing number
+or a marked demo account are test funds. The original ledger and settlement
+controls remain intact. Only verified evidence can justify an adjustment.
 
 Each balance is split by the ledger credits that built it:
 
@@ -20,15 +15,11 @@ Each balance is split by the ledger credits that built it:
   product        loan, savings, airtime-to-cash or fee-refund credits.
   other          anything else (reviewed by hand).
 
-Real customer money (anything but ``simulated``) is resolved the same way: the
-customer opens their Wema account (WhatsApp reply 6 or the app), then
-``prepare_settlement_funding --user-id N --apply`` issues the token for the
-exact transfer that puts the money in that account without crediting it twice.
 Output carries user ids and amounts only.
 """
 from decimal import Decimal
 
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 
 from .models import Transaction, UnsettledFunding, Wallet
 
@@ -65,16 +56,19 @@ def _retired_credit_ids(user_id) -> set:
 
 def next_step(origins: dict) -> str:
     """The reviewed command that resolves this wallet."""
+    if origins.get("other", 0) > 0 or ("simulated" in origins and len(origins) > 1):
+        return ("unverified origin: review ledger and bank evidence before any funding or "
+                "write-off. Do not assume a test balance or customer money.")
     real = {k: v for k, v in origins.items() if k != "simulated" and v > 0}
     if not real:
-        return "simulation only: python manage.py purge_simulation_data --confirm"
+        return "Simulation credits. Review the purge_simulation_data dry run before any action."
     if set(real) == {"retired"}:
         return "retired provider: python manage.py archive_retired_balances (see docs/retired-balance-archive.md)"
-    return ("customer money: customer opens their Wema account (reply 6), then "
-            "python manage.py prepare_settlement_funding --user-id <id> --apply")
+    return ("Check for customer funds before any write-off. Only consider "
+            "prepare_settlement_funding if bank evidence confirms a genuine liability.")
 
 
-def unbacked_wallets() -> list[dict]:
+def unbacked_wallets(*, user_id=None) -> list[dict]:
     """Every wallet holding money with no partner-bank account behind it.
 
     The balance is attributed to its most recent credits first (money spent is
@@ -82,6 +76,8 @@ def unbacked_wallets() -> list[dict]:
     """
     wallets = Wallet.objects.filter(balance__gt=0).filter(
         Q(account_number="") | Q(account_number__isnull=True)).order_by("user_id")
+    if user_id is not None:
+        wallets = wallets.filter(user_id=user_id)
     out = []
     for wallet in wallets:
         retired_ids = _retired_credit_ids(wallet.user_id)
@@ -108,6 +104,24 @@ def unbacked_wallets() -> list[dict]:
         out.append({"user_id": wallet.user_id, "balance": wallet.balance,
                     "origins": origins, "next_step": next_step(origins)})
     return out
+
+
+def wallet_reporting_totals() -> dict:
+    """Split the stored NGN amount in one query, without changing the ledger.
+
+    A missing bank response, a closed account or pending KYC is insufficient
+    evidence. Match only absent numbers and explicitly marked demo accounts.
+    """
+    from .services import DEMO_ACCOUNT_MARKER
+
+    test = Q(balance__gt=0) & (Q(account_number="") | Q(account_number__isnull=True)
+                               | Q(bank_name__icontains=DEMO_ACCOUNT_MARKER))
+    totals = Wallet.objects.aggregate(gross=Sum("balance"), testing=Sum("balance", filter=test),
+                                      test_count=Count("pk", filter=test))
+    gross = totals["gross"] or Decimal("0.00")
+    testing = totals["testing"] or Decimal("0.00")
+    return {"gross": gross, "testing": testing, "live": gross - testing,
+            "test_count": totals["test_count"]}
 
 
 def unbacked_total() -> tuple[int, Decimal]:
