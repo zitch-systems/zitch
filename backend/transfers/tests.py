@@ -148,6 +148,7 @@ class BankTransferTests(TestCase):
             _, replay = self.post("/api/transfers/send/", payload)
             quote.assert_not_called()
             self.assertEqual(first["reference"], replay["reference"])
+            self.assertEqual(replay["fee"], "10.75")
         self.assertEqual(self.balance(), Decimal("48989.25"))
 
     def test_transfer_below_50_rejected(self):

@@ -444,6 +444,12 @@ class VTpassReplayTokenTests(TestCase):
                              "provider_reference": "202612121200abcdef"})
         self.assertEqual(body["token"], "12341234123412341234")
 
+    def test_postpaid_never_replays_a_token_or_bank_reference(self):
+        for kind in ("postpaid", " PostPaid "):
+            body = self._replay({"meter_type": kind, "token": "wrong", "provider_reference": "ref"})
+            self.assertNotIn("token", body)
+        self.assertNotIn("token", self._replay({"vas_rail": "VTpass", "provider_reference": "id"}))
+
     def test_bank_rail_provider_reference_fallback_is_kept(self):
         body = self._replay({"provider_reference": "WEMA-TOKEN-1"})
         self.assertEqual(body["token"], "WEMA-TOKEN-1")

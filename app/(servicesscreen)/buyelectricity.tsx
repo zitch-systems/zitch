@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { apiPost } from '@/lib/api';
 import { getSessionGeneration } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
-import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
+import { classifySpendResponse, recoveredBill } from '@/lib/spendOutcome';
 import { EP } from '@/lib/endpoints';
 import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira } from '@/components/design/ui';
 import { Label, Segmented, QuickAmounts, ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
@@ -68,7 +68,7 @@ const BuyElectricity = () => {
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingMessage, setPendingMessage] = useState('');
-  const [recovered, setRecovered] = useState(false);
+  const [recovered, setRecovered] = useState<ReturnType<typeof recoveredBill>>(null);
   const [txnRef, setTxnRef] = useState('');
   const [pinError, setPinError] = useState('');
   const validationGeneration = useRef(0);
@@ -216,9 +216,9 @@ const BuyElectricity = () => {
       if (outcome === 'success') {
         await clearSpendAttempt('electricity', fingerprint, requestKey);
         if (!isCurrentSession()) return;
-        setRecovered(isRecoveredSpendResponse(result, response.status));
+        setRecovered(recoveredBill(result, response.status));
         setTxnRef(String(result.reference || ''));
-        if (result.token) setPurchasedToken(String(result.token));
+        if (meterType === 'prepaid' && typeof result.token === 'string') setPurchasedToken(result.token.trim());
         setStep(null);
         setDone(true);
         refreshBillRecents();
@@ -262,12 +262,17 @@ const BuyElectricity = () => {
   };
 
   if (done) {
+    const receiptTotal = recovered ? recovered.total : total;
+    const needsToken = !pending && meterType === 'prepaid' && !purchasedToken;
     return (
       <Screen scroll={false}>
         <Receipt
           title={pending ? 'Payment processing' : recovered ? 'Earlier attempt confirmed' : purchasedToken ? 'Token generated' : 'Payment successful'}
           message={pending
             ? pendingMessage
+            : needsToken
+              ? (recovered ? 'Your earlier payment is confirmed. No new payment was made. ' : 'Payment confirmed. ')
+                + 'Your token is not available yet. Check History or contact support with the reference. Do not pay again.'
             : recovered
               ? 'This confirms your earlier electricity payment. No new payment was made. Start a new purchase to pay again.'
             : `Your ${provider.name} ${meterType} purchase was successful.`}
@@ -277,12 +282,19 @@ const BuyElectricity = () => {
             ['Meter', meter],
             ['Type', meterType],
             ...(purchasedToken ? ([['Token', purchasedToken]] as [string, string][]) : []),
-            ...feeRows,
-            ['Total', money(total), true],
+            ...(recovered ? [] : feeRows),
+            ['Total', receiptTotal == null ? 'Check History' : money(receiptTotal), true],
           ]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
-          footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}
+          footer={pending || needsToken ? (
+            <Btn label="Check transaction history" variant="outline" onPress={() => txnRef
+              ? router.push({ pathname: '/txndetail', params: {
+                type: 'Electricity', amount: String(receiptTotal ?? ''), dir: 'out', reference: txnRef,
+                status: pending ? 'Pending' : 'Successful',
+              } })
+              : router.push('/history')} />
+          ) : undefined}
           onDone={() => router.replace('/home')}
         />
       </Screen>

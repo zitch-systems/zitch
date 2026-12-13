@@ -1111,6 +1111,22 @@ class AiIntentTests(TestCase):
         self.assertIn("2000010657", r)
         self.assertIn("5,000", r)
 
+    def test_electricity_chat_distinguishes_late_token_from_postpaid(self):
+        from types import SimpleNamespace
+
+        from .router import _vtu_paid_lines
+
+        action = SimpleNamespace(action_type="electricity", payload={
+            "disco": "1", "amount": "3000", "meter_type": "prepaid", "meter": "2000010657"})
+        _, waiting = _vtu_paid_lines(action, "Electricity", {})
+        self.assertIn("Do not pay again", waiting)
+        _, delivered = _vtu_paid_lines(action, "Electricity", {"token": "1234-5678"})
+        self.assertIn("1234-5678", delivered)
+        action.payload["meter_type"] = "postpaid"
+        _, postpaid = _vtu_paid_lines(action, "Electricity", {"token": "1234-5678"})
+        self.assertNotIn("1234-5678", postpaid)
+        self.assertNotIn("token", postpaid.lower())
+
     def test_a_prefilled_bill_still_needs_the_pin(self):
         # Pre-filling changes which questions get asked, never which checks run.
         with self._bill(biller="IKEDC", customer_id="2000010657",

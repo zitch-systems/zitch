@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { apiPost, publicPost } from '@/lib/api';
 import { getSessionGeneration } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
-import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
+import { classifySpendResponse, recoveredBill } from '@/lib/spendOutcome';
 import { EP } from '@/lib/endpoints';
 import { Screen, Header, Btn, Sheet, PinPad, money } from '@/components/design/ui';
 import { Label, ProviderGrid, PlanList, ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
@@ -56,7 +56,7 @@ const BuyCable = () => {
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingMessage, setPendingMessage] = useState('');
-  const [recovered, setRecovered] = useState(false);
+  const [recovered, setRecovered] = useState<ReturnType<typeof recoveredBill>>(null);
   const [txnRef, setTxnRef] = useState('');
   const [pinError, setPinError] = useState('');
   const validationGeneration = useRef(0);
@@ -246,7 +246,7 @@ const BuyCable = () => {
       if (outcome === 'success') {
         await clearSpendAttempt('cable', fingerprint, requestKey);
         if (!isCurrentSession()) return;
-        setRecovered(isRecoveredSpendResponse(result, response.status));
+        setRecovered(recoveredBill(result, response.status));
         setTxnRef(String(result.reference || ''));
         setStep(null);
         setDone(true);
@@ -288,6 +288,7 @@ const BuyCable = () => {
   };
 
   if (done) {
+    const receiptTotal = recovered ? recovered.total : total;
     return (
       <Screen scroll={false}>
         <Receipt
@@ -297,7 +298,7 @@ const BuyCable = () => {
             : recovered
               ? 'This confirms your earlier subscription. No new subscription was purchased. Start a new purchase to subscribe again.'
             : `${provider.name} ${planObj?.label || ''} on ${iuc} is now active.`}
-          rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard / IUC', iuc], ['Plan', planLabel], ...feeRows, ['Total', money(total), true]]}
+          rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard / IUC', iuc], ['Plan', planLabel], ...(recovered ? [] : feeRows), ['Total', receiptTotal == null ? 'Check History' : money(receiptTotal), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
           footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}

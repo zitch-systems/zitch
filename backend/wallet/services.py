@@ -1186,17 +1186,23 @@ def prepaid_meters_without_token(cutoff, *, since, limit=200) -> list:
     ``cutoff`` are left alone while that callback can still arrive. A postpaid
     bill has no token. Bounded to purchases created since ``since``.
     """
-    # A purchase that never named its meter type is prepaid, as on the receipt.
-    # exclude(meta__meter_type="postpaid") would drop it too: the missing key
-    # compares as NULL in SQL, and NOT NULL is not true.
-    not_postpaid = Q(meta__meter_type__isnull=True) | ~Q(meta__meter_type="postpaid")
+    from itertools import islice
+
+    from .electricity import is_postpaid, prepaid_token
+
+    # Cap the missing-token report, not the first page of purchases.
     rows = (Transaction.objects
-            .filter(not_postpaid, transaction_status=Transaction.SUCCESS,
-                    direction=Transaction.OUT, service__istartswith="electricity",
-                    created__gte=since, created__lte=cutoff)
-            .only("reference", "meta", "created").order_by("created")[:limit])
-    return [txn for txn in rows
-            if not str((txn.meta if isinstance(txn.meta, dict) else {}).get("token") or "").strip()]
+            .filter(transaction_status=Transaction.SUCCESS, direction=Transaction.OUT,
+                    service__istartswith="electricity", created__gte=since, created__lte=cutoff)
+            .only("reference", "meta", "created").order_by("created", "pk"))
+
+    def missing():
+        for txn in rows.iterator(chunk_size=200):
+            meta = txn.meta if isinstance(txn.meta, dict) else {}
+            if not is_postpaid(meta.get("meter_type")) and not prepaid_token(meta):
+                yield txn
+
+    return list(islice(missing(), limit))
 
 
 def pending_card_fundings(cutoff):

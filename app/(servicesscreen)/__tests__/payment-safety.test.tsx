@@ -1,4 +1,5 @@
 import React from 'react';
+import { router } from 'expo-router';
 import renderer, { act } from 'react-test-renderer';
 import BuyAirtime from '../buyairtime';
 import BuyData from '../buydata';
@@ -199,6 +200,29 @@ describe.each(cases)('%s account session boundaries', (_name, Component, prepare
     expect(mockWallet.reload).not.toHaveBeenCalled();
     act(() => tree.unmount());
   });
+
+  if (['data', 'cable', 'electricity', 'exams', 'betting'].includes(_name)) {
+    it('recovers the actual debit without substituting a new fee or catalogue price', async () => {
+      const result = { success: true, duplicate: true, debited_amount: '1025.50', reference: 'earlier' };
+      mockSubmit.mockResolvedValue(rawResponse ? mockResponse(result) : result);
+      let tree!: renderer.ReactTestRenderer;
+      await act(async () => { tree = renderer.create(<Component />); });
+      await prepare(tree);
+      await tap(tree, 'Authorize');
+      const receipt = mockReceipt.mock.calls[mockReceipt.mock.calls.length - 1][0];
+      expect(receipt.rows).toContainEqual(['Total', '₦1025.5', true]);
+      expect(JSON.stringify(receipt.rows)).not.toContain('₦75.25');
+      if (_name === 'electricity') {
+        expect(receipt.message).toContain('Do not pay again');
+        await tap(tree, 'Check transaction history');
+        expect(router.push).toHaveBeenCalledWith({ pathname: '/txndetail', params: {
+          type: 'Electricity', amount: '1025.5', dir: 'out', reference: 'earlier', status: 'Successful',
+        } });
+        expect(mockSubmit).toHaveBeenCalledTimes(1);
+      }
+      act(() => tree.unmount());
+    });
+  }
 
   it('requires review before PIN and routes an unresolved payment to History', async () => {
     mockShowAllSheets = false;

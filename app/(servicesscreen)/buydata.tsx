@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import { apiPost, publicPost } from '@/lib/api';
 import { getSessionGeneration } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
-import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
+import { classifySpendResponse, recoveredBill } from '@/lib/spendOutcome';
 import { EP } from '@/lib/endpoints';
 import { Screen, Header, Btn, Sheet, PinPad, money } from '@/components/design/ui';
 import { ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
@@ -66,7 +66,7 @@ const BuyData = () => {
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingMessage, setPendingMessage] = useState('');
-  const [recovered, setRecovered] = useState(false);
+  const [recovered, setRecovered] = useState<ReturnType<typeof recoveredBill>>(null);
   const [txnRef, setTxnRef] = useState('');
   const [pinError, setPinError] = useState('');
 
@@ -160,7 +160,7 @@ const BuyData = () => {
       if (outcome === 'success') {
         await clearSpendAttempt('data', fingerprint, requestKey);
         if (!isCurrentSession()) return;
-        setRecovered(isRecoveredSpendResponse(result, response.status));
+        setRecovered(recoveredBill(result, response.status));
         setTxnRef(String(result.reference || ''));
         setStep(null);
         setDone(true);
@@ -202,6 +202,7 @@ const BuyData = () => {
   };
 
   if (done) {
+    const receiptTotal = recovered ? recovered.total : amount;
     return (
       <Screen scroll={false}>
         <Receipt
@@ -211,7 +212,7 @@ const BuyData = () => {
             : recovered
               ? 'This confirms your earlier data purchase. No new bundle was bought. Start a new purchase to buy again.'
             : `Your ${planObj?.label || 'data'} purchase to ${phone} was successful.`}
-          rows={[['Type', 'Data bundle'], ['Network', network.name], ['Phone', phone], ['Plan', planLabel], ['Total', money(amount), true]]}
+          rows={[['Type', 'Data bundle'], ['Network', network.name], ['Phone', phone], ['Plan', planLabel], ['Total', receiptTotal == null ? 'Check History' : money(receiptTotal), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
           footer={pending ? <Btn label="Check transaction history" variant="outline" onPress={() => router.push('/history')} /> : undefined}

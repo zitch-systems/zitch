@@ -96,3 +96,12 @@ export function isRecoveredSpendResponse(
   return response?.duplicate === true
     && classifySpendResponse(response, transport) === 'success';
 }
+
+/** A recovered bill can predate the current price and fee. Older servers
+ * omit the original amount, so History is the fallback for those receipts. */
+export function recoveredBill(response: SpendResponse & { debited_amount?: unknown }, transport?: number) {
+  if (!isRecoveredSpendResponse(response, transport)) return null;
+  const raw = response.debited_amount;
+  const value = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
+  return { total: Number.isFinite(value) && value > 0 ? value : null };
+}

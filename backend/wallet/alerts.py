@@ -174,15 +174,12 @@ def _detail_lines(txn) -> str:
 
 def _meter_token(txn) -> str:
     """The token of a paid prepaid electricity purchase, or "" for anything else."""
-    meta = _meta(txn)
+    from .electricity import prepaid_token
+
     if (getattr(txn, "transaction_status", None) != txn.SUCCESS
-            or not str(getattr(txn, "service", "") or "").casefold().startswith("electricity")
-            or meta.get("meter_type") == "postpaid"):
+            or not str(getattr(txn, "service", "") or "").casefold().startswith("electricity")):
         return ""
-    token = meta.get("token")
-    if not isinstance(token, (str, int)) or isinstance(token, bool):
-        return ""
-    return " ".join(str(token).split())[:64]
+    return prepaid_token(_meta(txn))[:64]
 
 
 def _balance_rows(txn) -> list[tuple[str, str]]:
