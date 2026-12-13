@@ -19,7 +19,7 @@ from django.utils import timezone
 from utility.providers import fx_execute, fx_quote
 
 from .models import CurrencyWallet, FxQuote, Transaction, Wallet
-from .services import get_or_create_wallet, make_reference
+from .services import customer_ngn_total, get_or_create_wallet, make_reference
 
 SETTLEABLE = {"NGN", "USD", "GBP", "CAD"}   # hold + convert + settle
 QUOTE_ONLY = {"CNY"}                         # we can show a rate, but not settle
@@ -36,14 +36,14 @@ class FxError(Exception):
 
 def currency_balance(user, ccy: str) -> Decimal:
     if ccy == "NGN":
-        return get_or_create_wallet(user).balance
+        return customer_ngn_total(get_or_create_wallet(user))
     cw = CurrencyWallet.objects.filter(user=user, currency=ccy).first()
     return cw.balance if cw else Decimal("0")
 
 
 def all_balances(user) -> dict:
     """Funded balances by currency (NGN always present)."""
-    out = {"NGN": get_or_create_wallet(user).balance}
+    out = {"NGN": currency_balance(user, "NGN")}
     for cw in user.currency_wallets.all():
         if cw.balance > 0:
             out[cw.currency] = cw.balance
@@ -155,7 +155,8 @@ def _move(user, ccy: str, delta: Decimal) -> None:
     Raises FxError if a debit would overdraw."""
     if ccy == "NGN":
         w = Wallet.objects.select_for_update().get(user=user)
-        if w.balance + delta < 0:
+        from wallet.services import customer_spendable_balance
+        if delta < 0 and customer_spendable_balance(user, wallet=w) + delta < 0:
             raise FxError("Insufficient NGN balance.")
         if delta > 0:
             from wallet.services import UnbackedCredit, assert_backed_credit

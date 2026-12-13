@@ -407,6 +407,7 @@ class TransactionAlertDelivery(models.Model):
     lease_expires_at = models.DateTimeField(null=True, blank=True)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     provider_reference = models.CharField(max_length=128, blank=True, default="")
+    delivery_confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
     error_code = models.CharField(max_length=64, blank=True, default="")
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
@@ -423,7 +424,11 @@ class TransactionAlertDelivery(models.Model):
                 name="alert_delivery_one_subject",
             ),
         ]
-        indexes = [models.Index(fields=["state", "next_attempt_at"], name="txn_alert_ready_idx")]
+        indexes = [
+            models.Index(fields=["state", "next_attempt_at"], name="txn_alert_ready_idx"),
+            models.Index(fields=["provider_reference"], condition=models.Q(channel="whatsapp"),
+                         name="txn_alert_wa_ref_idx"),
+        ]
 
 
 class ReversalEvidence(models.Model):

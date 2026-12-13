@@ -107,9 +107,19 @@ def _message_result(response) -> dict:
     data = data if isinstance(data, dict) else {}
     error = data.get("error") if isinstance(data.get("error"), dict) else {}
     status = int(getattr(response, "status_code", 0) or 0)
+    messages = data.get("messages")
+    first = messages[0] if isinstance(messages, list) and messages else None
+    mid = first.get("id") if isinstance(first, dict) else None
+    if response.ok and (not 200 <= status < 300 or error or not isinstance(mid, str)
+                        or not mid.strip() or len(mid) > 128):
+        # An untrackable acknowledgement cannot establish acceptance. The
+        # sender may have succeeded, so do not issue an immediate second send.
+        return {"success": False, "message_id": "", "uncertain": True,
+                "retryable": False, "error_code": "invalid_acknowledgement",
+                "message": "WhatsApp delivery could not be confirmed"}
     result = {
         "success": bool(response.ok),
-        "message_id": (data.get("messages") or [{}])[0].get("id", ""),
+        "message_id": mid if response.ok else "",
     }
     if not result["success"]:
         result.update({

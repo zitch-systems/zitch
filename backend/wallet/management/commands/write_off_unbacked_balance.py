@@ -64,8 +64,8 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true")
 
     def handle(self, *args, **opts):
-        rows = {r["user_id"]: r for r in unbacked_wallets()}
         if not opts["user_id"]:
+            rows = {r["user_id"]: r for r in unbacked_wallets()}
             if not rows:
                 self.stdout.write("No wallet holds a balance without a Wema account.")
             for user_id, entry in rows.items():
@@ -89,8 +89,15 @@ class Command(BaseCommand):
         if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
             raise CommandError("--amount must be the wallet's balance, e.g. 459.00; nothing changed")
 
+        self._review_locked(opts, amount, note)
+
+    @transaction.atomic
+    def _review_locked(self, opts, amount, note):
+        # Lock before reviewing eligibility. A newly issued bank account, a
+        # pending debit or a changed balance must invalidate the old decision.
         user_id = opts["user_id"]
-        wallet = Wallet.objects.filter(user_id=user_id).select_related("user").first()
+        wallet = (Wallet.objects.select_for_update(of=("self",)).filter(user_id=user_id)
+                  .select_related("user").first())
         if wallet is None:
             raise CommandError("No wallet for that user; nothing changed")
         reference = f"{REFERENCE_PREFIX}-{user_id}-{_digest(f'{amount}|{note}')}"
@@ -98,7 +105,7 @@ class Command(BaseCommand):
             self.stdout.write(json.dumps({"user_id": user_id, "reference": reference,
                                           "already_posted": True}))
             return
-        entry = rows.get(user_id)
+        entry = next(iter(unbacked_wallets(user_id=user_id)), None)
         if entry is None:
             raise CommandError("That wallet has a Wema account or no balance, so it is not "
                                "an unbacked balance; reconcile it against its bank statement "
@@ -111,6 +118,8 @@ class Command(BaseCommand):
             raise CommandError("This wallet has a Pending transaction; wait for it to settle. "
                                "Nothing changed")
 
+        if wallet_expected_balance(user_id) != wallet.balance:
+            raise CommandError("Stored balance and ledger disagree. Reconcile before writing off.")
         summary = {"user_id": user_id, "amount": str(amount), "service": SERVICE,
                    "origins": _origins(entry), "balance_before": str(wallet.balance),
                    "balance_after": "0.00", "reference": reference}
@@ -132,10 +141,11 @@ class Command(BaseCommand):
                                     "origins": summary["origins"], "operator_reference": note})
         except InsufficientFunds as exc:
             raise CommandError("The balance moved below the amount; nothing changed") from exc
-        except IntegrityError:
-            self.stdout.write(json.dumps({**summary, "already_posted": True}))
-            return
+        except IntegrityError as exc:
+            raise CommandError("Write-off or audit failed. Nothing changed.") from exc
         wallet.refresh_from_db()
+        if wallet.balance != 0 or wallet_expected_balance(user_id) != 0:
+            raise CommandError("Write-off did not reconcile. Nothing changed.")
         self.stdout.write(json.dumps({
             **summary, "posted": True, "balance_after": str(wallet.balance),
             "ledger_agrees": wallet_expected_balance(user_id) == wallet.balance}))

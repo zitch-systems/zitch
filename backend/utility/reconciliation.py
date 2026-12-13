@@ -10,6 +10,26 @@ from django.utils.dateparse import parse_datetime
 from wallet.models import Transaction
 
 
+def bank_read_failure_summary(statuses):
+    """Summarise the evidence without logging provider bodies or customer data."""
+    from collections import Counter
+
+    counts = Counter()
+    for status in statuses:
+        label = str(status)
+        counts[label if len(label) == 3 and label.isascii() and label.isdigit() else "unknown"] += 1
+    detail = ", ".join(f"{key}={count}" for key, count in sorted(counts.items()))
+    if counts and all(code.startswith("5") for code in counts):
+        cause = "Wema gateway/server errors"
+    elif counts and set(counts) <= {"401", "403"}:
+        cause = "Wema access refused"
+    elif set(counts) == {"429"}:
+        cause = "Wema rate limit"
+    else:
+        cause = "Wema unreachable or auth rejected" if not detail or set(counts) == {"unknown"} else "Wema read failures"
+    return cause, detail
+
+
 @transaction.atomic
 def claim_status_lookup(txn):
     """Reserve the next lookup across cron/worker instances, without holding a

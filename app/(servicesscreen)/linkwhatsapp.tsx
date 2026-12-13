@@ -6,6 +6,7 @@ import { Screen, Header, Card, Btn, PinSheet } from '@/components/design/ui';
 import { notify } from '@/components/design/Notify';
 import { LoadingMark } from '@/components/design/Loading';
 import { apiJson } from '@/lib/api';
+import { getSessionGeneration } from '@/lib/secureStore';
 import { useTheme, font } from '@/lib/theme';
 import { WhatsAppGlyph } from '@/components/design/WhatsAppGlyph';
 import { BANK_WHATSAPP } from '@/components/configFiles/links';
@@ -50,20 +51,28 @@ const LinkWhatsApp = () => {
   const statusBusy = useRef(false);
   const actionBusy = useRef(false);
   const statusGeneration = useRef(0);
+  const session = useRef(getSessionGeneration());
+  const pendingLink = useRef('');
+  const isCurrent = useCallback(() => focusedRef.current && session.current === getSessionGeneration(), []);
+  const retireCode = useCallback(() => {
+    pendingLink.current = '';
+    setCode('');
+    setExpired(true);
+  }, []);
 
   const refreshStatus = useCallback(async (manual = false, background = !manual): Promise<boolean> => {
-    if (statusBusy.current || actionBusy.current || !focusedRef.current) return false;
+    if (statusBusy.current || actionBusy.current || !isCurrent()) return false;
     const generation = ++statusGeneration.current;
     statusBusy.current = true;
     setChecking(true);
     try {
-      const res = await apiJson<{ success?: boolean; linked?: boolean; masked_number?: string; message?: string }>(
+      const res = await apiJson<{ success?: boolean; linked?: boolean; pending_link_id?: string; masked_number?: string; message?: string }>(
         '/api/whatsapp/link/status/', {}, 10000,
         // Only a tap is the customer's activity; the interval poll must not hold
         // the idle lock off while the link code is waiting.
         background ? { background: true } : undefined,
       );
-      if (!focusedRef.current || generation !== statusGeneration.current) return false;
+      if (!isCurrent() || generation !== statusGeneration.current) return false;
       if (!res?.success) {
         setError(res?.message || 'Could not check your WhatsApp connection.');
         setStage((s) => s === 'loading' ? 'error' : s);
@@ -71,16 +80,22 @@ const LinkWhatsApp = () => {
       }
       setError('');
       if (res.linked) {
+        pendingLink.current = '';
         setMasked(res.masked_number || '');
         setCode('');
         setStage('linked');
         return true;
       }
+      if (pendingLink.current && typeof res.pending_link_id === 'string' && pendingLink.current !== res.pending_link_id) {
+        retireCode();
+        setError('This code is no longer active. Generate a new code and send it from your registered number.');
+        return false;
+      }
       setStage((s) => s === 'code' ? s : 'unlinked');
       if (manual) notify('Not linked yet', 'Send the link code in your Zitch WhatsApp chat, then check again.');
       return false;
     } catch {
-      if (focusedRef.current && generation === statusGeneration.current) {
+      if (isCurrent() && generation === statusGeneration.current) {
         setError('Could not check your WhatsApp connection. Please try again.');
         setStage((s) => s === 'loading' ? 'error' : s);
       }
@@ -91,7 +106,7 @@ const LinkWhatsApp = () => {
         if (focusedRef.current) setChecking(false);
       }
     }
-  }, []);
+  }, [isCurrent, retireCode]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -108,7 +123,7 @@ const LinkWhatsApp = () => {
   useEffect(() => {
     if (!focused || stage !== 'code' || !expiresAt || expired) return;
     const checkExpiry = () => {
-      if (Date.now() >= expiresAt) setExpired(true);
+      if (Date.now() >= expiresAt) retireCode();
     };
     checkExpiry();
     // The status endpoint allows 30 checks per five minutes. Leave headroom
@@ -122,22 +137,23 @@ const LinkWhatsApp = () => {
       if (state === 'active') { checkExpiry(); void refreshStatus(); }
     });
     return () => { clearInterval(poll); clearTimeout(expiry); subscription.remove(); };
-  }, [focused, stage, expiresAt, expired, refreshStatus]);
+  }, [focused, stage, expiresAt, expired, refreshStatus, retireCode]);
 
   const generate = async (pin: string) => {
-    if (actionBusy.current) return;
+    if (!isCurrent() || actionBusy.current) return;
     actionBusy.current = true;
     statusGeneration.current += 1;
     statusBusy.current = false;
     setChecking(false);
     setBusy(true);
     try {
-      const res = await apiJson<{ success?: boolean; code?: string; wa_link?: string; expires_in?: number; message?: string }>(
+      const res = await apiJson<{ success?: boolean; code?: string; pending_link_id?: string; expires_in?: number; message?: string }>(
         '/api/whatsapp/link/start/', { transaction_pin: pin }, 15000,
       );
-      if (!focusedRef.current) return;
+      if (!isCurrent()) return;
       setPinOpen(false);
       if (res?.success && res.code) {
+        pendingLink.current = res.pending_link_id || '';
         setCode(res.code);
         const seconds = Number(res.expires_in);
         setExpiresAt(Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 600) * 1000);
@@ -146,7 +162,7 @@ const LinkWhatsApp = () => {
         setStage('code');
       } else notify('Could not link', res?.message || 'Could not generate a code. Please try again.');
     } catch {
-      if (focusedRef.current) notify('Could not link', 'Check your connection and try again.');
+      if (isCurrent()) notify('Could not link', 'Check your connection and try again.');
     } finally {
       actionBusy.current = false;
       setBusy(false);
@@ -154,7 +170,7 @@ const LinkWhatsApp = () => {
   };
 
   const copyCode = async () => {
-    if (Date.now() >= expiresAt) { setExpired(true); return; }
+    if (!isCurrent() || !code || Date.now() >= expiresAt) { retireCode(); return; }
     try {
       await Clipboard.setStringAsync(`LINK ${code}`);
       notify('Copied', 'Paste it into your WhatsApp chat with Zitch.');
@@ -164,7 +180,7 @@ const LinkWhatsApp = () => {
   // Unlinking also cancels any payment started on that number but not yet
   // confirmed, so it is not a one-tap action.
   const confirmUnlink = () => {
-    if (actionBusy.current) return;
+    if (!isCurrent() || actionBusy.current) return;
     Alert.alert(
       'Unlink WhatsApp?',
       'You will no longer be able to bank from that WhatsApp number. Any payment started there that you have not confirmed will be cancelled.',
@@ -176,7 +192,7 @@ const LinkWhatsApp = () => {
   };
 
   const unlink = async () => {
-    if (actionBusy.current) return;
+    if (!isCurrent() || actionBusy.current) return;
     actionBusy.current = true;
     statusGeneration.current += 1;
     statusBusy.current = false;
@@ -184,13 +200,13 @@ const LinkWhatsApp = () => {
     setBusy(true);
     try {
       const res = await apiJson<{ success?: boolean; message?: string }>('/api/whatsapp/link/unlink/', {}, 15000);
-      if (!focusedRef.current) return;
+      if (!isCurrent()) return;
       if (res?.success) {
         setCode(''); setMasked(''); setStage('unlinked');
         notify('Unlinked', 'Your WhatsApp has been disconnected.');
       } else notify('Could not unlink', res?.message || 'Please try again.');
     } catch {
-      if (focusedRef.current) notify('Could not unlink', 'Check your connection and try again.');
+      if (isCurrent()) notify('Could not unlink', 'Check your connection and try again.');
     } finally {
       actionBusy.current = false;
       setBusy(false);
@@ -223,7 +239,7 @@ const LinkWhatsApp = () => {
         <>
           <Card>
             <Step n={1} text="Tap the button below to confirm your PIN and get a one-time link code." />
-            <Step n={2} text="Tap Open WhatsApp, then send the prefilled code." />
+            <Step n={2} text="Send the prefilled code from the WhatsApp number registered with Zitch." />
             <Step n={3} text="You're linked. This screen updates on its own." />
           </Card>
           <View style={{ height: 18 }} />
@@ -233,26 +249,26 @@ const LinkWhatsApp = () => {
 
       {stage === 'code' && (
         <>
-          <Card style={{ alignItems: 'center' }}>
+          {!expired && <Card style={{ alignItems: 'center' }}>
             <Text style={{ fontFamily: font.medium, fontSize: 12, color: c.ink3, textTransform: 'uppercase', letterSpacing: 1 }}>Your link code</Text>
             <Text style={{ fontFamily: font.bold, fontSize: 20, color: c.ink1, letterSpacing: 1, marginTop: 8, textAlign: 'center' }}>{code}</Text>
             <Pressable disabled={expired} accessibilityRole="button" accessibilityLabel="Copy link code" accessibilityState={{ disabled: expired }} onPress={copyCode} style={{ marginTop: 10, paddingVertical: 7, paddingHorizontal: 15, borderRadius: 999, backgroundColor: c.surface3 }}>
-              <Text style={{ fontFamily: font.semibold, fontSize: 12.5, color: c.brandDeep }}>Copy “LINK {code}”</Text>
+              <Text style={{ fontFamily: font.semibold, fontSize: 12.5, color: c.brandDeep }}>Copy link code</Text>
             </Pressable>
             <Text style={{ fontFamily: font.regular, fontSize: 12.5, color: c.ink3, textAlign: 'center', marginTop: 14, lineHeight: 19 }}>
-              Send <Text style={{ fontFamily: font.semibold, color: c.ink2 }}>LINK {code}</Text> to the Zitch WhatsApp number from the WhatsApp account you want to connect. Keep this code private.
+              Send the code only from the number registered with Zitch. Sending it from another number cancels it. Keep it private.
             </Text>
-          </Card>
+          </Card>}
           <View style={{ height: 16 }} />
           <Btn label="Open WhatsApp" variant="primary" disabled={expired || busy} onPress={() => {
-            if (Date.now() >= expiresAt) { setExpired(true); return; }
+            if (!isCurrent() || !code || Date.now() >= expiresAt) { retireCode(); return; }
             openWa(`LINK ${code}`);
           }} />
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 34, marginTop: 4 }}>
             {!expired && <LoadingMark size={20} />}
-            {!expired && <Text style={{ fontFamily: font.regular, fontSize: 12.5, color: c.ink3 }}>Waiting for the code…</Text>}
+            {!expired && <Text style={{ fontFamily: font.regular, fontSize: 12.5, color: c.ink3 }}>Waiting for WhatsApp confirmation…</Text>}
           </View>
-          {expired ? <Text style={{ color: c.red, textAlign: 'center', marginBottom: 12 }}>This code has expired. Generate a new one to continue.</Text> : null}
+          {expired && !error ? <Text style={{ color: c.red, textAlign: 'center', marginBottom: 12 }}>This code has expired. Generate a new one to continue.</Text> : null}
           <Btn label={checking ? 'Checking…' : "I've sent it — check now"} variant="outline" disabled={checking || busy} onPress={() => void refreshStatus(true)} />
           <View style={{ height: 10 }} />
           <Btn label="Generate a new code" variant="outline" disabled={busy} onPress={() => setPinOpen(true)} />

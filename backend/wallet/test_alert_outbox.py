@@ -296,6 +296,33 @@ class TransactionAlertOutboxTests(TestCase):
         row.refresh_from_db()
         self.assertEqual((row.state, row.provider_reference), (Delivery.ACCEPTED, "wamid.TEMPLATE"))
 
+    def test_confirmed_delivery_cannot_be_reopened_by_out_of_order_failure(self):
+        from whatsapp.views import _apply_status
+
+        row = self.movement().alert_deliveries.get(channel="whatsapp")
+        self.assertTrue(_dispatch_alert(row.pk))
+        _apply_status({"id": "wa-1", "status": "read"})
+        _apply_status({"id": "wa-1", "status": "failed", "errors": [{"code": 131047}]})
+        row.refresh_from_db()
+        self.assertEqual(row.state, Delivery.ACCEPTED)
+        self.assertIsNotNone(row.delivery_confirmed_at)
+        self.assertFalse(_dispatch_alert(row.pk))
+        self.whatsapp.assert_called_once()
+
+    def test_delivery_cancels_only_a_matching_retry_before_redispatch(self):
+        from whatsapp.views import _apply_status
+
+        row = self.movement().alert_deliveries.get(channel="whatsapp")
+        self.assertTrue(_dispatch_alert(row.pk))
+        self.assertTrue(whatsapp_alert_failed("wa-1", 131047))
+        _apply_status({"id": "unrelated", "status": "delivered"})
+        self.assertIsNotNone(_prepare_alert(row.pk))
+        _apply_status({"id": "wa-1", "status": "delivered"})
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.error_code, row.next_attempt_at), (Delivery.ACCEPTED, "", None))
+        self.assertFalse(_dispatch_alert(row.pk))
+        self.whatsapp.assert_called_once()
+
     def test_other_late_failures_retry_and_unknown_message_ids_change_nothing(self):
         txn = self.movement()
         self.whatsapp.return_value = {"success": True, "message_id": "wamid.ONE"}

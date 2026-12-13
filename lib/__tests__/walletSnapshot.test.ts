@@ -1,8 +1,8 @@
+import { readWalletSnapshot, writeWalletSnapshot } from '../wallet';
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
-
-import { readWalletSnapshot, writeWalletSnapshot } from '../wallet';
 
 const snap = {
   v: 1 as const,
@@ -24,6 +24,12 @@ describe('the wallet snapshot kept between launches', () => {
     const json = writeWalletSnapshot(snap, big);
     expect(json.length).toBeLessThanOrEqual(1900);
     expect(readWalletSnapshot(json)?.txns.length).toBeLessThan(5);
+  });
+
+  it('waits for live data instead of restoring old test balances', () => {
+    for (const fields of [{ accountNumber: '' }, { bankName: 'Wema Bank (Demo)' }]) {
+      expect(readWalletSnapshot(writeWalletSnapshot({ ...snap, ...fields }, []))).toBeNull();
+    }
   });
 
   it('ignores anything it did not write', () => {

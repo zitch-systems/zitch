@@ -47,6 +47,21 @@ class AccountLookupAcrossProductsTests(SimpleTestCase):
         self.assertEqual([c.args[0] for c in read.call_args_list],
                          ["wallet_nin", "face_account", "wallet_bvn"])
 
+    def test_partial_product_outage_cannot_authorise_fresh_account_creation(self):
+        outage = {"success": False, "diagnostic": {"http_status": 502}}
+        with patch("utility.wema._get_account_details_from", side_effect=[_MISS, outage, _MISS]):
+            result = wema.get_account_details("08000000000", bvn=True)
+        self.assertEqual(result["account_lookup_state"], "unknown")
+        self.assertEqual(result["diagnostic"]["http_status"], 502)
+        with patch("utility.wema._get_account_details_from", side_effect=[_MISS, outage, _found()]):
+            self.assertTrue(wema.get_account_details("08000000000", bvn=True)["success"])
+
+    def test_one_phone_spelling_unavailable_is_not_proof_of_absence(self):
+        with patch("utility.wema._get_account_details_once", side_effect=[
+                _MISS, {"success": False, "diagnostic": {"error_type": "HTTPError"}}]):
+            result = wema._get_account_details_from("wallet_bvn", "08000000000")
+        self.assertEqual(result["account_lookup_state"], "unknown")
+
     def test_primary_hit_stops_the_search(self):
         with patch("utility.wema._get_account_details_from", return_value=_found()) as read:
             wema.get_account_details("08000000000", bvn=True)

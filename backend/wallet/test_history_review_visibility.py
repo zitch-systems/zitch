@@ -117,6 +117,55 @@ class BankHistoryReviewVisibilityTests(TestCase):
         self.assertNotIn("account_setup_state", funding)
         self.assertFalse(funding["has_account"])
 
+    def test_no_bank_or_demo_balance_is_not_live_money(self, _live):
+        for number, bank in (("", ""), ("0459999216", "Wema Bank (demo)")):
+            with self.subTest(bank=bank):
+                self.wallet.account_number = number
+                self.wallet.bank_name = bank
+                self.wallet.save(update_fields=["account_number", "bank_name"])
+                funding = customer_funding_account(self.user)
+                for key in ("has_account", "can_fund", "spending_available",
+                            "transfers_available", "bill_payments_available"):
+                    self.assertFalse(funding[key], key)
+                balances = wallet_balance_payload(self.user)
+                self.assertEqual(balances["available_balance"], 0)
+                self.assertEqual(balances["historical_balance"], 0)
+                self.assertEqual(balances["balance"], 0)
+                with self.assertRaises(LimitExceeded):
+                    debit(self.user, Decimal("5"), "Transfer")
+                with self.assertRaises(LimitExceeded):
+                    debit(self.user, Decimal("5"), "Airtime")
+                self.assertEqual(wallet_expected_balance(self.user.pk), Decimal("1000"))
+
+    def test_whatsapp_separates_unverified_money_from_spendable_balance(self, _live):
+        from whatsapp import router
+
+        Wallet.objects.filter(user=self.user).update(account_number="")
+        with patch("wallet.deposit_sync.refresh_deposits_briefly"), patch.object(router, "reply") as reply:
+            router._do_balance(self.user, "test")
+        message = reply.call_args.args[1]
+        self.assertIn("₦0.00", message)
+        self.assertNotIn("1,000", message)
+        self.assertIn("cannot be spent", message)
+
+    def test_locked_fx_move_cannot_spend_a_test_balance(self, _live):
+        from wallet.forex import _move, all_balances, FxError
+
+        Wallet.objects.filter(user=self.user).update(account_number="")
+        self.assertEqual(all_balances(self.user)["NGN"], 0)
+        with self.assertRaises(FxError):
+            _move(self.user, "NGN", Decimal("-10"))
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, Decimal("1000"))
+
+    def test_old_app_wallet_field_does_not_advertise_unbacked_funds(self, _live):
+        Wallet.objects.filter(user=self.user).update(account_number="")
+        response = self.client.post("/api/wallet_balance/", json.dumps({"access_token": self.token}),
+                                    content_type="application/json").json()
+        self.assertEqual(Decimal(response["wallet"]), 0)
+        self.assertEqual(Decimal(response["available_balance"]), 0)
+        self.assertEqual(Decimal(response["balance"]), 0)
+
     def test_isolated_simulation_does_not_manufacture_bank_review(self, live):
         live.return_value = False
         self.assertEqual(customer_funding_account(self.user)["account_setup_state"], "ready")

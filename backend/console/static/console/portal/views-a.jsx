@@ -31,7 +31,7 @@ function Overview({ toast }) {
         <Kpi icon="users" label="Registered users" value={(k.users || 0).toLocaleString()} delta={(k.pending_kyc || 0) + ' KYC reviews pending'} />
         <Kpi icon="txns" label="Volume (24h)" value={fmtBig(k.vol24h)} delta={(k.txn24h || 0) + ' transactions'} />
         <Kpi icon="chat" label="Linked WhatsApp numbers" value={(k.wa_links || 0).toLocaleString()} delta={waShare + '% of users'} />
-        <Kpi icon="fx" label="NGN wallet liability" value={fmtBig(k.ngn_liability)} delta={(k.flagged || 0) + ' flagged txns'} deltaDir={k.flagged ? 'down' : 'up'} />
+        <Kpi icon="fx" label="Live NGN wallets" value={fmtBig(k.ngn_liability)} delta={(k.flagged || 0) + ' flagged txns'} deltaDir={k.flagged ? 'down' : 'up'} />
       </div>
       <div className="grid-2-1">
         <Card title="Daily volume" sub="Last 14 days · ₦ millions" right={<Badge v={k.flagged ? 'pending' : 'success'}>{(k.active_loans || 0) + ' active loans'}</Badge>}>
@@ -474,7 +474,12 @@ function Fx({ toast }) {
             </button>
             {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
           </Card>
-          <Card title="Float balances" sub="Treasury wallets by provider">
+          <Card title="Float balances" sub="Live wallet balances by provider">
+            {D.KPIS?.ngn_test_wallets > 0 && (
+              <div className="kv tight"><span>Test funds <em className="dim">· excluded from live NGN</em></span>
+                <b className="num">{D.fmtN(D.KPIS.ngn_test_balance, 'NGN')}</b>
+              </div>
+            )}
             {D.FLOAT.map((f) => (
               <div key={f.cur} className="kv tight"><span>{f.cur} <em className="dim">· {f.provider}</em></span><b className="num">{f.sym}{f.bal.toLocaleString('en-NG', { minimumFractionDigits: 2 })}</b></div>
             ))}

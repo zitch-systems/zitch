@@ -15,7 +15,7 @@ from whatsapp import router
 
 from .identity import finish_accepted_identity
 from .models import Transaction, WemaProvisioningAttempt
-from .services import get_or_create_wallet
+from .services import credit, get_or_create_wallet
 from .tests import make_user
 from .views import complete_wema_provisioning
 
@@ -31,7 +31,7 @@ class AsyncIdentityTests(TestCase):
     def setUp(self):
         cache.clear()
         self.user, self.token = make_user("08030000031", "async@example.test",
-                                          pin="123456", balance="500", tier=1,
+                                          pin="123456", balance="0", tier=1,
                                           identity_verified=False)
         self.wallet = get_or_create_wallet(self.user)
         self.attempt = WemaProvisioningAttempt.objects.create(
@@ -78,6 +78,8 @@ class AsyncIdentityTests(TestCase):
                                   content_type="application/json").json()
         self.assertTrue(status["bvn_verified"])
         self.assertFalse(status.get("pending", False))
+        # Fund after account issuance so the purchase uses a bank-backed deposit.
+        credit(self.user, Decimal("500"), "Incoming bank credit")
         with patch("utility.views.vtu_purchase", return_value={"success": True}), \
                 patch("utility.providers.vas_can_settle", return_value=(True, "")):
             payload = {"access_token": self.token, "amount": "100", "network": "1",
@@ -113,6 +115,8 @@ class AsyncIdentityTests(TestCase):
         self.assertIsNone(unverified_error(self.user))
         self.assertTrue(IdentityProof.objects.filter(
             user=self.user, identity_type="nin", source=IdentityProof.WEMA_WALLET_OTP).exists())
+        # Fund after account issuance so the purchase uses a bank-backed deposit.
+        credit(self.user, Decimal("500"), "Incoming bank credit")
         with patch("utility.views.vtu_purchase", return_value={"success": True}), \
                 patch("utility.providers.vas_can_settle", return_value=(True, "")):
             response = self.client.post("/api/utility/buyairtime/", {

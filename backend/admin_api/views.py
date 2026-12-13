@@ -123,9 +123,10 @@ def _wallets_by_user(user_ids=None) -> dict:
     cwallets = (CurrencyWallet.objects.all() if user_ids is None
                 else CurrencyWallet.objects.filter(user_id__in=user_ids))
     out: dict[int, dict] = {}
+    from wallet.services import customer_ngn_total
     for w in wallets:
         out.setdefault(w.user_id, {"NGN": 0, "USD": 0, "GBP": 0, "CAD": 0})
-        out[w.user_id]["NGN"] = _num(w.balance)
+        out[w.user_id]["NGN"] = _num(customer_ngn_total(w))
     for cw in cwallets:
         out.setdefault(cw.user_id, {"NGN": 0, "USD": 0, "GBP": 0, "CAD": 0})
         out[cw.user_id][cw.currency] = _num(cw.balance)
@@ -458,7 +459,7 @@ def bootstrap(request):
     from loans.models import Loan
     from savings.models import FixedSave
     from wallet.forex import QUOTE_ONLY, SETTLEABLE
-    from wallet.models import Transaction, Wallet
+    from wallet.models import Transaction
     from whatsapp.models import (AuditLog, Broadcast, ConversationState, SystemSetting,
                                  WaMessageLog, WhatsAppLink)
 
@@ -521,7 +522,9 @@ def bootstrap(request):
     # --- Overview KPIs (real aggregates) ---
     now = timezone.now()
     day_ago = now - timedelta(hours=24)
-    total_ngn = Wallet.objects.aggregate(s=Sum("balance"))["s"] or Decimal("0")
+    from wallet.unbacked import wallet_reporting_totals
+    totals = wallet_reporting_totals()
+    total_ngn = totals["live"]
     txn_24h = Transaction.objects.filter(created__gte=day_ago).count()
     vol_24h = Transaction.objects.filter(created__gte=day_ago, direction=Transaction.OUT).aggregate(s=Sum("amount"))["s"] or Decimal("0")
     active_users = User.objects.filter(is_active=True).count()
@@ -537,6 +540,8 @@ def bootstrap(request):
 
     kpis = {
         "users": active_users, "txn24h": txn_24h, "vol24h": _num(vol_24h),
+        "ngn_test_balance": _num(totals["testing"]), "ngn_gross_balance": _num(totals["gross"]),
+        "ngn_test_wallets": totals["test_count"],
         "ngn_liability": _num(total_ngn), "pending_kyc": len(kycq),
         "flagged": Transaction.objects.filter(meta__flagged=True).count(),
         "active_loans": Loan.objects.filter(status=Loan.ACTIVE).count(),

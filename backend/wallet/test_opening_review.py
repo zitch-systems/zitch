@@ -67,9 +67,17 @@ class BankOpeningReviewTests(TestCase):
         self.assertIn("balance needs review", bank_spend_error(self.user, Decimal("1")))
 
     def test_confirmed_new_issuance_records_normal_opening(self):
+        fresh, _ = make_user("08071110102", "opening-new@zitch.test", balance="0")
+        wallet, outcome = provision_wema_account(
+            fresh, account_number="0452491302", source="callback")
+        self.assertEqual(outcome, "provisioned")
+        self.assertFalse(BankHistoryCheckpoint.objects.get(
+            wallet=wallet, account_number="0452491302").opening_review_required)
+
+    def test_callback_cannot_clear_preexisting_test_balance_review(self):
         Wallet.objects.filter(pk=self.wallet.pk).update(account_number="")
         wallet, outcome = provision_wema_account(
             self.user, account_number="0452491302", source="callback")
         self.assertEqual(outcome, "provisioned")
-        self.assertFalse(BankHistoryCheckpoint.objects.get(
+        self.assertTrue(BankHistoryCheckpoint.objects.get(
             wallet=wallet, account_number="0452491302").opening_review_required)

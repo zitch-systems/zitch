@@ -394,6 +394,7 @@ class Command(BaseCommand):
         scanned = 0
         credited = 0
         fetch_failures = 0
+        failed_read_statuses = []
         history_blocked = 0
         # (wallet id, user id, error code) of each blocked wallet, so the alert
         # names who is affected and which command clears it, not just a count.
@@ -522,6 +523,7 @@ class Command(BaseCommand):
                 # Preserve retry coverage and continue other wallets/settlement
                 # phases. The durable report and nonzero exit still expose this.
                 fetch_failures += 1
+                failed_read_statuses.append(None)
                 log.exception("wema_history_retry_failed wallet=%s", wallet.pk)
                 continue
             credited += res["credited"]
@@ -531,6 +533,7 @@ class Command(BaseCommand):
             if res["fetch_failed"]:
                 fetch_failures += 1
                 diag = res.get("diagnostic") or {}
+                failed_read_statuses.append(diag.get("http_status"))
                 self.stderr.write(
                     "wema_history_fetch_failed "
                     f"wallet={wallet.pk} "
@@ -705,11 +708,14 @@ class Command(BaseCommand):
                 **coverage_review_context(history_blocked_rows),
             )
         if scanned and fetch_failures == scanned:
-            cause = ("Wema not live in this environment (" + ", ".join(not_live) + ")"
-                     if not_live else "Wema unreachable or auth rejected")
+            from utility.reconciliation import bank_read_failure_summary
+            cause, statuses = bank_read_failure_summary(failed_read_statuses)
+            if not_live:
+                cause = "Wema not live in this environment (" + ", ".join(not_live) + ")"
             alert(f"reconcile_wema: all {scanned} wallet history fetches failed — "
-                  f"{cause}; no deposits can be detected",
-                  level="error", wallets=scanned, not_live=",".join(not_live))
+                  f"{cause}; statement-based deposit checks unavailable",
+                  level="error", wallets=scanned, http_status_counts=statuses,
+                  not_live=",".join(not_live))
         # A payout stuck PENDING is invisible to every other control. It is a
         # pending DEBIT, so integrity_check counts it as owed, reconcile_balances
         # sees only the benign bank-over-ledger direction, and settlement_report

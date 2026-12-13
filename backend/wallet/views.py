@@ -67,10 +67,12 @@ def wallet_balance(request):
     # account) so a deposit made seconds ago is in the balance the app shows.
     refresh_deposits_briefly(user)
     wallet = get_or_create_wallet(user)
+    balances = wallet_balance_payload(user, wallet=wallet)
     return ok(
         success=True,
-        wallet=str(wallet.balance),
-        **{key: str(value) for key, value in wallet_balance_payload(user, wallet=wallet).items()},
+        # Legacy clients read "wallet" as the total, including genuine holds.
+        wallet=str(balances["balance"]),
+        **{key: str(value) for key, value in balances.items()},
         **customer_funding_account(user),
         account_namespace=spend_account_namespace(user),
         user_first_name=user.first_name or "",

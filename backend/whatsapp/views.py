@@ -26,7 +26,7 @@ from .flows import resolve_approve_token
 from .linking import LINK_CODE_TTL
 from .models import Broadcast, BroadcastRecipient, ConversationState, WhatsAppLink
 from .ops import record_audit, validate_broadcast_spec
-from .providers import verify_signature, wa_enabled, wa_live
+from .providers import verify_signature, wa_enabled, wa_live, wa_mode
 from .router import is_awaiting_bvn, is_awaiting_pin, reply
 
 WHATSAPP_WEBHOOK_BODY_MAX = 1024 * 1024
@@ -298,50 +298,62 @@ def _rows(value) -> list:
     return value if isinstance(value, list) else []
 
 
-def _iter_messages(event: dict):
-    for entry in _rows(event.get("entry")):
-        if not isinstance(entry, dict):
-            continue
-        for change in _rows(entry.get("changes")):
-            value = change.get("value", {}) if isinstance(change, dict) else {}
-            if not isinstance(value, dict):
-                continue
-            for msg in _rows(value.get("messages")):
-                if isinstance(msg, dict):
-                    yield msg
-
-
-def _live_metadata_valid(event: dict) -> bool:
-    """In live mode, accept events only for our configured Meta phone-number id."""
-    if not wa_live():
-        return True
+def _channel_values(event):
+    """Route each change independently. A batch can span several numbers."""
+    live = wa_live() or wa_mode() == "live"
     expected = str(settings.WHATSAPP.get("PHONE_NUMBER_ID") or "")
-    seen = False
-    for entry in _rows(event.get("entry")):
-        if not isinstance(entry, dict):
-            return False
-        for change in _rows(entry.get("changes")):
-            value = change.get("value", {}) if isinstance(change, dict) else {}
-            metadata = value.get("metadata", {}) if isinstance(value, dict) else {}
-            if not isinstance(metadata, dict):
-                return False
-            seen = True
-            if str(metadata.get("phone_number_id") or "") != expected:
-                return False
-    return seen
-
-
-def _iter_statuses(event: dict):
     for entry in _rows(event.get("entry")):
         if not isinstance(entry, dict):
             continue
         for change in _rows(entry.get("changes")):
-            value = change.get("value", {}) if isinstance(change, dict) else {}
+            value = change.get("value") if isinstance(change, dict) else None
             if not isinstance(value, dict):
                 continue
-            for st in _rows(value.get("statuses")):
-                if isinstance(st, dict):
-                    yield st
+            if live:
+                metadata = value.get("metadata")
+                if (not expected or not isinstance(metadata, dict)
+                        or str(metadata.get("phone_number_id") or "") != expected):
+                    continue
+            yield value
+
+
+def _live_metadata_valid(event):
+    return wa_mode() != "live" or next(_channel_values(event), None) is not None
+
+
+def _iter_messages(event):
+    for value in _channel_values(event):
+        for msg in _rows(value.get("messages")):
+            if _valid_message(msg):
+                yield msg
+
+
+def _iter_statuses(event):
+    for value in _channel_values(event):
+        for st in _rows(value.get("statuses")):
+            if (isinstance(st, dict) and _valid_id(st.get("id"))
+                    and st.get("status") in ("sent", "delivered", "read", "failed")):
+                yield st
+
+
+def _valid_id(value):
+    return isinstance(value, str) and 0 < len(value) <= 128 and bool(value.strip())
+
+
+def _valid_message(msg):
+    # Reject malformed elements before logging or inserting them. An invalid
+    # item must not make Meta replay a whole batch of valid messages.
+    if not isinstance(msg, dict) or not _valid_id(msg.get("id")):
+        return False
+    sender, kind = msg.get("from"), msg.get("type", "")
+    if not (isinstance(sender, str) and 0 < len(sender) <= 20 and sender.strip()
+            and isinstance(kind, str)):
+        return False
+    if kind == "interactive":
+        inter = msg.get("interactive")
+        return isinstance(inter, dict) and all(
+            not inter.get(k) or isinstance(inter[k], dict) for k in ("list_reply", "button_reply"))
+    return not media.can_interpret(kind) or isinstance(msg.get(kind), dict)
 
 
 def _apply_status(st: dict) -> None:
@@ -359,6 +371,11 @@ def _apply_status(st: dict) -> None:
     mid, status = st.get("id", ""), st.get("status", "")
     if not mid or status not in ("sent", "delivered", "read", "failed"):
         return
+    if status in ("delivered", "read"):
+        from wallet.alerts import confirm_whatsapp_delivery
+
+        if confirm_whatsapp_delivery(mid):
+            return
     if status == "failed":
         # A transaction alert Meta accepted and then could not deliver, most
         # often because the customer's 24-hour window had closed: reopen it so
@@ -386,9 +403,10 @@ def _apply_status(st: dict) -> None:
             # A late/out-of-order failure cannot undo confirmed delivery/read.
             if current_rank >= rank["delivered"]:
                 return
-        elif rank.get(status, 0) <= current_rank:
+        elif rank.get(status, 0) <= current_rank or (rec.status == "failed" and status == "sent"):
             return
         rec.status = status
+        rec.error = ""
         if status == "failed":
             errors = _rows(st.get("errors"))
             first_error = errors[0] if errors and isinstance(errors[0], dict) else {}
@@ -425,6 +443,8 @@ def _redact_chat_log(text: str) -> str:
     from .ai import _CARD_SHAPE, _luhn_ok
 
     safe = str(text or "")
+    if _PIN_RE.fullmatch(safe):
+        return "[PIN]"
     # LINK is a short-lived banking-channel capability, even without a "PIN"
     # keyword. Keep it only in the encrypted work payload, never support logs.
     if re.fullmatch(r"(?:LINK\s+)?(?:[A-F0-9][ -]?){32,64}", safe.strip(), re.IGNORECASE):
@@ -504,7 +524,7 @@ def _process(msg: dict) -> None:
             is_flow_reply = True
         else:
             picked = (inter.get("list_reply") or inter.get("button_reply") or {})
-            if picked.get("id"):
+            if isinstance(picked.get("id"), str) and picked["id"]:
                 is_text, body = True, str(picked["id"])
                 # A list row only means something to the picker that sent it;
                 # the router must not read a stale "5" as the main menu's 5.
@@ -620,7 +640,8 @@ def link_start(request):
     code = link.link_code
     biz = settings.WHATSAPP.get("BUSINESS_NUMBER", "")
     wa_link = f"https://wa.me/{biz}?text=LINK%20{code}" if biz else ""
-    return ok(success=True, code=code, wa_link=wa_link, expires_in=int(LINK_CODE_TTL.total_seconds()))
+    return ok(success=True, code=code, wa_link=wa_link, pending_link_id=str(link.pk),
+              expires_in=int(LINK_CODE_TTL.total_seconds()))
 
 
 @api
@@ -632,7 +653,9 @@ def link_status(request):
         return fail("WhatsApp banking is currently unavailable", status=503)
     link = request.user_obj.whatsapp_links.filter(status=WhatsAppLink.ACTIVE).first()
     if link is None:
-        return ok(success=True, linked=False)
+        from .linking import pending_link_id
+
+        return ok(success=True, linked=False, pending_link_id=pending_link_id(request.user_obj))
     n = link.wa_msisdn
     masked = ("•" * max(0, len(n) - 4) + n[-4:]) if n else ""
     return ok(success=True, linked=True, masked_number=masked, ai_enabled=link.ai_enabled)

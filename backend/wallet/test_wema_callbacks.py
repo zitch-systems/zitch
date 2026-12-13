@@ -474,7 +474,10 @@ class WemaTransactionCallbackTests(TestCase):
         self.user, _ = make_user("08030000999", "txn@zitch.app")
         w = get_or_create_wallet(self.user)
         w.balance = Decimal("50000.00")
-        w.save(update_fields=["balance"])
+        w.account_number = "0453000999"
+        w.save(update_fields=["balance", "account_number"])
+        BankHistoryCheckpoint.objects.create(wallet=w, account_number=w.account_number,
+                                             opening_review_required=False)
 
     def _post(self, payload):
         return self.client.post(f"/webhooks/wema/transaction/{TOKEN}",
@@ -1058,8 +1061,12 @@ class WemaCallbackAbuseBoundsTests(TestCase):
     def setUp(self):
         self.client = Client()
         self.user, _ = make_user("08033330001", "abuse@zitch.app")
-        get_or_create_wallet(self.user).balance = Decimal("50000")
-        Wallet.objects.filter(user=self.user).update(balance=Decimal("50000"))
+        wallet = get_or_create_wallet(self.user)
+        wallet.balance = Decimal("50000")
+        wallet.account_number = "0453333001"
+        wallet.save(update_fields=["balance", "account_number"])
+        BankHistoryCheckpoint.objects.create(wallet=wallet, account_number=wallet.account_number,
+                                             opening_review_required=False)
 
     def _pending_payout(self):
         txn = debit(self.user, Decimal("1000"), "Transfer to X",

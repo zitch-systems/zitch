@@ -82,6 +82,7 @@ class Command(BaseCommand):
         checked = 0
         unreachable = 0
         unreachable_users = []
+        failed_read_statuses = []
         over = []   # ledger > bank  (dangerous — float risk)
         under = []  # bank > ledger  (operator review; no automatic correction)
         # A migrated wallet can contain historical credits and late legacy credits.
@@ -98,6 +99,7 @@ class Command(BaseCommand):
             if bank is None:
                 unreachable += 1
                 unreachable_users.append(w.user_id)
+                failed_read_statuses.append((res.get("diagnostic") or {}).get("http_status"))
                 continue
             ledger = wallet_expected_balance(w.user_id)
             delta = ledger - bank  # +ve => ledger exceeds bank
@@ -156,8 +158,10 @@ class Command(BaseCommand):
                             f"is corrected automatically"))
         # Total outage (every balance read failed) is its own signal.
         if checked and unreachable == checked:
-            alert(f"reconcile_balances: all {checked} NUBAN balance reads failed — Wema "
-                  f"unreachable or auth rejected", level="error", wallets=checked)
+            from utility.reconciliation import bank_read_failure_summary
+            cause, statuses = bank_read_failure_summary(failed_read_statuses)
+            alert(f"reconcile_balances: all {checked} NUBAN balance reads failed — {cause}",
+                  level="error", wallets=checked, http_status_counts=statuses)
         elif unreachable:
             # A partial failure used to be visible only as a bare exit code: the
             # wallets it skipped were never compared, so a real divergence on one

@@ -52,7 +52,11 @@ def whatsapp_diagnostics() -> dict:
     oldest = unprocessed.order_by("created").values_list("created", flat=True).first()
     oldest_age = _age_seconds(oldest)
 
-    last_in = inbound.order_by("-created").values_list("created", flat=True).first()
+    # Executing a secure Flow queues a synthetic inbound job. It says
+    # nothing about whether a customer message reached the chat webhook.
+    last_in = (inbound.exclude(wa_message_id__startswith="flowexec-")
+               .order_by("-created").values_list("created", flat=True).first())
+    inbound_age = _age_seconds(last_in)
     last_out = (WaMessageLog.objects.filter(direction=WaMessageLog.OUT)
                 .order_by("-created").values_list("created", flat=True).first())
 
@@ -78,7 +82,7 @@ def whatsapp_diagnostics() -> dict:
     rejected = calls.filter(outcome=WebhookEvent.REJECTED_SIGNATURE).count()
     # ACCEPTED, not verified=True. `verified` means only that the SIGNATURE checked
     # out; a call whose metadata names a different phone-number id is signed by Meta,
-    # recorded verified, and then dropped with a 400. Keying "did a message get in"
+    # recorded verified, then acknowledged and ignored. Keying "did a message get in"
     # on verified=True therefore reports a healthy channel while every message is
     # being refused — the one wrong value the boot guards cannot catch, since they
     # check that PHONE_NUMBER_ID is set, never that it is the right id.
@@ -103,7 +107,7 @@ def whatsapp_diagnostics() -> dict:
             "dead_lettered": dead,
             "throttled": throttled,
         },
-        "last_inbound_age_seconds": _age_seconds(last_in),
+        "last_inbound_age_seconds": inbound_age,
         "last_outbound_age_seconds": _age_seconds(last_out),
         "webhook": {
             "last_call_age_seconds": _age_seconds(last_call),
@@ -122,7 +126,7 @@ def whatsapp_diagnostics() -> dict:
         "handed_to_human": muted,
         "verdict": _verdict(wa_mode(), backlog, stalled, dead, muted,
                             accepted_ever=accepted_ever, rejected=rejected,
-                            wrong_number_id=wrong_number_id,
+                            wrong_number_id=wrong_number_id, inbound_age=inbound_age,
                             send_failures=send_failures, last_send_error=last_send_error or ""),
     }
 
@@ -130,7 +134,7 @@ def whatsapp_diagnostics() -> dict:
 def _verdict(mode: str, backlog: int, stalled: bool, dead: int, muted: list,
              *, accepted_ever: bool = True, rejected: int = 0,
              wrong_number_id: int = 0, send_failures: int = 0,
-             last_send_error: str = "") -> str:
+             last_send_error: str = "", inbound_age: int | None = None) -> str:
     """One sentence naming the most likely reason the bot is not replying — the
     thing an operator reads first, before any of the numbers above."""
     if mode == "disabled":
@@ -149,11 +153,9 @@ def _verdict(mode: str, backlog: int, stalled: bool, dead: int, muted: list,
     # were then refused — a materially different fix (an id in our own config, not a
     # subscription in Meta's dashboard).
     if wrong_number_id and not accepted_ever:
-        return (f"Meta is calling and the signature verifies, but every call ({wrong_number_id} "
-                "so far) names a phone-number id we do not recognise, so each one is "
-                "refused with a 400 and no message is ever read. WHATSAPP_PHONE_NUMBER_ID "
-                "does not match the id of the number being messaged — note the boot check "
-                "only proves it is SET, never that it is the right id.")
+        return (f"Meta sent {wrong_number_id} signed callback(s) with missing or unmatched "
+                "phone metadata. These were acknowledged and ignored. Check WHATSAPP_PHONE_NUMBER_ID "
+                "and send a test message from WhatsApp to confirm routing.")
     if not accepted_ever:
         return ("Meta has never successfully called this webhook. Nothing below the webhook "
                 "can explain the silence: check that the callback URL "
@@ -187,4 +189,10 @@ def _verdict(mode: str, backlog: int, stalled: bool, dead: int, muted: list,
                 "them by design. Use “Return to bot” on those rows to re-enable it.")
     if backlog:
         return f"{backlog} message(s) in flight — normal, the worker is draining them."
-    return "Nothing is queued or muted: the channel is processing inbound messages."
+    if inbound_age is None:
+        return ("The webhook accepted callbacks but no inbound customer message is recorded. "
+                "Send a test message and confirm that the messages subscription reaches this number.")
+    if inbound_age >= 86400:
+        return ("No incoming customer message in the last 24 hours. The queue is empty. "
+                "A fresh test message is needed to verify chat delivery.")
+    return "A customer message reached the queue within the last 24 hours. No messages are waiting."
