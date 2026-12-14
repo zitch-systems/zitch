@@ -5,13 +5,22 @@ const DC = window.ZADM;
 // ================= KYC QUEUE =================
 function KycQueue({ toast, refresh }) {
   const { can } = useRole();
-  const [items, setItems] = useStateC(DC.KYCQ);
+  const [items, setItems] = useStateC(DC.KYCQ || []);
+  const [busyId, setBusyId] = useStateC(null);
   const act = async (it) => {
+    const ok = await confirmAction({
+      title: 'Clear ' + (it.user || 'this customer') + "'s " + String(it.type || '').toUpperCase() + ' submission?',
+      body: 'The unverified details are discarded and the customer has to submit again through the secure flow. Their tier does not change.',
+      confirmLabel: 'Clear submission', danger: true,
+    });
+    if (!ok) return;
+    setBusyId(it.id);
     try {
       await ZAPI.kycReview(it.id, false);
       setItems((current) => current.filter((x) => x !== it));
       toast('Cleared unverified submission for ' + it.user + ' (audit logged)');
     } catch (e) { toast('⚠ ' + e.message); }
+    setBusyId(null);
   };
   return (
     <div>
@@ -23,14 +32,14 @@ function KycQueue({ toast, refresh }) {
             <tbody>
               {items.map((it) => (
                 <tr key={it.id}>
-                  <td><div className="u-cell"><span className="avatar">{it.user.split(' ').map((w) => w[0]).join('').slice(0, 2)}</span><div><b>{it.user}</b><div className="dim sm">#{it.id}</div></div></div></td>
-                  <td><Badge v={it.type}>{it.type.toUpperCase()}</Badge></td>
+                  <td><div className="u-cell"><span className="avatar">{initials(it.user)}</span><div><b>{it.user}</b><div className="dim sm">#{it.id}</div></div></div></td>
+                  <td><Badge v={it.type}>{String(it.type || '').toUpperCase()}</Badge></td>
                   <td className="num">Tier {it.tier}</td>
                   <td className="dim">{it.note}</td>
                   <td className="r dim num">{DC.fmtT(it.submitted)}</td>
                   <td className="r">
                     <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                      <button className="btn danger sm-btn" disabled={!can.users} onClick={() => act(it)}>Clear submission</button>
+                      <button className="btn danger sm-btn" disabled={!can.users || busyId === it.id} onClick={() => act(it)}>{busyId === it.id ? 'Clearing…' : 'Clear submission'}</button>
                     </div>
                   </td>
                 </tr>
@@ -53,17 +62,28 @@ function Products({ toast, refresh }) {
     catch (e) { toast('⚠ ' + e.message); }
   };
   const freeze = async (c) => {
+    const freezing = c.status !== 'frozen';
+    const ok = await confirmAction(freezing
+      ? { title: 'Freeze card ···· ' + c.last4 + '?', body: (c.user || 'The holder') + "'s card will decline every payment until it is unfrozen.", confirmLabel: 'Freeze card', danger: true }
+      : { title: 'Unfreeze card ···· ' + c.last4 + '?', body: 'The card can be used for payments again.', confirmLabel: 'Unfreeze card' });
+    if (!ok) return;
     try {
       const r = await ZAPI.cardAction(c.id);
       toast('Card ····' + c.last4 + ' now ' + r.status + ' (audit logged)'); refresh();
     } catch (e) { toast('⚠ ' + e.message); }
   };
   const sweep = async () => {
+    const ok = await confirmAction({
+      title: 'Run the maturity sweep now?',
+      body: (DC.MATURED_DUE || 0) + ' matured plan(s) will be paid out to customer wallets. Plans already paid are skipped.',
+      confirmLabel: 'Pay out matured plans',
+    });
+    if (!ok) return;
     try { const r = await ZAPI.runMaturities(); toast('Maturity sweep complete — ' + r.paid_out + ' plan(s) paid out (audit logged)'); refresh(); }
     catch (e) { toast('⚠ ' + e.message); }
   };
-  const outstanding = DC.LOANS.reduce((s, l) => s + (l.status !== 'repaid' ? l.outstanding : 0), 0);
-  const overdue = DC.LOANS.filter((l) => l.status === 'overdue').length;
+  const outstanding = (DC.LOANS || []).reduce((s, l) => s + (l.status !== 'repaid' ? l.outstanding : 0), 0);
+  const overdue = (DC.LOANS || []).filter((l) => l.status === 'overdue').length;
   return (
     <div>
       <PageHead title="Products" sub="Loans, Fixed Save maturities and virtual cards." />
@@ -165,11 +185,21 @@ function Products({ toast, refresh }) {
 // ================= PROVIDERS & RECONCILIATION =================
 function Recon({ toast, refresh }) {
   const { can } = useRole();
-  const webhooks = DC.RECON.rows.filter((r) => r.action.startsWith('webhook.'));
-  const runs = DC.RECON.rows.filter((r) => r.action.startsWith('recon.'));
+  const reconRows = (DC.RECON && DC.RECON.rows) || [];
+  const webhooks = reconRows.filter((r) => String(r.action || '').startsWith('webhook.'));
+  const runs = reconRows.filter((r) => String(r.action || '').startsWith('recon.'));
+  const [running, setRunning] = useStateC(false);
   const runNow = async () => {
+    const ok = await confirmAction({
+      title: 'Run VTU reconciliation now?',
+      body: 'Pending airtime, data and bill purchases are requeried with the provider. Each one settles or refunds exactly as the scheduled job would.',
+      confirmLabel: 'Run reconciliation',
+    });
+    if (!ok) return;
+    setRunning(true);
     try { const r = await ZAPI.runRecon(); toast('Reconciliation done — ' + r.settled + ' transaction(s) settled (audit logged)'); refresh(); }
     catch (e) { toast('⚠ ' + e.message); }
+    setRunning(false);
   };
   return (
     <div>
@@ -201,12 +231,12 @@ function Recon({ toast, refresh }) {
                 <span className="num sm">{JSON.stringify(r.after)}</span>
               </div>
             )) : <p className="dim sm" style={{ margin: 0 }}>No runs recorded yet — the crons log here from now on.</p>}
-            <button className="btn ghost w100" style={{ marginTop: 12 }} disabled={!can.money} onClick={runNow}>Run VTU reconciliation now</button>
+            <button className="btn ghost w100" style={{ marginTop: 12 }} disabled={!can.money || running} onClick={runNow}>{running ? 'Running…' : 'Run VTU reconciliation now'}</button>
             {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
           </Card>
           <Card title="Provider health">
             <div className="prov-list">
-              {DC.PROVIDERS.map((p) => (
+              {(DC.PROVIDERS || []).map((p) => (
                 <div key={p.name} className="prov-row">
                   <div><div className="prov-name">{p.name}</div><div className="prov-role">{p.role}</div></div>
                   <div style={{ textAlign: 'right' }}><Badge v={p.status} /><div className="prov-up num">{p.uptime}</div></div>

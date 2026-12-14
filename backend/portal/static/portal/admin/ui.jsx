@@ -1,5 +1,5 @@
 // Zitch Admin — shared UI primitives
-const { useState, useEffect, useMemo, useContext, createContext } = React;
+const { useState, useEffect, useMemo, useRef, useContext, createContext } = React;
 
 const ICON_PATHS = {
   home: 'M3 10.5 12 3l9 7.5M5 9.5V21h5v-6h4v6h5V9.5',
@@ -25,13 +25,14 @@ const ICON_PATHS = {
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   card: 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20',
   refresh: 'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15',
+  menu: 'M3 6h18M3 12h18M3 18h18',
 };
 
 function Icon({ name, size = 18, sw = 1.8, style }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={style} aria-hidden="true">
-      {ICON_PATHS[name].split('M').filter(Boolean).map((p, i) => <path key={i} d={'M' + p} />)}
+      {(ICON_PATHS[name] || ICON_PATHS.alert).split('M').filter(Boolean).map((p, i) => <path key={i} d={'M' + p} />)}
     </svg>
   );
 }
@@ -76,7 +77,11 @@ function Kpi({ label, value, delta, deltaDir, icon }) {
       <div>
         <div className="kpi-l">{label}</div>
         <div className="kpi-v num">{value}</div>
-        {delta && <div className={'kpi-d ' + (deltaDir === 'down' ? 'down' : 'up')}>{deltaDir === 'down' ? '▼' : '▲'} {delta}</div>}
+        {delta && (deltaDir === 'up' || deltaDir === 'down'
+          ? <div className={'kpi-d ' + deltaDir}>{deltaDir === 'down' ? '▼' : '▲'} {delta}</div>
+          // Most deltas are counts ("12 this month"), not a change against a
+          // prior period, so they get no arrow and no good/bad colour.
+          : <div className="kpi-d neutral">{delta}</div>)}
       </div>
     </div>
   );
@@ -91,11 +96,30 @@ function Toggle({ on, onChange, disabled, label }) {
   );
 }
 
+// Escape closes the topmost overlay only: drawers and the confirm dialog each
+// register here, and the last one opened handles the key.
+const escStack = [];
+function useEscape(active, handler) {
+  const ref = useRef(handler);
+  ref.current = handler;
+  useEffect(() => {
+    if (!active) return undefined;
+    const entry = () => ref.current();
+    escStack.push(entry);
+    return () => { const i = escStack.indexOf(entry); if (i >= 0) escStack.splice(i, 1); };
+  }, [active]);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && escStack.length) { e.preventDefault(); escStack[escStack.length - 1](); }
+});
+
 function Drawer({ open, onClose, title, children, width = 460 }) {
+  useEscape(open, onClose);
   if (!open) return null;
   return (
     <div className="drawer-veil" onClick={onClose}>
-      <div className="drawer" style={{ width }} onClick={(e) => e.stopPropagation()}>
+      <div className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}
+        style={{ width }} onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div className="card-title">{title}</div>
           <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={17} /></button>
@@ -118,19 +142,93 @@ const CAN = {
 };
 
 // ---- Toast bus ----
-function ToastHost({ toasts }) {
+// Views report failures as toast('⚠ ' + message). Those used to render with the
+// same green check as a success, so a refused money action looked like it had
+// gone through. The prefix now picks the error style and a longer life.
+function toastKind(text) {
+  const t = String(text == null ? '' : text);
+  if (t.startsWith('⚠')) return { kind: 'error', text: t.replace(/^⚠\s*/, '') };
+  if (t.startsWith('✅')) return { kind: 'ok', text: t.replace(/^✅\s*/, '') };
+  return { kind: 'ok', text: t };
+}
+function ToastHost({ toasts, onDismiss }) {
   return (
-    <div className="toasts">
-      {toasts.map((t) => <div key={t.id} className="toast"><Icon name="check" size={15} /> {t.text}</div>)}
+    <div className="toasts" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={'toast ' + t.kind} role={t.kind === 'error' ? 'alert' : 'status'}
+          onClick={() => onDismiss && onDismiss(t.id)} title="Dismiss">
+          <Icon name={t.kind === 'error' ? 'alert' : 'check'} size={15} /> <span>{t.text}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
-function SearchBox({ value, onChange, placeholder }) {
+// ---- Confirm dialog ----
+// Freezing an account, clearing a KYC submission, a payout sweep or the AI kill
+// switch were all one stray click from happening. confirmAction() asks first and
+// resolves true/false; it falls back to window.confirm if the host is missing.
+let showConfirm = null;
+function confirmAction(opts) {
+  return new Promise((resolve) => {
+    if (!showConfirm) { resolve(window.confirm(opts.title)); return; }
+    showConfirm({ confirmLabel: 'Confirm', danger: false, ...opts, resolve });
+  });
+}
+function ConfirmHost() {
+  const [req, setReq] = useState(null);
+  const okRef = useRef(null);
+  useEffect(() => { showConfirm = setReq; return () => { showConfirm = null; }; }, []);
+  const close = (value) => { if (req) req.resolve(value); setReq(null); };
+  useEscape(!!req, () => close(false));
+  useEffect(() => { if (req && okRef.current) okRef.current.focus(); }, [req]);
+  if (!req) return null;
   return (
-    <div className="searchbox">
+    <div className="drawer-veil modal-veil" onClick={() => close(false)}>
+      <div className="modal" role="alertdialog" aria-modal="true" aria-labelledby="zc-title" onClick={(e) => e.stopPropagation()}>
+        <div className="card-title" id="zc-title">{req.title}</div>
+        {req.body && <p className="dim" style={{ margin: '8px 0 0', lineHeight: 1.55 }}>{req.body}</p>}
+        <div className="drawer-actions">
+          <button className="btn ghost" onClick={() => close(false)}>Cancel</button>
+          <button ref={okRef} className={'btn ' + (req.danger ? 'danger' : 'primary')} onClick={() => close(true)}>{req.confirmLabel}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- Search with debounce and stale-response guard ----
+// Each keystroke used to fire a request and whichever response landed last won,
+// so typing "ade" could leave the table showing the results for "a". Requests
+// are now debounced and only the newest one may update the view.
+function useLatestRequest(onData, onError, delay = 300) {
+  const seq = useRef(0);
+  const timer = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const handlers = useRef({ onData, onError });
+  handlers.current = { onData, onError };
+  useEffect(() => () => { clearTimeout(timer.current); seq.current += 1; }, []);
+  const run = (fetcher, { debounce = false } = {}) => {
+    clearTimeout(timer.current);
+    const go = () => {
+      const mine = ++seq.current;
+      setBusy(true);
+      Promise.resolve().then(fetcher).then(
+        (data) => { if (mine === seq.current) { setBusy(false); handlers.current.onData(data); } },
+        (err) => { if (mine === seq.current) { setBusy(false); if (handlers.current.onError) handlers.current.onError(err); } },
+      );
+    };
+    if (debounce) timer.current = setTimeout(go, delay); else go();
+  };
+  return [run, busy];
+}
+
+function SearchBox({ value, onChange, placeholder, busy }) {
+  return (
+    <div className={'searchbox' + (busy ? ' busy' : '')}>
       <Icon name="search" size={15} />
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || 'Search…'} />
+      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || 'Search…'}
+        aria-label={placeholder || 'Search'} />
     </div>
   );
 }
@@ -139,4 +237,14 @@ function Empty({ text }) {
   return <div className="empty">{text}</div>;
 }
 
-Object.assign(window, { Icon, Badge, Card, Kpi, Toggle, Drawer, RoleCtx, useRole, ROLES, CAN, ToastHost, SearchBox, Empty });
+// Two-letter avatar initials that tolerate a missing or blank name.
+function initials(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  return words.map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+}
+
+Object.assign(window, {
+  Icon, Badge, Card, Kpi, Toggle, Drawer, RoleCtx, useRole, ROLES, CAN, ToastHost, toastKind,
+  ConfirmHost, confirmAction, useLatestRequest, useEscape, SearchBox, Empty, initials,
+});

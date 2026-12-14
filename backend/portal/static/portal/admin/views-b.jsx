@@ -1,32 +1,51 @@
 // Zitch Admin — views B: WhatsApp inbox, Broadcasts, AI controls, Audit log, Settings (live)
-const { useState: useStateB, useEffect: useEffectB } = React;
+const { useState: useStateB, useEffect: useEffectB, useRef: useRefB } = React;
 const DB = window.ZADM;
 
 // ================= WHATSAPP INBOX =================
 function WaInbox({ toast, refresh }) {
   const { can } = useRole();
-  const [convos, setConvos] = useStateB(DB.CONVOS);
-  const [selIdx, setSelIdx] = useStateB(0);
+  const [convos, setConvos] = useStateB(DB.CONVOS || []);
+  // Selection is by phone number, not list position: the inbox is re-sorted by
+  // latest activity on every reload, so an index silently pointed at a
+  // different customer after a new message arrived.
+  const [selMsisdn, setSelMsisdn] = useStateB(((DB.CONVOS || [])[0] || {}).msisdn || null);
   const [msgs, setMsgs] = useStateB([]);
+  const [threadBusy, setThreadBusy] = useStateB(false);
   const [reply, setReply] = useStateB('');
-  // Clamp: a reload can shrink the list below the selected index (the inbox is
-  // the top-50 by activity), which would render `c.user` of undefined — a
-  // white-screen crash of the whole portal.
-  const c = convos[Math.min(selIdx, convos.length - 1)];
+  const [sending, setSending] = useStateB(false);
+  const scrollRef = useRefB(null);
+  const c = convos.find((x) => x.msisdn === selMsisdn) || convos[0];
 
-  const loadThread = (msisdn) =>
-    ZAPI.thread(msisdn).then((r) => setMsgs(r.msgs)).catch((e) => toast('⚠ ' + e.message));
+  const [fetchThread] = useLatestRequest((r) => { setMsgs(r.msgs || []); setThreadBusy(false); },
+    (e) => { setThreadBusy(false); toast('⚠ ' + e.message); });
+  const loadThread = (msisdn) => { setThreadBusy(true); fetchThread(() => ZAPI.thread(msisdn)); };
   const reload = () =>
-    ZAPI.load.inbox().then(() => { setConvos(DB.CONVOS); if (c) loadThread(c.msisdn); }).catch(() => {});
-  useEffectB(() => { if (c) loadThread(c.msisdn); }, [selIdx, convos.length]);
+    ZAPI.call('inbox').then((r) => { DB.CONVOS = r.rows; setConvos(r.rows); if (c) loadThread(c.msisdn); })
+      .catch((e) => toast('⚠ ' + e.message));
+  useEffectB(() => { if (c) loadThread(c.msisdn); else setMsgs([]); }, [c && c.msisdn]);
+  // Newest message is at the bottom; open the thread there.
+  useEffectB(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs]);
+  // New customer messages arrive while an agent is reading: poll the open thread.
+  useEffectB(() => {
+    const id = setInterval(() => { if (!document.hidden) reload(); }, 20000);
+    return () => clearInterval(id);
+  }, [c && c.msisdn]);
 
   const act = async (fn, msg) => {
     try { await fn(); toast(msg); reload(); } catch (e) { toast('⚠ ' + e.message); }
   };
-  const sendReply = () => {
-    if (!reply.trim()) return;
-    const text = reply; setReply('');
-    act(() => ZAPI.reply(c.msisdn, text), 'Agent reply sent (audit logged)');
+  const sendReply = async () => {
+    const text = reply.trim();
+    if (!text || sending || !c) return;
+    setSending(true);
+    try {
+      await ZAPI.reply(c.msisdn, text);
+      setReply('');            // cleared only once it is sent, so a failure keeps the draft
+      toast('Agent reply sent (audit logged)');
+      reload();
+    } catch (e) { toast('⚠ ' + e.message); }
+    setSending(false);
   };
 
   if (!convos.length) return (<div><PageHead title="WhatsApp" sub="Conversation monitor" /><Card><Empty text="No conversations yet — they appear as soon as a message hits the webhook." /></Card></div>);
@@ -36,9 +55,9 @@ function WaInbox({ toast, refresh }) {
       <PageHead title="WhatsApp" sub="Conversation monitor — while a chat is with a human, the bot stays silent." />
       <div className="wa-layout">
         <div className="card convo-list">
-          {convos.map((cv, i) => (
-            <button key={cv.msisdn} className={'convo' + (i === selIdx ? ' on' : '')} onClick={() => setSelIdx(i)}>
-              <span className="avatar">{cv.user === '(unlinked)' ? '?' : cv.user.split(' ').map((w) => w[0]).join('').slice(0, 2)}</span>
+          {convos.map((cv) => (
+            <button key={cv.msisdn} className={'convo' + (c && cv.msisdn === c.msisdn ? ' on' : '')} onClick={() => setSelMsisdn(cv.msisdn)}>
+              <span className="avatar">{cv.user === '(unlinked)' ? '?' : initials(cv.user)}</span>
               <span className="convo-mid">
                 <b>{cv.user}</b>
                 <span className="dim sm">{cv.msisdn}</span>
@@ -65,7 +84,9 @@ function WaInbox({ toast, refresh }) {
                 : <button className="btn primary sm-btn" disabled={!can.wa} onClick={() => act(() => ZAPI.handover(c.msisdn), 'Bot paused — conversation handed to you (audit logged)')}><Icon name="user" size={14} /> Take over</button>}
             </div>
           </div>
-          <div className="chat-scroll">
+          <div className="chat-scroll" ref={scrollRef}>
+            {threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>Loading messages…</div>}
+            {!threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>No messages in this conversation yet.</div>}
             {msgs.map((m, i) => (
               <div key={i} className={'bubble-row' + (m.dir === 'in' ? '' : ' out')}>
                 <div className={'bubble' + (m.dir === 'in' ? ' in' : m.agent ? ' agent' : ' bot')}>
@@ -81,9 +102,12 @@ function WaInbox({ toast, refresh }) {
           <div className="chat-input">
             {c.status === 'human' ? (
               <React.Fragment>
-                <input value={reply} disabled={!can.wa} onChange={(e) => setReply(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && sendReply()} placeholder="Reply as agent…" />
-                <button className="btn primary sm-btn" disabled={!can.wa} onClick={sendReply}><Icon name="send" size={14} /> Send</button>
+                <input value={reply} disabled={!can.wa || sending} maxLength={4096} onChange={(e) => setReply(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); } }}
+                  placeholder="Reply as agent…" aria-label="Reply as agent" />
+                <button className="btn primary sm-btn" disabled={!can.wa || sending || !reply.trim()} onClick={sendReply}>
+                  <Icon name="send" size={14} /> {sending ? 'Sending…' : 'Send'}
+                </button>
               </React.Fragment>
             ) : (
               <div className="dim sm" style={{ padding: '4px 2px' }}><Icon name="bot" size={13} /> Bot is handling this conversation. Take over to reply as an agent.</div>
@@ -102,7 +126,7 @@ function Broadcasts({ toast, refresh }) {
   const [cat, setCat] = useStateB('utility');
   const [tpl, setTpl] = useStateB('');
   const [busy, setBusy] = useStateB(false);
-  const { opted_in: optedIn, linked } = DB.BC_META;
+  const { opted_in: optedIn = 0, linked = 0 } = DB.BC_META || {};
   const pending = (DB.APPROVALS || []).filter((r) => r.action === 'whatsapp.broadcast');
   const queue = async () => {
     setBusy(true);
@@ -114,6 +138,13 @@ function Broadcasts({ toast, refresh }) {
     setBusy(false);
   };
   const decide = async (id, approve) => {
+    const row = pending.find((r) => r.id === id) || { payload: {} };
+    const p = row.payload || {};
+    const reach = p.category === 'marketing' ? optedIn : linked;
+    const ok = await confirmAction(approve
+      ? { title: 'Approve broadcast #' + id + '?', body: 'Template “' + (p.template_name || '?') + '” goes out to about ' + reach.toLocaleString() + ' WhatsApp number(s). Sent messages cannot be recalled.', confirmLabel: 'Approve and send' }
+      : { title: 'Reject broadcast #' + id + '?', body: 'Nothing is sent.', confirmLabel: 'Reject', danger: true });
+    if (!ok) return;
     setBusy(true);
     try {
       await ZAPI.approvalDecide(id, approve, approve ? 'Campaign checked' : 'Campaign rejected');
@@ -127,7 +158,7 @@ function Broadcasts({ toast, refresh }) {
       <PageHead title="Broadcasts" sub="Template campaigns over WhatsApp. STOP / UNSUBSCRIBE flips marketing opt-in off automatically." />
       <div className="grid-2-1">
         <Card title="Campaigns" pad={false}>
-          {DB.BROADCASTS.length ? (
+          {(DB.BROADCASTS || []).length ? (
             <table className="tbl">
               <thead><tr><th>Template</th><th>Category</th><th>Status</th><th className="r">Queued</th><th className="r">Delivered</th><th className="r">Read</th><th className="r">Failed</th><th className="r">Unknown</th></tr></thead>
               <tbody>
@@ -136,10 +167,10 @@ function Broadcasts({ toast, refresh }) {
                     <td><b className="mono">{b.template}</b><div className="sm dim">{b.created} · {b.by}</div></td>
                     <td><Badge v={b.category === 'marketing' ? 'human' : 'bot'}>{b.category}</Badge></td>
                     <td><Badge v={b.status} /></td>
-                    <td className="r num">{b.queued.toLocaleString()}</td>
-                    <td className="r num">{b.delivered.toLocaleString()}</td>
-                    <td className="r num">{b.read.toLocaleString()}</td>
-                    <td className="r num">{b.failed.toLocaleString()}</td>
+                    <td className="r num">{(b.queued || 0).toLocaleString()}</td>
+                    <td className="r num">{(b.delivered || 0).toLocaleString()}</td>
+                    <td className="r num">{(b.read || 0).toLocaleString()}</td>
+                    <td className="r num">{(b.failed || 0).toLocaleString()}</td>
                     <td className="r num">{(b.unknown || 0).toLocaleString()}</td>
                   </tr>
                 ))}
@@ -173,8 +204,8 @@ function Broadcasts({ toast, refresh }) {
               <tbody>{pending.map((r) => (
                 <tr key={r.id}>
                   <td className="mono">#{r.id}</td>
-                  <td className="mono">{r.payload.template_name}</td>
-                  <td>{r.payload.category}</td>
+                  <td className="mono">{(r.payload || {}).template_name || '—'}</td>
+                  <td>{(r.payload || {}).category || '—'}</td>
                   <td>{r.requested_by}{r.is_own_request ? ' (you)' : ''}</td>
                   <td className="r">
                     <button className="btn ghost sm-btn" disabled={busy || !r.can_decide} onClick={() => decide(r.id, false)}>Reject</button>{' '}
@@ -194,11 +225,18 @@ function Broadcasts({ toast, refresh }) {
 function AiControls({ toast, refresh }) {
   const { can } = useRole();
   const toggle = async (v) => {
+    const ok = await confirmAction(v
+      ? { title: 'Turn the AI intent layer on?', body: 'Free-form messages from customers who opted in will be read by the configured model.', confirmLabel: 'Turn on' }
+      : { title: 'Turn the AI intent layer off for everyone?', body: 'Every conversation falls back to keywords and numbered menus until it is switched back on.', confirmLabel: 'Turn off', danger: true });
+    if (!ok) return;
     try { await ZAPI.aiGlobal(v); toast('ai_enabled_global = ' + v + ' (audit logged)'); refresh(); }
     catch (e) { toast('⚠ ' + e.message); }
   };
   const on = DB.AI.enabled;
-  const configured = (DB.AI_CFG || {}).configured;
+  const cfgNow = DB.AI_CFG || {};
+  const configured = cfgNow.configured;
+  const providerLabel = ((cfgNow.providers || []).find((p) => p.id === cfgNow.provider) || {}).label;
+  const modelLabel = [providerLabel, cfgNow.model].filter(Boolean).join(' · ');
   // Four scopes gate the AI and only two are knowable from here, so the page
   // says which of those two is blocking rather than leaving an operator to
   // guess why a switch reading ON produces no intents.
@@ -217,11 +255,11 @@ function AiControls({ toast, refresh }) {
       </div>
       <div className="grid-2-1">
         <Card title="Recent parsed intents" sub="Stored on each inbound message" pad={false}>
-          {DB.AI.intents.length ? (
+          {(DB.AI.intents || []).length ? (
             <table className="tbl">
               <thead><tr><th>Number</th><th>Message</th><th>Parsed intent</th><th className="r">When</th></tr></thead>
               <tbody>
-                {DB.AI.intents.map((m, i) => (
+                {(DB.AI.intents || []).map((m, i) => (
                   <tr key={i}>
                     <td className="mono sm">{m.msisdn}</td>
                     <td className="dim">“{m.text}”</td>
@@ -238,7 +276,7 @@ function AiControls({ toast, refresh }) {
             <div className="kill">
               <div>
                 <b>{on ? 'AI intent layer is ON' : 'AI intent layer is OFF'}</b>
-                <p className="dim sm" style={{ margin: '4px 0 0' }}>{on ? 'Free-form text is mapped to intents by Claude (temp 0, tool calling).' : 'Channel is fully menu-driven. Keywords and numbered menus still work.'}</p>
+                <p className="dim sm" style={{ margin: '4px 0 0' }}>{on ? 'Free-form text is mapped to intents by ' + (modelLabel || 'the configured model') + ' through tool calling.' : 'Channel is fully menu-driven. Keywords and numbered menus still work.'}</p>
               </div>
               <Toggle on={on} disabled={!can.ai} label="global AI" onChange={toggle} />
             </div>
@@ -353,10 +391,11 @@ function ModelProviderCard({ toast, refresh }) {
 function Audit({ toast }) {
   const [q, setQ] = useStateB('');
   const [rows, setRows] = useStateB(DB.AUDIT);
-  const refetch = (nq) => ZAPI.load.audit(nq).then(() => setRows(DB.AUDIT)).catch((e) => toast('⚠ ' + e.message));
+  const [search, searching] = useLatestRequest((r) => { DB.AUDIT = r.rows; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
+  const refetch = (nq) => search(() => ZAPI.call('audit', { q: nq }), { debounce: true });
   return (
     <div>
-      <PageHead title="Audit log" sub="Append-only. Every admin action and sensitive event, with before/after." right={<SearchBox value={q} onChange={(v) => { setQ(v); refetch(v); }} placeholder="Search actor, action…" />} />
+      <PageHead title="Audit log" sub="Append-only. Every admin action and sensitive event, with before/after." right={<SearchBox value={q} busy={searching} onChange={(v) => { setQ(v); refetch(v); }} placeholder="Search actor, action…" />} />
       <Card pad={false}>
         {rows.length ? (
           <table className="tbl">
@@ -373,7 +412,7 @@ function Audit({ toast }) {
               ))}
             </tbody>
           </table>
-        ) : <Empty text="No audit entries match." />}
+        ) : <Empty text={q ? 'No audit entries match.' : 'No audit entries yet.'} />}
       </Card>
     </div>
   );
@@ -386,7 +425,7 @@ function SettingRow({ s, toast, refresh }) {
   const [busy, setBusy] = useStateB(false);
   const save = async () => {
     setBusy(true);
-    try { await ZAPI.settingSave(s.key, val); toast(s.key + ' saved (audit logged)'); refresh(); }
+    try { await ZAPI.settingSave(s.key, String(val).trim()); toast(s.key + ' saved (audit logged)'); refresh(); }
     catch (e) { toast('\u26a0 ' + e.message); }
     setBusy(false);
   };
@@ -400,9 +439,10 @@ function SettingRow({ s, toast, refresh }) {
           ? <span className="dim mono sm" title="Hidden — stored encrypted, never shown">••••••••</span>
           : s.editable && can.settings
             ? <span style={{ display: 'flex', gap: 6 }}>
-                <input className="mono sm" value={val} style={{ width: 110 }}
-                       onChange={(e) => setVal(e.target.value)} />
-                <button className="btn ghost sm" disabled={busy || val === s.value} onClick={save}>Save</button>
+                <input className="mono sm" value={val} style={{ width: 110 }} aria-label={s.key}
+                       onChange={(e) => setVal(e.target.value)}
+                       onKeyDown={(e) => { if (e.key === 'Enter' && String(val).trim() !== String(s.value)) save(); }} />
+                <button className="btn ghost sm-btn" disabled={busy || String(val).trim() === String(s.value)} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
               </span>
             : <b className="num">{s.value || '—'}</b>}
       </td>
@@ -427,7 +467,7 @@ function Settings({ toast, refresh }) {
             </tbody>
           </table>
         </Card>
-        <Card title="Team" sub={DB.TEAM.length + ' member(s)'}>
+        <Card title="Team" sub={(DB.TEAM || []).length + ' member(s)'}>
           {DB.TEAM.map((m) => (
             <div key={m.email} className="kv tight">
               <span><b>{m.name}</b> <em className="dim sm">{m.email}</em></span>

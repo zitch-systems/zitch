@@ -1,9 +1,10 @@
-<!DOCTYPE html>
+{% load static %}<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Zitch Admin — Operator Portal</title>
+{% include "portal/_favicon.html" %}
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
 <style>
@@ -188,6 +189,48 @@
     .side{width:64px;} .side-brand span,.side-link{font-size:0;gap:0;} .side-link svg{margin:0 auto;} .side-pill{display:none;}
   }
 
+/* --- console polish (live shell) --- */
+a.side-link{text-decoration:none;}
+.side-link:focus-visible,.btn:focus-visible,.icon-btn:focus-visible,.chip:focus-visible,.convo:focus-visible{outline:2px solid var(--teal);outline-offset:2px;}
+.icon-btn:disabled{opacity:.45;cursor:default;}
+.nav-toggle,.side-scrim{display:none;}
+.updated{white-space:nowrap;}
+.env-pill.busy .dot{animation:zpulse 1s ease-in-out infinite;}
+@keyframes zpulse{50%{opacity:.25;}}
+@keyframes zspin{to{transform:rotate(360deg);}}
+.view-loading{display:flex;align-items:center;gap:10px;color:var(--t3);padding:40px 4px;font-size:14px;}
+.spinner{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--teal);animation:zspin .8s linear infinite;}
+.searchbox.busy{border-color:var(--teal);}
+.searchbox input::-webkit-search-cancel-button{cursor:pointer;}
+.kpi-d.neutral{color:var(--t3);}
+.toast{cursor:pointer;max-width:420px;}
+.toast.error{background:#7A1A12;}
+.toast.error svg{color:#FFB4A9;}
+.modal-veil{justify-content:center;align-items:center;z-index:110;}
+/* The Live/Demo bar (z-index 100) sat over the top of every drawer and hid its title. */
+.drawer-veil{top:var(--modebar-h);}
+.modal{background:#fff;border-radius:14px;padding:22px 22px 18px;width:440px;max-width:calc(100vw - 32px);
+  box-shadow:0 30px 70px -20px rgba(2,52,74,.45);animation:pop .2s ease;}
+.modal .drawer-actions{justify-content:flex-end;margin-top:18px;}
+@media (max-width:720px){
+  .side{position:fixed;left:0;top:var(--modebar-h);height:calc(100vh - var(--modebar-h));width:248px;z-index:90;transform:translateX(-100%);transition:transform .2s ease;}
+  .side .side-brand span,.side .side-link{font-size:inherit;gap:11px;}
+  .side .side-link svg{margin:0;}
+  .shell.nav-open .side{transform:none;}
+  .shell.nav-open .side-scrim{display:block;position:fixed;inset:0;background:rgba(2,52,74,.35);z-index:85;}
+  .nav-toggle{display:inline-flex;}
+  .topbar{padding:0 12px;gap:10px;}
+  .content{padding:18px 14px 60px;}
+  .role-pick,.me-name,.updated{display:none;}
+  .kpi-grid{grid-template-columns:1fr;}
+  .page-head{flex-wrap:wrap;gap:12px;}
+  .searchbox{min-width:0;width:100%;}
+  .card{overflow-x:auto;}
+  .drawer{width:100vw !important;max-width:100vw;}
+  .toasts{left:12px;right:12px;bottom:12px;}
+  .login-card{width:calc(100vw - 32px);}
+}
+
 /* --- live portal: login + state --- */
 .login-veil { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg, #F4F6F8); }
 .login-card { width: 360px; padding: 28px 26px; display: block; }
@@ -251,9 +294,8 @@ body.is-demo::after{content:'';position:fixed;inset:0;border:3px solid #F5B32B;
   </span>
 </div>
 <div id="root"></div>
-<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
-<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
-<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script src="{% static 'portal/vendor/react-18.3.1.production.min.js' %}"></script>
+<script src="{% static 'portal/vendor/react-dom-18.3.1.production.min.js' %}"></script>
 {% if demo %}
 {% comment %}
 Design-handoff bundle: renders entirely from its own fixture data.js, with no
@@ -270,20 +312,9 @@ made a false claim look checkable, so the guarantee is now about sockets, not
 URLs, and portal.tests.DemoBundleTests enforces it against every file listed
 below rather than against a filename.
 {% endcomment %}
-<script src="/static/console/portal/data.js"></script>
-<script type="text/babel" src="/static/console/portal/ui.jsx"></script>
-<script type="text/babel" src="/static/console/portal/views-a.jsx"></script>
-<script type="text/babel" src="/static/console/portal/views-b.jsx"></script>
-<script type="text/babel" src="/static/console/portal/views-c.jsx"></script>
-<script type="text/babel" src="/static/console/portal/portal.jsx"></script>
+<script src="{% static 'portal/build/admin-demo.js' %}"></script>
 {% else %}
-<script src="/static/portal/admin/data.js"></script>
-<script src="/static/portal/admin/api.js"></script>
-<script type="text/babel" src="/static/portal/admin/ui.jsx"></script>
-<script type="text/babel" src="/static/portal/admin/views-a.jsx"></script>
-<script type="text/babel" src="/static/portal/admin/views-b.jsx"></script>
-<script type="text/babel" src="/static/portal/admin/views-c.jsx"></script>
-<script type="text/babel" src="/static/portal/admin/portal.jsx"></script>
+<script src="{% static 'portal/build/admin.js' %}"></script>
 {% endif %}
 <style id="__om-edit-overrides"></style>
 </body>

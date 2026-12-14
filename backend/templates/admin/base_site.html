@@ -1,0 +1,6 @@
+{% extends "admin/base.html" %}
+{% comment %}Django admin chrome: Zitch name and the coil as the tab icon.{% endcomment %}
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | Zitch admin{% endblock %}
+{% block extrahead %}{{ block.super }}{% include "portal/_favicon.html" %}{% endblock %}
+{% block branding %}<div id="site-name"><a href="{% url 'admin:index' %}">Zitch admin</a></div>{% endblock %}
+{% block nav-global %}{% endblock %}

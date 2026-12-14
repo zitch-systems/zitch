@@ -58,7 +58,7 @@ function AdminApp({ me, initialRole, onSignOut }) {
       <div className="shell" data-screen-label={'Admin · ' + view}>
         <aside className="side">
           <div className="side-brand">
-            <img src="/static/console/assets/brand/zitch-ribbon2.png" alt="Zitch" />
+            <img src="/static/portal/assets/brand/zitch-coil-128.png" alt="Zitch" />
             <span>ZITCH <em>Admin</em></span>
           </div>
           <nav className="side-nav">

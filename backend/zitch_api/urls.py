@@ -444,6 +444,16 @@ def readyz(_request):
     return response(True, db=True, cache="not_required")
 
 
+def favicon_ico(_request):
+    """Browsers ask for /favicon.ico on every host, even pages that declare their
+    own icons (and Django admin, JSON responses opened in a tab, etc.). Point it at
+    the coil mark so the tab never shows a blank icon or logs a 404."""
+    from django.http import HttpResponseRedirect
+    from django.templatetags.static import static
+
+    return HttpResponseRedirect(static("portal/assets/brand/favicon.ico"))
+
+
 def robots_txt(_request):
     """Keep the API / operator host out of search engines.
 
@@ -799,6 +809,7 @@ urlpatterns = [
                            ("preflight", preflight_diagnose))
       for p in (path(frag, view), path(frag + "/", view))],
     path("robots.txt", robots_txt),
+    path("favicon.ico", favicon_ico),
     # The diagnostics as a PAGE. Every *-diagnose endpoint needs an Authorization
     # header, which means curl, which means a terminal — so on a deploy whose operator
     # works from a browser and the hosting dashboard (no shell anywhere), all of it was
