@@ -809,7 +809,7 @@ class ConsolePageHardeningTests(TestCase):
         could put code on this page has to come from this deploy."""
         for qs in ("", "?mode=demo"):
             body = Client().get("/portal/" + qs).content.decode()
-            scripts = re.findall(r"<script\b([^>]*)>", body)
+            scripts = re.findall(r"<script\b([^>]*)>", body, re.IGNORECASE)
             self.assertTrue(scripts, qs)
             for attrs in scripts:
                 src = re.search(r'src="([^"]+)"', attrs)
