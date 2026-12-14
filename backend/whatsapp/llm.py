@@ -289,6 +289,32 @@ def call_tools(system: str, user_text: str, tools: list, cfg: dict | None = None
         return None
 
 
+# Newer Claude models changed two request rules the intent call depends on:
+#  - Forced tool choice ("any"/"tool") returns a 400 on these models, so the
+#    call asks for a tool with "auto" plus an instruction in the system prompt.
+_NO_FORCED_TOOL = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1",
+                   "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2")
+#  - These models think by default when `thinking` is left out, and thinking
+#    counts against max_tokens, so a 512-token intent call could be cut off
+#    before the tool call. They accept thinking "disabled" at the default effort.
+_THINKS_BY_DEFAULT = ("claude-sonnet-5", "claude-opus-5", "claude-fable-5",
+                      "claude-mythos-5", "claude-haiku-5-5")
+
+
+def _anthropic_options(model: str, *, max_tokens: int) -> dict:
+    """Request options that keep a short, single-answer call working on the
+    configured Claude model. Unknown/older model ids keep the old request."""
+    m = (model or "").strip().lower()
+    if m in _NO_FORCED_TOOL or any(m.startswith(f"{x}-") for x in _NO_FORCED_TOOL):
+        # Thinking cannot be turned off here; keep it short and leave room.
+        return {"forced_tool": False, "max_tokens": max(max_tokens, 4096),
+                "extra": {"output_config": {"effort": "low"}}}
+    if m in _THINKS_BY_DEFAULT:
+        return {"forced_tool": True, "max_tokens": max_tokens,
+                "extra": {"thinking": {"type": "disabled"}}}
+    return {"forced_tool": True, "max_tokens": max_tokens, "extra": {}}
+
+
 def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict | None:
     import anthropic
 
@@ -299,10 +325,18 @@ def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict
     if cfg["base_url"]:
         kwargs["base_url"] = cfg["base_url"]
     client = anthropic.Anthropic(**kwargs)
+    opts = _anthropic_options(cfg["model"], max_tokens=512)
+    if opts["forced_tool"]:
+        tool_choice = {"type": "any"}
+    else:
+        tool_choice = {"type": "auto"}
+        system = (f"{system}\n\nAlways answer by calling exactly one of the "
+                  "provided tools. Never reply with plain text.")
     resp = client.messages.create(
-        model=cfg["model"], max_tokens=512,
-        system=system, tools=tools, tool_choice={"type": "any"},
+        model=cfg["model"], max_tokens=opts["max_tokens"],
+        system=system, tools=tools, tool_choice=tool_choice,
         messages=[{"role": "user", "content": user_text}],
+        **opts["extra"],
     )
     for block in resp.content:
         if getattr(block, "type", None) == "tool_use":
@@ -467,8 +501,9 @@ def describe_image(data: bytes, mime: str, cfg: dict | None = None) -> str:
             kwargs = {"api_key": cfg["api_key"], "timeout": cfg["timeout"], "max_retries": 0}
             if cfg["base_url"]:
                 kwargs["base_url"] = cfg["base_url"]
+            opts = _anthropic_options(cfg["model"], max_tokens=300)
             resp = anthropic.Anthropic(**kwargs).messages.create(
-                model=cfg["model"], max_tokens=300,
+                model=cfg["model"], max_tokens=opts["max_tokens"], **opts["extra"],
                 messages=[{"role": "user", "content": [
                     {"type": "image",
                      "source": {"type": "base64", "media_type": media_type, "data": b64}},
