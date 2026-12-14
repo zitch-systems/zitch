@@ -25,7 +25,30 @@ def prototype(request):
 DEMO_MODE = "demo"
 
 
+# The console holds an operator's bearer token in localStorage, so a script
+# injected into this page could act as that operator. Since the JSX is compiled
+# ahead of time (scripts/build-admin-portal.cjs) and React is vendored, every
+# script is a same-origin file: no CDN, no in-browser Babel, no eval. The policy
+# can therefore refuse inline and third-party script outright. Inline style
+# attributes are still allowed because the React views use them throughout.
+ADMIN_PORTAL_CSP = "; ".join((
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "object-src 'none'",
+))
+
+
 @require_GET
 def admin_portal(request):
-    return render(request, "portal/admin.html",
-                  {"demo": request.GET.get("mode") == DEMO_MODE})
+    response = render(request, "portal/admin.html",
+                      {"demo": request.GET.get("mode") == DEMO_MODE})
+    response["Content-Security-Policy"] = ADMIN_PORTAL_CSP
+    response["Referrer-Policy"] = "same-origin"
+    return response

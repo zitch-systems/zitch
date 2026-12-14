@@ -15,7 +15,8 @@ function PageHead({ title, sub, right }) {
 function Overview({ toast }) {
   const s = D.SUMMARY;
   if (!s) return <Empty text="Loading overview…" />;
-  const series = D.VOLUME_14D.length ? D.VOLUME_14D : [0];
+  const series = (D.VOLUME_14D || []).length ? D.VOLUME_14D : [0];
+  const latest = s.latest || [];
   const max = Math.max(...series, 1);
   const today = new Date().toLocaleDateString('en-NG', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const xlab = (i) => new Date(Date.now() - (13 - i) * 86400000).toLocaleDateString('en-NG', { month: 'short', day: 'numeric' });
@@ -23,9 +24,9 @@ function Overview({ toast }) {
     <div>
       <PageHead title="Overview" sub={today + ' — live from the ledger.'} />
       <div className="kpi-grid">
-        <Kpi icon="users" label="Registered users" value={s.users.toLocaleString()} delta={s.users_month + ' this month'} />
+        <Kpi icon="users" label="Registered users" value={(s.users || 0).toLocaleString()} delta={s.users_month + ' this month'} />
         <Kpi icon="txns" label="All-time volume" value={D.fmtM(s.volume_all)} delta={D.fmtM(s.volume_week) + ' this week'} />
-        <Kpi icon="chat" label="Linked WhatsApp numbers" value={s.wa_linked.toLocaleString()} delta={s.users ? (100 * s.wa_linked / s.users).toFixed(1) + '% of users' : '—'} />
+        <Kpi icon="chat" label="Linked WhatsApp numbers" value={(s.wa_linked || 0).toLocaleString()} delta={s.users ? (100 * s.wa_linked / s.users).toFixed(1) + '% of users' : '—'} />
         <Kpi icon="fx" label="FX converted (30d)" value={D.fmtM(s.fx_30d)} />
       </div>
       <div className="grid-2-1">
@@ -41,7 +42,7 @@ function Overview({ toast }) {
         </Card>
         <Card title="Provider health" sub="Live integrations">
           <div className="prov-list">
-            {D.PROVIDERS.map((p) => (
+            {(D.PROVIDERS || []).map((p) => (
               <div key={p.name} className="prov-row">
                 <div><div className="prov-name">{p.name}</div><div className="prov-role">{p.role}</div></div>
                 <div style={{ textAlign: 'right' }}><Badge v={p.status} /><div className="prov-up num">{p.uptime}</div></div>
@@ -51,7 +52,7 @@ function Overview({ toast }) {
         </Card>
       </div>
       <Card title="Latest transactions" sub="Across app and WhatsApp" pad={false}>
-        {s.latest.length ? <TxnTable rows={s.latest} compact /> : <Empty text="No transactions yet." />}
+        {latest.length ? <TxnTable rows={latest} compact /> : <Empty text="No transactions yet." />}
       </Card>
     </div>
   );
@@ -243,8 +244,10 @@ function Transactions({ toast, refresh }) {
   const moneyApprovals = (D.APPROVALS || [])
     .filter((r) => r.action !== 'whatsapp.broadcast');
   const TYPES = ['all', 'transfer', 'fx', 'fund', 'airtime', 'data', 'electricity', 'cable'];
-  const refetch = (nq, ntype) => ZAPI.load.txns(nq, ntype, false).then(() => setRows(D.TXNS)).catch((e) => toast('⚠ ' + e.message));
+  const [search, searching] = useLatestRequest((r) => { D.TXNS = r.rows; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
+  const refetch = (nq, ntype, debounce) => search(() => ZAPI.call('transactions', { q: nq, type: ntype }), { debounce });
   const requery = async () => {
+    if (!sel) return;
     try {
       const r = await ZAPI.txnRequery(sel.id);
       toast(sel.id + ' requeried — now ' + r.status + ' (audit logged)');
@@ -252,6 +255,10 @@ function Transactions({ toast, refresh }) {
     } catch (e) { toast('⚠ ' + e.message); }
   };
   const decideApproval = async (row, approve) => {
+    const ok = await confirmAction(approve
+      ? { title: 'Approve request #' + row.id + '?', body: 'This executes the held money action (' + row.action + ') now. It cannot be undone from the console.', confirmLabel: 'Approve and execute' }
+      : { title: 'Reject request #' + row.id + '?', body: 'The request is closed and nothing is executed.', confirmLabel: 'Reject', danger: true });
+    if (!ok) return;
     setApprovalBusy(true);
     try {
       const result = await ZAPI.approvalDecide(
@@ -272,12 +279,12 @@ function Transactions({ toast, refresh }) {
   };
   return (
     <div>
-      <PageHead title="Transactions" sub={rows.length + ' shown'} right={<SearchBox value={q} onChange={(v) => { setQ(v); refetch(v, type); }} placeholder="Search reference, user…" />} />
+      <PageHead title="Transactions" sub={rows.length + ' shown'} right={<SearchBox value={q} busy={searching} onChange={(v) => { setQ(v); refetch(v, type, true); }} placeholder="Search reference, user…" />} />
       <div className="chips">
         {TYPES.map((t) => <button key={t} className={'chip' + (type === t ? ' on' : '')} onClick={() => { setType(t); refetch(q, t); }}>{t === 'fx' ? 'FX' : t[0].toUpperCase() + t.slice(1)}</button>)}
       </div>
       <Card pad={false}>
-        {rows.length ? <TxnTable rows={rows} onRow={setSel} /> : <Empty text="No transactions match." />}
+        {rows.length ? <TxnTable rows={rows} onRow={setSel} /> : <Empty text={q || type !== 'all' ? 'No transactions match.' : 'No transactions yet.'} />}
       </Card>
       {can.money && <MoneyReviews toast={toast} refresh={refresh} />}
       {can.money && <div style={{ marginTop: 16 }}>
@@ -342,8 +349,15 @@ function Users({ toast }) {
   const [sel, setSel] = useState(null);
   const [rows, setRows] = useState(D.USERS);
   const KYC_LABEL = { face: 'Tier 3 · Face', nin: 'Tier 2 · NIN', bvn: 'Tier 1 · BVN', pending: 'Pending' };
-  const refetch = (nq) => ZAPI.load.users(nq).then(() => setRows(D.USERS)).catch((e) => toast('⚠ ' + e.message));
+  const [search, searching] = useLatestRequest((r) => { D.USERS = r.rows; D.USERS_TOTAL = r.total; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
+  const refetch = (nq, debounce) => search(() => ZAPI.call('users', { q: nq }), { debounce });
+  const CONFIRM = {
+    freeze: { title: 'Freeze this account?', body: 'The customer is signed out everywhere and cannot move money until someone unfreezes the account.', confirmLabel: 'Freeze account', danger: true },
+    unfreeze: { title: 'Unfreeze this account?', body: 'The customer can sign in and move money again.', confirmLabel: 'Unfreeze' },
+    ai_on: { title: 'Turn smart replies on?', body: 'Free-form messages from this customer will be read by the AI model. Only do this if the customer asked for it.', confirmLabel: 'Turn AI on' },
+  };
   const act = async (action, label) => {
+    if (CONFIRM[action] && !(await confirmAction({ ...CONFIRM[action], title: CONFIRM[action].title.replace('this account', sel.name + "'s account") }))) return;
     try {
       await ZAPI.userAction(sel.id, action);
       toast(sel.name + ' ' + label + ' (audit logged)');
@@ -352,7 +366,7 @@ function Users({ toast }) {
   };
   return (
     <div>
-      <PageHead title="Users & KYC" sub={D.USERS_TOTAL.toLocaleString() + ' users · ' + rows.length + ' shown'} right={<SearchBox value={q} onChange={(v) => { setQ(v); refetch(v); }} placeholder="Search name, phone, email…" />} />
+      <PageHead title="Users & KYC" sub={(D.USERS_TOTAL || 0).toLocaleString() + ' users · ' + rows.length + ' shown'} right={<SearchBox value={q} busy={searching} onChange={(v) => { setQ(v); refetch(v, true); }} placeholder="Search name, phone, email…" />} />
       <Card pad={false}>
         {rows.length ? (
           <table className="tbl">
@@ -360,29 +374,29 @@ function Users({ toast }) {
             <tbody>
               {rows.map((u) => (
                 <tr key={u.id} className="click" onClick={() => setSel(u)}>
-                  <td><div className="u-cell"><span className="avatar">{u.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</span><div><b>{u.name}</b><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
+                  <td><div className="u-cell"><span className="avatar">{initials(u.name)}</span><div><b>{u.name}</b><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
                   <td className="dim">{u.phone}<div className="sm">{u.email}</div></td>
-                  <td><Badge v={u.kyc}>{KYC_LABEL[u.kyc]}</Badge></td>
+                  <td><Badge v={u.kyc}>{KYC_LABEL[u.kyc] || u.kyc}</Badge></td>
                   <td><Badge v={u.wa === 'active' ? 'whatsapp' : u.wa}>{u.wa === 'active' ? 'linked' : u.wa}</Badge></td>
-                  <td className="r num">{D.fmtN(u.wallets.NGN || 0, 'NGN')}</td>
+                  <td className="r num">{D.fmtN((u.wallets || {}).NGN || 0, 'NGN')}</td>
                   <td><Badge v={u.status} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
-        ) : <Empty text="No users match." />}
+        ) : <Empty text={q ? 'No users match “' + q + '”.' : 'No users yet.'} />}
       </Card>
       <Drawer open={!!sel} onClose={() => setSel(null)} title={sel ? sel.name : ''}>
         {sel && (
           <div>
-            <div className="kv"><span>KYC level</span><Badge v={sel.kyc}>{KYC_LABEL[sel.kyc]}</Badge></div>
+            <div className="kv"><span>KYC level</span><Badge v={sel.kyc}>{KYC_LABEL[sel.kyc] || sel.kyc}</Badge></div>
             <div className="kv"><span>Tier</span><b>Tier {sel.tier}</b></div>
             <div className="kv"><span>Account status</span><Badge v={sel.status} /></div>
             <div className="kv"><span>WhatsApp</span><b>{sel.wa === 'active' ? 'Linked · AI ' + (sel.aiEnabled ? 'on' : 'off') : sel.wa}</b></div>
             <div className="kv"><span>Marketing opt-in</span><b>{sel.marketingOptIn ? 'Yes' : 'No'}</b></div>
             <h4 className="drawer-sec">Currency wallets</h4>
             <div className="wallets">
-              {Object.entries(sel.wallets).map(([c, v]) => (
+              {Object.entries(sel.wallets || {}).map(([c, v]) => (
                 <div key={c} className={'wallet' + (v > 0 ? '' : ' zero')}><span>{c}</span><b className="num">{D.fmtN(v, c)}</b></div>
               ))}
             </div>
@@ -414,10 +428,12 @@ function Fx({ toast, refresh }) {
   const { can } = useRole();
   const [margin, setMargin] = useState(D.FX.margin);
   const applyMargin = async () => {
+    if (!(await confirmAction({ title: 'Set the FX margin to ' + margin + ' bps?', body: 'Every new customer quote uses this margin immediately (currently ' + D.FX.margin + ' bps).', confirmLabel: 'Apply margin' }))) return;
     try { await ZAPI.fxMargin(margin); toast('fx_margin_bps set to ' + margin + ' (audit logged)'); refresh(); }
     catch (e) { toast('⚠ ' + e.message); }
   };
   const setCorridor = async (pair, v) => {
+    if (!v && !(await confirmAction({ title: 'Pause ' + pair + ' settlement?', body: 'Customers can still see quotes but conversions in this corridor will be refused until it is enabled again.', confirmLabel: 'Pause corridor', danger: true }))) return;
     try { await ZAPI.fxCorridor(pair.split('/')[1], v); toast(pair + ' settlement ' + (v ? 'enabled' : 'paused') + ' (audit logged)'); refresh(); }
     catch (e) { toast('⚠ ' + e.message); }
   };
@@ -432,7 +448,7 @@ function Fx({ toast, refresh }) {
             <tbody>
               {D.FX.rates.map((r) => (
                 <tr key={r.pair}>
-                  <td><b>{FLAGS[r.pair]} {r.pair}</b>{r.pair === 'NGN/CNY' && <div className="sm dim">Quote/display only — settlement blocked</div>}</td>
+                  <td><b>{FLAGS[r.pair] || ''} {r.pair}</b>{r.pair === 'NGN/CNY' && <div className="sm dim">Quote/display only — settlement blocked</div>}</td>
                   <td className="r num">{r.provider ? '₦' + r.provider.toLocaleString('en-NG', { minimumFractionDigits: 2 }) : '—'}</td>
                   <td className="r num"><b>{r.customer ? '₦' + r.customer.toLocaleString('en-NG', { minimumFractionDigits: 2 }) : '—'}</b></td>
                   <td className="r num">{r.vol24 ? D.fmtN(r.vol24, 'NGN') : '—'}</td>

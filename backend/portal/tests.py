@@ -4,7 +4,9 @@ The portal is the money-control surface, so the tests pin the gates: non-staff
 can never log in, read_only can read but not mutate, every mutation lands in
 the audit log, and the FX corridor pause actually stops quotes.
 """
+import hashlib
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -614,8 +616,8 @@ class WebPagesTests(TestCase):
         """The default must never be the mock. /portal/ with no query string is
         what an operator reaches from a bookmark, so it has to be the live one."""
         body = Client().get("/portal/").content
-        self.assertIn(b"/static/portal/admin/api.js", body)
-        self.assertIn(b"/static/portal/admin/portal.jsx", body)
+        self.assertIn(b"/static/portal/build/admin.js", body)
+        self.assertNotIn(b"/static/portal/build/admin-demo.js", body)
         self.assertNotIn(b"/static/console/portal/", body)
         self.assertIn(self.LIVE_BODY, body)
         self.assertIn(self.LIVE_BAR, body)
@@ -631,9 +633,9 @@ class WebPagesTests(TestCase):
         below is what actually holds that line; this one holds the wiring.
         """
         body = Client().get("/portal/?mode=demo").content
-        self.assertIn(b"/static/console/portal/portal.jsx", body)
-        self.assertNotIn(b"/static/portal/admin/api.js", body)
-        self.assertNotIn(b"/static/portal/admin/portal.jsx", body)
+        self.assertIn(b"/static/portal/build/admin-demo.js", body)
+        self.assertNotIn(b"/static/portal/build/admin.js", body)
+        self.assertNotIn(b"/static/portal/admin/", body)
 
     def test_demo_mode_is_flagged_in_the_markup(self):
         """Two portals that looked identical was the whole problem. Pin the
@@ -648,7 +650,7 @@ class WebPagesTests(TestCase):
         link, ?mode=live — serves the real portal rather than fixtures."""
         for qs in ("?mode=", "?mode=live", "?mode=DEMO", "?mode=demo2", "?other=demo"):
             body = Client().get("/portal/" + qs).content
-            self.assertIn(b"/static/portal/admin/api.js", body, qs)
+            self.assertIn(b"/static/portal/build/admin.js", body, qs)
             self.assertIn(self.LIVE_BODY, body, qs)
 
     def test_no_template_syntax_leaks_into_either_page(self):
@@ -767,7 +769,9 @@ class DemoBundleTests(SimpleTestCase):
         )
 
     def test_demo_bundle_has_no_network_primitive(self):
-        for path in self.sources(self.DEMO):
+        # The browser runs the compiled file, not the sources, so check both.
+        built = Path(__file__).resolve().parent / "static" / "portal" / "build" / "admin-demo.js"
+        for path in self.sources(self.DEMO) + [built]:
             src = path.read_text(encoding="utf-8")
             for token in self.NETWORK:
                 self.assertNotIn(token, src, f"{path.name} can reach the network via {token!r}")
@@ -794,6 +798,128 @@ class DemoBundleTests(SimpleTestCase):
         they forbid has to exist next door, or they prove nothing about
         isolation — an empty or renamed folder would satisfy them too."""
         self.assertIn("fetch(", (self.LIVE / "api.js").read_text(encoding="utf-8"))
+
+
+class ConsolePageHardeningTests(TestCase):
+    """The console keeps an operator's bearer token in the browser, so the page
+    itself is part of the security boundary."""
+
+    def test_every_script_is_a_same_origin_file(self):
+        """No CDN React, no in-browser Babel, no inline script: anything that
+        could put code on this page has to come from this deploy."""
+        for qs in ("", "?mode=demo"):
+            body = Client().get("/portal/" + qs).content.decode()
+            scripts = re.findall(r"<script\b([^>]*)>", body, re.IGNORECASE)
+            self.assertTrue(scripts, qs)
+            for attrs in scripts:
+                src = re.search(r'src="([^"]+)"', attrs)
+                self.assertIsNotNone(src, f"inline script on /portal/{qs}")
+                self.assertTrue(src.group(1).startswith("/static/"), src.group(1))
+            self.assertNotIn("text/babel", body)
+            self.assertNotIn("unpkg.com", body)
+
+    def test_content_security_policy_refuses_foreign_and_inline_script(self):
+        for qs in ("", "?mode=demo"):
+            response = Client().get("/portal/" + qs)
+            csp = response["Content-Security-Policy"]
+            directives = dict(d.strip().split(" ", 1) for d in csp.split(";"))
+            self.assertEqual(directives["script-src"], "'self'")
+            self.assertEqual(directives["connect-src"], "'self'")
+            self.assertEqual(directives["frame-ancestors"], "'none'")
+            self.assertEqual(directives["object-src"], "'none'")
+            self.assertNotIn("unsafe-eval", csp)
+
+    def test_vendored_react_and_built_bundles_exist(self):
+        static = Path(__file__).resolve().parent / "static" / "portal"
+        for rel in ("vendor/react-18.3.1.production.min.js", "vendor/react-dom-18.3.1.production.min.js",
+                    "build/admin.js", "build/admin-demo.js"):
+            self.assertTrue((static / rel).is_file(), rel)
+
+    def test_console_has_the_coil_as_its_tab_icon(self):
+        body = Client().get("/portal/").content
+        self.assertIn(b'rel="icon"', body)
+        self.assertIn(b"portal/assets/brand/favicon-32.png", body)
+        self.assertIn(b'rel="apple-touch-icon"', body)
+
+    def test_root_favicon_points_at_the_coil(self):
+        response = Client().get("/favicon.ico")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].endswith("portal/assets/brand/favicon.ico"))
+        brand = Path(__file__).resolve().parent / "static" / "portal" / "assets" / "brand"
+        self.assertTrue((brand / "favicon.ico").is_file())
+
+
+class ConsoleRoutesExistTests(SimpleTestCase):
+    """Every endpoint the live console calls must resolve. The console asked
+    for approvals/list and approvals/decide while the server only ever had
+    approvals/ and approvals-decide/, so the Transactions and Broadcasts pages
+    could not list or decide a single maker/checker request, and no test saw
+    it because nothing compared the client's paths with the URLconf."""
+
+    LIVE = Path(__file__).resolve().parent / "static" / "portal" / "admin"
+
+    def paths(self, pattern):
+        found = set()
+        for path in self.LIVE.iterdir():
+            if path.suffix in (".js", ".jsx"):
+                found.update(re.findall(pattern, path.read_text(encoding="utf-8")))
+        return found
+
+    def test_every_ops_call_resolves(self):
+        from django.urls import Resolver404, resolve
+        ops = self.paths(r"\bcall\('([a-z0-9/-]+)'")
+        whatsapp = self.paths(r"\bopsCall\('([a-z0-9/-]+)'")
+        self.assertIn("approvals", ops)
+        self.assertIn("handover", whatsapp)
+        for prefix, names in (("/api/ops/", ops), ("/api/whatsapp/ops/", whatsapp)):
+            for name in sorted(names):
+                url = prefix + name + "/"
+                try:
+                    resolve(url)
+                except Resolver404:
+                    self.fail(f"the console calls {url}, which does not exist")
+
+
+class BuiltBundleTests(SimpleTestCase):
+    """The console runs the precompiled files under static/portal/build/. Edit a
+    .jsx source without rebuilding and production silently keeps the old code,
+    so the bundle header records a digest of its sources and this recomputes it.
+    Fix a failure with:  node scripts/build-admin-portal.cjs
+    """
+
+    BACKEND = Path(__file__).resolve().parent.parent
+    BUILD = Path(__file__).resolve().parent / "static" / "portal" / "build"
+
+    @staticmethod
+    def digest(backend, rels):
+        # Must match digest() in scripts/build-admin-portal.cjs.
+        h = hashlib.sha256()
+        for rel in rels:
+            h.update(rel.encode())
+            h.update(b"\0")
+            h.update((backend / rel).read_bytes())
+            h.update(b"\0")
+        return h.hexdigest()
+
+    def test_bundles_match_their_sources(self):
+        for name in ("admin.js", "admin-demo.js"):
+            head = (self.BUILD / name).read_text(encoding="utf-8")[:2000]
+            rels = re.search(r"\* sources: (.+)\n", head).group(1).split()
+            recorded = re.search(r"\* sources-sha256: ([0-9a-f]{64})", head).group(1)
+            self.assertTrue(rels, name)
+            self.assertEqual(
+                self.digest(self.BACKEND, rels), recorded,
+                f"{name} is stale: run `node scripts/build-admin-portal.cjs` and commit the result",
+            )
+
+    def test_live_bundle_lists_every_live_source(self):
+        """A new view file that the build script does not know about would be
+        left out of the bundle and its components would be undefined."""
+        head = (self.BUILD / "admin.js").read_text(encoding="utf-8")[:2000]
+        rels = set(re.search(r"\* sources: (.+)\n", head).group(1).split())
+        live = Path(__file__).resolve().parent / "static" / "portal" / "admin"
+        on_disk = {f"portal/static/portal/admin/{p.name}" for p in live.iterdir() if p.suffix in (".js", ".jsx")}
+        self.assertEqual(rels, on_disk)
 
 
 class DiagnosticsPageTests(TestCase):

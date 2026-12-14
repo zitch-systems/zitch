@@ -2,17 +2,43 @@
 // call is POST JSON with a Bearer header, mirroring the app's auth scheme).
 window.ZAPI = (function () {
   const D = window.ZADM;
-  let token = localStorage.getItem('zops_token') || '';
-  let me = JSON.parse(localStorage.getItem('zops_me') || 'null');
+  // Storage can throw (private mode, blocked site data) and a hand-edited or
+  // truncated zops_me used to crash the whole console before it rendered.
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* session-only */ } },
+    del(key) { try { localStorage.removeItem(key); } catch (e) { /* nothing stored */ } },
+  };
+  let token = store.get('zops_token') || '';
+  let me = null;
+  try { me = JSON.parse(store.get('zops_me') || 'null'); } catch (e) { me = null; }
+  if (token && !me) { token = ''; store.del('zops_token'); }
+
+  async function send(url, body) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        body: JSON.stringify(body || {}),
+      });
+    } catch (e) {
+      const error = new Error('Network error — check your connection and try again');
+      error.code = 'network';
+      throw error;
+    }
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  }
 
   async function call(path, body) {
-    const res = await fetch('/api/ops/' + path + '/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-      body: JSON.stringify(body || {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && path !== 'login') logout();
+    const { res, data } = await send('/api/ops/' + path + '/', body);
+    if (res.status === 401 && path !== 'login') {
+      logout('expired');
+      const error = new Error(data.message || 'Session expired — sign in again');
+      error.code = 'unauthorized';
+      throw error;
+    }
     if (!res.ok) {
       const error = new Error(data.message || ('Request failed (' + res.status + ')'));
       error.code = data.code;
@@ -25,11 +51,15 @@ window.ZAPI = (function () {
     const data = await call('login', { identifier, password, code });
     token = data.token;
     me = { role: data.role, caps: data.caps, name: data.name, email: data.email };
-    localStorage.setItem('zops_token', token);
-    localStorage.setItem('zops_me', JSON.stringify(me));
+    store.set('zops_token', token);
+    store.set('zops_me', JSON.stringify(me));
     return me;
   }
-  function logout() {
+  // reason: 'manual' (sign-out button) or 'expired' (a 401 from any call). The
+  // shell listens for the event so an expired session returns to the sign-in
+  // screen instead of leaving a signed-in UI whose every action fails.
+  function logout(reason) {
+    const hadSession = !!token;
     // Revoke the token server-side (best-effort, fire-and-forget) — clearing
     // localStorage alone left the admin-scoped token valid until its TTL.
     if (token) {
@@ -40,8 +70,11 @@ window.ZAPI = (function () {
       }).catch(() => {});
     }
     token = ''; me = null;
-    localStorage.removeItem('zops_token');
-    localStorage.removeItem('zops_me');
+    store.del('zops_token');
+    store.del('zops_me');
+    if (hadSession) {
+      window.dispatchEvent(new CustomEvent('zops:logout', { detail: { reason: reason || 'manual' } }));
+    }
   }
 
   // ---- section loaders: fetch -> mutate ZADM in place -------------------- //
@@ -63,7 +96,7 @@ window.ZAPI = (function () {
         return;
       }
       const [approvals, reversals, cards, funding] = await Promise.all([
-        call('approvals/list', { status: 'pending' }),
+        call('approvals', { status: 'pending' }),
         call('txn/reversal-cases'),
         call('txn/card-funding-cases'),
         call('txn/funding-review-cases'),
@@ -78,7 +111,7 @@ window.ZAPI = (function () {
     },
     inbox: async () => { D.CONVOS = (await call('inbox')).rows; },
     broadcasts: async () => {
-      const [r, a] = await Promise.all([call('broadcasts'), call('approvals/list', { status: 'pending' })]);
+      const [r, a] = await Promise.all([call('broadcasts'), call('approvals', { status: 'pending' })]);
       D.BROADCASTS = r.rows; D.BC_META = { opted_in: r.opted_in, linked: r.linked };
       D.APPROVALS = a.rows;
     },
@@ -141,18 +174,13 @@ window.ZAPI = (function () {
     returnBot: (msisdn) => opsCall('return-to-bot', { msisdn }),
     reply: (msisdn, text) => opsCall('reply', { msisdn, text }),
     broadcast: (template_name, category) => opsCall('broadcast', { template_name, category }),
-    approvalDecide: (id, approve, note) => call('approvals/decide', { id, approve, note: note || '' }),
+    approvalDecide: (id, approve, note) => call('approvals-decide', { id, approve, note: note || '' }),
   };
   async function opsCall(path, body) {
-    const res = await fetch('/api/whatsapp/ops/' + path + '/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify(body || {}),
-    });
-    const data = await res.json().catch(() => ({}));
+    const { res, data } = await send('/api/whatsapp/ops/' + path + '/', body);
     // Same expiry handling as call(): drop the dead session instead of leaving
     // the UI signed-in with every WhatsApp action failing opaquely.
-    if (res.status === 401) { logout(); throw new Error(data.message || 'Session expired — sign in again'); }
+    if (res.status === 401) { logout('expired'); throw new Error(data.message || 'Session expired — sign in again'); }
     if (!res.ok) throw new Error(data.message || 'Request failed');
     return data;
   }
