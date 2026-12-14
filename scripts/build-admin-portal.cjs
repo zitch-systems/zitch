@@ -38,8 +38,14 @@ const BUNDLES = [
 
 function sourcesOf(bundle) {
   const dir = path.join(ROOT, bundle.dir);
-  return ORDER.filter((f) => fs.existsSync(path.join(dir, f)))
-    .map((f) => ({ file: f, rel: `${bundle.dir}/${f}`, text: fs.readFileSync(path.join(dir, f), 'utf8') }));
+  return ORDER.map((f) => ({ file: f, rel: `${bundle.dir}/${f}`, text: readIfPresent(path.join(dir, f)) }))
+    .filter((s) => s.text !== null);
+}
+
+// Read in one step rather than exists-then-read, so the file checked is the
+// file read. Returns null only when it is absent.
+function readIfPresent(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
 
 // Must match portal/tests.py::BuiltBundleTests.digest.
@@ -108,7 +114,7 @@ let stale = 0;
 for (const bundle of BUNDLES) {
   const out = path.join(ROOT, bundle.out);
   const next = build(bundle);
-  const prev = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
+  const prev = readIfPresent(out) || '';
   if (check) {
     if (prev !== next) { console.error(`stale: ${bundle.out}`); stale += 1; }
     continue;
