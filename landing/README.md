@@ -32,13 +32,16 @@ What is on the landing page:
 > The previous VTU / bill-payment landing was replaced by this page. It is in git history:
 > `git show d07a767:landing/index.html`. The older banking landing is still in `../landing-legacy/`.
 
-> **Before relying on the page commercially:** the App Store / Google Play badges and the
-> "Chat on WhatsApp" buttons point at on-page anchors until real store listings and the bot's
-> `wa.me` link are supplied.
+> **WhatsApp:** every "Chat with Zitch / Chat on WhatsApp / Link your WhatsApp / Bank on WhatsApp"
+> button opens the banking bot at `https://wa.me/2349062831750?text=Hi` (+234 906 283 1750, the
+> Meta Cloud API number — same as `BANK_WHATSAPP` in `components/configFiles/links.ts`).
+> Human support stays on +234 816 693 8327 (`SUPPORT_WHATSAPP`).
 
-> **⚠️ Legal placeholders:** the Terms and Privacy pages carry `class="ph"` placeholders
-> (legal entity, RC number, registered address, support/phone). Grep for `class="ph"` and
-> replace every one with the real business details before shipping.
+> **Still to do:** the App Store / Google Play badges point at the on-page `#cta` anchor until the
+> real store listings are supplied.
+
+> **Legal details:** Terms and Privacy name the operator as Zitch Technologies Ltd (RC 6920451),
+> 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel confirm the wording before relying on it.
 
 `prototype.html` + `app/` + `shared.jsx` remain the interactive app prototype (served at
 `/prototype.html`), independent of the marketing pages.
