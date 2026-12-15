@@ -169,6 +169,7 @@ window.ZAPI = (function () {
     settingSave: (key, value) => call('setting-save', { key, value }),
     aiConfigSave: (cfg) => call('ai-config-save', cfg),
     aiTest: () => call('ai-test'),
+    aiVoiceSave: (cfg) => call('ai-voice-save', cfg),
     // the three conversation actions live on the WhatsApp app's ops routes
     handover: (msisdn) => opsCall('handover', { msisdn }),
     returnBot: (msisdn) => opsCall('return-to-bot', { msisdn }),

@@ -166,8 +166,13 @@ class TranscribeCapabilityTests(TestCase):
         from whatsapp import llm
 
         for provider in ("openai", "groq"):
-            with patch("whatsapp.llm.active_config", return_value={"provider": provider}):
+            cfg = {"provider": provider, "api_key": "k",
+                   "base_url": llm.PROVIDERS[provider]["base_url"]}
+            with patch("whatsapp.llm.active_config", return_value=cfg):
                 self.assertTrue(llm.transcribes(), provider)
+            # A provider with speech-to-text but no key cannot hear anything.
+            with patch("whatsapp.llm.active_config", return_value={**cfg, "api_key": ""}):
+                self.assertFalse(llm.transcribes(), provider)
 
 
 class ReactionTests(TestCase):

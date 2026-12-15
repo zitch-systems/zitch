@@ -383,7 +383,70 @@ function ModelProviderCard({ toast, refresh }) {
         <Icon name="lock" size={13} /> Not configured — the channel is fully deterministic until a key is saved.
       </p>}
       {!can.settings && <p className="rbac-note"><Icon name="lock" size={13} /> Super admin only.</p>}
+      <VoiceNotes cfg={cfg} can={can} toast={toast} refresh={refresh} />
     </Card>
+  );
+}
+
+// Voice notes need speech-to-text. OpenAI and Groq have it; Claude does not, so
+// a Claude line gets a second, voice-only key here.
+function VoiceNotes({ cfg, can, toast, refresh }) {
+  const [vProvider, setVProvider] = useStateB(cfg.voice_provider || 'groq');
+  const [vKey, setVKey] = useStateB('');
+  const [vBusy, setVBusy] = useStateB(false);
+  const vSpec = (cfg.voice_providers || []).find((p) => p.id === vProvider) || {};
+  const saveVoice = async (off) => {
+    if (off && !(await confirmAction({ title: 'Turn voice notes off?',
+      body: 'Customers who send a voice note will be asked to type instead.', confirmLabel: 'Turn off', danger: true }))) return;
+    setVBusy(true);
+    try {
+      const body = { provider: off ? '' : vProvider };
+      if (!off && vKey) body.api_key = vKey;
+      const r = await ZAPI.aiVoiceSave(body);
+      setVKey('');
+      toast(r.voice_on ? `Voice notes on via ${r.voice_label} (audit logged)` : 'Voice notes off (audit logged)');
+      refresh();
+    } catch (e) { toast('⚠ ' + e.message); }
+    setVBusy(false);
+  };
+  return (
+    <div style={{ borderTop: '1px solid var(--line)', marginTop: 16, paddingTop: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <b>Voice notes</b>
+        <Badge v={cfg.voice_on ? 'active' : 'paused'}>{cfg.voice_on ? `On · ${cfg.voice_label}` : 'Off'}</Badge>
+      </div>
+      {cfg.voice_via_main ? (
+        <p className="dim sm" style={{ margin: '6px 0 0' }}>Transcribed by the provider above.</p>
+      ) : (
+        <>
+          <p className="dim sm" style={{ margin: '6px 0 10px' }}>
+            The provider above can't listen to audio. Add a speech-to-text key so customers can send voice notes.
+          </p>
+          <div className="form-rows">
+            <label className="fr">
+              <span>Speech-to-text</span>
+              <select value={vProvider} disabled={!can.settings} onChange={(e) => setVProvider(e.target.value)}>
+                {(cfg.voice_providers || []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </select>
+            </label>
+            <label className="fr">
+              <span>API key</span>
+              <input type="password" value={vKey} disabled={!can.settings} autoComplete="new-password"
+                     placeholder={cfg.voice_key_masked && cfg.voice_provider === vProvider ? `${cfg.voice_key_masked} — leave blank to keep` : 'paste the speech-to-text key'}
+                     onChange={(e) => setVKey(e.target.value)} />
+            </label>
+          </div>
+          <p className="dim sm" style={{ margin: '8px 0 0' }}>
+            Stored encrypted.
+            {vSpec.key_url ? <> <a href={vSpec.key_url} target="_blank" rel="noreferrer noopener">Get a key ↗</a></> : null}
+          </p>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button className="btn" disabled={!can.settings || vBusy} onClick={() => saveVoice(false)}>Save voice key</button>
+            {cfg.voice_provider && <button className="btn ghost" disabled={!can.settings || vBusy} onClick={() => saveVoice(true)}>Turn off</button>}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -37,6 +37,7 @@ urlpatterns = [
     path("ai-config/", views.ai_config),
     path("ai-config-save/", views.ai_config_save),
     path("ai-test/", views.ai_test),
+    path("ai-voice-save/", views.ai_voice_save),
     path("django-admin/", views.django_admin),
     path("audit/", views.audit),
     path("recon/", views.recon),

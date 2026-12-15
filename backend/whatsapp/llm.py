@@ -98,6 +98,10 @@ K_PROVIDER = "llm_provider"
 K_MODEL = "llm_model"
 K_KEY = "llm_api_key_enc"
 K_BASE_URL = "llm_base_url"
+#: Speech-to-text for voice notes when the main provider has none (Claude reads
+#: text and images, not audio). A second provider with its own encrypted key.
+K_VOICE_PROVIDER = "llm_voice_provider"
+K_VOICE_KEY = "llm_voice_api_key_enc"
 
 
 def custom_endpoint_allowed() -> bool:
@@ -172,22 +176,22 @@ def _fernet():
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
-def set_api_key(raw: str) -> None:
+def set_api_key(raw: str, setting: str = K_KEY) -> None:
     from .models import SystemSetting
 
     raw = (raw or "").strip()
     if not raw:
-        SystemSetting.set(K_KEY, "")
+        SystemSetting.set(setting, "")
         return
-    SystemSetting.set(K_KEY, _fernet().encrypt(raw.encode()).decode())
+    SystemSetting.set(setting, _fernet().encrypt(raw.encode()).decode())
 
 
-def stored_api_key() -> str:
+def stored_api_key(setting: str = K_KEY) -> str:
     """The decrypted stored key, or "" if absent/undecryptable. Never send this
     to a client — use `masked_key` for display."""
     from .models import SystemSetting
 
-    blob = SystemSetting.get(K_KEY, "")
+    blob = SystemSetting.get(setting, "")
     if not blob:
         return ""
     try:
@@ -421,15 +425,58 @@ _TRANSCRIBE_MODELS = {
 }
 
 
-def transcribes() -> bool:
-    """Whether THIS deployment can turn a voice note into words.
+#: Providers that can be set up for voice notes alone.
+VOICE_PROVIDERS = tuple(_TRANSCRIBE_MODELS)
 
-    Anthropic's Messages API takes text and images, not audio, so a Claude-only
-    deployment answers voice notes by asking for text rather than by pretending
-    to have understood one. Reported honestly instead of failing at the call, so
-    the customer gets a sentence they can act on.
+
+def voice_config() -> dict | None:
+    """Who turns voice notes into words, or None when nobody can.
+
+    The main provider does it when it has a speech model (OpenAI, Groq). Claude
+    has none - the Messages API takes text and images, not audio - so a Claude
+    deployment uses the separate voice provider and key saved in the console.
     """
-    return active_config().get("provider") in _TRANSCRIBE_MODELS
+    main = active_config()
+    if main.get("provider") in _TRANSCRIBE_MODELS and main.get("api_key") and main.get("base_url"):
+        return main
+    from .models import SystemSetting
+
+    provider = (SystemSetting.get(K_VOICE_PROVIDER, "") or "").strip()
+    key = stored_api_key(K_VOICE_KEY)
+    if provider not in _TRANSCRIBE_MODELS or not key:
+        return None
+    spec = PROVIDERS[provider]
+    return {"provider": provider, "label": spec["label"], "wire": spec["wire"],
+            "model": _TRANSCRIBE_MODELS[provider], "api_key": key,
+            "base_url": spec["base_url"].rstrip("/"), "timeout": main.get("timeout", 8)}
+
+
+def transcribes() -> bool:
+    """Whether THIS deployment can turn a voice note into words. Reported
+    honestly instead of failing at the call, so a customer on a line with no
+    speech-to-text gets a sentence they can act on."""
+    return voice_config() is not None
+
+
+def test_voice(cfg: dict | None = None) -> dict:
+    """Check the speech-to-text key without sending audio: list the provider's
+    models with it. {"ok", "message"}; never raises, never echoes the key."""
+    cfg = cfg if cfg is not None else voice_config()
+    if not cfg:
+        return {"ok": False, "message": "Voice notes are off: no speech-to-text key."}
+    import requests
+
+    try:
+        resp = requests.get(f"{cfg['base_url']}/models",  # nosec B113 — bounded below
+                            headers={"Authorization": f"Bearer {cfg['api_key']}"},
+                            timeout=cfg["timeout"])
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"Voice: {cfg['label']} unreachable ({type(exc).__name__})."}
+    if resp.status_code in (401, 403):
+        return {"ok": False, "message": f"Voice: {cfg['label']} rejected the key."}
+    if resp.status_code >= 400:
+        return {"ok": False, "message": f"Voice: {cfg['label']} answered HTTP {resp.status_code}."}
+    return {"ok": True, "message": f"Voice notes: on via {cfg['label']}."}
 
 
 def transcribe_audio(data: bytes, mime: str, cfg: dict | None = None) -> str:
@@ -439,7 +486,7 @@ def transcribe_audio(data: bytes, mime: str, cfg: dict | None = None) -> str:
     voice note gets an answer either way, and money must not depend on a third
     party being up.
     """
-    cfg = cfg or active_config()
+    cfg = cfg or voice_config() or {}
     model = _TRANSCRIBE_MODELS.get(cfg.get("provider", ""))
     if not (model and cfg.get("api_key") and cfg.get("base_url") and data):
         return ""
@@ -491,6 +538,36 @@ IMAGE_PROMPT = (
 )
 
 
+#: Claude scales any image down to about this long edge before reading it, so a
+#: larger upload only costs upload time; and it rejects images over 5 MB.
+_IMAGE_LONG_EDGE = 1568
+_IMAGE_MAX_BYTES = 3_500_000  # stays under 5 MB once base64-encoded
+
+
+def fit_image(data: bytes, mime: str) -> tuple:
+    """(bytes, mime) small enough for every vision model: long edge at most
+    1568 px, under ~3.5 MB. A phone photo is often 4000 px and 4-6 MB; sent as
+    is, Claude rejects the big ones and is slower on the rest. Returns the input
+    unchanged when it already fits or cannot be decoded."""
+    supported = mime in ("image/jpeg", "image/png", "image/webp", "image/gif")
+    try:
+        import io
+
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(data))
+        if supported and len(data) <= _IMAGE_MAX_BYTES and max(img.size) <= _IMAGE_LONG_EDGE:
+            return data, mime
+        img = img.convert("RGB")
+        img.thumbnail((_IMAGE_LONG_EDGE, _IMAGE_LONG_EDGE))
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=85)
+        return out.getvalue(), "image/jpeg"
+    except Exception as exc:  # noqa: BLE001 — a picture we cannot resize is still sent
+        log.warning("llm_image_resize_failed error_type=%s", type(exc).__name__)
+        return data, mime
+
+
 def reads_images() -> bool:
     """Both wires carry images, so this is really "is anything configured"."""
     return configured()
@@ -513,6 +590,7 @@ def describe_image(data: bytes, mime: str, cfg: dict | None = None) -> str:
         return ""
     import base64
 
+    data, mime = fit_image(data, mime)
     b64 = base64.b64encode(data).decode()
     media_type = mime if mime.startswith("image/") else "image/jpeg"
     try:

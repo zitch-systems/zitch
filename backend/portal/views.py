@@ -859,7 +859,49 @@ def ai_config(request):
         api_key_masked=llm.masked_key(cfg["api_key"]),
         configured=llm.configured(),
         enabled=ai.global_enabled(),
+        **_voice_status(llm),
     )
+
+
+def _voice_status(llm) -> dict:
+    """What the console shows about voice notes: who transcribes them, whether
+    the main provider already can, and the separate key (masked) if one is set."""
+    voice = llm.voice_config()
+    return dict(
+        voice_providers=[{"id": pid, "label": llm.PROVIDERS[pid]["label"],
+                          "key_url": llm.PROVIDERS[pid]["key_url"]}
+                         for pid in llm.VOICE_PROVIDERS],
+        voice_provider=SystemSetting.get(llm.K_VOICE_PROVIDER, "") or "",
+        voice_key_masked=llm.masked_key(llm.stored_api_key(llm.K_VOICE_KEY)),
+        voice_via_main=llm.active_config()["provider"] in llm.VOICE_PROVIDERS,
+        voice_on=voice is not None,
+        voice_label=voice["label"] if voice else "",
+    )
+
+
+@api
+@require_cap("settings")
+def ai_voice_save(request):
+    """Set the speech-to-text provider and key used for voice notes when the
+    main provider cannot transcribe (Claude). The key is stored encrypted and is
+    replaced only when a new one is sent; provider "" turns voice notes off."""
+    from whatsapp import llm
+
+    provider = text_field(request.data, "provider").strip()
+    if provider and provider not in llm.VOICE_PROVIDERS:
+        return fail("Voice notes need OpenAI or Groq")
+    before = SystemSetting.get(llm.K_VOICE_PROVIDER, "") or ""
+    SystemSetting.set(llm.K_VOICE_PROVIDER, provider)
+    raw_key = text_field(request.data, "api_key").strip()
+    key_changed = bool(raw_key)
+    if key_changed:
+        llm.set_api_key(raw_key, llm.K_VOICE_KEY)
+    if not provider:
+        llm.set_api_key("", llm.K_VOICE_KEY)
+        key_changed = True
+    record_audit("ai.voice_config", actor=request.user_obj, target=provider or "off",
+                 before={"provider": before}, after={"provider": provider, "key_changed": key_changed})
+    return ok(success=True, **_voice_status(llm))
 
 
 @api
@@ -919,9 +961,11 @@ def ai_test(request):
     from whatsapp import llm
 
     res = llm.test_connection()
+    voice = llm.test_voice()
     record_audit("ai.test", actor=request.user_obj, target=llm.active_config()["provider"],
-                 after={"ok": res["ok"]})
-    return ok(success=res["ok"], message=res["message"])
+                 after={"ok": res["ok"], "voice_ok": voice["ok"]})
+    return ok(success=res["ok"], message=f"{res['message']} {voice['message']}",
+              voice_ok=voice["ok"])
 
 
 @api

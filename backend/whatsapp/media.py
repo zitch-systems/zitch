@@ -78,8 +78,8 @@ def interpret(kind: str, media_id: str, caption: str = "") -> tuple:
     # code is read arithmetically rather than described. Gating that behind the
     # LLM would have made the scanner unavailable on exactly the deploys most
     # likely to want a deterministic reader.
-    if not llm.configured() and kind not in IMAGE_TYPES:
-        return "", CANNOT_READ["audio"], None
+    # Audio needs only speech-to-text (checked above), which can have its own
+    # provider; the main model reads the transcript afterwards if it is on.
 
     data, mime = download_media(media_id)
     if not data:
