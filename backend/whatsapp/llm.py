@@ -30,7 +30,7 @@ PROVIDERS = {
         "label": "Claude (Anthropic)",
         "wire": "anthropic",
         "base_url": "",  # SDK default
-        "default_model": "claude-haiku-4-5-20251001",
+        "default_model": "claude-haiku-5-5",
         "key_url": "https://console.anthropic.com/settings/keys",
     },
     "openai": {
@@ -315,6 +315,20 @@ def _anthropic_options(model: str, *, max_tokens: int) -> dict:
     return {"forced_tool": True, "max_tokens": max_tokens, "extra": {}}
 
 
+def _log_usage(cfg: dict, resp) -> None:
+    """Token counts per call, so the cost and the cache hit rate can be read from
+    the logs. Numbers only - never the key or the customer's message."""
+    u = getattr(resp, "usage", None)
+    if u is None:
+        return
+    def n(name):
+        v = getattr(u, name, 0)
+        return v if isinstance(v, int) else 0
+    log.info("llm_usage model=%s input=%d cache_read=%d cache_write=%d output=%d",
+             cfg.get("model", ""), n("input_tokens"), n("cache_read_input_tokens"),
+             n("cache_creation_input_tokens"), n("output_tokens"))
+
+
 def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict | None:
     import anthropic
 
@@ -332,12 +346,19 @@ def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict
         tool_choice = {"type": "auto"}
         system = (f"{system}\n\nAlways answer by calling exactly one of the "
                   "provided tools. Never reply with plain text.")
+    # Prompt caching: the instructions and the tool list are the same on every
+    # call; only the customer's message changes. A breakpoint on the system
+    # block caches tools + system (they render in that order), so a repeat call
+    # within the cache lifetime pays about a tenth of the input price for them.
+    # A prefix below the model's minimum simply is not cached - no error.
     resp = client.messages.create(
         model=cfg["model"], max_tokens=opts["max_tokens"],
-        system=system, tools=tools, tool_choice=tool_choice,
+        system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+        tools=tools, tool_choice=tool_choice,
         messages=[{"role": "user", "content": user_text}],
         **opts["extra"],
     )
+    _log_usage(cfg, resp)
     for block in resp.content:
         if getattr(block, "type", None) == "tool_use":
             return {"name": block.name, "input": dict(block.input or {})}
