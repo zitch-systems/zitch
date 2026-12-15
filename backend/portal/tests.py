@@ -999,6 +999,58 @@ class DiagnosticsPageTests(TestCase):
         self.assertIn("worker_appears_stalled", res.content.decode())
 
 
+class VoiceNotesConfigTests(PortalTestCase):
+    """Claude cannot hear audio, so voice notes get their own speech-to-text key."""
+
+    def setUp(self):
+        super().setUp()
+        self.admin = AccessToken.issue(make_staff("amara", superuser=True),
+                                       scope=AccessToken.ADMIN).key
+        self.viewer = AccessToken.issue(make_staff("kunle", role="support"),
+                                        scope=AccessToken.ADMIN).key
+        self.post("ai-config-save", {"provider": "anthropic", "model": "claude-haiku-5-5",
+                                     "api_key": "sk-ant-main-0000"}, token=self.admin)
+
+    def test_claude_line_reports_voice_notes_off_until_a_key_is_saved(self):
+        body = self.post("ai-config", token=self.admin).json()
+        self.assertFalse(body["voice_on"])
+        self.assertFalse(body["voice_via_main"])
+        self.assertEqual({p["id"] for p in body["voice_providers"]}, {"openai", "groq"})
+
+    def test_saving_a_voice_key_turns_voice_on_and_stores_it_encrypted(self):
+        res = self.post("ai-voice-save", {"provider": "groq", "api_key": "gsk_voice_value_9876"},
+                        token=self.admin)
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["voice_on"])
+        self.assertEqual(body["voice_label"], "Groq")
+        self.assertEqual(body["voice_key_masked"], "••••••••9876")
+        self.assertNotIn("gsk_voice", json.dumps(body))
+        stored = SystemSetting.get("llm_voice_api_key_enc", "")
+        self.assertTrue(stored)
+        self.assertNotIn("gsk_voice", stored)
+        audit = AuditLog.objects.filter(action="ai.voice_config").latest("id")
+        self.assertNotIn("gsk_voice", json.dumps([audit.before, audit.after]))
+        from whatsapp import llm
+        self.assertEqual(llm.voice_config()["model"], "whisper-large-v3-turbo")
+        # The main Claude key is untouched.
+        self.assertEqual(llm.stored_api_key(), "sk-ant-main-0000")
+
+    def test_turning_voice_off_clears_the_key(self):
+        self.post("ai-voice-save", {"provider": "openai", "api_key": "sk-voice-1111"}, token=self.admin)
+        body = self.post("ai-voice-save", {"provider": ""}, token=self.admin).json()
+        self.assertFalse(body["voice_on"])
+        self.assertEqual(SystemSetting.get("llm_voice_api_key_enc", ""), "")
+
+    def test_a_provider_without_speech_to_text_is_refused(self):
+        res = self.post("ai-voice-save", {"provider": "anthropic", "api_key": "x"}, token=self.admin)
+        self.assertEqual(res.status_code, 400)
+
+    def test_only_settings_staff_can_change_it(self):
+        res = self.post("ai-voice-save", {"provider": "groq", "api_key": "k"}, token=self.viewer)
+        self.assertEqual(res.status_code, 403)
+
+
 class AiProviderConfigTests(PortalTestCase):
     """Operators pick the model provider from the console. The key is stored
     encrypted, never echoed back, and a provider swap cannot change what the
