@@ -55,6 +55,11 @@ jobs:
                   expect(page.locator('.qa:visible')).to_have_count(0)
                   page.fill('#questions','')
                   expect(page.locator('.qa:visible')).to_have_count(page.locator('.qa').count())
+                  if width in (390, 1440):
+                      for section in ('services', 'keep', 'security', 'faq', 'cta'):
+                          page.locator('#' + section).scroll_into_view_if_needed()
+                          page.wait_for_timeout(1000 if width == 1440 else 100)
+                          page.locator('#' + section).screenshot(path=f'home-{width}-{section}.png')
                   assert not errors, errors
                   print('Passed', width)
                   page.close()
