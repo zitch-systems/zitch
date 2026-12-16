@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from datetime import timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -229,6 +230,7 @@ def _execute_authorised_action(action_id: int, user_id) -> None:
 def process_inbound_message(pk: int, *, raise_errors=False) -> str:
     from . import media
 
+    started = time.monotonic()
     row, disposition = _claim_inbound(pk)
     if row is None:
         return disposition
@@ -313,6 +315,11 @@ def process_inbound_message(pk: int, *, raise_errors=False) -> str:
         processed_at=timezone.now(), processing_started_at=None,
         next_attempt_at=None, processing_error="", processing_payload=b"",
     )
+    if payload.get("is_text") and str(payload.get("body") or "").strip().lower() in (
+            "hi", "menu", "hello", "start"):
+        log.info("wa_greeting queue_ms=%d processing_ms=%d attempt=%d",
+                 max(0, (row.processing_started_at - row.created).total_seconds() * 1000),
+                 (time.monotonic() - started) * 1000, row.processing_attempts)
     return "processed"
 
 
@@ -647,6 +654,37 @@ def process_once(limit=20) -> tuple[int, int]:
 # It is deliberately bounded: one drain at a time per process, a small batch, and
 # every failure swallowed. This is a safety net, not a second worker — it must
 # never become the reason an HTTP worker thread is unavailable to serve requests.
+# Reserve one separate slot for the common greeting case. A media download
+# in the batch drain cannot occupy this slot. Pass only a durable PK through
+# the thread boundary. The normal claim still enforces FIFO and deduplication.
+_GREETING_SLOT = threading.Lock()
+
+
+def _run_greeting(pk: int) -> None:
+    try:
+        if process_inbound_message(pk) == "sender_busy":
+            drain_in_background()
+    except Exception:
+        log.exception("wa_greeting_dispatch_failed")
+    finally:
+        try:
+            connections.close_all()
+        finally:
+            _GREETING_SLOT.release()
+
+
+def dispatch_greeting(pk: int) -> bool:
+    if not getattr(settings, "WHATSAPP_WEB_DRAIN", True) or not _GREETING_SLOT.acquire(False):
+        return False
+    try:
+        threading.Thread(target=_run_greeting, args=(pk,), name="wa-greeting", daemon=True).start()
+        return True
+    except Exception:
+        _GREETING_SLOT.release()
+        log.exception("wa_greeting_start_failed")
+        return False
+
+
 _DRAIN_LOCK = threading.Lock()
 WEB_DRAIN_BATCH = 5
 

@@ -142,6 +142,19 @@ def _message_result(response) -> dict:
     return result
 
 
+def _send_chat(url, payload, headers, msisdn):
+    started = time.monotonic()
+    try:
+        response = _graph().post(url, json=payload, headers=headers, timeout=15)
+        return _log_if_rejected(response, msisdn)
+    except requests.RequestException as exc:
+        log.warning("wa_send_failed recipient=%s error_type=%s",
+                    mask_pii(msisdn), type(exc).__name__)
+        return {"success": False, "message": "WhatsApp delivery failed"}
+    finally:
+        log.info("wa_graph_send ms=%d", (time.monotonic() - started) * 1000)
+
+
 def send_text(msisdn: str, text: str) -> dict:
     """Send a plain-text WhatsApp message. Returns {success, message_id?, ...}."""
     if not wa_live():
@@ -154,13 +167,7 @@ def send_text(msisdn: str, text: str) -> dict:
         "type": "text",
         "text": {"body": text[:4096]},
     }
-    try:
-        r = _graph().post(url, json=payload, headers=headers, timeout=15)
-        return _log_if_rejected(r, msisdn)
-    except requests.RequestException as exc:
-        log.warning("wa_send_failed recipient=%s error_type=%s",
-                    mask_pii(msisdn), type(exc).__name__)
-        return {"success": False, "message": "WhatsApp delivery failed"}
+    return _send_chat(url, payload, headers, msisdn)
 
 
 def _log_if_rejected(response, msisdn: str) -> dict:
@@ -185,15 +192,8 @@ def _send_payload(msisdn: str, payload: dict, mock_note: str) -> dict:
         return _offline_result(str(payload.get("type") or "interactive"), msisdn)
     url = f"{_cfg()['BASE_URL']}/{_cfg()['PHONE_NUMBER_ID']}/messages"
     headers = {"Authorization": f"Bearer {_cfg()['TOKEN']}", "Content-Type": "application/json"}
-    try:
-        r = _graph().post(url,
-                          json={"messaging_product": "whatsapp", "to": msisdn, **payload},
-                          headers=headers, timeout=15)
-        return _log_if_rejected(r, msisdn)
-    except requests.RequestException as exc:
-        log.warning("wa_send_failed recipient=%s error_type=%s",
-                    mask_pii(msisdn), type(exc).__name__)
-        return {"success": False, "message": "WhatsApp delivery failed"}
+    return _send_chat(url, {"messaging_product": "whatsapp", "to": msisdn, **payload},
+                      headers, msisdn)
 
 
 def send_buttons(msisdn: str, body: str, buttons: list) -> dict:
