@@ -44,9 +44,39 @@ jobs:
                   expect(page.locator('#demo .mn').first).to_be_visible()
                   if width <= 1050:
                       page.locator('.switcher button').last.click()
-                  page.click('.launch')
+                  page.locator('#demo .ph:last-child').scroll_into_view_if_needed()
                   expect(page.locator('.app-live.ready')).to_be_visible(timeout=14000)
                   expect(page.frame_locator('.app-live').locator('#root')).to_contain_text('Transfer')
+                  def check_screen():
+                      frame = page.locator('.app-live.ready')
+                      expect(frame).to_be_visible()
+                      assert frame.evaluate("""el => {
+                        const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
+                        return r.width > 200 && Math.abs(r.width-p.width)<1 && Math.abs(r.height-p.height)<1;
+                      }""")
+                  check_screen()
+                  if width <= 1050:
+                      page.locator('.switcher button').first.click()
+                      expect(page.locator('#demo .chat')).to_be_visible()
+                      page.locator('.switcher button').last.click()
+                      check_screen()
+                  page.wait_for_timeout(400)
+                  page.locator('#demo').screenshot(path=f'home-{width}-active.png')
+                  if width == 1440:
+                      page.set_viewport_size({'width':390,'height':844})
+                      page.locator('.switcher button').last.click()
+                      check_screen()
+                      page.set_viewport_size({'width':1440,'height':920})
+                      check_screen()
+                  if width <= 900:
+                      for i in (0, 2, 1):
+                          page.locator('.gallery-nav button').nth(i).click()
+                          expect(page.locator('.stage-phones .ph:visible')).to_have_count(1)
+                          expect(page.locator('.stage-phones .ph').nth(i)).to_be_visible()
+                  assert page.locator('.stage-phones .ph:visible').evaluate_all("""els => els.every(el => {
+                     const r = el.getBoundingClientRect(), p = el.closest('.stage').getBoundingClientRect();
+                     return r.top >= p.top && r.bottom <= p.bottom && r.left >= p.left && r.right <= p.right;
+                  })""")
                   page.locator('#kWho button').nth(1).click()
                   expect(page.locator('#kWho button').nth(1)).to_have_attribute('aria-pressed','true')
                   page.fill('#questions','BVN')
