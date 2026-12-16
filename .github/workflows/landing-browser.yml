@@ -111,6 +111,9 @@ jobs:
                           guide.screenshot(path=f'home-{width}-{kind}.png')
                       guide.locator('.fs-go').click()
                       if kind == 'send':
+                          expect(guide.locator('.m.z')).to_contain_text('Total debit ₦6,510.00')
+                          if width in (320,390,1440):
+                              guide.screenshot(path=f'home-{width}-review.png')
                           guide.get_by_text('Edit', exact=True).click()
                           expect(field).to_have_value('6,500')
                           guide.locator('.fs-go').click()
@@ -120,6 +123,9 @@ jobs:
                           guide.get_by_text('Confirm', exact=True).click()
                       guide.get_by_role('button', name='Use demo PIN 1234').click()
                       expect(guide.locator('.rc')).to_contain_text(result)
+                      if kind == 'send':
+                          expect(guide.locator('.rc')).to_contain_text('₦6,510.00')
+                          expect(guide.locator('.rc')).to_contain_text('₦353,490.00')
                       if width in (320,390,1440) and kind == 'bill':
                           guide.screenshot(path=f'home-{width}-receipt.png')
                       assert guide.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
