@@ -110,7 +110,7 @@ def sync_wallet_deposits(user) -> int:
     return _read_customer_statement(wallet, user.pk)
 
 
-def refresh_deposits_briefly(user, wait_seconds=None):
+def refresh_deposits_briefly(user, wait_seconds=None, *, max_wait_seconds=None):
     """Check the customer's statement, but hold their reply for a few seconds at most.
 
     The bank's timeout is 30 seconds. Waiting for that inline would freeze a
@@ -124,6 +124,12 @@ def refresh_deposits_briefly(user, wait_seconds=None):
     when ``WEMA_DEPOSIT_SYNC_WAIT_SECONDS`` is 0, which turns this off).
     """
     wait = _setting("WEMA_DEPOSIT_SYNC_WAIT_SECONDS", 5) if wait_seconds is None else float(wait_seconds)
+    # A chat client can cap the foreground wait without changing the bank
+    # request, overriding a shorter operator limit or enabling a disabled sync.
+    if max_wait_seconds is not None:
+        wait = min(wait, float(max_wait_seconds))
+        if wait <= 0:
+            return None
     if getattr(settings, "TESTING", False) and wait_seconds is None:
         # Deterministic in tests: the thread below would read through its own
         # database connection, outside the test's transaction.
