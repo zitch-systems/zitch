@@ -855,10 +855,62 @@
     .showcase{display:flex;flex-direction:column}
     .showcase .demo-note{order:-1;margin:0 auto 12px;font-size:13px}
   }
+  /* Room for the sample payment journey, including small or landscape viewports. */
+  html:has(#walkthrough[open]){overflow:hidden}
+  #walkthrough{margin:auto;width:min(456px,96vw);max-width:none;max-height:96dvh;overflow:auto;overscroll-behavior:contain;padding:0;border:0;border-radius:24px;background:#fff;color:var(--ink);box-shadow:0 28px 100px #00192366}
+  #walkthrough::backdrop{background:#001722cf;backdrop-filter:blur(7px)}
+  .guide-bar{position:sticky;z-index:8;top:0;background:var(--navy-900);color:white;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:15px 18px}
+  .guide-bar h2{font-size:21px;color:white}
+  .guide-bar p{font-size:13px;color:#bfe6e4;margin-top:4px}
+  .guide-close{flex:none;border-radius:50%;border:1px solid #ffffff44;width:42px;height:42px;font:400 27px/1 var(--text);color:white;background:#ffffff14}
+  .guide-options{display:flex;margin:14px 16px 0;background:#eaf3f2;padding:4px;border-radius:15px}
+  .guide-options button{flex:1;min-height:42px;background:none;border:0;border-radius:12px;color:var(--ink-2);font-weight:600;font-size:14px}
+  .guide-options [aria-pressed=true]{background:var(--teal-text);color:white;box-shadow:0 3px 8px #002b3622}
+  .guide-progress{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 18px;font-size:14px;font-weight:600}
+  .guide-progress progress{width:26%;height:6px;appearance:none;border:0;border-radius:9px;overflow:hidden;background:#dfefeb;accent-color:var(--teal)}
+  .guide-progress progress::-webkit-progress-bar{background:#dfefeb}
+  .guide-progress progress::-webkit-progress-value{background:var(--teal)}
+  .guide-view{position:relative;container-type:inline-size;height:clamp(416px,calc(94dvh - 195px),535px)}
+  #guided-chat{--u:clamp(4px,1.15cqw,4.8px)}
+  #guided-chat :is(.c-head,.c-sug,.c-in,.pin-keys,.pin-dots),#guided-chat:before,#guided-chat:after{display:none}
+  #guided-chat :is(.c-form,.c-pin){background:#fff;justify-content:flex-start}
+  #guided-chat :is(.form-sheet,.pin-sheet){max-height:100%;padding:6px 18px 18px;animation:none;overflow:auto}
+  #guided-chat .fs-x{display:none}
+  #guided-chat .acts .guide-action{flex:1;min-width:0}
+  #guided-chat .guide-action{flex-shrink:0}
+  #guided-chat .fs-go{min-height:46px}
+  #guided-chat .fs-l{margin-top:10px}
+  #guided-chat .fs-chip{padding-inline:10px}
+  #guided-chat .fs-h small{font-size:12px}
+  #guided-chat .form-sheet{scrollbar-width:thin}
+  #guided-chat .form-sheet::-webkit-scrollbar{display:block;width:4px}
+  #guided-chat .form-sheet::-webkit-scrollbar-thumb{background:#87acaa}
+  #guided-chat .form-sheet:focus,#guided-chat .pin-sheet:focus{outline:none}
+  #guided-chat:has(.c-form:not([hidden]),.c-pin:not([hidden])) .c-body{visibility:hidden}
+  #walkthrough .guide-action:focus-visible{outline-offset:1px}
+  #guided-chat .fs-chip{min-height:40px;font-size:14px}
+  #guided-chat .fs-n,#guided-chat .pin-note{font-size:13px!important}
+  #guided-chat .m{font-size:16px}
+  #guided-chat .acts{width:100%;padding:4px 0}
+  #guided-chat .act{flex:1;min-height:46px;font-size:16px}
+  #guided-chat .rc{width:100%}
+  #guided-chat .rc-row{font-size:14px}
+  .rc-row b{min-width:0;overflow-wrap:anywhere}
+  #guided-chat .pin-sheet{padding-top:32px}
+  #guided-chat .pin-what{margin:12px 0;font-size:16px}
+  .guide-action{font-size:16px;min-height:46px;margin:12px 0 0;border:0;border-radius:14px;background:var(--teal-text);color:white;font-weight:600;width:100%}
+  .guide-action.secondary{background:transparent;color:var(--teal-text);border:1px solid var(--teal-text)}
+  .demo-note [data-guide]{background:none;border:0;padding:0;color:var(--cyan);text-decoration:underline;text-underline-offset:3px;font-weight:600}
+  .fs-error{color:#9b2e1a;font-size:14px;margin-top:5px}
+  @media(max-width:800px){
+    .hero-ctas .btn[data-guide]{display:inline-flex;border:1px solid #ffffff45;width:auto;justify-self:center;min-width:180px;height:44px}
+    .hero-copy .hero-note{margin-bottom:22px}
+    .showcase .demo-note{display:none}
+  }
 </style>
 <noscript><style>
   .rev{opacity:1;transform:none}
-  .devices .ph:first-child,.switcher,.gallery-nav,.demo-note,.finder,.hero-ctas .btn-ghost,.wa-phone,.burger{display:none}
+  .devices .ph:first-child,.switcher,.gallery-nav,.demo-note,.finder,[data-guide],.hero-ctas .btn[data-guide],.wa-phone,.burger{display:none}
   .showcase .devices .ph+.ph{display:block;transform:none}
 </style></noscript>
 </head>
@@ -920,13 +972,26 @@
       <a class="l" href="#keep">Calculator</a>
       <a class="l" href="#faq">FAQ</a>
       <div class="row">
-        <a class="btn btn-cyan" href="#demo">Try the demo</a>
+        <button type="button" class="btn btn-cyan" data-guide aria-haspopup="dialog">Try a payment</button>
         <a class="btn btn-ghost" href="prototype.html">App demo</a>
       </div>
     </div>
   </div>
 </header>
 
+<dialog id="walkthrough" aria-labelledby="guide-title">
+  <div class="guide-bar">
+    <div><h2 id="guide-title">Try a payment</h2><p>Sample details only. No money moves.</p></div>
+    <button type="button" class="guide-close" aria-label="Close demo">×</button>
+  </div>
+  <div class="guide-options" role="group" aria-label="Payment type">
+    <button type="button" data-kind="send">Transfer</button>
+    <button type="button" data-kind="topup">Airtime</button>
+    <button type="button" data-kind="bill">Bills</button>
+  </div>
+  <div class="guide-progress" role="status"><span></span><progress max="4" value="1" aria-label="Demo progress"></progress></div>
+  <div class="guide-view"><div class="chat" id="guided-chat"></div></div>
+</dialog>
 <main id="top">
 
 <!-- ================= HERO ================= -->
@@ -939,7 +1004,7 @@
       <p class="lead">Send money, buy airtime and pay bills in a chat. Tell Zitch what you need, check the details and confirm with your PIN.</p>
       <div class="hero-ctas">
         <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Chat on WhatsApp</a>
-        <a href="#demo" class="btn btn-ghost">Try the demo ↓</a>
+        <button type="button" class="btn btn-ghost" data-guide aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5 17 10 5 17.5Z"/></svg>Try a payment</button>
       </div>
       <div class="hero-note"><span><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Never share your PIN in a message.</span></div>
     </div>
@@ -957,7 +1022,7 @@
 
         </div></div>
       </div>
-      <p class="demo-note">Try the demo with sample details. No money moves.</p>
+      <p class="demo-note">Explore the screens or <button type="button" data-guide aria-haspopup="dialog">try a guided payment</button>.</p>
       <a hidden class="app-help" href="prototype.html" target="_blank" rel="noopener">Open the app demo in a new window ↗</a>
     </div>
   </div>
@@ -1365,7 +1430,7 @@
         e.preventDefault(); var v = self.input.value.trim(); if (!v) return; self.input.value = ''; self.say(v);
       });
       root.querySelector('.c-reset').onclick = function(){ self.reset('hello'); };
-      this.formEl.addEventListener('click', function(e){ if (e.target === self.formEl) self.closeForm(); });
+      this.formEl.addEventListener('click', function(e){ if (e.target === self.formEl && root.id !== 'guided-chat') self.closeForm(); });
       this.formSheet.addEventListener('keydown', function(e){ if (e.key === 'Escape') { e.preventDefault(); self.closeForm(); } });
 
       var keys = root.querySelector('.pin-keys');
@@ -1432,6 +1497,7 @@
       this.tx = [['Airtime · MTN', -1000], ['From Ada Okafor', 25000], ['DStv renewal', -10000]];
       var self = this;
       this.push(el('span', 'c-day', 'Today'), true);
+      if (seed === 'guided') return;
       if (seed === 'transfer') {
         this.me('Send 5k to Ada', true);
         this.botNow('Send <b>' + N(5000) + '</b> to <b>ADA OKAFOR</b>, Access Bank ····2291?<br />Fee ' + N(10) + '.', true);
@@ -1544,7 +1610,7 @@
     Chat.prototype.openForm = function(kind, preset){
       if (this.busy()) return;
       var self = this, f = FORMS[kind], v = {}, sh = this.formSheet; preset = preset || {};
-      sh.innerHTML = '<div class="fs-h"><span class="lk">' + ic('lock') + '</span><span><h4>' + f.title + '</h4><small>Private form — these details stay out of the chat</small></span><button class="fs-x" type="button" aria-label="Close form">×</button></div>';
+      sh.innerHTML = '<div class="fs-h"><span class="lk">' + ic('lock') + '</span><span><h4>' + f.title + '</h4><small>Demo form · Sample details only</small></span><button class="fs-x" type="button" aria-label="Close form">×</button></div>';
       f.fields.forEach(function(fd){
         var key = fd[0];
         sh.appendChild(el('div', 'fs-l', fd[1]));
@@ -1561,16 +1627,19 @@
           v[key] = preset[key] || fd[3];
           var box = el('label', 'fs-amt', '<span aria-hidden="true">₦</span>'), inp = el('input');
           inp.type = 'text'; inp.inputMode = 'numeric'; inp.setAttribute('aria-label', fd[1] + ' in naira'); inp.value = v[key].toLocaleString('en-NG'); inp.maxLength = 9;
-          inp.oninput = function(){ var n = parseInt(inp.value.replace(/\D/g, ''), 10) || 0; v[key] = n; inp.value = n ? n.toLocaleString('en-NG') : ''; };
+          inp.oninput = function(){ box.classList.remove('bad'); error.textContent = ''; var n = parseInt(inp.value.replace(/\D/g, ''), 10) || 0; v[key] = n; inp.value = n ? n.toLocaleString('en-NG') : ''; };
           box.appendChild(inp); sh.appendChild(box);
         }
       });
+      var error = el('p', 'fs-error');
+      error.setAttribute('role', 'alert');
+      sh.appendChild(error);
       var go = el('button', 'fs-go'); go.type = 'button'; go.textContent = 'Continue';
       go.onclick = function(){
-        if (!v.amt || v.amt < 50) { var a = sh.querySelector('.fs-amt'); if (a) { a.classList.add('bad'); a.querySelector('input').focus(); } return; }
-        self.closeForm(); self.me('Details sent on the secure form'); self.respond(f.make(v));
+        if (!v.amt || v.amt < 50) { var a = sh.querySelector('.fs-amt'); if (a) { a.classList.add('bad'); error.textContent = 'Enter at least ₦50.'; a.querySelector('input').focus(); } return; }
+        self.closeForm(); self.me(self === journey ? f.make(v) : 'Details sent on the secure form'); self.respond(f.make(v));
       };
-      sh.appendChild(go); sh.appendChild(el('p', 'fs-n', 'Demo — sample names and prices. Nothing moves until your PIN.'));
+      sh.appendChild(go); sh.appendChild(el('p', 'fs-n', 'Use sample details only. No money will move.'));
       sh.querySelector('.fs-x').onclick = function(){ self.closeForm(); };
       this.formEl.hidden = false;
       try { sh.focus({ preventScroll: true }); } catch (e) {}
@@ -1603,6 +1672,96 @@
 
     var chats = {};
     [].forEach.call(document.querySelectorAll('[data-chat]'), function(n){ chats[n.getAttribute('data-chat')] = new Chat(n); });
+    // The walkthrough has an isolated sample balance. Reuse the same forms,
+    // confirmation and receipts as the two inline demos.
+    const guide = document.getElementById('walkthrough');
+    const options = guide.querySelectorAll('[data-kind]');
+    const journey = new Chat(document.getElementById('guided-chat'));
+    [journey.formSheet, journey.sheet].forEach(panel => {
+      panel.setAttribute('role', 'group');
+      panel.removeAttribute('aria-modal');
+    });
+    const meter = guide.querySelector('progress');
+    let current = 'send';
+    function step(number, label){
+      meter.value = number;
+      guide.querySelector('.guide-progress span').textContent = number + ' of 4 · ' + label;
+      guide.scrollTop = 0;
+    }
+    function start(kind){
+      current = kind;
+      options.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === kind)));
+      journey.reset('guided');
+      step(1, 'Payment details');
+      journey.openForm(kind);
+      journey.formSheet.scrollTop = 0;
+    }
+    function action(parent, label, run, secondary){
+      const button = el('button', 'guide-action' + (secondary ? ' secondary' : ''));
+      button.textContent = label;
+      button.type = 'button';
+      button.onclick = run;
+      parent.appendChild(button);
+      return button;
+    }
+    journey.confirm = function(p){
+      if (p.cost + (p.fee || 0) > this.balance) {
+        this.botNow('This exceeds the sample balance of <b>' + N2(this.balance) + '</b>.');
+        action(this.body, 'Change amount', () => start(current)).focus();
+        return;
+      }
+      step(2, 'Review payment');
+      this.botNow(p.ask);
+      const group = el('div', 'acts');
+      this.push(group, true);
+      action(group, 'Edit', () => {
+        this.body.innerHTML = '';
+        step(1, 'Payment details');
+        this.formEl.hidden = false;
+        this.formSheet.focus();
+      }, true);
+      const confirm = action(group, 'Confirm', () => {
+        step(3, 'Demo PIN');
+        this.openPin(p);
+        const sheet = this.sheet;
+        sheet.querySelectorAll('.guide-action').forEach(b => b.remove());
+        sheet.querySelector('h4').textContent = 'Approve this sample payment';
+        sheet.querySelector('.pin-note').textContent = 'Use the sample PIN below. Never share your own PIN.';
+        const approve = action(sheet, 'Use demo PIN 1234', () => {
+          approve.disabled = true;
+          this.closePin();
+          this.balance -= p.cost + (p.fee || 0) - (p.back || 0);
+          this.body.innerHTML = '';
+          this.me('Approved with demo PIN', true);
+          p.done();
+          step(4, 'Sample receipt');
+          const again = action(this.body, 'Try another payment', () => start(current));
+          action(this.body, 'Done', () => guide.close(), true);
+          this.body.scrollTop = 0;
+          again.focus({preventScroll:true});
+        });
+        action(sheet, 'Back to review', () => {
+          this.closePin();
+          step(2, 'Review payment');
+          confirm.focus();
+        }, true);
+        approve.focus({preventScroll:true});
+      });
+      confirm.focus({preventScroll:true});
+    };
+    // Only the synthetic approval button can complete a guided payment.
+    journey.key = function(){};
+    guide.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); guide.close(); }
+    }, true);
+    options.forEach(b => b.onclick = () => start(b.dataset.kind));
+    guide.querySelector('.guide-close').onclick = () => guide.close();
+    document.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => {
+      const nav = document.getElementById('nav');
+      if (nav.classList.contains('open')) document.getElementById('burgerBtn').click();
+      guide.showModal();
+      start('send');
+    });
     // "Try it" buttons type straight into the main demo
     [].forEach.call(document.querySelectorAll('[data-say]'), function(b){
       b.addEventListener('click', function(){
