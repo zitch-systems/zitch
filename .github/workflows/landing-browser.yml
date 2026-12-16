@@ -42,6 +42,11 @@ jobs:
                       expect(page.locator('#mMenu')).to_be_hidden()
                   page.locator('#demo .sug').first.click()
                   expect(page.locator('#demo .mn').first).to_be_visible()
+                  page.wait_for_timeout(400)
+                  assert page.locator('#demo .menu').last.evaluate("""el => {
+                      const r = el.getBoundingClientRect(), area = el.parentElement.getBoundingClientRect();
+                      return r.bottom <= area.bottom + 1 && r.top >= area.top - 1;
+                  }""")
                   if width <= 1050:
                       page.locator('.switcher button').last.click()
                   page.locator('#demo .ph:last-child').scroll_into_view_if_needed()
