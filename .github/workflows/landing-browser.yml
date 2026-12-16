@@ -81,6 +81,12 @@ jobs:
                      const r = el.getBoundingClientRect(), p = el.closest('.stage').getBoundingClientRect();
                      return r.top >= p.top && r.bottom <= p.bottom && r.left >= p.left && r.right <= p.right;
                   })""")
+                  assert page.locator('.brands img').evaluate_all("""els => els.length === 7 && els.every(el =>
+                      el.naturalWidth > 0 && el.getBoundingClientRect().width >= 24)""")
+                  assert page.locator('#chatMain .menu').evaluate("""el => {
+                      const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
+                      return r.top >= p.top - 1 && r.bottom <= p.bottom + 1;
+                  }""")
                   page.locator('#kWho button').nth(1).click()
                   expect(page.locator('#kWho button').nth(1)).to_have_attribute('aria-pressed','true')
                   expect(page.locator('#kMo')).to_have_text('₦3,105.00')
