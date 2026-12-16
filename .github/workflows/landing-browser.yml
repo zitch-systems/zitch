@@ -73,17 +73,30 @@ jobs:
                       check_screen()
                       page.set_viewport_size({'width':1440,'height':920})
                       check_screen()
-                  if width <= 900:
-                      for i in (0, 2, 1):
-                          page.locator('.gallery-nav button').nth(i).click()
-                          expect(page.locator('.stage-phones .ph:visible')).to_have_count(1)
-                          expect(page.locator('.stage-phones .ph').nth(i)).to_be_visible()
+                  for i in (0, 2, 1):
+                      page.locator('.gallery-nav button').nth(i).click()
+                      expect(page.locator('.stage-phones .ph:visible')).to_have_count(1)
+                      expect(page.locator('.stage-phones .ph').nth(i)).to_be_visible()
                   assert page.locator('.stage-phones .ph:visible').evaluate_all("""els => els.every(el => {
                      const r = el.getBoundingClientRect(), p = el.closest('.stage').getBoundingClientRect();
                      return r.top >= p.top && r.bottom <= p.bottom && r.left >= p.left && r.right <= p.right;
                   })""")
+                  assert page.locator('.brands img').evaluate_all("""els => els.length === 7 && els.every(el =>
+                      el.naturalWidth > 0 && el.getBoundingClientRect().width >= 24)""")
+                  assert page.locator('#chatMain .menu').evaluate("""el => {
+                      const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
+                      return r.top >= p.top - 1 && r.bottom <= p.bottom + 1;
+                  }""")
                   page.locator('#kWho button').nth(1).click()
                   expect(page.locator('#kWho button').nth(1)).to_have_attribute('aria-pressed','true')
+                  expect(page.locator('#kMo')).to_have_text('₦3,105.00')
+                  expect(page.locator('#kBig')).to_have_text('₦37,260')
+                  page.fill('#ngn','1872.45')
+                  page.select_option('#currency',label='GBP')
+                  expect(page.locator('#result')).to_have_text('1.00')
+                  page.fill('#ngn','0')
+                  expect(page.locator('#ngn')).to_have_attribute('aria-invalid','true')
+                  page.fill('#ngn','50,000')
                   page.fill('#questions','BVN')
                   expect(page.locator('.qa:visible').first).to_contain_text('BVN')
                   page.fill('#questions','no-such-topic')
@@ -91,10 +104,12 @@ jobs:
                   page.fill('#questions','')
                   expect(page.locator('.qa:visible')).to_have_count(page.locator('.qa').count())
                   if width in (390, 1440):
-                      for section in ('services', 'keep', 'security', 'faq', 'cta'):
+                      page.add_style_tag(content='.nav{position:relative!important}.skip{display:none!important}')
+                      for section in ('days', 'whatsapp', 'services','fx', 'keep', 'security', 'faq', 'cta'):
                           page.locator('#' + section).scroll_into_view_if_needed()
                           page.wait_for_timeout(1000 if width == 1440 else 100)
                           page.locator('#' + section).screenshot(path=f'home-{width}-{section}.png')
+                      page.screenshot(path=f'home-{width}-full.png',full_page=True)
                   page.set_default_timeout(6000)
                   guide = page.locator('#walkthrough')
                   page.locator('.hero-ctas [data-guide]').click()

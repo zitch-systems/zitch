@@ -242,16 +242,6 @@
   .prov li{height:52px;min-width:86px;padding:9px 16px;border-radius:14px;background:#fff;border:1px solid var(--line);display:grid;place-items:center;}
   .prov li img{height:30px;width:auto;max-width:92px;object-fit:contain;}
 
-  /* ---------- partners & protection ---------- */
-  .trust{border-bottom:1px solid var(--line);}
-  .trust-in{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}
-  .trust-item{position:relative;display:flex;flex-direction:column;gap:7px;padding:26px 26px 28px 0;}
-  .trust-item + .trust-item{padding-left:26px;border-left:1px solid var(--line);}
-  .trust-item .tl{font-family:var(--mono);font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);}
-  .trust-item .tn{font-family:var(--display);font-weight:700;font-size:clamp(20px,2.2vw,26px);letter-spacing:-.03em;color:var(--navy);line-height:1.1;}
-  .trust-item img{height:38px;width:auto;max-width:180px;object-fit:contain;align-self:flex-start;}
-  .trust-item.has-logo .tn{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
-
   /* Product preview */
   html{scroll-padding-top:90px}
   .hero-in{display:grid;grid-template-columns:45fr 55fr;align-items:center;gap:3%;max-width:1360px;padding-block:54px 58px}
@@ -364,19 +354,6 @@
   .vcard-row b{display:block;margin-top:3px;font-family:var(--text);font-size:12.5px;font-weight:600;letter-spacing:.04em;}
 
 
-  /* ---------- where it happens: four designed panels ---------- */
-  .lives{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,1.6vw,22px);margin-top:clamp(14px,1.8vw,24px);}
-  .life{position:relative;display:flex;flex-direction:column;min-height:214px;padding:20px;border-radius:var(--r);overflow:hidden;color:#fff;box-shadow:var(--shadow);background:linear-gradient(150deg,#02283A,#02344A 60%,#0A5B6B);}
-  .life:nth-child(2){background:linear-gradient(150deg,#0C5249,#00847B 60%,#0FA295);}
-  .life:nth-child(3){background:linear-gradient(150deg,#021C28,#03283A 55%,#0C5249);}
-  .life:nth-child(4){background:linear-gradient(150deg,#00635A,#0FA295 72%,#34C6BA);}
-  .life .big{position:absolute;right:-20px;top:-20px;width:136px;height:136px;color:var(--cyan);opacity:.20;stroke-width:1.1;transition:transform .9s var(--ease);}
-  .life:hover .big{transform:rotate(-8deg) scale(1.08);}
-  .life .mini{position:relative;align-self:flex-start;display:inline-flex;align-items:center;gap:8px;margin-bottom:auto;padding:7px 13px 7px 9px;border-radius:99px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);font-family:var(--mono);font-size:12.5px;letter-spacing:-.02em;white-space:nowrap;}
-  .life .mini .i{width:16px;height:16px;color:var(--cyan);stroke-width:2;}
-  .life b{position:relative;display:block;margin-top:34px;font-family:var(--display);font-size:18px;font-weight:600;letter-spacing:-.02em;}
-  .life .d{position:relative;display:block;margin-top:4px;min-height:2.8em;font-size:14px;line-height:1.4;color:#DCEBEE;}
-
   /* ---------- the app ---------- */
   .stage{position:relative;border-radius:var(--r-lg);overflow:hidden;padding:clamp(36px,5vw,64px) clamp(16px,4vw,56px) 0;
     background:radial-gradient(60% 80% at 50% 0%,rgba(92,245,235,.20),transparent 70%),linear-gradient(160deg,#0C5249 0%,#00847B 46%,#0FA295 100%);}
@@ -411,12 +388,6 @@
   .wa h2{color:#fff;}
   .wa .sec-head{margin-bottom:34px;}
   .wa .sec-head p{color:var(--on-dark-2);}
-  .ai-pill{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:99px;border:1px solid rgba(92,245,235,.35);background:rgba(92,245,235,.08);color:var(--cyan);font-size:13.5px;font-weight:500;margin-bottom:22px;}
-  .wa-feats{display:grid;gap:4px;}
-  .wa-feat{display:flex;gap:18px;padding:20px 0;border-top:1px solid rgba(255,255,255,.10);}
-  .wa-feat .ic{width:44px;height:44px;border-radius:13px;flex:none;display:grid;place-items:center;background:rgba(92,245,235,.10);color:var(--cyan);}
-  .wa-feat h3{font-size:18.5px;font-weight:600;color:#fff;letter-spacing:-.02em;}
-  .wa-feat p{margin-top:6px;font-size:15.5px;line-height:1.5;color:var(--on-dark-2);}
   .wa-cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px;}
   .try{margin:6px 0 26px;}
   .try-lbl{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--on-dark-2);margin-bottom:12px;}
@@ -424,12 +395,6 @@
   .say{min-height:44px;padding:0 16px;border-radius:99px;border:1px solid rgba(92,245,235,.32);background:rgba(92,245,235,.07);color:#DDFBF8;font-size:15px;font-weight:500;transition:background .2s,border-color .2s,transform .2s var(--ease);}
   .say:hover{background:rgba(92,245,235,.16);border-color:rgba(92,245,235,.6);transform:translateY(-1px);}
   .demo-note{margin-top:18px;text-align:center;font-size:13.5px;color:var(--on-dark-2);}
-  .steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-top:clamp(40px,6vw,72px);border-radius:var(--r);overflow:hidden;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.10);}
-  .steps li{padding:26px 24px 28px;background:rgba(2,28,40,.72);}
-  .steps .n{font-family:var(--mono);font-size:13px;font-weight:500;letter-spacing:.1em;color:var(--cyan);}
-  .steps h3{margin-top:14px;font-size:18px;font-weight:600;color:#fff;letter-spacing:-.02em;line-height:1.25;}
-  @media (min-width:1021px){.steps h3{min-height:2.5em;}}
-  .steps p{margin-top:8px;font-size:15px;line-height:1.5;color:var(--on-dark-2);}
   .wa-phone{position:relative;display:flex;justify-content:center;}
   .wa-phone .ph{--w:min(100%,372px);}
 
@@ -451,13 +416,6 @@
   .fx-band .eyebrow{color:var(--cyan);}
   .fx-band h3{font-size:clamp(26px,3vw,36px);font-weight:700;margin-top:16px;color:#fff;}
   .fx-band p{margin-top:14px;color:var(--on-dark-2);}
-  .rate-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;}
-  .rate-cell{display:flex;align-items:center;gap:14px;padding:16px 18px;border-radius:16px;background:#fff;border:1px solid var(--line);}
-  .rate-cell .cc{width:44px;height:44px;border-radius:12px;flex:none;display:grid;place-items:center;background:var(--navy);color:var(--cyan);font-family:var(--mono);font-size:12.5px;font-weight:600;letter-spacing:.02em;}
-  .rate-cell .pair{display:block;font-size:13px;color:var(--ink-3);}
-  .rate-cell .rt{display:block;font-size:18px;font-weight:600;color:var(--navy);}
-  .fx-band .fx-note{grid-column:1/-1;margin-top:2px;font-size:13px;color:var(--on-dark-2);}
-
   /* ---------- calculator ---------- */
   .keep{background:var(--surface);border-top:1px solid var(--line);border-bottom:1px solid var(--line);}
   .calc{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow);}
@@ -662,16 +620,6 @@
     .hero-copy > :nth-child(4){animation-delay:.38s;} .hero-copy > :nth-child(5){animation-delay:.5s;}
   }
   @keyframes heroIn{from{opacity:0;transform:translateY(24px);}to{opacity:1;transform:none;}}
-
-  /* ---------- how it works plays itself: each step lights up in turn with a progress line ---------- */
-  .steps li::after{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,var(--teal),var(--cyan));transform:scaleX(0);transform-origin:0 50%;}
-  .steps.auto li{transition:background .5s var(--ease),transform .4s var(--ease);}
-  .steps.auto li .n,.steps.auto li h3{transition:color .4s;}
-  .steps.auto li.on{background:rgba(3,62,86,.96);}
-  .steps.auto li.on .n{color:#fff;}
-  .steps.auto li.on::after{animation:stepbar var(--dur,4.6s) linear forwards;}
-  .steps.auto:hover li.on::after{animation-play-state:paused;}
-  @keyframes stepbar{to{transform:scaleX(1);}}
 
   /* ---------- responsive ---------- */
   @media (max-width:1020px){
@@ -918,6 +866,292 @@
     .hero-copy .hero-note{margin-bottom:22px}
     .showcase .demo-note{display:none}
   }
+  /* Homepage layout */
+  :root{--wrap:1300px;--ink:#092e32;--ink-2:#3b5559;--ink-3:#486568;--line:#d8e6e2;--bg:#f6faf8;--navy:#073638;--navy-900:#032c30;--green:#006e60;--mint:#b0f7d4;--cyan:#8ff2d3;--r:22px}
+  body{background:#fff}
+  .nav,.nav.open{background:#fffffffa;border-bottom:1px solid #11362e14;backdrop-filter:none}
+  .nav .brand,.nav-links,.m-menu a.l,.nav .burger{color:var(--ink)}
+  .nav .brand{font-size:22px;letter-spacing:.09em}
+  .nav-links a{font-weight:600}
+  .nav-links a:hover,.nav-links a[aria-current]{color:var(--green);text-decoration:underline;text-underline-offset:8px}
+  .nav-in{gap:clamp(16px,3vw,50px)}
+  .nav .burger,.m-menu,.m-menu a.l{border-color:var(--line)}
+  .btn,.nav-cta .btn{border-radius:100px;box-shadow:none;letter-spacing:-.02em}
+  .nav .btn-cyan,.hero .btn-cyan{background:var(--green);color:white}
+  .nav .btn-cyan:hover,.hero .btn-cyan:hover{background:#004d43}
+  .nav .btn-ghost,.hero .btn-ghost{color:var(--ink);border:1px solid #aac8bf;background:white}
+  .nav .btn-ghost:hover,.hero .btn-ghost:hover{background:#e4f7f0;border-color:var(--green)}
+  .nav-prog{background:#159985}
+  .hero{background:linear-gradient(115deg,#f8fcfa 18%,#e2f8f1 75%,#bcf2dd);color:var(--ink)}
+  .hero:after,.showcase:before,.hero .amb{display:none}
+  .hero-in{max-width:var(--wrap);grid-template-columns:minmax(0,46fr) minmax(0,54fr);gap:3%;padding-block:clamp(36px,4.3vw,70px)}
+  .hero .eyebrow,.eyebrow{color:var(--green);font:700 14px/1.4 var(--text);text-transform:none;letter-spacing:.01em}
+  .eyebrow:before{width:19px;height:2px}
+  .hero .eyebrow:before{display:none}
+  .hero .eyebrow{border-radius:50px;border:1px solid #bfdfd3;background:#ffffffba;padding:8px 15px;gap:8px}
+  .hero .eyebrow img{width:20px;height:20px}
+  .hero h1{color:var(--ink);font-size:clamp(46px,5.45vw,76px);font-weight:700;letter-spacing:-.065em;line-height:1.04;margin-top:24px}
+  .hero h1 span{color:#00836d}
+  .hero .lead{color:var(--ink-2);max-width:440px;font-size:clamp(18px,1.45vw,21px);line-height:1.55}
+  .hero-note{color:var(--ink-2);margin-top:20px}
+  .hero-note svg{color:var(--green)}
+  .hero-ctas .btn{font-size:16px}
+  .hero-ctas{margin-top:28px}
+  .hero-copy>*{animation:none}
+  .showcase{position:relative}
+  .halo{position:absolute;z-index:-1;pointer-events:none;top:47%;left:51%;width:146%;transform:translate(-50%,-50%) rotate(-19deg);opacity:.8}
+  .devices .ph{--w:min(46%,clamp(242px,32svh,289px));box-shadow:inset 0 0 0 1px #fffc,inset 0 0 0 3px #1117,inset 0 0 0 4px #111b1c,0 0 0 1px #12191b,0 6px 8px #013f371f,0 26px 32px -14px #06453e65}
+  .devices .ph+.ph{margin-top:42px}
+  .devices{gap:5%}
+  .showcase .demo-note,.showcase .app-help{color:var(--ink-2);font-size:14px;margin-top:14px}
+  .demo-note [data-guide]{color:var(--green)}
+  .switcher{background:#fff;border:1px solid #baded3}
+  .switcher button{color:var(--ink)}
+  .switcher button[aria-pressed=true]{color:white;background:var(--green)}
+  .strip{background:var(--navy-900);border:0}
+  .strip-in{grid-template-columns:repeat(4,1fr)}
+  .strip .stat{padding:28px 12px;text-align:center;border:0;position:relative}
+  .stat+.stat:before{content:"";position:absolute;left:0;top:25%;height:50%;width:1px;background:#ffffff27}
+  .stat .n{color:#fff;font-size:clamp(28px,2.65vw,39px);letter-spacing:-.045em}
+  .stat .n em{color:var(--cyan)}
+  .stat .l{color:#c2deda;font-size:15px;margin-top:7px}
+  .block{padding-block:clamp(60px,6.2vw,92px)}
+  .sec-head h2,.fx-band h3,.cta-box h2{font-size:clamp(34px,3.4vw,50px);line-height:1.1;letter-spacing:-.05em;font-weight:700;margin-top:12px}
+  .sec-head p{margin-top:14px;font-size:18px;line-height:1.55;max-width:590px}
+  .sec-head{margin-bottom:34px}
+  .rev{opacity:1;transform:none;transition:none}
+  #days .sec-head,#services .sec-head,#keep .sec-head,#security .sec-head{margin:0 auto 36px;text-align:center;max-width:880px}
+  #days .sec-head p,#services .sec-head p,#keep .sec-head p{margin-inline:auto}
+  .days{margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;overflow:visible}
+  .day{overflow:hidden;display:flex;flex-direction:column;background:#f3f8f6;border:0;box-shadow:none;border-radius:24px}
+  .day figure{overflow:hidden;aspect-ratio:1.52;margin:0}
+  .day figure img.cut,.day.d2 figure img.cut{height:98%;left:50%;max-width:100%}
+  .day .tag,.day .pop-chip{display:none}
+  .day .body{padding:24px;display:flex;flex:1;flex-direction:column}
+  .day h3{min-height:auto;font-size:22px;font-weight:650}
+  .day p{margin:10px 0 18px;font-size:16px}
+  .text-link{display:inline-flex;align-items:center;justify-content:flex-start;align-self:flex-start;gap:8px;margin-top:auto;background:none;padding:0;border:0;color:var(--green);font-weight:700;font-size:16px;min-height:40px}
+  .text-link:hover{text-decoration:underline;text-underline-offset:4px}
+  .text-link:after{content:"→";font-size:21px}
+  .brands{padding:0 0 56px;background:white;border:0}
+  .brands .mq{mask-image:none;-webkit-mask-image:none;margin:0}
+  .brands .mq-track{gap:clamp(16px,4vw,58px);align-items:center}
+  .brands .mq .mq-track li{background:none;box-shadow:none;border:0;padding:0;margin:0;min-width:0;height:45px}
+  .brands .mq-track li img{height:auto;max-height:36px;max-width:78px}
+  .brands .brands-h{margin:0 0 15px;text-transform:none;letter-spacing:0;font:600 15px var(--text)}
+  .wa{background:linear-gradient(125deg,#022d33,#084e48);color:white}
+  .wa .wa-grid{display:grid;grid-template-columns:1fr 1.1fr;gap:6%;align-items:center}
+  .wa-demo{grid-area:1/1;position:relative;margin:0}
+  .wa-demo:before{content:"";position:absolute;inset:7% 0 12%;background:radial-gradient(ellipse,#73ffcc4f,transparent 70%);pointer-events:none}
+  .wa-phone .ph{--w:min(96%,320px)}
+  .wa-copy{display:block}
+  .wa .sec-head p,.wa .demo-note{color:#c6e2de}
+  .wa .demo-note{max-width:340px;margin:16px auto 0}
+  .wa .try-lbl{color:var(--mint);letter-spacing:0;text-transform:none;font:600 16px var(--text);margin:0 0 12px}
+  .wa .try-list{display:grid;grid-template-columns:1fr 1fr;margin:0;padding:0;gap:9px;overflow:visible}
+  .wa .say{height:auto;min-height:52px;text-align:left;justify-content:space-between;white-space:normal;padding:12px 14px;border-radius:14px;font:500 16px/1.3 var(--text);background:#ffffff0d;border:1px solid #ffffff30;color:white}
+  .wa .say:after{content:"↗";color:var(--cyan)}
+  .wa .say:hover,.wa .say[aria-pressed=true]{background:#ffffff22;border-color:var(--cyan)}
+  .wa .wa-cta{margin-top:26px}
+  #services{padding-top:clamp(56px,6vw,86px)}
+  .app-layout{display:grid;grid-template-columns:1.05fr 1fr;align-items:center;gap:clamp(24px,4vw,56px)}
+  .app-layout .stage{padding:24px 12px;border-radius:26px;background:linear-gradient(145deg,#dbf6ed,#83d7c1);display:flex;flex-direction:column}
+  .stage .gallery-nav{display:flex;justify-content:center;margin:0 auto 20px;width:fit-content;max-width:100%;padding:4px;background:#ffffffc9;border-radius:60px}
+  .stage .gallery-nav button{color:var(--ink);min-height:42px}
+  .stage .gallery-nav button[aria-pressed=true]{background:var(--green);color:#fff}
+  .stage .stage-phones{padding:0}
+  .stage .stage-phones .ph:not(.selected){display:none}
+  .stage .stage-phones .ph{margin:0;--w:min(94%,310px)}
+  .svc-grid{display:grid;grid-template-columns:1fr 1fr;margin:0;background:none;border:0;box-shadow:none;gap:0 24px;border-radius:0}
+  .svc-grid .svc{padding:20px 0;border-bottom:1px solid var(--line);background:transparent}
+  .svc .ic,.sec-item .ic{background:#e0f6ee;color:var(--green);margin-bottom:14px}
+  .svc-grid .svc h3{font-size:18px}
+  .svc-grid .svc p{font-size:15px;line-height:1.5}
+  .fx-band{background:linear-gradient(120deg,#062d34,#095a51);padding:clamp(24px,4vw,58px)}
+  .fx-band p{color:#cbe6e2}
+  .fx-band h3{font-size:clamp(29px,3vw,40px)}
+  .quote{background:white;color:var(--ink);border-radius:22px;padding:clamp(18px,3vw,32px);min-width:0}
+  .quote label,.quote-output small{display:block;font-weight:600;font-size:15px;color:var(--ink-2)}
+  .quote-line{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 0;border-bottom:1px solid var(--line)}
+  .quote-line input,.quote-line output{min-width:0;width:100%;border:0;padding:0;font:650 clamp(22px,2.2vw,32px) var(--text);color:var(--ink);letter-spacing:-.04em;overflow-wrap:anywhere}
+  .quote-line select,.quote-line b{font:700 15px var(--text);border:0;border-radius:12px;color:var(--green);background:#e6f6f1;padding:12px}
+  .quote-line select{cursor:pointer}
+  .quote-output{margin-top:22px}
+  .quote .fx-note,.quote #unit{color:var(--ink-2);font-size:14px;margin-top:12px}
+  .quote #unit{color:var(--green);font-weight:700}
+  .keep{background:#f1f8f5;border:none}
+  .calc{grid-template-columns:1.35fr 1fr;border:0;box-shadow:0 12px 48px #0939360a}
+  .calc-in{background:white;padding:clamp(22px,3vw,40px)}
+  .calc-lbl,.calc-res .calc-lbl{font:600 16px var(--text);text-transform:none;letter-spacing:0;margin:22px 0 10px}
+  .calc-lbl:first-child{margin-top:0}
+  .calc-in .opt{background:#f5f9f7;padding:0 13px;font:550 15px var(--text);border:1px solid #dce8e4;min-height:42px}
+  .calc-in .opt[aria-pressed=true]{background:var(--green);color:white;border-color:var(--green)}
+  .calc-eg{background:none;border:0;padding:0;margin:16px 0 0}
+  .calc-res{background:radial-gradient(ellipse at 100% 100%,#106758,transparent 66%),var(--navy-900);padding:clamp(24px,3vw,44px)}
+  .calc-big{font-size:clamp(42px,4.7vw,65px);letter-spacing:-.05em;color:var(--mint)}
+  .calc-res .calc-lbl,.calc-mo small{color:white}
+  .breakdown{display:grid;grid-template-columns:1fr auto;font-size:15px;gap:10px 12px;margin-top:24px;color:#d2eee7}
+  .breakdown dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+  .calc-mo{flex-wrap:wrap;margin-top:18px;padding-top:16px}
+  .calc-foot{max-width:940px;font-size:14px}
+  .sec-grid{gap:20px}
+  .sec-item{background:#f4f9f7;border:none}
+  .qa[open]{background:#eff8f4}
+  .qa summary{font-size:17px;padding-block:18px}
+  .faq-grid .sec-head{align-self:start}
+  .finder input{background:#f6faf8;border-color:#bed5cf}
+  .foot-grid{gap:34px}
+  .foot-grid a:hover{color:var(--mint)}
+  .cta-box h2{margin-top:0}
+  footer{background:var(--navy-900)}
+  .skip:not(:focus){clip-path:inset(100%)}
+  @media(max-width:1050px){
+    .devices .ph{--w:min(94%,clamp(260px,37svh,320px))}
+    .devices .ph+.ph{margin-top:0}
+    .calc{grid-template-columns:1.2fr 1fr}
+    .fx-band{grid-template-columns:1fr 1fr}
+    .day .body{padding:19px}
+    .wa .wa-grid{grid-template-columns:1fr 1.2fr;gap:4%}
+    .wa .say{font-size:14px;padding:10px}
+    .sec-item{padding:22px}
+    .sec-grid{grid-template-columns:repeat(3,1fr)}
+    .svc-grid .svc{padding-block:14px}
+    .svc-grid .svc p{font-size:14px}
+    .hero .btn{padding-inline:16px}
+    .faq-grid{grid-template-columns:1fr;gap:22px}
+  }
+  @media(max-width:800px){
+    .nav-in{height:64px}
+    .nav .brand{font-size:18px;gap:8px}
+    .hero-in{padding-block:36px}
+    .hero h1{font-size:clamp(39px,10.8vw,59px);margin-top:19px}
+    .hero .lead{font-size:17px;margin-top:16px}
+    .hero .hero-ctas{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
+    .hero .hero-ctas .btn{display:inline-flex;width:auto;min-width:0;height:49px;font-size:15px;padding-inline:17px;gap:7px}
+    .hero .hero-ctas .btn-ghost{border:1px solid #9ec8b9}
+    .hero-note{margin:15px 0 24px}
+    .hero .eyebrow{font-size:13px}
+    .halo{width:115%}
+    .switcher{margin-bottom:18px}
+    .showcase .demo-note{display:none}
+    .strip-in{grid-template-columns:repeat(2,1fr)}
+    .strip .stat{padding:20px 4px}
+    .stat .l{font-size:13px;margin-top:6px}
+    .stat:nth-child(3):before{display:none}
+    .sec-head h2,#services .sec-head h2{font-size:clamp(30px,7vw,39px)}
+    .sec-head p{font-size:16px}
+    .days{grid-template-columns:1fr;gap:16px}
+    .day{display:grid;grid-template-columns:36% 1fr;align-items:stretch;border-radius:18px}
+    .day figure{height:100%;aspect-ratio:auto;border-radius:0}
+    .day figure img.cut,.day.d2 figure img.cut{max-width:132%;height:auto;max-height:98%;object-position:bottom}
+    .day .body{padding:18px 16px}
+    .day h3{font-size:18px}
+    .day p{font-size:14px;margin:6px 0}
+    .day .text-link{font-size:14px}
+    .brands .mq-track{gap:12px 24px}
+    .brands .mq-track li img{max-width:62px;max-height:28px}
+    .wa .wa-grid{display:flex;flex-direction:column;gap:0}
+    .wa-copy{display:contents}
+    .wa .wa-demo{order:3;margin:22px 0 0}
+    .wa .try{order:2}
+    .wa .sec-head{order:1}
+    .wa .wa-cta{order:4;justify-content:center}
+    .wa .say{min-height:46px}
+    .wa .try-list{gap:7px}
+    .app-layout,.fx-band,.calc,.sec-grid{grid-template-columns:1fr}
+    .app-layout{gap:15px}
+    .stage .stage-phones .ph{--w:min(90%,282px)}
+    .stage .gallery-nav button{padding:10px 14px;font-size:14px}
+    .svc-grid{gap:0 16px}
+    .svc-grid .svc h3{font-size:16px;min-height:0}
+    .svc-grid .svc p{font-size:14px;line-height:1.45}
+    .svc-grid .svc .ic{margin-bottom:10px}
+    .svc-grid .svc{padding:16px 0}
+    .fx-band{padding:22px;gap:26px}
+    .fx-band .vcard{max-width:290px;margin:25px auto 0}
+    .calc-in{padding:20px}
+    .calc-live{display:none}
+    .calc-res{padding:26px 22px}
+    .calc-in .opt{font-size:14px;padding:0 10px}
+    .calc-in .opts:not(#kWho){display:grid;grid-template-columns:1fr 1fr}
+    .calc-in #kWho{gap:6px}
+    .calc-eg{font-size:14px}
+    .sec-grid{gap:12px}
+    .sec-item{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;padding:19px}
+    .sec-item .ic{grid-row:span 2;margin:0}
+    .sec-item h3{font-size:17px}
+    .sec-item p{font-size:15px;margin:0}
+    .qa summary{font-size:16px}
+    .qa .a{font-size:15px}
+    .foot-grid{gap:24px}
+  }
+  @media(max-width:420px){
+    .hero .hero-ctas .btn{padding-inline:12px;font-size:14px;gap:6px}
+    .hero .hero-ctas .btn-cyan .wa-ic{width:21px;height:21px}
+    .hero .hero-ctas .btn-ghost svg{display:none}
+    .nav .nav-cta .btn-cyan{padding-inline:12px;font-size:13px}
+    .nav-in{gap:8px}
+    .wa .say{padding-inline:8px}
+    .day .body{padding:15px 12px}
+    .fx-band{padding:18px}
+    .quote{padding:14px}
+    .quote-line input,.quote-line output{font-size:19px}
+    .hero .hero-ctas{gap:7px}
+    .footer .brand{font-size:18px}
+  }
+  @media(max-width:365px){
+    .hero .hero-ctas .btn{width:100%}
+    .wa .say:after{display:none}
+    .stage .gallery-nav button{padding-inline:10px}
+    .day{grid-template-columns:32% 1fr}
+    .sec-item{padding:15px}
+    .sec-item .ic{width:36px;height:36px}
+  }
+  .hero-copy{position:relative;z-index:2}
+  .hero .hero-note .i{color:var(--green)}
+  .hero-copy .lead{max-width:min(440px,94%)}
+  .halo{width:135%;left:54%}
+  .brands .mq .mq-track li img{width:80px;height:35px;object-fit:contain;max-width:100%}
+  .brands .mq .mq-track li{width:80px}
+  .brands .mq-track{gap:clamp(14px,3vw,42px)}
+  .day .text-link{min-height:44px}
+  .nav-links a{white-space:nowrap}
+  .wa .say{display:flex;align-items:center;gap:5px}
+  .chat .menu:only-child{margin:auto 0}
+  .chat .menu .mn-f{margin-top:1.6cqw}
+  .chat .menu>.t{display:none}
+  .chat .mn-h{margin-bottom:2cqw}
+  .app-layout .stage{min-width:0}
+  .fx-band .vcard-num{white-space:nowrap}
+  .faq-grid .sec-head{position:static}
+  #faq .text-link{margin-top:10px}
+  .calc-res .breakdown{font-size:16px}
+  .calc-res .calc-lbl{color:#c1f2e4}
+  .nav .nav-cta .btn-ghost,.nav .m-menu .btn-ghost{background:transparent}
+  .nav .nav-cta .btn-ghost:hover{background:#f1f8f5}
+  @media(min-width:801px) and (max-width:1210px){
+    .halo{width:114%;left:54%}
+    .hero-in{gap:4%}
+    .hero-copy .lead{font-size:18px}
+    .hero .hero-ctas .btn{font-size:15px;padding-inline:14px}
+  }
+  @media(max-width:800px){
+    .halo{width:min(120%,580px);left:50%;top:53%}
+    .hero-copy .lead{max-width:425px}
+    .brands .mq .mq-track li{width:18%;max-width:72px}
+    .brands .mq .mq-track li img{height:28px}
+    .brands .mq-track{max-width:440px;margin:auto;gap:10px 5%}
+    .wa .wa-grid .wa-demo{margin-top:0}
+    .calc-res .breakdown{font-size:14px}
+  }
+  @media(max-width:385px){
+    .wa .say{font-size:13px}
+    .hero h1{font-size:clamp(35px,10.5vw,40px)}
+    .hero .lead{font-size:16px}
+    .hero .hero-ctas .btn{height:46px}
+    .hero-in{padding-top:27px}
+  }
+
 </style>
 <noscript><style>
   .rev{opacity:1;transform:none}
@@ -957,7 +1191,7 @@
 
 <a href="#top" class="skip">Skip to content</a>
 <header class="nav" id="nav">
-  <span class="nav-prog" id="navProg" aria-hidden="true"></span>
+
   <div class="wrap">
     <div class="nav-in">
       <a class="brand" href="#top" aria-label="Zitch home"><span class="coil" data-coil data-h="50"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>ZITCH</a>
@@ -1007,19 +1241,24 @@
 
 <!-- ================= HERO ================= -->
 <section class="hero" id="hero">
-  <div class="amb amb-2" data-coil data-h="230" data-density=".6" data-fps="30" data-k="-.14" aria-hidden="true"></div>
   <div class="wrap hero-in">
     <div class="hero-copy">
-      <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Send · Top up · Pay</span>
-      <h1>Banking on<br /><span>WhatsApp.</span></h1>
-      <p class="lead">Send money, buy airtime and pay bills in a chat. Tell Zitch what you need, check the details and confirm with your PIN.</p>
+      <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />WhatsApp banking</span>
+      <h1>Send money<br /><span>in a chat.</span></h1>
+      <p class="lead">Text Zitch on WhatsApp to transfer money, buy airtime or pay bills. Check the details and confirm with your PIN.</p>
       <div class="hero-ctas">
-        <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Chat on WhatsApp</a>
+        <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Start a chat</a>
         <button type="button" class="btn btn-ghost" data-guide aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5 17 10 5 17.5Z"/></svg>Try a payment</button>
       </div>
       <div class="hero-note"><span><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Never share your PIN in a message.</span></div>
     </div>
     <div id="demo" class="showcase">
+      <svg aria-hidden="true" class="halo" viewBox="0 0 900 630" fill="none">
+        <defs><linearGradient id="loop" x1="0" y1="0" x2="1" y2=".6"><stop stop-color="#a4f6cf"/><stop offset=".55" stop-color="#39cdb2"/><stop offset="1" stop-color="#007f72"/></linearGradient></defs>
+        <ellipse cx="450" cy="315" rx="370" ry="217" stroke="url(#loop)" stroke-width="96"/>
+        <ellipse cx="450" cy="315" rx="433" ry="278" stroke="#008773" stroke-opacity=".3"/>
+        <ellipse cx="450" cy="315" rx="314" ry="158" stroke="#fff" stroke-width="2"/>
+      </svg>
       <div class="switcher" role="group" aria-label="Choose a demo">
         <button type="button" aria-pressed="true">WhatsApp</button>
         <button type="button" aria-pressed="false">Zitch app</button>
@@ -1033,7 +1272,7 @@
 
         </div></div>
       </div>
-      <p class="demo-note">Explore the screens or <button type="button" data-guide aria-haspopup="dialog">try a guided payment</button>.</p>
+      <p class="demo-note">Interactive demo · Sample accounts only</p>
       <a hidden class="app-help" href="prototype.html" target="_blank" rel="noopener">Open the app demo in a new window ↗</a>
     </div>
   </div>
@@ -1043,26 +1282,39 @@
 <div class="strip">
   <div class="wrap">
     <div class="strip-in">
-      <div class="stat rev"><div class="n"><span data-count="5000">5,000</span><em>+</em></div><div class="l">people bank with Zitch</div></div>
-      <div class="stat rev" style="--d:.06s"><div class="n">₦<span data-count="1">1</span>bn<em>+</em></div><div class="l">in transactions processed</div></div>
-      <div class="stat rev" style="--d:.12s"><div class="n"><span data-count="5">5</span></div><div class="l">currencies — ₦ $ £ C$ ¥</div></div>
-      <div class="stat rev" style="--d:.18s"><div class="n"><span data-count="24">24</span>/7</div><div class="l">banking from your WhatsApp</div></div>
+      <div class="stat rev"><div class="n"><span data-count="5000">5,000</span><em>+</em></div><div class="l">Zitch users</div></div>
+      <div class="stat rev" style="--d:.06s"><div class="n">₦<span data-count="1">1</span>bn<em>+</em></div><div class="l">processed</div></div>
+      <div class="stat rev" style="--d:.12s"><div class="n"><span data-count="5">5</span></div><div class="l">wallet currencies</div></div>
+      <div class="stat rev" style="--d:.18s"><div class="n"><span data-count="24">24</span>/7</div><div class="l">WhatsApp access</div></div>
     </div>
   </div>
 </div>
-<section class="brands" aria-label="Partners and providers">
-  <div class="wrap"><p class="brands-h">Working with trusted institutions</p></div>
-  <div class="mq" data-mq style="--t:46s">
-    <ul class="mq-track">
-      <li><img src="assets/landing-v2/wema-bank.webp" alt="Wema Bank" width="223" height="44" style="--h:30px" decoding="async" /></li>
-      <li><img src="assets/landing-v2/ndic.webp" alt="Nigeria Deposit Insurance Corporation" width="362" height="140" style="--h:38px" decoding="async" /></li>
-      <li><img src="assets/landing-v2/cbn.webp" alt="Central Bank of Nigeria" width="269" height="357" style="--h:50px" decoding="async" /></li>
-      <li><img src="assets/landing-v2/mono.webp" alt="Mono" width="380" height="79" style="--h:24px" decoding="async" /></li>
-      <li><img src="assets/partners-v1/prembly.svg" alt="Prembly" width="5814" height="1796" style="--h:30px" decoding="async" /></li>
-    </ul>
+<section class="block" id="days">
+  <div class="wrap">
+    <div class="sec-head rev">
+      <span class="eyebrow">Everyday payments</span>
+      <h2>What can you do with Zitch?</h2>
+    </div>
+    <div class="days">
+      <article class="day d1 rev">
+        <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-topup.webp" alt="A woman looking at her phone in delighted surprise" width="938" height="1173" /></figure>
+        <div class="body"><h3>Top up your line</h3><p>Choose your network and buy airtime or data in a few taps.</p><button class="text-link" data-guide="topup">Try a top-up</button></div>
+      </article>
+      <article class="day d2 rev" style="--d:0.08s">
+        <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-transfer.webp" alt="A man pointing in surprise at a phone showing the Zitch app" width="759" height="985" /></figure>
+        <div class="body"><h3>Send money to a bank</h3><p>Check the account name, transfer amount and fee before you send.</p><button class="text-link" data-guide="send">Try a transfer</button></div>
+      </article>
+      <article class="day d3 rev" style="--d:0.16s">
+        <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-cards.webp" alt="A woman smiling, holding her phone and a bank card" width="762" height="1184" /></figure>
+        <div class="body"><h3>Manage your currencies</h3><p>See what your naira could buy in dollars, pounds, Canadian dollars or yuan.</p><a class="text-link" href="#fx">Compare currencies</a></div>
+      </article>
+    </div>
   </div>
-  <div class="wrap"><p class="brands-h">Top up and pay on</p></div>
-  <div class="mq sm back" data-mq style="--t:38s">
+</section>
+
+<section class="brands" aria-label="Payment providers">
+  <div class="wrap"><p class="brands-h">Mobile and TV providers</p></div>
+  <div class="mq sm back" style="--t:38s">
     <ul class="mq-track">
       <li><img src="assets/landing-v2/mtn.webp" width="240" height="240" alt="MTN" style="--h:26px" decoding="async" /></li>
       <li><img src="assets/logos/airtel.svg" width="724" height="730" alt="Airtel" style="--h:26px" decoding="async" /></li>
@@ -1081,39 +1333,24 @@
   <div class="wrap">
     <div class="wa-grid">
       <div class="rev wa-copy">
-        <span class="ai-pill"><svg class="i" aria-hidden="true" width="15" height="15"><use href="#i-spark"/></svg>AI-assisted<span class="ai-more"> — reply with a number, or just say it</span></span>
         <div class="sec-head">
           <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />WhatsApp banking</span>
-          <h2>How to bank on WhatsApp</h2>
-          <p>Say hi and Zitch sends its menu. Reply with a number, or type it the way you'd say it — "send 5k to Ada" just works. Details go on a private form, and your PIN guards every kobo.</p>
+          <h2>What would you like to do?</h2>
+          <p>Send “Hi” for the menu or ask in your own words. Review the details in a private form and your receipt arrives in the same chat.</p>
         </div>
         <div class="try">
-          <div class="try-lbl" id="tryLbl">Try it in the demo — say it your way</div>
+          <p id="tryLbl" class="try-lbl">Choose a message to try in the demo</p>
           <div class="try-list" role="group" aria-labelledby="tryLbl">
-            <button class="say" type="button" data-say="Send 5k to Ada">"Send 5k to Ada"</button>
-            <button class="say" type="button" data-say="2k airtime">"2k airtime"</button>
-            <button class="say" type="button" data-say="Buy 10k light for my prepaid meter">"Buy 10k light for my meter"</button>
-            <button class="say" type="button" data-say="Renew my DStv">"Renew my DStv"</button>
-            <button class="say" type="button" data-say="Convert 50k to dollars">"Convert 50k to dollars"</button>
-            <button class="say" type="button" data-say="What's my balance?">"What's my balance?"</button>
+            <button type="button" class="say" data-say="Send 5k to Ada">Send ₦5,000 to Ada</button>
+            <button type="button" class="say" data-say="2k airtime">Buy ₦2,000 airtime</button>
+            <button type="button" class="say" data-say="Buy 10k light">Pay for electricity</button>
+            <button type="button" class="say" data-say="Renew my DStv">Renew DStv</button>
+            <button type="button" class="say" data-say="9">See transactions</button>
+            <button type="button" class="say" data-say="My balance">Check my balance</button>
           </div>
-          <div class="try-lbl" id="tryLbl2">Or reply with a number from the menu</div>
-          <div class="try-list" role="group" aria-labelledby="tryLbl2">
-            <button class="say" type="button" data-say="2" aria-label="Reply 2: Send money"><span class="k">2</span>Send money</button>
-            <button class="say" type="button" data-say="3" aria-label="Reply 3: Airtime / Data"><span class="k">3</span>Airtime / Data</button>
-            <button class="say" type="button" data-say="4" aria-label="Reply 4: Pay a bill"><span class="k">4</span>Pay a bill</button>
-            <button class="say" type="button" data-say="9" aria-label="Reply 9: Transaction history"><span class="k">9</span>Transaction history</button>
-            <button class="say" type="button" data-say="12" aria-label="Reply 12: My saved people"><span class="k">12</span>My saved people</button>
-            <button class="say" type="button" data-say="1" aria-label="Reply 1: Check balance"><span class="k">1</span>Check balance</button>
-          </div>
-        </div>
-        <div class="wa-feats">
-          <div class="wa-feat"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-send"/></svg></div><div><h3>Send money, name checked first</h3><p>Reply 2 or just type it. Fill the details on a private form, see the account name, then confirm with your PIN.</p></div></div>
-          <div class="wa-feat"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-receipt"/></svg></div><div><h3>Airtime, data &amp; bills</h3><p>Top up any network, buy data bundles, pay electricity and cable. Prepaid tokens arrive in the receipt.</p></div></div>
-          <div class="wa-feat"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-swap"/></svg></div><div><h3>Balance, history &amp; conversion</h3><p>Check every wallet, see your recent transactions, or convert NGN to USD, GBP and CAD with a 60-second locked quote.</p></div></div>
         </div>
         <div class="wa-cta">
-          <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Link your WhatsApp</a>
+          <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Open WhatsApp</a>
           <a class="btn btn-ghost" href="#services">See the app</a>
         </div>
       </div>
@@ -1122,59 +1359,24 @@
         <div class="wa-phone">
           <div class="ph"><span class="keyrail"></span><div class="scr"><div class="chat" id="chatMain" data-chat="main" data-seed="hello"></div></div></div>
         </div>
-        <p class="demo-note"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Zitch on WhatsApp. Interactive demo with sample names, prices and rates. Use demo PIN 1234. Never enter your own PIN.</p>
+        <p class="demo-note"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Sample chat. Use demo PIN 1234 only.</p>
       </div>
     </div>
 
-    <ol class="steps rev" aria-label="How WhatsApp banking works">
-      <li><span class="n"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />01</span><h3>Say hi</h3><p>Link your number once in the app. After that, a simple "Hi" brings up the Zitch menu.</p></li>
-      <li><span class="n"><svg class="i" aria-hidden="true" width="20" height="20"><use href="#i-menu"/></svg>02</span><h3>Pick a number, or just say it</h3><p>Reply 2 to send money — or type "send 5k to Ada". Both get you to the same place.</p></li>
-      <li><span class="n"><svg class="i" aria-hidden="true" width="20" height="20"><use href="#i-lock"/></svg>03</span><h3>Private form, then your PIN</h3><p>Details go on a secure form, not in the chat. Zitch shows the account name, and only your PIN moves money.</p></li>
-      <li><span class="n"><svg class="i" aria-hidden="true" width="20" height="20"><use href="#i-receipt"/></svg>04</span><h3>Receipt in the same chat</h3><p>Money lands in seconds, and tokens, PINs and receipts come straight back to you.</p></li>
-    </ol>
   </div>
 </section>
 
 <!-- ================= REAL DAYS ================= -->
-<section class="block" id="days">
-  <div class="wrap">
-    <div class="sec-head rev">
-      <span class="eyebrow">Made for real days</span>
-      <h2>Everyday payments</h2>
-      <p>By text or in the app: if it takes your money every month, Zitch already handles it.</p>
-    </div>
-    <div class="days">
-      <article class="day d1 rev">
-        <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Top-ups</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-topup.webp" alt="A woman looking at her phone in delighted surprise" width="938" height="1173" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-bolt"/></svg></span><span><b>₦2,000 airtime</b><small>Delivered in 3s</small></span></span></figure>
-        <div class="body"><h3>Top up your line</h3><p>Top up any network by text or in the app, and get up to 3% back on every recharge.</p></div>
-      </article>
-      <article class="day d2 rev" style="--d:0.08s">
-        <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Transfers</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-transfer.webp" alt="A man pointing in surprise at a phone showing the Zitch app" width="759" height="985" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-send"/></svg></span><span><b>₦5,000 sent</b><small>Fee ₦10.00</small></span></span></figure>
-        <div class="body"><h3>Send money to a bank</h3><p>Free between Zitch accounts, ₦10 to every Nigerian bank, with the fee printed on your receipt.</p></div>
-      </article>
-      <article class="day d3 rev" style="--d:0.16s">
-        <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Cards &amp; dollars</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-cards.webp" alt="A woman smiling, holding her phone and a bank card" width="762" height="1184" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-swap"/></svg></span><span><b>$33.66 added</b><small>Rate locked 60s</small></span></span></figure>
-        <div class="body"><h3>Manage your currencies</h3><p>Hold USD beside your naira, convert at a rate you can see, and spend online with a virtual card.</p></div>
-      </article>
-    </div>
-    <div class="lives">
-      <div class="life rev"><svg class="i big" aria-hidden="true"><use href="#i-qr"/></svg><span class="mini"><svg class="i" aria-hidden="true" width="16" height="16"><use href="#i-plus"/></svg>+₦12,500 in</span><b>At the stall</b><span class="d">Get paid and restock without leaving it.</span></div>
-      <div class="life rev" style="--d:0.06s"><svg class="i big" aria-hidden="true"><use href="#i-send"/></svg><span class="mini"><svg class="i" aria-hidden="true" width="16" height="16"><use href="#i-send"/></svg>₦48,000 out</span><b>In the shop</b><span class="d">Supplier transfers between customers.</span></div>
-      <div class="life rev" style="--d:0.12s"><svg class="i big" aria-hidden="true"><use href="#i-people"/></svg><span class="mini"><svg class="i" aria-hidden="true" width="16" height="16"><use href="#i-swap"/></svg>₦3,000 each</span><b>With friends</b><span class="d">Send your share in the same chat.</span></div>
-      <div class="life rev" style="--d:0.18s"><svg class="i big" aria-hidden="true"><use href="#i-bulb"/></svg><span class="mini"><svg class="i" aria-hidden="true" width="16" height="16"><use href="#i-bolt"/></svg>Token ready</span><b>At home</b><span class="d">Light, cable and data from the sofa.</span></div>
-    </div>
-  </div>
-</section>
-
 <!-- ================= THE APP ================= -->
-<section class="block" id="services" style="padding-top:0">
+<section class="block" id="services">
   <div class="wrap">
     <div class="sec-head rev">
       <span class="eyebrow">The Zitch app</span>
-      <h2>Explore the Zitch app</h2>
-      <p>Everything money in one place: transfers, top-ups, bills, cards and savings — fast, reliable, and at the best prices.</p>
+      <h2>Your wallet at a glance</h2>
+      <p>Switch between screens to explore the app with sample data.</p>
     </div>
 
+    <div class="app-layout">
     <div class="stage rev">
       <img class="rib" src="assets/landing-v2/ribbon-l.webp?v=coil" alt="" width="818" height="1125" loading="lazy" decoding="async" />
       <div class="gallery-nav" role="group" aria-label="Preview an app screen">
@@ -1190,15 +1392,16 @@
     </div>
 
     <div class="svc-grid rev">
-      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-send"/></svg></div><h3>Transfers</h3><p>Free Zitch-to-Zitch, instant to every Nigerian bank.</p></div>
+      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-send"/></svg></div><h3>Transfers</h3><p>Send money to a Zitch account or another Nigerian bank.</p></div>
       <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-airtime"/></svg></div><h3>Airtime &amp; data</h3><p>MTN, Airtel, Glo and 9mobile — with up to 3% back.</p></div>
-      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-bolt"/></svg></div><h3>Electricity</h3><p>All discos, prepaid &amp; postpaid. Tokens in seconds.</p></div>
+      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-bolt"/></svg></div><h3>Electricity</h3><p>Pay a prepaid or postpaid electricity bill.</p></div>
       <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-tv"/></svg></div><h3>Cable TV</h3><p>DStv, GOtv and StarTimes renewals without queues.</p></div>
-      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-card"/></svg></div><h3>Virtual cards</h3><p>Spend your USD wallet anywhere online.</p></div>
+      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-card"/></svg></div><h3>Virtual cards</h3><p>Use a virtual card for online payments.</p></div>
       <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-lock"/></svg></div><h3>Fixed savings</h3><p>Lock funds away and earn interest until the day you choose.</p></div>
-      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-cash"/></svg></div><h3>Loans</h3><p>Quick credit, clear terms, repay in-app.</p></div>
-      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-cap"/></svg></div><h3>Exams &amp; betting</h3><p>WAEC/JAMB pins and instant betting wallet top-ups.</p></div>
+      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-cash"/></svg></div><h3>Loans</h3><p>Review terms and track repayments in the app.</p></div>
+      <div class="svc"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-cap"/></svg></div><h3>Exams &amp; betting</h3><p>Buy exam PINs or fund a betting wallet.</p></div>
     </div>
+  </div>
   </div>
 </section>
 
@@ -1207,9 +1410,9 @@
   <div class="wrap">
     <div class="fx-band rev">
       <div>
-        <span class="eyebrow">Also in your wallet</span>
-        <h3>Multi-currency, when you need it.</h3>
-        <p>Hold dollars, pounds and Canadian dollars beside your naira, and convert at honest, time-boxed rates — in the app or by chat.</p>
+        <span class="eyebrow">Currency preview</span>
+        <h3>How far does your naira go?</h3>
+        <p>Enter a naira amount and select a currency to see an example conversion.</p>
         <div class="vcard" data-scrub aria-hidden="true">
           <div class="vcard-in">
             <div class="vcard-face">
@@ -1221,12 +1424,13 @@
           </div>
         </div>
       </div>
-      <div class="rate-grid">
-        <div class="rate-cell"><span class="cc">USD</span><span><span class="pair">NGN → USD</span><span class="rt num">₦1,485.20</span></span></div>
-        <div class="rate-cell"><span class="cc">GBP</span><span><span class="pair">NGN → GBP</span><span class="rt num">₦1,872.45</span></span></div>
-        <div class="rate-cell"><span class="cc">CAD</span><span><span class="pair">NGN → CAD</span><span class="rt num">₦1,082.10</span></span></div>
-        <div class="rate-cell"><span class="cc">CNY</span><span><span class="pair">NGN → CNY</span><span class="rt num">₦206.84</span></span></div>
-        <p class="fx-note">Sample rates for illustration. Your live quote is shown, and locked for 60 seconds, before you convert.</p>
+      <div class="quote">
+        <label for="ngn">You convert</label>
+        <div class="quote-line"><input id="ngn" inputmode="decimal" value="50,000" maxlength="13" autocomplete="off" aria-label="Amount in naira"><b>NGN</b></div>
+        <div class="quote-output"><small>Estimated amount</small>
+          <div class="quote-line"><output id="result" for="ngn currency"></output><select id="currency" aria-label="Currency"><option>USD</option><option>GBP</option><option>CAD</option><option>CNY</option></select></div>
+        </div>
+        <p id="unit"></p><p class="fx-note">Sample rates only. Check your live quote in Zitch before converting.</p>
       </div>
     </div>
   </div>
@@ -1238,29 +1442,34 @@
     <div class="sec-head rev">
       <span class="eyebrow">Calculator</span>
       <h2>Estimate your yearly savings</h2>
-      <p>Bank charges are small enough to ignore and frequent enough to hurt. Pick the life that looks like yours.</p>
+      <p>Start with an example or adjust the monthly amounts to match your spending.</p>
     </div>
     <div class="calc rev">
       <div class="calc-in">
-        <div class="calc-lbl" id="lWho">Who sounds like you?</div>
+        <div class="calc-lbl" id="lWho">Choose an example</div>
         <div class="opts" id="kWho" role="group" aria-labelledby="lWho"></div>
-        <div class="calc-lbl" id="lAir">Airtime &amp; data a month</div>
+        <div class="calc-lbl" id="lAir">Monthly airtime and data</div>
         <div class="opts money" id="kAir" role="group" aria-labelledby="lAir"></div>
-        <div class="calc-lbl" id="lBil">Bills a month — light, cable, pins</div>
+        <div class="calc-lbl" id="lBil">Monthly bills</div>
         <div class="opts money" id="kBil" role="group" aria-labelledby="lBil"></div>
         <div class="calc-lbl" id="lTrf">Transfers a month</div>
         <div class="opts" id="kTrf" role="group" aria-labelledby="lTrf"></div>
         <p class="calc-eg" id="kEg">Data for the week, light before it finishes, and a few transfers home.</p>
-        <div class="calc-live" aria-hidden="true"><span>You keep, every year</span><b id="kLive">₦12,240</b></div>
+        <div class="calc-live" aria-hidden="true"><span>You keep, every year</span><b id="kLive">₦10,440</b></div>
       </div>
       <div class="calc-res" aria-live="polite">
-        <div class="calc-lbl">Calculator in a year</div>
-        <div class="calc-big"><span id="kBig">₦12,240</span><em>naira, every year</em></div>
-        <p class="calc-note" id="kSub">Money your bank would have taken in charges — or never given back at all.</p>
-        <div class="calc-mo"><span class="num" id="kMo">₦1,020.00</span><small>every month</small></div>
+        <div class="calc-lbl">Estimated annual savings</div>
+        <div class="calc-big"><span id="kBig">₦10,440</span></div>
+        <p style="margin:22px 0 -12px;font-weight:600">Monthly breakdown</p>
+        <dl class="breakdown">
+          <dt>Airtime cashback</dt><dd id="part-air"></dd>
+          <dt>Bill cashback</dt><dd id="part-bill"></dd>
+          <dt>Transfer fee savings</dt><dd id="part-transfer"></dd>
+        </dl>
+        <div class="calc-mo"><span class="num" id="kMo">₦870.00</span><small>every month</small></div>
       </div>
     </div>
-    <p class="calc-foot rev">Based on Zitch's published rates — ₦10 bank transfers, up to 3% back on top-ups and 1.5% on bills — against the ₦53 most banks charge per transfer.</p>
+    <p class="calc-foot rev">Illustration assumes 3% cashback on airtime and data, 1.5% on bills and a ₦10 transfer fee compared with ₦53 elsewhere. Actual fees and rewards may vary.</p>
   </div>
 </section>
 
@@ -1290,19 +1499,20 @@
           <input type="search" id="questions" placeholder="Try fees, a failed payment or BVN" />
           <small id="matches" role="status"></small>
         </label>
+        <a class="text-link" href="https://wa.me/2348166938327" target="_blank" rel="noopener">Chat with support</a>
       </div>
       <div class="rev" style="--d:.08s">
         <details class="qa" open><summary>What is Zitch?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch lets you send money, top up airtime and pay bills through WhatsApp. You can explore a sample transaction on this page without using a real account.</div></details>
-        <details class="qa"><summary>What can I actually pay for?<span class="pm" aria-hidden="true"></span></summary><div class="a">If it takes your money every month, Zitch already handles it: airtime, data, electricity, DStv, GOtv and StarTimes, WAEC and JAMB pins, betting wallets, bank transfers and fixed savings.</div></details>
-        <details class="qa"><summary>How do I send money on WhatsApp?<span class="pm" aria-hidden="true"></span></summary><div class="a">Text it how you would say it. That is the whole flow.<ol><li>Reply 2 on the menu, or type "send 5k to Ada".</li><li>Fill in the details on the private form.</li><li>Zitch shows you the account name before anything moves.</li><li>Confirm with your PIN.</li><li>Your receipt arrives in the same chat.</li></ol></div></details>
-        <details class="qa"><summary>What fees does Zitch charge?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch-to-Zitch is free and always will be. Bank transfers are ₦10. Airtime and data earn up to 3% back — and there is no card maintenance charge waiting at the end of the month.</div></details>
-        <details class="qa"><summary>Is banking by chat actually safe?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch never acts on a message alone. Every naira needs your fingerprint, Face ID or 4-digit PIN, one wrong attempt cancels the whole flow, and we will never ask you for your PIN in a conversation.</div></details>
-        <details class="qa"><summary>Do I have to download the app?<span class="pm" aria-hidden="true"></span></summary><div class="a">No download. Chat banking runs on the WhatsApp already on your phone. The app is there when you want cards, savings and multi-currency — not as a toll gate in front of them.</div></details>
-        <details class="qa"><summary>How fast do transactions land?<span class="pm" aria-hidden="true"></span></summary><div class="a">Airtime in 3 seconds, transfers in under a minute. Tokens, pins and receipts come straight back into the same chat. And when a network is having a bad day, we tell you before you pay — not after.</div></details>
+        <details class="qa"><summary>What can I pay for?<span class="pm" aria-hidden="true"></span></summary><div class="a">You can buy airtime and data, pay electricity bills, renew DStv, GOtv or StarTimes, and buy exam PINs. Open the menu to see the services available to you.</div></details>
+        <details class="qa"><summary>How do I send money on WhatsApp?<span class="pm" aria-hidden="true"></span></summary><div class="a">Choose Send money or type “Send 5k to Ada”. Check the account name, amount and fee before approving the transfer in the private form.</div></details>
+        <details class="qa"><summary>What fees does Zitch charge?<span class="pm" aria-hidden="true"></span></summary><div class="a">The demo uses a ₦10 bank transfer fee. Check the fee and total debit on your review screen before approving a real payment.</div></details>
+        <details class="qa"><summary>How do I protect my account?<span class="pm" aria-hidden="true"></span></summary><div class="a">Use the private verification form when prompted. Never type your PIN or one-time code into a chat or share either with support.</div></details>
+        <details class="qa"><summary>Do I need the Zitch app?<span class="pm" aria-hidden="true"></span></summary><div class="a">You can use WhatsApp for transfers, airtime and bills without downloading the Zitch app.</div></details>
+        <details class="qa"><summary>Where can I check payment status?<span class="pm" aria-hidden="true"></span></summary><div class="a">Open Transaction history to check whether a payment is complete, pending or unsuccessful. If it is pending, check again before making another payment.</div></details>
         <details class="qa"><summary>What if a payment fails?<span class="pm" aria-hidden="true"></span></summary><div class="a">Check your transaction history first. If you were debited and the payment failed, keep the reference and <a style="text-decoration:underline" href="https://wa.me/2348166938327">contact support</a>. Never share your PIN or one-time code.</div></details>
-        <details class="qa"><summary>Can I hold dollars?<span class="pm" aria-hidden="true"></span></summary><div class="a">Naira, dollars, pounds and Canadian dollars sit on one balance screen. Convert at a rate you can see, locked for 60 seconds so nothing shifts while you decide. Then spend the dollars anywhere online with a Zitch virtual card.</div></details>
-        <details class="qa"><summary>Why do you need my BVN and NIN?<span class="pm" aria-hidden="true"></span></summary><div class="a">Because it is your money, and it should stay only yours. Verification is what stops someone else opening an account in your name. It takes about two minutes, and your higher limits unlock the moment it clears.</div></details>
-        <details class="qa"><summary>Why not just use my bank app?<span class="pm" aria-hidden="true"></span></summary><div class="a">Because your bank does not answer at 11pm on a Sunday. Zitch does: the same transfers and the same bills, reachable from the chat you are already in, with the rate and the fee printed on the receipt instead of buried in a statement.</div></details>
+        <details class="qa"><summary>How do I check an exchange rate?<span class="pm" aria-hidden="true"></span></summary><div class="a">Use the currency preview above for an illustration. Open your wallet for the rate and amount available before you convert.</div></details>
+        <details class="qa"><summary>Why does Zitch ask for my BVN or NIN?<span class="pm" aria-hidden="true"></span></summary><div class="a">Identity checks help verify that the account belongs to you. Enter these details only in the verification form.</div></details>
+        <details class="qa"><summary>Who can help with my account?<span class="pm" aria-hidden="true"></span></summary><div class="a">Contact <a href="https://wa.me/2348166938327" style="text-decoration:underline">Zitch support on WhatsApp</a> or email <a style="text-decoration:underline" href="mailto:support@zitch.ng">support@zitch.ng</a>. For payment enquiries, have the transaction reference ready.</div></details>
       </div>
     </div>
   </div>
@@ -1329,7 +1539,7 @@
     <div class="foot-grid">
       <div class="foot-brand">
         <a class="brand" href="#top" aria-label="Zitch home"><span class="coil" data-coil data-h="50"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>ZITCH</a>
-        <p>Zitch is a Nigerian fintech for payments, multi-currency wallets and WhatsApp banking. ₦1bn+ moved by 5,000+ users.</p>
+        <p>Send money, top up and pay bills on WhatsApp or in the Zitch app.</p>
       </div>
       <div><h4>Product</h4><ul><li><a href="#whatsapp">WhatsApp banking</a></li><li><a href="#services">The app</a></li><li><a href="#fx">Currencies</a></li><li><a href="prototype.html">Explore the app demo</a></li></ul></div>
       <div><h4>Company</h4><ul><li><a href="#security">Security</a></li><li><a href="#faq">FAQ</a></li><li><a href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener">WhatsApp +234 906 283 1750</a></li><li><a href="mailto:support@zitch.ng">support@zitch.ng</a></li><li><a href="https://instagram.com/zitchng" target="_blank" rel="noopener">Instagram</a></li></ul></div>
@@ -1516,7 +1726,7 @@
         this.balance = 354990; this.tx.unshift(['To Ada Okafor', -5010]);
         this.card(IC.check, N(5000) + ' sent', 'to Ada Okafor', [['Fee', N2(10)], ['Balance', N2(this.balance)], ['Ref', 'ZTC-8842-KQ']], true);
       } else {
-        this.me('Hi', true); this.menu(true);
+        this.body.innerHTML = ''; this.menu(true);
       }
     };
 
@@ -1770,9 +1980,9 @@
     guide.querySelector('.guide-close').onclick = () => guide.close();
     document.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => {
       const nav = document.getElementById('nav');
-      if (nav.classList.contains('open')) document.getElementById('burgerBtn').click();
+      if (nav.classList.contains('open')) { const burger = document.getElementById('burgerBtn'); burger.click(); burger.focus(); }
       guide.showModal();
-      start('send');
+      start(b.dataset.guide || 'send');
     });
     // "Try it" buttons type straight into the main demo
     [].forEach.call(document.querySelectorAll('[data-say]'), function(b){
@@ -1780,6 +1990,8 @@
         var c = chats.main; if (!c) return;
         var r = c.root.getBoundingClientRect();
         if (r.top < 70 || r.bottom > (window.innerHeight || 800)) c.root.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'center' });
+        if (c.busy()) c.reset('hello');
+        document.querySelectorAll('[data-say]').forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
         c.say(b.getAttribute('data-say'));
       });
     });
@@ -1847,145 +2059,32 @@
     };
   })();
 
-  // ---------- Depth: cards tilt toward the cursor, scroll turns the 3D pieces ----------
+  // Example quotes use the same illustrative rates as the chat demo.
   (function(){
-    var RM = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    var fine = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
-    if (fine && !RM) [].forEach.call(document.querySelectorAll('.day, .life, .sec-item'), function(card){
-      card.classList.add('tilt');
-      if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
-      var g = document.createElement('span'); g.className = 'glare'; g.setAttribute('aria-hidden', 'true'); card.appendChild(g);
-      var raf = 0, ev = null;
-      card.addEventListener('pointermove', function(e){
-        ev = e; if (raf) return;
-        raf = requestAnimationFrame(function(){
-          raf = 0; var r = card.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
-          card.style.transition = 'transform .14s ease-out, box-shadow .3s'; card.classList.add('live');
-          card.style.transform = 'perspective(1000px) rotateX(' + ((.5 - y) * 7).toFixed(2) + 'deg) rotateY(' + ((x - .5) * 9).toFixed(2) + 'deg) translateZ(8px)';
-          card.style.setProperty('--gx', (x * 100).toFixed(1) + '%'); card.style.setProperty('--gy', (y * 100).toFixed(1) + '%');
-        });
-      });
-      card.addEventListener('pointerleave', function(){
-        card.classList.remove('live'); card.style.transition = 'transform .7s cubic-bezier(.22,1,.36,1)'; card.style.transform = '';
-        setTimeout(function(){ if (!card.classList.contains('live')) card.style.transition = ''; }, 720);
-      });
-    });
-
-    // scroll position → --sp (0 entering the screen, 1 leaving) on anything marked data-scrub, eased so it glides rather than steps;
-    // the hero coils drift at their own depth. Only what is near the screen is touched.
-    var scrub = [].slice.call(document.querySelectorAll('[data-scrub]')).map(function(e){ return { e: e, v: .5, t: .5, on: !('IntersectionObserver' in window) }; });
-    var ambs = [].slice.call(document.querySelectorAll('.amb')).map(function(e){ return { e: e, k: +e.getAttribute('data-k') || -.2 }; }), rafS = 0;
-    if (RM) { scrub.forEach(function(s){ s.e.style.setProperty('--sp', '.6'); }); return; }
-    if ('IntersectionObserver' in window) {
-      var ioS = new IntersectionObserver(function(es){ es.forEach(function(en){ scrub.forEach(function(s){ if (s.e === en.target) s.on = en.isIntersecting; }); }); kick(); }, { rootMargin: '160px' });
-      scrub.forEach(function(s){ ioS.observe(s.e); });
+    const rates = {USD:1485.20, GBP:1872.45, CAD:1082.10, CNY:206.84};
+    const amount = document.querySelector('#ngn'), unit = document.querySelector('#currency');
+    const format = n => n.toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:2});
+    function quote(){
+      const value = amount.value.trim().replace(/,/g,'');
+      const valid = /^(?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{0,2})?$/.test(amount.value.trim()) && Number(value)>0;
+      amount.setAttribute('aria-invalid',String(!valid));
+      document.querySelector('#result').textContent = valid ? format(Number(value)/rates[unit.value]) : '—';
+      document.querySelector('#unit').textContent = valid ? '1 '+unit.value+' = ₦'+format(rates[unit.value]) : 'Enter an amount from ₦0.01 to ₦999,999,999.99.';
     }
-    function run(){
-      rafS = 0; var vh = window.innerHeight || 800, y = window.pageYOffset || 0, moving = false;
-      scrub.forEach(function(s){
-        if (!s.on) return;
-        var r = s.e.getBoundingClientRect(); s.t = Math.max(0, Math.min(1, (vh - r.top) / (vh + r.height)));
-        var d = s.t - s.v; if (Math.abs(d) < .0015) return;
-        s.v += d * .16; moving = true; s.e.style.setProperty('--sp', s.v.toFixed(3));
+    amount.addEventListener('input',quote);
+    unit.addEventListener('change',quote);
+    quote();
+    const links = Array.from(document.querySelectorAll('.nav-links a'));
+    const sections = links.map(link => document.querySelector(link.hash));
+    function mark(){
+      const visible = sections.findIndex(el=>el.getBoundingClientRect().top<=135 && el.getBoundingClientRect().bottom>135);
+      links.forEach((a,index)=> {
+        if(index===visible) a.setAttribute('aria-current','location');
+        else a.removeAttribute('aria-current');
       });
-      if (y < 1500) ambs.forEach(function(a){ var v = 'translate3d(0,' + (y * a.k).toFixed(1) + 'px,0)'; if (a.v !== v) { a.v = v; a.e.style.transform = v; } });
-      if (moving) rafS = requestAnimationFrame(run);
     }
-    function kick(){ if (!rafS) rafS = requestAnimationFrame(run); }
-    window.addEventListener('scroll', kick, { passive: true });
-    window.addEventListener('resize', kick); kick();
-  })();
-</script>
-<script>
-  // Reveal on scroll — with a safety net so content can never stay hidden
-  (function(){
-    var all = [].slice.call(document.querySelectorAll('.rev'));
-    var show = function(el){ el.classList.add('vis'); };
-    if (!('IntersectionObserver' in window)) { all.forEach(show); return; }
-    var io = new IntersectionObserver(function(es){
-      es.forEach(function(e){ if (e.isIntersecting){ show(e.target); io.unobserve(e.target); } });
-    }, { threshold: 0.12 });
-    all.forEach(function(el){ io.observe(el); });
-    setTimeout(function(){
-      all.forEach(function(el){
-        if (!el.classList.contains('vis') && el.getBoundingClientRect().top < (window.innerHeight || 800) * 1.2) show(el);
-      });
-    }, 1200);
-    setTimeout(function(){ all.forEach(show); }, 3500);
-  })();
-
-  // Logo tickers, counting stats, word-by-word headlines, self-playing steps, scroll progress — all skipped for reduced motion
-  (function(){
-    var RM = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    var hasIO = 'IntersectionObserver' in window;
-
-    // scroll progress under the nav (one transform per frame)
-    // The page height is measured when it changes, not on every frame: reading it while scrolling forced a layout.
-    var prog = document.getElementById('navProg'), pq = 0, pmax = 0;
-    function progMeasure(){ pmax = document.documentElement.scrollHeight - (window.innerHeight || 800); }
-    function progRun(){ pq = 0; prog.style.transform = 'scaleX(' + (pmax > 0 ? Math.min(1, (window.pageYOffset || 0) / pmax) : 0).toFixed(4) + ')'; }
-    if (prog) {
-      progMeasure();
-      if (window.ResizeObserver) new ResizeObserver(function(){ progMeasure(); progRun(); }).observe(document.body);
-      window.addEventListener('resize', progMeasure);
-      window.addEventListener('scroll', function(){ if (!pq) pq = requestAnimationFrame(progRun); }, { passive: true }); progRun();
-    }
-    if (RM) return;
-
-    // tickers: repeat the row until it is wider than the screen, then double it so a −50% slide loops without a seam
-    [].forEach.call(document.querySelectorAll('[data-mq]'), function(mq){
-      var track = mq.querySelector('.mq-track'), items = [].slice.call(track.children);
-      mq.classList.add('run');
-      var setW = track.scrollWidth, need = Math.max(1, Math.ceil(Math.max(window.innerWidth, 1600) / setW)), i, k;
-      var copy = function(){ items.forEach(function(li){ var c = li.cloneNode(true); c.setAttribute('aria-hidden', 'true'); var im = c.querySelector('img'); if (im) im.alt = ''; track.appendChild(c); }); };
-      for (k = 1; k < need; k++) copy();
-      for (k = 0; k < need; k++) copy();
-      if (hasIO) new IntersectionObserver(function(es){ track.style.animationPlayState = es[0].isIntersecting ? '' : 'paused'; }).observe(mq);   // no work off-screen
-    });
-
-    // stats count up once, when they come into view
-    var nums = [].slice.call(document.querySelectorAll('[data-count]'));
-    var count = function(el){
-      var to = +el.getAttribute('data-count'), t0 = performance.now(), dur = 1500;
-      (function step(now){
-        var p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 4);
-        el.textContent = Math.round(to * e).toLocaleString('en-NG');
-        if (p < 1) requestAnimationFrame(step);
-      })(t0);
-    };
-    if (hasIO) { var ioN = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { ioN.unobserve(e.target); count(e.target); } }); }, { threshold: .6 }); nums.forEach(function(n){ ioN.observe(n); }); }
-
-    // headlines: wrap each word so it can rise into place when its block is revealed
-    [].forEach.call(document.querySelectorAll('.rev .sec-head h2, .sec-head.rev h2, .cta-box.rev h2'), function(h){
-      if (h.children.length) return;
-      var words = h.textContent.trim().split(/\s+/); h.textContent = '';
-      words.forEach(function(w, i){
-        var o = document.createElement('span'), n = document.createElement('i'); o.className = 'w'; n.textContent = w; n.style.setProperty('--i', i);
-        o.appendChild(n); h.appendChild(o); if (i < words.length - 1) h.appendChild(document.createTextNode(' '));
-      });
-    });
-
-    // how it works: on wide screens the four steps play in turn; hovering one holds it
-    var steps = document.querySelector('.steps'), wide = window.matchMedia('(min-width: 1021px)');
-    if (steps && hasIO) {
-      var lis = [].slice.call(steps.children), cur = 0;
-      var go = function(i){ cur = (i + lis.length) % lis.length; lis.forEach(function(li, j){ li.classList.toggle('on', j === cur); }); };
-      lis.forEach(function(li, i){
-        li.addEventListener('animationend', function(e){ if (e.animationName === 'stepbar') go(i + 1); });
-        li.addEventListener('mouseenter', function(){ if (steps.classList.contains('auto') && i !== cur) go(i); });
-      });
-      new IntersectionObserver(function(es){
-        var on = es[0].isIntersecting && wide.matches;
-        steps.classList.toggle('auto', on); if (on) go(cur); else lis.forEach(function(li){ li.classList.remove('on'); });
-      }, { threshold: .35 }).observe(steps);
-    }
-  })();
-
-  // Sections off screen pause their looping animations (see .zz in the styles)
-  (function(){
-    if (!('IntersectionObserver' in window)) return;
-    var io = new IntersectionObserver(function(es){ es.forEach(function(e){ e.target.classList.toggle('zz', !e.isIntersecting); }); }, { rootMargin: '120px 0px' });
-    [].forEach.call(document.querySelectorAll('main > section, body > section, footer'), function(el){ io.observe(el); });
+    document.addEventListener('scroll',mark,{passive:true});
+    mark();
   })();
 
   // Mobile menu
@@ -2053,11 +2152,13 @@
         hTrf = build('kTrf', TRF, function(v){ return v + ' transfers'; }, 'trf');
     function mark(host, vals, cur){ [].forEach.call(host.children, function(b, i){ b.setAttribute('aria-pressed', vals[i] === cur ? 'true' : 'false'); }); }
     function paint(){
-      var mo = st.air * 0.03 + st.bil * 0.015 + st.trf * 53, yr = mo * 12;
+      var mo = st.air * 0.03 + st.bil * 0.015 + st.trf * (53 - 10), yr = mo * 12;
       countTo(Math.round(yr));
       var lv = document.getElementById('kLive'); if (lv) lv.textContent = naira(yr);
       document.getElementById('kMo').textContent = kobo(mo);
-      document.getElementById('kSub').textContent = 'On ' + naira(st.air) + ' of airtime, ' + naira(st.bil) + ' of bills and ' + st.trf + ' transfers a month — money your bank would have taken in charges, or never given back at all.';
+      document.getElementById('part-air').textContent = kobo(st.air * 0.03);
+      document.getElementById('part-bill').textContent = kobo(st.bil * 0.015);
+      document.getElementById('part-transfer').textContent = kobo(st.trf * (53 - 10));
       document.getElementById('kEg').textContent = st.who > -1 ? WHO[st.who][4] : 'Your own mix — airtime, bills and transfers, month after month.';
       [].forEach.call(who.children, function(b, i){ b.setAttribute('aria-pressed', i === st.who ? 'true' : 'false'); });
       mark(hAir, AIR, st.air); mark(hBil, BIL, st.bil); mark(hTrf, TRF, st.trf);
