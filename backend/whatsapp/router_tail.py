@@ -3093,7 +3093,7 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
     """Poll the ledger for this action's outcome, briefly. Returns a tagged
     Outcome once the row is terminal, or None if it is still processing.
 
-    Bounded by WHATSAPP_FLOW_SETTLE_WAIT (default 3s, hard-capped at 6). Meta
+    Bounded by WHATSAPP_FLOW_SETTLE_WAIT (6s maximum, 200ms for airtime). Meta
     allows the data-exchange about ten seconds before showing the customer
     "Couldn't load content. Try again later." - the failure that moving
     execution off this thread was introduced to fix - so this deliberately stays
@@ -3108,7 +3108,11 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
 
     configured_budget = getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 3)
     budget = 3 if configured_budget is None else float(configured_budget)
-    budget = max(0, min(budget, 6))
+    # Airtime may still be pending after a full six-second wait. Give an
+    # immediate terminal result a chance to arrive, then use the existing
+    # Pending screen, Done recheck and chat receipt. Never cancel or retry
+    # the actual purchase on this UI deadline.
+    budget = max(0, min(budget, 0.2 if action_type == "airtime" else 6))
     # Never past the exchange's own deadline: the PIN check and the queueing
     # before this point already spent part of Meta's ~10s, and a fixed budget
     # on top of a slow start is how "Couldn't load content" happened.
@@ -3156,9 +3160,10 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
             unsent = unsent_outcome(action_id)
             if unsent:
                 return Outcome(unsent, OUTCOME_FAILED)
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return None
-        time.sleep(_SETTLE_POLL)
+        time.sleep(min(_SETTLE_POLL, remaining))
 
 
 def run_flow_execution(pa: PendingAction, user) -> str:
