@@ -263,6 +263,7 @@
   .hero-ctas .btn{padding-inline:20px}
   .showcase{position:relative;text-align:center;min-width:0;isolation:isolate}
   .showcase:before{content:"";position:absolute;inset:-20%;z-index:-1;background:radial-gradient(ellipse,#0ca69280,transparent 67%);pointer-events:none}
+  .devices .chat{text-align:left}
   .devices{display:flex;align-items:flex-start;justify-content:center;gap:5%;padding:10px 0 62px}
   .devices .ph{--w:min(45%,289px);transform:rotate(-4deg)}
   .devices .ph+.ph{transform:translateY(44px) rotate(4deg)}
@@ -837,6 +838,10 @@
   .qa[hidden]{display:none}
   .qa summary{min-height:52px}
   .showcase .demo-note{color:#d2eeeb}
+  @media(max-width:1050px){
+    .showcase{display:flex;flex-direction:column}
+    .showcase .demo-note{order:-1;margin:0 auto 12px;font-size:13px}
+  }
 </style>
 <noscript><style>
   .rev{opacity:1;transform:none}
@@ -913,7 +918,6 @@
 
 <!-- ================= HERO ================= -->
 <section class="hero" id="hero">
-  <div class="amb amb-1" data-coil data-h="330" data-density="1" data-fps="30" data-k="-.28" aria-hidden="true"></div>
   <div class="amb amb-2" data-coil data-h="230" data-density=".6" data-fps="30" data-k="-.14" aria-hidden="true"></div>
   <div class="wrap hero-in">
     <div class="hero-copy">
@@ -940,7 +944,7 @@
           <button type="button" class="launch"><span>Try the app →</span></button>
         </div></div>
       </div>
-      <p class="demo-note">Interactive demo · Use sample details only. No money moves.</p>
+      <p class="demo-note">Use sample details only. No money moves in this demo.</p>
     </div>
   </div>
 </section>
@@ -1028,7 +1032,7 @@
         <div class="wa-phone">
           <div class="ph"><div class="scr"><div class="chat" id="chatMain" data-chat="main" data-seed="hello"></div></div></div>
         </div>
-        <p class="demo-note"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Zitch on WhatsApp. Interactive demo with sample names, prices and rates. No real money moves, and any 4-digit PIN works.</p>
+        <p class="demo-note"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Zitch on WhatsApp. Interactive demo with sample names, prices and rates. Use demo PIN 1234. Never enter your own PIN.</p>
       </div>
     </div>
 
@@ -1052,15 +1056,15 @@
     <div class="days">
       <article class="day d1 rev">
         <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Top-ups</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-topup.webp" alt="A woman looking at her phone in delighted surprise" width="938" height="1173" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-bolt"/></svg></span><span><b>₦2,000 airtime</b><small>Delivered in 3s</small></span></span></figure>
-        <div class="body"><h3>Airtime that lands in 3 seconds.</h3><p>Top up any network by text or in the app, and get up to 3% back on every recharge.</p></div>
+        <div class="body"><h3>Top up your line</h3><p>Top up any network by text or in the app, and get up to 3% back on every recharge.</p></div>
       </article>
       <article class="day d2 rev" style="--d:0.08s">
         <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Transfers</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-transfer.webp" alt="A man pointing in surprise at a phone showing the Zitch app" width="759" height="985" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-send"/></svg></span><span><b>₦5,000 sent</b><small>Fee ₦10.00</small></span></span></figure>
-        <div class="body"><h3>Yes, transfers really cost ₦10.</h3><p>Free between Zitch accounts, ₦10 to every Nigerian bank, with the fee printed on your receipt.</p></div>
+        <div class="body"><h3>Send money to a bank</h3><p>Free between Zitch accounts, ₦10 to every Nigerian bank, with the fee printed on your receipt.</p></div>
       </article>
       <article class="day d3 rev" style="--d:0.16s">
         <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Cards &amp; dollars</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-cards.webp" alt="A woman smiling, holding her phone and a bank card" width="762" height="1184" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-swap"/></svg></span><span><b>$33.66 added</b><small>Rate locked 60s</small></span></span></figure>
-        <div class="body"><h3>Dollars in, naira out, one card.</h3><p>Hold USD beside your naira, convert at a rate you can see, and spend online with a virtual card.</p></div>
+        <div class="body"><h3>Manage your currencies</h3><p>Hold USD beside your naira, convert at a rate you can see, and spend online with a virtual card.</p></div>
       </article>
     </div>
     <div class="lives">
@@ -1170,12 +1174,12 @@
   <div class="wrap">
     <div class="sec-head rev">
       <span class="eyebrow">Security</span>
-      <h2>Chat can ask. Only your PIN can move money.</h2>
+      <h2>How to protect your account</h2>
     </div>
     <div class="sec-grid">
-      <div class="sec-item rev"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-shield"/></svg></div><h3>PIN on every kobo</h3><p>AI can draft a transfer, but only your PIN can move money. One wrong PIN cancels the whole flow.</p></div>
-      <div class="sec-item rev" style="--d:0.08s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-id"/></svg></div><h3>Bank-grade KYC</h3><p>BVN, NIN and face verification, in partnership with Prembly, keep your account yours — and keep fraudsters out.</p></div>
-      <div class="sec-item rev" style="--d:0.16s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-ledger"/></svg></div><h3>Every action audited</h3><p>An append-only ledger records every movement and every admin action. Nothing happens off the record.</p></div>
+      <div class="sec-item rev"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-shield"/></svg></div><h3>Check before confirming</h3><p>Verify the recipient, amount and fee before entering your PIN in the private form.</p></div>
+      <div class="sec-item rev" style="--d:0.08s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-id"/></svg></div><h3>Keep your details private</h3><p>Use the verification form for identity checks. Never send your PIN or one-time code in a chat.</p></div>
+      <div class="sec-item rev" style="--d:0.16s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-ledger"/></svg></div><h3>Check payment status</h3><p>Look in your transaction history before retrying a payment. Keep the reference handy if you need help.</p></div>
     </div>
   </div>
 </section>
@@ -1193,14 +1197,14 @@
         </label>
       </div>
       <div class="rev" style="--d:.08s">
-        <details class="qa" open><summary>What exactly is Zitch?<span class="pm" aria-hidden="true"></span></summary><div class="a">Your bank app and your chat app, finally the same thing. Zitch holds your naira and your dollars, pays every bill and sends money to any Nigerian bank — from the app, or by texting us on WhatsApp.</div></details>
+        <details class="qa" open><summary>What is Zitch?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch lets you send money, top up airtime and pay bills through WhatsApp. You can explore a sample transaction on this page without using a real account.</div></details>
         <details class="qa"><summary>What can I actually pay for?<span class="pm" aria-hidden="true"></span></summary><div class="a">If it takes your money every month, Zitch already handles it: airtime, data, electricity, DStv, GOtv and StarTimes, WAEC and JAMB pins, betting wallets, bank transfers and fixed savings.</div></details>
         <details class="qa"><summary>How do I send money on WhatsApp?<span class="pm" aria-hidden="true"></span></summary><div class="a">Text it how you would say it. That is the whole flow.<ol><li>Reply 2 on the menu, or type "send 5k to Ada".</li><li>Fill in the details on the private form.</li><li>Zitch shows you the account name before anything moves.</li><li>Confirm with your PIN.</li><li>Your receipt arrives in the same chat.</li></ol></div></details>
         <details class="qa"><summary>What fees does Zitch charge?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch-to-Zitch is free and always will be. Bank transfers are ₦10. Airtime and data earn up to 3% back — and there is no card maintenance charge waiting at the end of the month.</div></details>
         <details class="qa"><summary>Is banking by chat actually safe?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch never acts on a message alone. Every naira needs your fingerprint, Face ID or 4-digit PIN, one wrong attempt cancels the whole flow, and we will never ask you for your PIN in a conversation.</div></details>
         <details class="qa"><summary>Do I have to download the app?<span class="pm" aria-hidden="true"></span></summary><div class="a">No download. Chat banking runs on the WhatsApp already on your phone. The app is there when you want cards, savings and multi-currency — not as a toll gate in front of them.</div></details>
         <details class="qa"><summary>How fast do transactions land?<span class="pm" aria-hidden="true"></span></summary><div class="a">Airtime in 3 seconds, transfers in under a minute. Tokens, pins and receipts come straight back into the same chat. And when a network is having a bad day, we tell you before you pay — not after.</div></details>
-        <details class="qa"><summary>What if a payment fails?<span class="pm" aria-hidden="true"></span></summary><div class="a">Failed means reversed, automatically. A failed bill or top-up returns to your wallet, usually in minutes and always within 24 hours. Every attempt stays in your history with a reference you can quote to support.</div></details>
+        <details class="qa"><summary>What if a payment fails?<span class="pm" aria-hidden="true"></span></summary><div class="a">Check your transaction history first. If you were debited and the payment failed, keep the reference and <a style="text-decoration:underline" href="https://wa.me/2348166938327">contact support</a>. Never share your PIN or one-time code.</div></details>
         <details class="qa"><summary>Can I hold dollars?<span class="pm" aria-hidden="true"></span></summary><div class="a">Naira, dollars, pounds and Canadian dollars sit on one balance screen. Convert at a rate you can see, locked for 60 seconds so nothing shifts while you decide. Then spend the dollars anywhere online with a Zitch virtual card.</div></details>
         <details class="qa"><summary>Why do you need my BVN and NIN?<span class="pm" aria-hidden="true"></span></summary><div class="a">Because it is your money, and it should stay only yours. Verification is what stops someone else opening an account in your name. It takes about two minutes, and your higher limits unlock the moment it clears.</div></details>
         <details class="qa"><summary>Why not just use my bank app?<span class="pm" aria-hidden="true"></span></summary><div class="a">Because your bank does not answer at 11pm on a Sunday. Zitch does: the same transfers and the same bills, reachable from the chat you are already in, with the rate and the fee printed on the receipt instead of buried in a statement.</div></details>
@@ -1322,7 +1326,7 @@
         '<div class="c-head">' +
           '<svg class="bk" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>' +
           '<span class="c-av"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>' +
-          '<span class="c-who"><b>Zitch <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 1.8 3-.2 1 2.8 2.5 1.6-.8 2.9.8 2.9-2.5 1.6-1 2.8-3-.2L12 22l-2.4-1.8-3 .2-1-2.8L3.1 16l.8-2.9-.8-2.9 2.500-1.600 1-2.800 3 .2z"/><polyline points="8.5 12.3 11 14.7 15.6 9.8" fill="none" stroke="#02344A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></b><small>Official account · online</small></span>' +
+          '<span class="c-who"><b>Zitch <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 1.8 3-.2 1 2.8 2.5 1.6-.8 2.9.8 2.9-2.5 1.6-1 2.8-3-.2L12 22l-2.4-1.8-3 .2-1-2.8L3.1 16l.8-2.9-.8-2.9 2.500-1.600 1-2.800 3 .2z"/><polyline points="8.5 12.3 11 14.7 15.6 9.8" fill="none" stroke="#02344A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></b><small>Interactive demo</small></span>' +
           '<button class="c-reset" type="button" aria-label="Restart the demo conversation"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.5 15a9 9 0 1 0 2.100-9.400L1 10"/></svg></button>' +
         '</div>' +
         '<div class="c-body" role="log" aria-live="polite" aria-label="Conversation with Zitch" tabindex="0"></div>' +
@@ -1415,7 +1419,6 @@
         this.me('Confirmed with PIN', true);
         this.balance = 354990; this.tx.unshift(['To Ada Okafor', -5010]);
         this.card(IC.check, N(5000) + ' sent', 'to Ada Okafor', [['Fee', N2(10)], ['Balance', N2(this.balance)], ['Ref', 'ZTC-8842-KQ']], true);
-        this.then(function(){ self.botNow('Try <b>2k airtime</b> or tap <b>Menu</b> below.'); }, 1400);
       } else {
         this.me('Hi', true); this.menu(true);
       }
