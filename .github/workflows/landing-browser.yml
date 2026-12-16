@@ -95,6 +95,37 @@ jobs:
                           page.locator('#' + section).scroll_into_view_if_needed()
                           page.wait_for_timeout(1000 if width == 1440 else 100)
                           page.locator('#' + section).screenshot(path=f'home-{width}-{section}.png')
+                  page.set_default_timeout(6000)
+                  guide = page.locator('#walkthrough')
+                  page.locator('.hero-ctas [data-guide]').click()
+                  expect(guide).to_be_visible()
+                  for kind, result in [('send','sent'), ('topup','Airtime delivered'), ('bill','Token ready')]:
+                      guide.locator(f'[data-kind="{kind}"]').click()
+                      if kind == 'send':
+                          field = guide.locator('.fs-amt input')
+                          field.fill('25')
+                          guide.locator('.fs-go').click()
+                          expect(guide.locator('.fs-error')).to_contain_text('₦50')
+                          field.fill('6500')
+                      if width in (320,390,1440):
+                          guide.screenshot(path=f'home-{width}-{kind}.png')
+                      guide.locator('.fs-go').click()
+                      if kind == 'send':
+                          guide.get_by_text('Edit', exact=True).click()
+                          expect(field).to_have_value('6,500')
+                          guide.locator('.fs-go').click()
+                      guide.get_by_text('Confirm', exact=True).click()
+                      if kind == 'send':
+                          guide.get_by_text('Back to review').click()
+                          guide.get_by_text('Confirm', exact=True).click()
+                      guide.get_by_role('button', name='Use demo PIN 1234').click()
+                      expect(guide.locator('.rc')).to_contain_text(result)
+                      if width in (320,390,1440) and kind == 'bill':
+                          guide.screenshot(path=f'home-{width}-receipt.png')
+                      assert guide.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+                      guide.get_by_text('Try another payment').click()
+                  page.keyboard.press('Escape')
+                  expect(guide).to_be_hidden()
                   assert not errors, errors
                   print('Passed', width)
                   page.close()
