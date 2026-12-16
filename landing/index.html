@@ -275,7 +275,7 @@
   .keyrail{position:absolute;left:-3px;top:24%;height:7%;width:3px;border-radius:2px;background:linear-gradient(#bcc7c9,#4b5859 12%,#879897 80%,#eee);box-shadow:0 51px #829291,0 -42px #929f9f}
   .keyrail:after{content:"";position:absolute;left:var(--power);top:45%;height:155%;width:3px;background:inherit;border-radius:2px}
   .ph{container-type:inline-size}
-  .scr{width:100%;isolation:isolate;clip-path:inset(0 round 13% / 6.2%)}
+  .scr{width:100%;isolation:isolate;overflow:hidden}
   .scr > img{position:absolute;inset:0;object-fit:contain}
   .scr .chat{overflow:hidden}
   .c-body{overflow-x:hidden;overflow-wrap:anywhere}
@@ -362,7 +362,7 @@
   .vcard-num{font-family:var(--mono);font-size:clamp(13px,1.35vw,16px);letter-spacing:.14em;}
   .vcard-row{display:flex;justify-content:space-between;align-items:flex-end;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;}
   .vcard-row b{display:block;margin-top:3px;font-family:var(--text);font-size:12.5px;font-weight:600;letter-spacing:.04em;}
-  /* app showcase: the side phones angle away and swing round as the section scrolls through */
+
 
   /* ---------- where it happens: four designed panels ---------- */
   .lives{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,1.6vw,22px);margin-top:clamp(14px,1.8vw,24px);}
@@ -535,16 +535,16 @@
   .hero-note .i{width:17px;height:17px;color:var(--cyan);stroke-width:1.9;}
 
   /* ---------- chat: the numbered menu, form cards and the private form ---------- */
-  .m.menu{max-width:93%;padding:calc(2.6 * var(--u)) calc(2.2 * var(--u)) calc(2 * var(--u));}
-  .mn-h{display:flex;align-items:center;gap:calc(1.8 * var(--u));padding:0 calc(.8 * var(--u));margin-bottom:calc(1.4 * var(--u));font-size:calc(3.4 * var(--u));}
-  .mn-h b{font-family:var(--display);font-weight:700;}
-  .mn-logo{width:calc(6 * var(--u));height:calc(6 * var(--u));border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(140deg,#0C5249,#0FA295);}
-  .mn-logo img{height:calc(3.8 * var(--u));width:auto;}
-  .mn-list{display:grid;gap:calc(.3 * var(--u));}
-  .mn{display:flex;align-items:center;gap:calc(2 * var(--u));width:100%;min-height:calc(6.5 * var(--u));padding:calc(.5 * var(--u)) calc(.8 * var(--u));border:0;border-radius:calc(2 * var(--u));background:transparent;text-align:left;font-family:var(--text);font-size:calc(3.3 * var(--u));color:var(--ink);transition:background .15s;}
-  .mn:hover,.mn:focus-visible{background:#EAF5F2;}
+  .m.menu{width:100%;max-width:100%;padding:2.8cqw}
+  .mn-h{display:flex;align-items:center;gap:2cqw;margin-bottom:2.5cqw;font-size:4.3cqw;font-weight:600}
+  .mn-logo{width:8cqw;height:8cqw;border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(140deg,#0C5249,#0FA295)}
+  .mn-logo img{height:5cqw;width:auto}
+  .mn-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.3cqw}
+  .mn{display:flex;align-items:center;gap:1.8cqw;min-height:14.4cqw;padding:1cqw 1.6cqw;border:0;border-radius:2.5cqw;background:#eef7f5;text-align:left;font:500 4cqw/1.15 var(--text);color:var(--ink)}
+  .mn:last-child:nth-child(odd){grid-column:1/-1}
+  .mn:hover,.mn:focus-visible{background:#cbeee6}
   .mn .k{min-width:calc(5.4 * var(--u));height:calc(5.2 * var(--u));padding:0 calc(.8 * var(--u));border-radius:calc(1.5 * var(--u));flex:none;display:grid;place-items:center;background:var(--navy);color:var(--cyan);font-family:var(--mono);font-size:calc(2.7 * var(--u));font-weight:600;}
-  .mn .i{width:calc(4.3 * var(--u));height:calc(4.3 * var(--u));color:var(--teal-text);stroke-width:1.8;}
+
   .mn-f{margin-top:calc(1.6 * var(--u));padding:calc(1.8 * var(--u)) calc(.8 * var(--u)) 0;border-top:calc(.25 * var(--u)) solid #E6EFEC;font-size:calc(2.9 * var(--u));line-height:1.4;color:var(--ink-3);}
   .fc{align-self:flex-start;width:82%;border-radius:calc(4 * var(--u));border-bottom-left-radius:calc(1.1 * var(--u));overflow:hidden;background:#fff;box-shadow:0 calc(.3 * var(--u)) calc(.6 * var(--u)) rgba(2,52,74,.10);}
   .fc-b{padding:calc(2.6 * var(--u)) calc(3 * var(--u)) calc(1.6 * var(--u));}
@@ -1399,9 +1399,9 @@
     // the numbered menu, exactly as Zitch sends it — every row can be tapped, or you reply with its number
     Chat.prototype.menu = function(quiet){
       var self = this, m = el('div', 'm z menu',
-        '<div class="mn-h"><span class="mn-logo"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span><span><b>Zitch</b> — what would you like to do?</span></div>' +
-        '<div class="mn-list" role="group" aria-label="Zitch menu">' + MENU.map(function(r){ return '<button class="mn" type="button" data-n="' + r[0] + '"><span class="k">' + r[0] + '</span>' + ic(r[1]) + '<span>' + r[2] + '</span></button>'; }).join('') + '</div>' +
-        '<p class="mn-f">Or just type what you want — “send 5k to Ada”, “2k airtime”. Reply <b>cancel</b> anytime.</p><span class="t">' + esc(now()) + '</span>');
+        '<div class="mn-h"><span class="mn-logo"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span><span>What would you like to do?</span></div>' +
+        '<div class="mn-list" role="group" aria-label="Zitch menu">' + MENU.map(function(r){ return '<button class="mn" type="button" data-n="' + r[0] + '"><span class="k">' + r[0] + '</span>' + '<span>' + r[2] + '</span></button>'; }).join('') + '</div>' +
+        '<p class="mn-f">Tap an option or type a number.</p><span class="t">' + esc(now()) + '</span>');
       [].forEach.call(m.querySelectorAll('.mn'), function(b){ b.onclick = function(){ self.say(b.getAttribute('data-n')); }; });
       return this.push(m, quiet, true);
     };
