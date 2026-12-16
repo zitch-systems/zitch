@@ -4,16 +4,13 @@ Self-contained static site for Zitch: **WhatsApp banking first** (send money, ai
 bills — by chat), with the Zitch app as the second half of the page. No build step, no server
 code — deployable to any static host.
 
-Pages: `index.html` (landing) · `terms.html` · `privacy.html` · `pay.html`. Type loads from
-Google Fonts; everything else `index.html` needs is in `assets/` (`brand/`, `logos/`,
+Pages: `index.html` (landing) · `terms.html` · `privacy.html` · `pay.html`. Type loads from local fonts; everything else `index.html` needs is in `assets/` (`brand/`, `logos/`,
 `landing-v1/`).
 
 What is on the landing page:
 
-- **Hero 3D mockup** — two screens mapped onto a product render (`landing-v1/phones-3d.webp`)
-  that lift out into phones you can use. Script only writes transforms and opacities, so it
-  animates on the compositor. The live app (`prototype.html?embed=1`) boots only when a visitor
-  reaches for the app phone.
+- **Product demos** — interactive WhatsApp example and an app preview inside responsive device frames. On narrow displays, switch between previews. The app loads when its frame first enters view. The gallery below shows all three screens on wide displays and offers Wallet, Home and Airtime controls on smaller displays.
+- **Help** — the search box filters the existing FAQ questions and answers locally.
 - **Chat demo** — a scripted copy of the real WhatsApp flow: "Hi" → numbered menu → reply with a
   number or type it → private form → name check → PIN → receipt. Every name, account and price
   in it is a sample; nothing is sent anywhere.
@@ -37,8 +34,7 @@ What is on the landing page:
 > Meta Cloud API number — same as `BANK_WHATSAPP` in `components/configFiles/links.ts`).
 > Human support stays on +234 816 693 8327 (`SUPPORT_WHATSAPP`).
 
-> **Still to do:** the App Store / Google Play badges point at the on-page `#cta` anchor until the
-> real store listings are supplied.
+> The app links open a demo. Add store badges only when verified store URLs are available.
 
 > **Legal details:** Terms and Privacy name the operator as Zitch Technologies Ltd (RC 6920451),
 > 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel confirm the wording before relying on it.

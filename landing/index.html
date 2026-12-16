@@ -16,7 +16,6 @@
 <meta property="og:description" content="Send money, buy airtime and pay bills by texting Zitch on WhatsApp, or in the Zitch app." />
 <meta property="og:image" content="https://zitch.ng/assets/landing-v1/phones-3d.webp" />
 <meta name="twitter:card" content="summary_large_image" />
-<link rel="preload" as="image" href="assets/landing-v1/phones-3d.webp" fetchpriority="high" />
 <link rel="preload" href="assets/fonts-v1/sora-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="assets/fonts-v1/dm-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
 <style>
@@ -132,11 +131,6 @@
   .hero-copy{max-width:860px;margin:0 auto;text-align:center;}
   .hero .eyebrow{color:var(--cyan);}
   .hero h1{color:#fff;font-weight:800;font-size:clamp(38px,6.4vw,84px);letter-spacing:-.05em;line-height:1.02;margin-top:22px;text-wrap:initial;}
-  .roll{position:relative;display:inline-block;color:var(--cyan);white-space:nowrap;}
-  .roll .sizer{visibility:hidden;}
-  .roll .word{position:absolute;left:50%;top:0;white-space:nowrap;opacity:0;transform:translate(-50%,.45em);transition:opacity .5s var(--ease),transform .5s var(--ease);}
-  .roll .word.on{opacity:1;transform:translate(-50%,0);}
-  .roll .word.out{opacity:0;transform:translate(-50%,-.45em);}
   .lead{font-size:clamp(17.5px,1.6vw,20.5px);line-height:1.55;color:var(--on-dark-2);max-width:640px;margin:24px auto 0;}
   .hero-ctas{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:34px;}
   .hero-ctas .btn{height:56px;}
@@ -258,50 +252,85 @@
   .trust-item img{height:38px;width:auto;max-width:180px;object-fit:contain;align-self:flex-start;}
   .trust-item.has-logo .tn{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
 
-  /* ---------- 3D phones: the screens are mapped onto the render and lift out. Script writes transforms and opacities only ---------- */
-  .s3d{margin-top:clamp(36px,5vw,64px);}
-  .s3d-stage{position:relative;aspect-ratio:3/2;margin:var(--grow,0px) 0;contain:layout style;}
-  .s3d-clip{position:absolute;inset:0;z-index:0;border-radius:var(--r-lg);overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.10),0 50px 90px -40px rgba(0,0,0,.7);}
-  .s3d-pan{position:absolute;inset:0;will-change:transform;}
-  .s3d-bg,.s3d-blur{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
-  .s3d-blur{opacity:0;will-change:opacity;}
-  .s3d-shade{position:absolute;inset:0;background:#021520;opacity:0;will-change:opacity;}
-  .s3d-glow{position:absolute;z-index:0;left:50%;top:50%;width:76%;height:104%;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none;opacity:0;background:radial-gradient(closest-side,rgba(92,245,235,.20),rgba(92,245,235,.06) 55%,transparent);}
-  /* the render again, with the two screens cut out: its real bezels and camera islands sit over the screens while they rest */
-  .s3d-frame{position:absolute;inset:0;z-index:2;pointer-events:none;border-radius:var(--r-lg);background:url("assets/landing-v1/phones-3d.webp") center/100% 100% no-repeat;
-    -webkit-mask:url("assets/landing-v2/phones-3d-mask.webp") center/100% 100% no-repeat;mask:url("assets/landing-v2/phones-3d-mask.webp") center/100% 100% no-repeat;}
-  .s3d-stage.moving .s3d-frame{visibility:hidden;}
-  .s3d-ph{position:absolute;z-index:1;left:0;top:0;width:414px;height:868px;transform-origin:0 0;pointer-events:none;opacity:0;backface-visibility:hidden;}
-  .s3d-stage.ready .s3d-ph{opacity:1;transition:opacity .5s var(--ease);}
-  .s3d-stage.anim .s3d-ph{will-change:transform;}
-  .s3d-stage.pop .s3d-ph{pointer-events:auto;animation:hover3d 7s ease-in-out infinite;}
-  .s3d-stage.pop .s3d-ph + .s3d-ph{animation-delay:-3.5s;}
-  .s3d-stage.pop .s3d-ph:hover,.s3d-stage.pop .s3d-ph:focus-within{animation-play-state:paused;}
-  @keyframes hover3d{0%,100%{translate:0 0;}50%{translate:0 -7px;}}
-  .s3d-bz{position:absolute;inset:0;border-radius:46px;opacity:0;pointer-events:none;
-    box-shadow:0 0 0 4px #05090B,0 0 0 12px #2D6C80,0 0 0 13.5px rgba(255,255,255,.28),0 70px 110px -30px rgba(0,0,0,.8),0 30px 50px -24px rgba(0,0,0,.6);}
-  .s3d-scr{position:absolute;inset:0;border-radius:26px;overflow:hidden;background:#EFF7F5;container-type:inline-size;}
-  .s3d-scr > img{width:100%;height:100%;object-fit:cover;object-position:top;}
-  .s3d-isl{position:absolute;z-index:6;left:47.8%;top:12px;width:120px;height:34px;transform:translateX(-50%);border-radius:99px;background:#05090B;pointer-events:none;opacity:0;}
-  /* studio light across the glass while the screens rest in the scene */
-  .s3d-gl{position:absolute;inset:0;z-index:5;pointer-events:none;background:linear-gradient(118deg,rgba(255,255,255,.20) 0%,rgba(255,255,255,0) 30%,rgba(2,20,28,0) 68%,rgba(2,20,28,.12) 100%);}
-  .s3d-dm{position:absolute;inset:0;z-index:7;pointer-events:none;background:#021520;opacity:0;}
-  /* one glint across the glass as the phones arrive */
-  .s3d-sw{position:absolute;z-index:8;top:-10%;bottom:-10%;left:0;width:46%;pointer-events:none;opacity:0;transform:translateX(-140%) skewX(-16deg);background:linear-gradient(90deg,transparent,rgba(255,255,255,.36),transparent);}
-  .s3d-stage.pop .s3d-sw{animation:glint 1.15s var(--ease) .12s 1 both;}
-  .s3d-stage.pop .s3d-ph + .s3d-ph .s3d-sw{animation-delay:.3s;}
-  @keyframes glint{0%{opacity:1;transform:translateX(-140%) skewX(-16deg);}100%{opacity:1;transform:translateX(340%) skewX(-16deg);}}
-  .app-hint{position:absolute;z-index:9;left:50%;bottom:92px;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:13px 20px;border-radius:99px;background:rgba(2,28,40,.92);color:#fff;font-family:var(--display);font-size:17px;font-weight:600;white-space:nowrap;box-shadow:0 18px 40px -16px rgba(2,28,40,.8);pointer-events:none;}
-  .app-hint .live-dot{width:10px;height:10px;}
-  .s3d-stage.pop:not(.live) .app-hint{display:inline-flex;}
-  /* two receipts float beside the phones once they are out */
-  .s3d-fl{position:absolute;z-index:5;opacity:0;pointer-events:none;animation:none;will-change:transform,opacity;}
-  .s3d-fl-a{left:2.5%;top:20%;}
-  .s3d-fl-b{right:2.5%;bottom:22%;}
-  .s3d.narrow .s3d-fl,.s3d.narrow .s3d-glow{display:none;}
-  .s3d-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px 22px;margin-top:26px;}
-  .s3d-bar p{flex:0 1 560px;font-size:15px;color:var(--on-dark-2);}
-  .s3d-bar a{color:var(--cyan);font-weight:600;text-decoration:underline;text-underline-offset:3px;}
+  /* Product preview */
+  html{scroll-padding-top:90px}
+  .hero-in{display:grid;grid-template-columns:45fr 55fr;align-items:center;gap:3%;max-width:1360px;padding-block:54px 58px}
+  .hero-copy{text-align:left;margin:0}
+  .hero h1{font-size:clamp(50px,5.35vw,75px);line-height:1.065;letter-spacing:-.06em}
+  .hero h1 span{color:var(--cyan)}
+  .hero .lead{max-width:450px;margin:22px 0 0}
+  .hero-ctas,.hero-note{display:flex;justify-content:flex-start}
+  .hero-ctas .btn{padding-inline:20px}
+  .showcase{position:relative;text-align:center;min-width:0;isolation:isolate}
+  .showcase:before{content:"";position:absolute;inset:-20%;z-index:-1;background:radial-gradient(ellipse,#0ca69280,transparent 67%);pointer-events:none}
+  .devices .chat{text-align:left}
+  .devices{display:flex;align-items:flex-start;justify-content:center;gap:clamp(18px,2vw,30px);padding-block:8px 16px}
+  .devices .ph{--w:min(47%,clamp(254px,33svh,312px))}
+  .devices .ph+.ph{margin-top:22px}
+  .ph{background:linear-gradient(117deg,#697675,#fff 8%,#414b4d 17%,#afbfbe 29%,#566361 42%,#faffff 60%,#677676 72%,#bbcaca 90%,#202a30);
+    box-shadow:inset 0 0 0 1px #ffffff88,inset 0 0 0 3px #0005,inset 0 0 0 4px #131719,0 0 0 1px #12191b,0 5px 8px #00182055,0 28px 40px -10px #0007}
+  .ph .scr{box-shadow:0 0 0 5px #060809}
+  .ph:before{pointer-events:none;top:2.7%;height:3.55%;width:29%;background:radial-gradient(circle at 86% 50%,#465371 0%,#151e30 4%,#070812 7%,#020304 8%)}
+  .ph:after{content:"";position:absolute;pointer-events:none;inset:1px;border-radius:inherit;background:linear-gradient(125deg,#fff2,transparent 24%,transparent 80%,#fff1);box-shadow:inset 0 1px 1px #fff9}
+  .keyrail{position:absolute;left:-3px;top:24%;height:7%;width:3px;border-radius:2px;background:linear-gradient(#bcc7c9,#4b5859 12%,#879897 80%,#eee);box-shadow:0 51px #829291,0 -42px #929f9f}
+  .keyrail:after{content:"";position:absolute;left:var(--power);top:45%;height:155%;width:3px;background:inherit;border-radius:2px}
+  .ph{container-type:inline-size}
+  .scr{width:100%;isolation:isolate;overflow:hidden}
+  .scr > img{position:absolute;inset:0;object-fit:contain}
+  .scr .chat{overflow:hidden}
+  .c-body{overflow-x:hidden;overflow-wrap:anywhere}
+  .c-sug{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.25cqw;padding-inline:2.5cqw}
+  .c-sug .sug{min-width:0;padding:0;font-size:3.5cqw;min-height:12cqw}
+  .c-in .pill{width:0}
+  .chat .c-head{flex:none}
+  .chat .c-head .bk{display:none}
+  .devices .ph .scr:focus-within{outline-offset:-4px}
+  .ph .scr:focus-within{box-shadow:0 0 0 4px #060809,0 0 0 6px var(--cyan)}
+  .ph .scr .c-form,.ph .scr .c-pin{overflow:hidden}
+  .app-help{display:block;text-align:center;color:var(--cyan);font-size:14px;margin-top:10px;text-underline-offset:4px;text-decoration:underline}
+  .app-help[hidden]{display:none}
+
+  .ph .keyrail{--power:calc(106.84cqw + 3px)}
+  .chat:before{content:"9:41";position:absolute;left:9%;top:2.2%;color:white;font:700 3.9cqw/1 system-ui}
+  .chat:after{content:"";position:absolute;right:7%;top:2.35%;width:18%;height:1.7%;background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 12' fill='white'%3E%3Cpath d='M0 8h3v4H0zM5 6h3v6H5zM10 3h3v9h-3zM15 0h3v12h-3zM23 3Q31 -3 39 3L31 12Z'/%3E%3Crect x='44' y='1' width='18' height='10' rx='3'/%3E%3Cpath d='M63 4h1v4h-1z'/%3E%3C/svg%3E");pointer-events:none}
+  .chat .c-in{padding-bottom:8cqw}
+  .chat .c-in:after{content:"";position:absolute;bottom:1%;left:33%;width:34%;height:1.3cqw;background:#071e26;border-radius:1em}
+  .switcher button,.gallery-nav button{border-radius:32px;padding:11px 18px;color:white;font:600 14px var(--text);background:none;border:0;min-height:44px}
+  .switcher button[aria-pressed=true],.gallery-nav button[aria-pressed=true]{background:var(--cyan);color:var(--navy)}
+  .gallery-nav{display:none}
+  .switcher{display:none}
+  .demo-note{font-size:14px;color:#c3e7e4;margin:16px 0 0}
+  .demo-note a{text-decoration:underline;text-underline-offset:3px}
+  .finder{display:block;margin-top:24px;font-size:16px;font-weight:600}
+  .finder input{display:block;width:100%;max-width:380px;margin:8px 0;padding:14px 16px;border-radius:14px;border:1px solid #90a9ac;background:white;font:400 16px var(--text);color:var(--ink)}
+  .finder small{font-weight:400}
+  .qa[open]{background:var(--tint);border-radius:16px;padding-inline:16px}
+  .qa[open] .a{padding-right:8px}
+  .m-menu{max-height:calc(100dvh - 78px);overflow:auto}
+  :focus-visible{outline:3px solid #0eac99;outline-offset:3px}
+  .skip{position:fixed;top:-100px;left:16px;background:white;padding:12px;z-index:60}
+  .skip:focus{top:12px}
+  @media(max-width:1050px){
+    .hero-in{grid-template-columns:1fr 1fr}
+    .devices .ph{--w:min(96%,clamp(264px,38svh,338px))}
+    .devices .ph+.ph{margin-top:0}
+    .showcase:not(.app) .ph+.ph,.showcase.app .ph:first-child{display:none}
+    .devices{padding:0}
+    .switcher{display:inline-flex;margin:0 auto 22px;padding:4px;background:#ffffff19;border-radius:40px}
+    .switcher button{background:none;box-shadow:none;border:0;min-height:44px}
+  }
+  @media(max-width:800px){
+    .hero-in{display:block;padding-block:38px}
+    .hero-copy{text-align:center}
+    .hero h1{font-size:clamp(36px,10.6vw,60px);margin-top:16px}
+    .hero .lead{margin:18px auto 0;font-size:17px}
+    .hero-ctas,.hero-note{justify-content:center}
+    .hero-note{margin:16px 0 30px}
+    .hero-ctas .btn{height:50px;padding-inline:15px;font-size:15px}
+    .hero-ctas{gap:10px;margin-top:20px}
+    .hero-ctas .btn-ghost{display:none}
+    .finder input{max-width:none}
+  }
 
   /* ---------- depth: tilt-to-cursor cards, ambient coils, 3D card, fanned phones ---------- */
   .tilt{transform-style:preserve-3d;}
@@ -333,11 +362,7 @@
   .vcard-num{font-family:var(--mono);font-size:clamp(13px,1.35vw,16px);letter-spacing:.14em;}
   .vcard-row{display:flex;justify-content:space-between;align-items:flex-end;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;}
   .vcard-row b{display:block;margin-top:3px;font-family:var(--text);font-size:12.5px;font-weight:600;letter-spacing:.04em;}
-  /* app showcase: the side phones angle away and swing round as the section scrolls through */
-  .stage-phones{perspective:1900px;}
-  .stage-phones .ph:nth-child(1){transform-origin:100% 50%;transform:rotateY(calc(34deg - var(--sp,.5) * 26deg)) translateZ(calc(-90px + var(--sp,.5) * 70px));}
-  .stage-phones .ph:nth-child(3){transform-origin:0 50%;transform:rotateY(calc(-34deg + var(--sp,.5) * 26deg)) translateZ(calc(-90px + var(--sp,.5) * 70px));}
-  .stage-phones .ph:nth-child(2){z-index:1;transform:translateZ(calc(var(--sp,.5) * 40px));}
+
 
   /* ---------- where it happens: four designed panels ---------- */
   .lives{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,1.6vw,22px);margin-top:clamp(14px,1.8vw,24px);}
@@ -356,13 +381,18 @@
   .stage{position:relative;border-radius:var(--r-lg);overflow:hidden;padding:clamp(36px,5vw,64px) clamp(16px,4vw,56px) 0;
     background:radial-gradient(60% 80% at 50% 0%,rgba(92,245,235,.20),transparent 70%),linear-gradient(160deg,#0C5249 0%,#00847B 46%,#0FA295 100%);}
   .stage .rib{position:absolute;left:-4%;bottom:-30%;width:42%;opacity:.14;pointer-events:none;}
-  .stage-phones{position:relative;display:flex;justify-content:center;align-items:flex-start;gap:clamp(10px,2.6vw,34px);height:clamp(280px,42vw,540px);}
-  .stage-phones .ph{--w:min(30%,300px);}
-  .stage-phones .ph:nth-child(odd){margin-top:clamp(26px,6vw,84px);}
-  .stage-phones .ph.side{--w:min(26%,250px);}
-  .stage-phones .ph.live{--w:min(36%,330px);}
-  .app-live{position:absolute;left:0;top:0;width:414px;height:868px;border:0;transform-origin:0 0;transform:scale(var(--s,1));opacity:0;transition:opacity .6s var(--ease);background:#EFF7F5;}
-  .app-live.ready{opacity:1;}
+  .stage-phones{position:relative;display:flex;justify-content:center;align-items:flex-start;gap:3.5%;padding:6px 0 clamp(32px,5vw,64px)}
+  .stage-phones .ph{--w:min(30%,296px)}
+  .stage-phones .ph:nth-child(odd){margin-top:32px;--w:min(28%,274px)}
+  .app-live{position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0;background:#eff7f5;pointer-events:none}
+  .app-live.ready{opacity:1;pointer-events:auto}
+  @media(max-width:900px){
+    .stage{padding:26px 10px 0}
+    .gallery-nav{display:flex;justify-content:center;margin:0 auto 18px;width:fit-content;max-width:100%;padding:3px;background:#001c2875;border-radius:40px}
+    .gallery-nav button{padding-inline:clamp(8px,3vw,20px);font-size:clamp(12px,3.6vw,15px)}
+    .stage-phones .ph,.stage-phones .ph:nth-child(odd){--w:min(90%,clamp(250px,37svh,330px));margin-top:0}
+    .stage-phones .ph:not(.selected){display:none}
+  }
   .stage-cap{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;margin-top:22px;font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.9);text-align:center;}
   .live-dot{width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 0 0 rgba(92,245,235,.6);animation:pulse 2s infinite;flex:none;}
   @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(92,245,235,0);}100%{box-shadow:0 0 0 0 rgba(92,245,235,0);}}
@@ -505,16 +535,16 @@
   .hero-note .i{width:17px;height:17px;color:var(--cyan);stroke-width:1.9;}
 
   /* ---------- chat: the numbered menu, form cards and the private form ---------- */
-  .m.menu{max-width:93%;padding:calc(2.6 * var(--u)) calc(2.2 * var(--u)) calc(2 * var(--u));}
-  .mn-h{display:flex;align-items:center;gap:calc(1.8 * var(--u));padding:0 calc(.8 * var(--u));margin-bottom:calc(1.4 * var(--u));font-size:calc(3.4 * var(--u));}
-  .mn-h b{font-family:var(--display);font-weight:700;}
-  .mn-logo{width:calc(6 * var(--u));height:calc(6 * var(--u));border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(140deg,#0C5249,#0FA295);}
-  .mn-logo img{height:calc(3.8 * var(--u));width:auto;}
-  .mn-list{display:grid;gap:calc(.3 * var(--u));}
-  .mn{display:flex;align-items:center;gap:calc(2 * var(--u));width:100%;min-height:calc(6.5 * var(--u));padding:calc(.5 * var(--u)) calc(.8 * var(--u));border:0;border-radius:calc(2 * var(--u));background:transparent;text-align:left;font-family:var(--text);font-size:calc(3.3 * var(--u));color:var(--ink);transition:background .15s;}
-  .mn:hover,.mn:focus-visible{background:#EAF5F2;}
+  .m.menu{width:100%;max-width:100%;padding:2.8cqw}
+  .mn-h{display:flex;align-items:center;gap:2cqw;margin-bottom:2.5cqw;font-size:4.3cqw;font-weight:600}
+  .mn-logo{width:8cqw;height:8cqw;border-radius:50%;flex:none;display:grid;place-items:center;background:linear-gradient(140deg,#0C5249,#0FA295)}
+  .mn-logo img{height:5cqw;width:auto}
+  .mn-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.3cqw}
+  .mn{display:flex;align-items:center;gap:1.8cqw;min-height:14.4cqw;padding:1cqw 1.6cqw;border:0;border-radius:2.5cqw;background:#eef7f5;text-align:left;font:500 4cqw/1.15 var(--text);color:var(--ink)}
+  .mn:last-child:nth-child(odd){grid-column:1/-1}
+  .mn:hover,.mn:focus-visible{background:#cbeee6}
   .mn .k{min-width:calc(5.4 * var(--u));height:calc(5.2 * var(--u));padding:0 calc(.8 * var(--u));border-radius:calc(1.5 * var(--u));flex:none;display:grid;place-items:center;background:var(--navy);color:var(--cyan);font-family:var(--mono);font-size:calc(2.7 * var(--u));font-weight:600;}
-  .mn .i{width:calc(4.3 * var(--u));height:calc(4.3 * var(--u));color:var(--teal-text);stroke-width:1.8;}
+
   .mn-f{margin-top:calc(1.6 * var(--u));padding:calc(1.8 * var(--u)) calc(.8 * var(--u)) 0;border-top:calc(.25 * var(--u)) solid #E6EFEC;font-size:calc(2.9 * var(--u));line-height:1.4;color:var(--ink-3);}
   .fc{align-self:flex-start;width:82%;border-radius:calc(4 * var(--u));border-bottom-left-radius:calc(1.1 * var(--u));overflow:hidden;background:#fff;box-shadow:0 calc(.3 * var(--u)) calc(.6 * var(--u)) rgba(2,52,74,.10);}
   .fc-b{padding:calc(2.6 * var(--u)) calc(3 * var(--u)) calc(1.6 * var(--u));}
@@ -557,17 +587,6 @@
   .steps li{position:relative;}
   .steps .n{display:inline-flex;align-items:center;gap:10px;}
   .steps .n .i{width:20px;height:20px;}
-
-  /* ---------- 3D stage: Chat / App switch (phones only), dimmed back phone ---------- */
-  .s3d-seg{display:none;padding:4px;border-radius:14px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);}
-  .s3d-seg button{height:42px;padding:0 20px;border:0;border-radius:11px;background:transparent;color:var(--on-dark-2);font-family:var(--display);font-size:14.5px;font-weight:600;}
-  .s3d-seg button[aria-pressed="true"]{background:var(--cyan);color:var(--navy-900);}
-  .s3d-bar .mob{display:none;}
-  .s3d.narrow .s3d-stage{width:200%;margin-left:-50%;}
-  .s3d.narrow .s3d-clip,.s3d.narrow .s3d-frame{border-radius:0;}
-  .s3d.narrow .s3d-seg{display:inline-flex;}
-  .s3d.narrow .s3d-bar .desk{display:none;}
-  .s3d.narrow .s3d-bar .mob{display:block;}
 
   /* ---------- real days: people cut out of the frame, with a live receipt beside them ---------- */
   #days .sec-head{margin-bottom:0;}
@@ -641,7 +660,6 @@
     .hero-copy > *{animation:heroIn .9s var(--ease) backwards;}
     .hero-copy > :nth-child(1){animation-delay:.05s;} .hero-copy > :nth-child(2){animation-delay:.14s;} .hero-copy > :nth-child(3){animation-delay:.26s;}
     .hero-copy > :nth-child(4){animation-delay:.38s;} .hero-copy > :nth-child(5){animation-delay:.5s;}
-    .s3d{animation:heroIn 1.1s var(--ease) .55s backwards;}
   }
   @keyframes heroIn{from{opacity:0;transform:translateY(24px);}to{opacity:1;transform:none;}}
 
@@ -670,7 +688,7 @@
     .days::-webkit-scrollbar{display:none;}
     .day{flex:0 0 min(84%,340px);scroll-snap-align:center;}
     .amb{display:none;}
-    .cta-box{padding-bottom:clamp(250px,36vw,320px);background:linear-gradient(180deg,#117f76 0%,#117f76 56%,rgba(17,127,118,0) 80%),url("assets/landing-v2/photo-cta.webp") right -10px bottom/auto clamp(270px,40vw,360px) no-repeat #117f76;}
+    .cta-box{padding-bottom:clamp(250px,36vw,320px);background:linear-gradient(180deg,#117f76 0%,#117f76 calc(100% - clamp(249px,36vw,320px)),rgba(17,127,118,0) calc(100% - clamp(229px,33vw,300px))),url("assets/landing-v2/photo-cta.webp") right -10px bottom/auto clamp(248px,36vw,320px) no-repeat #117f76;}
     .cta-box h2,.cta-box p,.cta-box .row{max-width:none;}
     .hero-coil{display:none;}
     .faq-grid .sec-head{position:static;margin-bottom:8px;}
@@ -707,9 +725,6 @@
     .store .t small{font-size:9.5px;}
     .store .t b{font-size:14.5px;}
     .hero-note{gap:8px 16px;margin-top:22px;font-size:13.5px;}
-    .s3d{margin-top:34px;}
-    .s3d-bar{margin-top:22px;gap:12px;}
-    .s3d-bar p{font-size:14px;text-align:center;}
     /* stats: two by two */
     .strip-in{grid-template-columns:1fr 1fr;}
     .stat{padding:20px 14px 20px 0;}
@@ -767,11 +782,7 @@
     .life figcaption b{font-size:16px;}
     .life figcaption span{font-size:13px;}
     /* the app */
-    .stage{padding:30px 0 0;}
-    .stage-phones{gap:8px;height:300px;}
-    .stage-phones .ph.side{display:block;--w:40%;}
-    .stage-phones .ph.live{--w:52%;}
-    .stage-phones .ph:nth-child(odd){margin-top:40px;}
+
     .svc{padding:20px 16px 22px;}
     .svc .ic{width:44px;height:44px;border-radius:13px;margin-bottom:16px;}
     .svc h3{font-size:16.5px;}
@@ -821,15 +832,98 @@
   @media (prefers-reduced-motion:reduce){
     html{scroll-behavior:auto;}
     .rev{opacity:1;transform:none;transition:none;}
-    .float,.pop-chip,.s3d-stage.pop .s3d-ph,.s3d-stage.pop .s3d-sw,.mq.run .mq-track,.steps.auto li.on::after{animation:none;}
+    .float,.pop-chip,.mq.run .mq-track,.steps.auto li.on::after{animation:none;}
     .w > i{transform:none;transition:none;}
     .c-body > .in,.pin-sheet,.form-sheet,.live-dot{animation:none;}
     .vcard-in,.stage-phones .ph{transition:none;}
     .btn-cyan::after{display:none;}
     .btn:hover,.store:hover{transform:none;}
   }
+  @media(max-width:1140px){
+    .nav-links{display:none}
+    .nav-cta{margin-left:auto}
+    .burger{display:inline-flex}
+  }
+  @media(max-width:370px){.nav-cta .btn-cyan{display:none}}
+  .devices .ph .scr{isolation:isolate}
+  .app-live:not(.ready){pointer-events:none}
+
+  .qa[hidden]{display:none}
+  .qa summary{min-height:52px}
+  .showcase .demo-note{color:#d2eeeb}
+  @media(max-width:1050px){
+    .showcase{display:flex;flex-direction:column}
+    .showcase .demo-note{order:-1;margin:0 auto 12px;font-size:13px}
+  }
+  /* Room for the sample payment journey, including small or landscape viewports. */
+  html:has(#walkthrough[open]){overflow:hidden}
+  #walkthrough{margin:auto;width:min(456px,96vw);max-width:none;max-height:96dvh;overflow:auto;overscroll-behavior:contain;padding:0;border:0;border-radius:24px;background:#fff;color:var(--ink);box-shadow:0 28px 100px #00192366}
+  #walkthrough::backdrop{background:#001722cf;backdrop-filter:blur(7px)}
+  .guide-bar{position:sticky;z-index:8;top:0;background:var(--navy-900);color:white;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:15px 18px}
+  .guide-bar h2{font-size:21px;color:white}
+  .guide-bar p{font-size:13px;color:#bfe6e4;margin-top:4px}
+  .guide-close{flex:none;border-radius:50%;border:1px solid #ffffff44;width:42px;height:42px;font:400 27px/1 var(--text);color:white;background:#ffffff14}
+  .guide-options{display:flex;margin:14px 16px 0;background:#eaf3f2;padding:4px;border-radius:15px}
+  .guide-options button{flex:1;min-height:42px;background:none;border:0;border-radius:12px;color:var(--ink-2);font-weight:600;font-size:14px}
+  .guide-options [aria-pressed=true]{background:var(--teal-text);color:white;box-shadow:0 3px 8px #002b3622}
+  .guide-progress{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 18px;font-size:14px;font-weight:600}
+  .guide-progress progress{width:26%;height:6px;appearance:none;border:0;border-radius:9px;overflow:hidden;background:#dfefeb;accent-color:var(--teal)}
+  .guide-progress progress::-webkit-progress-bar{background:#dfefeb}
+  .guide-progress progress::-webkit-progress-value{background:var(--teal)}
+  .guide-view{position:relative;container-type:inline-size;background:white}
+  #guided-chat{--u:clamp(4px,1.15cqw,4.8px);position:relative}
+  #guided-chat .c-body{flex:auto;overflow:visible;padding:18px;gap:12px}
+  #guided-chat .c-body > :first-child{margin-top:0}
+  #guided-chat .c-body .guide-action{margin-top:0}
+  #guided-chat .c-body .rc{border-radius:16px;box-shadow:0 6px 20px #0626300d}
+  #guided-chat .c-body .rc-top{padding:17px}
+  #guided-chat .c-body .rc-row{padding:10px 14px}
+  #guided-chat .c-body .rc-row b{font-size:13px}
+  #guided-chat .c-body .secondary{background:white}
+  #guided-chat .fs-h small{display:none}
+  #guided-chat .fs-l{font-size:12px;letter-spacing:.08em}
+  #guided-chat .fs-amt input{width:100%}
+  #guided-chat :is(.c-head,.c-sug,.c-in,.pin-keys,.pin-dots),#guided-chat:before,#guided-chat:after{display:none}
+  #guided-chat :is(.c-form,.c-pin){position:relative;background:#fff;justify-content:flex-start}
+  #guided-chat :is(.form-sheet,.pin-sheet){max-height:100%;padding:6px 18px 18px;animation:none;overflow:auto}
+  #guided-chat .fs-x{display:none}
+  #guided-chat .acts .guide-action{flex:1;min-width:0}
+  #guided-chat .guide-action{flex-shrink:0}
+  #guided-chat .fs-go{min-height:46px}
+  #guided-chat .fs-l{margin-top:10px}
+  #guided-chat .fs-chip{padding-inline:10px}
+  #guided-chat .fs-h small{font-size:12px}
+  #guided-chat .form-sheet{scrollbar-width:thin}
+  #guided-chat .form-sheet::-webkit-scrollbar{display:block;width:4px}
+  #guided-chat .form-sheet::-webkit-scrollbar-thumb{background:#87acaa}
+  #guided-chat .form-sheet:focus,#guided-chat .pin-sheet:focus{outline:none}
+  #guided-chat:has(.c-form:not([hidden]),.c-pin:not([hidden])) .c-body{display:none}
+  #walkthrough .guide-action:focus-visible{outline-offset:1px}
+  #guided-chat .fs-chip{min-height:40px;font-size:14px}
+  #guided-chat .fs-n,#guided-chat .pin-note{font-size:13px!important}
+  #guided-chat .m{font-size:16px}
+  #guided-chat .acts{width:100%;padding:4px 0}
+  #guided-chat .act{flex:1;min-height:46px;font-size:16px}
+  #guided-chat .rc{width:100%}
+  #guided-chat .rc-row{font-size:14px}
+  .rc-row b{min-width:0;overflow-wrap:anywhere}
+  #guided-chat .pin-sheet{padding-top:32px}
+  #guided-chat .pin-what{margin:12px 0;font-size:16px}
+  .guide-action{font-size:16px;min-height:46px;margin:12px 0 0;border:0;border-radius:14px;background:var(--teal-text);color:white;font-weight:600;width:100%}
+  .guide-action.secondary{background:transparent;color:var(--teal-text);border:1px solid var(--teal-text)}
+  .demo-note [data-guide]{background:none;border:0;padding:0;color:var(--cyan);text-decoration:underline;text-underline-offset:3px;font-weight:600}
+  .fs-error{color:#9b2e1a;font-size:14px;margin-top:5px}
+  @media(max-width:800px){
+    .hero-ctas .btn[data-guide]{display:inline-flex;border:1px solid #ffffff45;width:auto;justify-self:center;min-width:180px;height:44px}
+    .hero-copy .hero-note{margin-bottom:22px}
+    .showcase .demo-note{display:none}
+  }
 </style>
-<noscript><style>.rev{opacity:1;transform:none;}</style></noscript>
+<noscript><style>
+  .rev{opacity:1;transform:none}
+  .devices .ph:first-child,.switcher,.gallery-nav,.demo-note,.finder,[data-guide],.hero-ctas .btn[data-guide],.wa-phone,.burger{display:none}
+  .showcase .devices .ph+.ph{display:block;transform:none}
+</style></noscript>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -861,6 +955,7 @@
 <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></symbol>
 </defs></svg>
 
+<a href="#top" class="skip">Skip to content</a>
 <header class="nav" id="nav">
   <span class="nav-prog" id="navProg" aria-hidden="true"></span>
   <div class="wrap">
@@ -870,11 +965,11 @@
         <a href="#whatsapp">WhatsApp banking</a>
         <a href="#services">The app</a>
         <a href="#fx">Currencies</a>
-        <a href="#keep">What you keep</a>
+        <a href="#keep">Calculator</a>
         <a href="#faq">FAQ</a>
       </nav>
       <div class="nav-cta">
-        <a class="btn btn-ghost" href="prototype.html">Sign in</a>
+        <a class="btn btn-ghost" href="prototype.html">App demo</a>
         <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener">Chat with Zitch</a>
         <button class="burger" id="burgerBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mMenu">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>
@@ -885,66 +980,61 @@
       <a class="l" href="#whatsapp">WhatsApp banking</a>
       <a class="l" href="#services">The app</a>
       <a class="l" href="#fx">Currencies</a>
-      <a class="l" href="#keep">What you keep</a>
+      <a class="l" href="#keep">Calculator</a>
       <a class="l" href="#faq">FAQ</a>
       <div class="row">
-        <a class="btn btn-cyan" href="#cta">Get the app</a>
-        <a class="btn btn-ghost" href="prototype.html">Sign in</a>
+        <button type="button" class="btn btn-cyan" data-guide aria-haspopup="dialog">Try a payment</button>
+        <a class="btn btn-ghost" href="prototype.html">App demo</a>
       </div>
     </div>
   </div>
 </header>
 
+<dialog id="walkthrough" aria-labelledby="guide-title">
+  <div class="guide-bar">
+    <div><h2 id="guide-title">Try a payment</h2><p>Demo only. No money moves.</p></div>
+    <button type="button" class="guide-close" aria-label="Close demo">×</button>
+  </div>
+  <div class="guide-options" role="group" aria-label="Payment type">
+    <button type="button" data-kind="send">Transfer</button>
+    <button type="button" data-kind="topup">Airtime</button>
+    <button type="button" data-kind="bill">Bills</button>
+  </div>
+  <div class="guide-progress" role="status"><span></span><progress max="4" value="1" aria-label="Demo progress"></progress></div>
+  <div class="guide-view"><div class="chat" id="guided-chat"></div></div>
+</dialog>
 <main id="top">
 
 <!-- ================= HERO ================= -->
 <section class="hero" id="hero">
-  <div class="amb amb-1" data-coil data-h="330" data-density="1" data-fps="30" data-k="-.28" aria-hidden="true"></div>
   <div class="amb amb-2" data-coil data-h="230" data-density=".6" data-fps="30" data-k="-.14" aria-hidden="true"></div>
   <div class="wrap hero-in">
     <div class="hero-copy">
-      <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />WhatsApp banking<span class="eb-x"> · Send · Top up · Pay</span></span>
-      <h1>Money that speaks<br /><span class="roll" id="roll"><span class="sizer">your language.</span></span></h1>
-      <p class="lead">Send money, buy airtime and pay bills by texting Zitch on WhatsApp — in plain language, with your PIN on every kobo. The full Zitch app is there when you want more.</p>
+      <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Send · Top up · Pay</span>
+      <h1>Banking on<br /><span>WhatsApp.</span></h1>
+      <p class="lead">Send money, buy airtime and pay bills in a chat. Tell Zitch what you need, check the details and confirm with your PIN.</p>
       <div class="hero-ctas">
         <a class="btn btn-cyan" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Chat on WhatsApp</a>
-        <span class="brk" aria-hidden="true"></span>
-        <a class="store" href="#cta" aria-label="Download on the App Store">
-          <span class="ico"><img src="assets/landing-v1/apple.svg" alt="" /></span>
-          <span class="t"><small>Download on the</small><b>App Store</b></span>
-        </a>
-        <a class="store" href="#cta" aria-label="Get it on Google Play">
-          <span class="ico gp"><img src="assets/landing-v1/google-play.svg" alt="" /></span>
-          <span class="t"><small>Get it on</small><b>Google Play</b></span>
-        </a>
+        <button type="button" class="btn btn-ghost" data-guide aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5 17 10 5 17.5Z"/></svg>Try a payment</button>
       </div>
-      <div class="hero-note">
-        <span><svg class="i" aria-hidden="true" width="17" height="17"><use href="#i-shield"/></svg>Trusted by <b>5,000+ people</b></span>
-        <span><svg class="i" aria-hidden="true" width="17" height="17"><use href="#i-trend"/></svg>Over <b>₦1bn</b> moved</span>
-        <span><svg class="i" aria-hidden="true" width="17" height="17"><use href="#i-bank"/></svg>In partnership with <b>Wema Bank</b></span>
-      </div>
+      <div class="hero-note"><span><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Never share your PIN in a message.</span></div>
     </div>
+    <div id="demo" class="showcase">
+      <div class="switcher" role="group" aria-label="Choose a demo">
+        <button type="button" aria-pressed="true">WhatsApp</button>
+        <button type="button" aria-pressed="false">Zitch app</button>
+      </div>
+      <div class="devices">
+        <div class="ph"><span class="keyrail"></span><div class="scr">
+          <div class="chat" data-chat="hero" data-seed="transfer"></div>
+        </div></div>
+        <div class="ph"><span class="keyrail"></span><div class="scr">
+          <img src="assets/landing-v2/app-home.webp" width="828" height="1736" alt="Zitch app with sample balance and payment shortcuts" fetchpriority="high" />
 
-    <div class="s3d">
-      <div class="s3d-stage" id="s3dStage">
-        <div class="s3d-clip"><div class="s3d-pan"><img class="s3d-bg" src="assets/landing-v1/phones-3d.webp" alt="Two phones standing on a teal plinth: Zitch in a chat on the left, the Zitch app on the right" width="2000" height="1333" decoding="async" fetchpriority="high" /><img class="s3d-blur" src="assets/landing-v1/phones-3d-blur.jpg" alt="" aria-hidden="true" width="480" height="320" decoding="async" /></div><div class="s3d-shade"></div></div>
-        <div class="s3d-glow" aria-hidden="true"></div>
-        <div class="s3d-ph"><span class="s3d-bz" aria-hidden="true"></span><div class="s3d-scr"><div class="chat" data-chat="hero" data-seed="transfer"></div><span class="s3d-isl"></span><span class="s3d-gl"></span><span class="s3d-sw"></span><span class="s3d-dm"></span></div></div>
-        <div class="s3d-ph"><span class="s3d-bz" aria-hidden="true"></span><div class="s3d-scr"><img src="assets/landing-v2/app-home.webp" alt="" width="828" height="1736" decoding="async" /><iframe class="app-live" id="appLive" title="The Zitch app — live demo you can tap through"></iframe><span class="app-hint" aria-hidden="true"><i class="live-dot"></i>Live demo — tap to start</span><span class="s3d-isl"></span><span class="s3d-gl"></span><span class="s3d-sw"></span><span class="s3d-dm"></span></div></div>
-        <div class="s3d-frame" aria-hidden="true"></div>
-        <div class="s3d-fl s3d-fl-a pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-send"/></svg></span><span><b>₦5,000 sent</b><small>to Ada · Fee ₦10.00</small></span></div>
-        <div class="s3d-fl s3d-fl-b pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-bolt"/></svg></span><span><b>+₦60.00 back</b><small>on ₦2,000 airtime</small></span></div>
+        </div></div>
       </div>
-      <script>/* Size the stage now, as the full script will once it runs, so the hero does not jump when that script arrives. */
-      (function(){var s=document.getElementById('s3dStage'),h=s.parentNode,W=s.clientWidth,V=Math.min(W,h.clientWidth||W),n=V<620;if(!W)return;
-      if(n){h.classList.add('narrow');W=s.clientWidth;}var pw=n?Math.min(V*.74,300):Math.min(Math.max(V*.27,150),320);
-      s.style.setProperty('--grow',Math.max(0,Math.ceil((pw*868/414-W*2/3)/2+30))+'px');})();</script>
-      <div class="s3d-bar">
-        <div class="s3d-seg" id="s3dSeg" role="group" aria-label="Which phone is in front"><button type="button" aria-pressed="true">Chat</button><button type="button" aria-pressed="false">App</button></div>
-        <button class="btn btn-ghost" id="s3dBtn" type="button" aria-pressed="false"><span>Lift the phones out</span></button>
-        <p class="desk">Scroll, hover or tap and both screens lift out of the phones. Then use them: chat with Zitch on the left, tap around the app on the right. No real money moves.</p>
-        <p class="mob">Tap the phones to lift them out, then use them: chat with Zitch, or switch to the app. No real money moves.</p>
-      </div>
+      <p class="demo-note">Explore the screens or <button type="button" data-guide aria-haspopup="dialog">try a guided payment</button>.</p>
+      <a hidden class="app-help" href="prototype.html" target="_blank" rel="noopener">Open the app demo in a new window ↗</a>
     </div>
   </div>
 </section>
@@ -994,7 +1084,7 @@
         <span class="ai-pill"><svg class="i" aria-hidden="true" width="15" height="15"><use href="#i-spark"/></svg>AI-assisted<span class="ai-more"> — reply with a number, or just say it</span></span>
         <div class="sec-head">
           <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />WhatsApp banking</span>
-          <h2>Your bank lives where your chats live.</h2>
+          <h2>How to bank on WhatsApp</h2>
           <p>Say hi and Zitch sends its menu. Reply with a number, or type it the way you'd say it — "send 5k to Ada" just works. Details go on a private form, and your PIN guards every kobo.</p>
         </div>
         <div class="try">
@@ -1030,9 +1120,9 @@
 
       <div class="rev wa-demo" style="--d:.1s">
         <div class="wa-phone">
-          <div class="ph"><div class="scr"><div class="chat" id="chatMain" data-chat="main" data-seed="hello"></div></div></div>
+          <div class="ph"><span class="keyrail"></span><div class="scr"><div class="chat" id="chatMain" data-chat="main" data-seed="hello"></div></div></div>
         </div>
-        <p class="demo-note"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Zitch on WhatsApp. Interactive demo with sample names, prices and rates. No real money moves, and any 4-digit PIN works.</p>
+        <p class="demo-note"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />Zitch on WhatsApp. Interactive demo with sample names, prices and rates. Use demo PIN 1234. Never enter your own PIN.</p>
       </div>
     </div>
 
@@ -1050,21 +1140,21 @@
   <div class="wrap">
     <div class="sec-head rev">
       <span class="eyebrow">Made for real days</span>
-      <h2>Money moves where you already are.</h2>
+      <h2>Everyday payments</h2>
       <p>By text or in the app: if it takes your money every month, Zitch already handles it.</p>
     </div>
     <div class="days">
       <article class="day d1 rev">
         <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Top-ups</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-topup.webp" alt="A woman looking at her phone in delighted surprise" width="938" height="1173" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-bolt"/></svg></span><span><b>₦2,000 airtime</b><small>Delivered in 3s</small></span></span></figure>
-        <div class="body"><h3>Airtime that lands in 3 seconds.</h3><p>Top up any network by text or in the app, and get up to 3% back on every recharge.</p></div>
+        <div class="body"><h3>Top up your line</h3><p>Top up any network by text or in the app, and get up to 3% back on every recharge.</p></div>
       </article>
       <article class="day d2 rev" style="--d:0.08s">
         <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Transfers</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-transfer.webp" alt="A man pointing in surprise at a phone showing the Zitch app" width="759" height="985" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-send"/></svg></span><span><b>₦5,000 sent</b><small>Fee ₦10.00</small></span></span></figure>
-        <div class="body"><h3>Yes, transfers really cost ₦10.</h3><p>Free between Zitch accounts, ₦10 to every Nigerian bank, with the fee printed on your receipt.</p></div>
+        <div class="body"><h3>Send money to a bank</h3><p>Free between Zitch accounts, ₦10 to every Nigerian bank, with the fee printed on your receipt.</p></div>
       </article>
       <article class="day d3 rev" style="--d:0.16s">
         <figure><span class="bgl" aria-hidden="true"><span class="orb"></span></span><span class="tag">Cards &amp; dollars</span><img class="cut" loading="lazy" decoding="async" src="assets/landing-v2/cut-cards.webp" alt="A woman smiling, holding her phone and a bank card" width="762" height="1184" /><span class="pop-chip" aria-hidden="true"><span class="ci"><svg class="i" aria-hidden="true" width="18" height="18"><use href="#i-swap"/></svg></span><span><b>$33.66 added</b><small>Rate locked 60s</small></span></span></figure>
-        <div class="body"><h3>Dollars in, naira out, one card.</h3><p>Hold USD beside your naira, convert at a rate you can see, and spend online with a virtual card.</p></div>
+        <div class="body"><h3>Manage your currencies</h3><p>Hold USD beside your naira, convert at a rate you can see, and spend online with a virtual card.</p></div>
       </article>
     </div>
     <div class="lives">
@@ -1081,16 +1171,21 @@
   <div class="wrap">
     <div class="sec-head rev">
       <span class="eyebrow">The Zitch app</span>
-      <h2>And when you want more, there's the app.</h2>
+      <h2>Explore the Zitch app</h2>
       <p>Everything money in one place: transfers, top-ups, bills, cards and savings — fast, reliable, and at the best prices.</p>
     </div>
 
     <div class="stage rev">
       <img class="rib" src="assets/landing-v2/ribbon-l.webp?v=coil" alt="" width="818" height="1125" loading="lazy" decoding="async" />
-      <div class="stage-phones" data-scrub>
-        <div class="ph"><div class="scr"><img loading="lazy" decoding="async" src="assets/landing-v2/app-wallet.webp" alt="Zitch wallet screen: total balance, money in and money out for the month, and a list of recent transactions" width="828" height="1736" /></div></div>
-        <div class="ph"><div class="scr"><img loading="lazy" decoding="async" src="assets/landing-v2/app-home.webp" alt="Zitch home screen with balance, quick actions and bill services" width="828" height="1736" /></div></div>
-        <div class="ph"><div class="scr"><img loading="lazy" decoding="async" src="assets/landing-v2/app-airtime.webp" alt="Zitch airtime screen: choose MTN, Airtel, Glo or 9mobile, enter a phone number and pick an amount" width="828" height="1736" /></div></div>
+      <div class="gallery-nav" role="group" aria-label="Preview an app screen">
+        <button type="button" aria-pressed="false">Wallet</button>
+        <button type="button" aria-pressed="true">Home</button>
+        <button type="button" aria-pressed="false">Airtime</button>
+      </div>
+      <div class="stage-phones">
+        <div class="ph"><span class="keyrail"></span><div class="scr"><img loading="lazy" decoding="async" src="assets/landing-v2/app-wallet.webp" alt="Zitch wallet screen: total balance, money in and money out for the month, and a list of recent transactions" width="828" height="1736" /></div></div>
+        <div class="ph selected"><span class="keyrail"></span><div class="scr"><img loading="lazy" decoding="async" src="assets/landing-v2/app-home.webp" alt="Zitch home screen with balance, quick actions and bill services" width="828" height="1736" /></div></div>
+        <div class="ph"><span class="keyrail"></span><div class="scr"><img loading="lazy" decoding="async" src="assets/landing-v2/app-airtime.webp" alt="Zitch airtime screen: choose MTN, Airtel, Glo or 9mobile, enter a phone number and pick an amount" width="828" height="1736" /></div></div>
       </div>
     </div>
 
@@ -1141,8 +1236,8 @@
 <section class="keep block" id="keep">
   <div class="wrap">
     <div class="sec-head rev">
-      <span class="eyebrow">What you keep</span>
-      <h2>See what one year on Zitch gives back.</h2>
+      <span class="eyebrow">Calculator</span>
+      <h2>Estimate your yearly savings</h2>
       <p>Bank charges are small enough to ignore and frequent enough to hurt. Pick the life that looks like yours.</p>
     </div>
     <div class="calc rev">
@@ -1159,7 +1254,7 @@
         <div class="calc-live" aria-hidden="true"><span>You keep, every year</span><b id="kLive">₦12,240</b></div>
       </div>
       <div class="calc-res" aria-live="polite">
-        <div class="calc-lbl">What you keep in a year</div>
+        <div class="calc-lbl">Calculator in a year</div>
         <div class="calc-big"><span id="kBig">₦12,240</span><em>naira, every year</em></div>
         <p class="calc-note" id="kSub">Money your bank would have taken in charges — or never given back at all.</p>
         <div class="calc-mo"><span class="num" id="kMo">₦1,020.00</span><small>every month</small></div>
@@ -1174,12 +1269,12 @@
   <div class="wrap">
     <div class="sec-head rev">
       <span class="eyebrow">Security</span>
-      <h2>Chat can ask. Only your PIN can move money.</h2>
+      <h2>How to protect your account</h2>
     </div>
     <div class="sec-grid">
-      <div class="sec-item rev"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-shield"/></svg></div><h3>PIN on every kobo</h3><p>AI can draft a transfer, but only your PIN can move money. One wrong PIN cancels the whole flow.</p></div>
-      <div class="sec-item rev" style="--d:0.08s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-id"/></svg></div><h3>Bank-grade KYC</h3><p>BVN, NIN and face verification, in partnership with Prembly, keep your account yours — and keep fraudsters out.</p></div>
-      <div class="sec-item rev" style="--d:0.16s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-ledger"/></svg></div><h3>Every action audited</h3><p>An append-only ledger records every movement and every admin action. Nothing happens off the record.</p></div>
+      <div class="sec-item rev"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-shield"/></svg></div><h3>Check before confirming</h3><p>Verify the recipient, amount and fee before entering your PIN in the private form.</p></div>
+      <div class="sec-item rev" style="--d:0.08s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-id"/></svg></div><h3>Keep your details private</h3><p>Use the verification form for identity checks. Never send your PIN or one-time code in a chat.</p></div>
+      <div class="sec-item rev" style="--d:0.16s"><div class="ic"><svg class="i" aria-hidden="true" width="24" height="24"><use href="#i-ledger"/></svg></div><h3>Check payment status</h3><p>Look in your transaction history before retrying a payment. Keep the reference handy if you need help.</p></div>
     </div>
   </div>
 </section>
@@ -1190,18 +1285,21 @@
     <div class="faq-grid">
       <div class="sec-head rev">
         <span class="eyebrow">Questions</span>
-        <h2>Everything people ask, answered plainly.</h2>
-        <p>The answers we would give you in a chat.</p>
+        <h2>How can we help?</h2>
+        <label class="finder">Search questions
+          <input type="search" id="questions" placeholder="Try fees, a failed payment or BVN" />
+          <small id="matches" role="status"></small>
+        </label>
       </div>
       <div class="rev" style="--d:.08s">
-        <details class="qa" open><summary>What exactly is Zitch?<span class="pm" aria-hidden="true"></span></summary><div class="a">Your bank app and your chat app, finally the same thing. Zitch holds your naira and your dollars, pays every bill and sends money to any Nigerian bank — from the app, or by texting us on WhatsApp.</div></details>
+        <details class="qa" open><summary>What is Zitch?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch lets you send money, top up airtime and pay bills through WhatsApp. You can explore a sample transaction on this page without using a real account.</div></details>
         <details class="qa"><summary>What can I actually pay for?<span class="pm" aria-hidden="true"></span></summary><div class="a">If it takes your money every month, Zitch already handles it: airtime, data, electricity, DStv, GOtv and StarTimes, WAEC and JAMB pins, betting wallets, bank transfers and fixed savings.</div></details>
         <details class="qa"><summary>How do I send money on WhatsApp?<span class="pm" aria-hidden="true"></span></summary><div class="a">Text it how you would say it. That is the whole flow.<ol><li>Reply 2 on the menu, or type "send 5k to Ada".</li><li>Fill in the details on the private form.</li><li>Zitch shows you the account name before anything moves.</li><li>Confirm with your PIN.</li><li>Your receipt arrives in the same chat.</li></ol></div></details>
-        <details class="qa"><summary>How much does Zitch charge?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch-to-Zitch is free and always will be. Bank transfers are ₦10. Airtime and data earn up to 3% back — and there is no card maintenance charge waiting at the end of the month.</div></details>
+        <details class="qa"><summary>What fees does Zitch charge?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch-to-Zitch is free and always will be. Bank transfers are ₦10. Airtime and data earn up to 3% back — and there is no card maintenance charge waiting at the end of the month.</div></details>
         <details class="qa"><summary>Is banking by chat actually safe?<span class="pm" aria-hidden="true"></span></summary><div class="a">Zitch never acts on a message alone. Every naira needs your fingerprint, Face ID or 4-digit PIN, one wrong attempt cancels the whole flow, and we will never ask you for your PIN in a conversation.</div></details>
         <details class="qa"><summary>Do I have to download the app?<span class="pm" aria-hidden="true"></span></summary><div class="a">No download. Chat banking runs on the WhatsApp already on your phone. The app is there when you want cards, savings and multi-currency — not as a toll gate in front of them.</div></details>
         <details class="qa"><summary>How fast do transactions land?<span class="pm" aria-hidden="true"></span></summary><div class="a">Airtime in 3 seconds, transfers in under a minute. Tokens, pins and receipts come straight back into the same chat. And when a network is having a bad day, we tell you before you pay — not after.</div></details>
-        <details class="qa"><summary>What if a payment fails?<span class="pm" aria-hidden="true"></span></summary><div class="a">Failed means reversed, automatically. A failed bill or top-up returns to your wallet, usually in minutes and always within 24 hours. Every attempt stays in your history with a reference you can quote to support.</div></details>
+        <details class="qa"><summary>What if a payment fails?<span class="pm" aria-hidden="true"></span></summary><div class="a">Check your transaction history first. If you were debited and the payment failed, keep the reference and <a style="text-decoration:underline" href="https://wa.me/2348166938327">contact support</a>. Never share your PIN or one-time code.</div></details>
         <details class="qa"><summary>Can I hold dollars?<span class="pm" aria-hidden="true"></span></summary><div class="a">Naira, dollars, pounds and Canadian dollars sit on one balance screen. Convert at a rate you can see, locked for 60 seconds so nothing shifts while you decide. Then spend the dollars anywhere online with a Zitch virtual card.</div></details>
         <details class="qa"><summary>Why do you need my BVN and NIN?<span class="pm" aria-hidden="true"></span></summary><div class="a">Because it is your money, and it should stay only yours. Verification is what stops someone else opening an account in your name. It takes about two minutes, and your higher limits unlock the moment it clears.</div></details>
         <details class="qa"><summary>Why not just use my bank app?<span class="pm" aria-hidden="true"></span></summary><div class="a">Because your bank does not answer at 11pm on a Sunday. Zitch does: the same transfers and the same bills, reachable from the chat you are already in, with the rate and the fee printed on the receipt instead of buried in a statement.</div></details>
@@ -1214,12 +1312,10 @@
 <section class="cta" id="cta">
   <div class="wrap">
     <div class="cta-box rev">
-      <h2>Join 5,000+ people moving money the easy way.</h2>
-      <p>Open a free account in minutes, link your WhatsApp, and your money goes wherever your conversations go.</p>
+      <h2>Start with a “Hi”</h2>
+      <p>Open WhatsApp and send “Hi” to see the Zitch menu.</p>
       <div class="row">
         <a class="btn btn-navy" style="height:56px" href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener"><span class="wa-ic" aria-hidden="true"><img src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" /></span>Bank on WhatsApp</a>
-        <a class="store" href="#cta" aria-label="Download on the App Store"><span class="ico"><img src="assets/landing-v1/apple.svg" alt="" /></span><span class="t"><small>Download on the</small><b>App Store</b></span></a>
-        <a class="store" href="#cta" aria-label="Get it on Google Play"><span class="ico gp"><img src="assets/landing-v1/google-play.svg" alt="" /></span><span class="t"><small>Get it on</small><b>Google Play</b></span></a>
         
       </div>
     </div>
@@ -1235,12 +1331,12 @@
         <a class="brand" href="#top" aria-label="Zitch home"><span class="coil" data-coil data-h="50"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>ZITCH</a>
         <p>Zitch is a Nigerian fintech for payments, multi-currency wallets and WhatsApp banking. ₦1bn+ moved by 5,000+ users.</p>
       </div>
-      <div><h4>Product</h4><ul><li><a href="#whatsapp">WhatsApp banking</a></li><li><a href="#services">The app</a></li><li><a href="#fx">Currencies</a></li><li><a href="prototype.html">Open the web app</a></li></ul></div>
+      <div><h4>Product</h4><ul><li><a href="#whatsapp">WhatsApp banking</a></li><li><a href="#services">The app</a></li><li><a href="#fx">Currencies</a></li><li><a href="prototype.html">Explore the app demo</a></li></ul></div>
       <div><h4>Company</h4><ul><li><a href="#security">Security</a></li><li><a href="#faq">FAQ</a></li><li><a href="https://wa.me/2349062831750?text=Hi" target="_blank" rel="noopener">WhatsApp +234 906 283 1750</a></li><li><a href="mailto:support@zitch.ng">support@zitch.ng</a></li><li><a href="https://instagram.com/zitchng" target="_blank" rel="noopener">Instagram</a></li></ul></div>
       <div><h4>Legal</h4><ul><li><a href="privacy.html">Privacy policy</a></li><li><a href="terms.html">Terms of use</a></li><li><a href="terms.html#refunds">Refund policy</a></li></ul></div>
     </div>
     <div class="foot-base">
-      <span>© 2026 Zitch Technologies Ltd (RC 6920451). In partnership with Wema Bank. Secured by the NDIC.</span>
+      <span>© 2026 Zitch Technologies Ltd (RC 6920451). In partnership with Wema Bank.</span>
       <span>Made for Nigeria</span>
     </div>
   </div>
@@ -1325,27 +1421,27 @@
         '<div class="c-head">' +
           '<svg class="bk" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>' +
           '<span class="c-av"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>' +
-          '<span class="c-who"><b>Zitch <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 1.8 3-.2 1 2.8 2.5 1.6-.8 2.9.8 2.9-2.5 1.6-1 2.8-3-.2L12 22l-2.4-1.8-3 .2-1-2.8L3.1 16l.8-2.9-.8-2.9 2.500-1.600 1-2.800 3 .2z"/><polyline points="8.5 12.3 11 14.7 15.6 9.8" fill="none" stroke="#02344A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></b><small>Official account · online</small></span>' +
+          '<span class="c-who"><b>Zitch <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 1.8 3-.2 1 2.8 2.5 1.6-.8 2.9.8 2.9-2.5 1.6-1 2.8-3-.2L12 22l-2.4-1.8-3 .2-1-2.8L3.1 16l.8-2.9-.8-2.9 2.500-1.600 1-2.800 3 .2z"/><polyline points="8.5 12.3 11 14.7 15.6 9.8" fill="none" stroke="#02344A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></b><small>Interactive demo</small></span>' +
           '<button class="c-reset" type="button" aria-label="Restart the demo conversation"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.5 15a9 9 0 1 0 2.100-9.400L1 10"/></svg></button>' +
         '</div>' +
         '<div class="c-body" role="log" aria-live="polite" aria-label="Conversation with Zitch" tabindex="0"></div>' +
         '<div class="c-sug" role="group" aria-label="Suggested messages"></div>' +
         '<form class="c-in" autocomplete="off"><input class="pill" type="text" inputmode="text" enterkeyhint="send" aria-label="Message Zitch" placeholder="Message" maxlength="120" /><button class="send" type="submit" aria-label="Send message"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6l-.01 6.5L15 12 3.390 13.900z"/></svg></button></form>' +
         '<div class="c-form" hidden><div class="form-sheet" role="dialog" aria-modal="true" aria-label="Secure form" tabindex="-1"></div></div>' +
-        '<div class="c-pin" hidden><div class="pin-sheet" role="dialog" aria-modal="true" aria-label="Enter your PIN" tabindex="-1"><h4>Enter your PIN</h4><p class="pin-what"></p><div class="pin-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="pin-keys"></div><p class="pin-note">Demo — any 4 digits work. No real money moves.</p></div></div>';
+        '<div class="c-pin" hidden><div class="pin-sheet" role="dialog" aria-modal="true" aria-label="Demo PIN" tabindex="-1"><h4>Use demo PIN 1234</h4><p class="pin-what"></p><div class="pin-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="pin-keys"></div><p class="pin-note">Never enter your real PIN here.</p></div></div>';
       this.body = root.querySelector('.c-body'); this.input = root.querySelector('.pill');
       this.pinEl = root.querySelector('.c-pin'); this.sheet = root.querySelector('.pin-sheet'); this.dots = root.querySelectorAll('.pin-dots i');
       this.formEl = root.querySelector('.c-form'); this.formSheet = root.querySelector('.form-sheet');
 
       var sug = root.querySelector('.c-sug');
-      ['Menu', 'Send 5k to Ada', '2k airtime', 'Pay 5k light', 'My balance'].forEach(function(s){
+      ['Menu', 'Send 5k to Ada', '2k airtime'].forEach(function(s){
         var b = el('button', 'sug'); b.type = 'button'; b.textContent = s; b.onclick = function(){ self.say(s); }; sug.appendChild(b);
       });
       root.querySelector('.c-in').addEventListener('submit', function(e){
         e.preventDefault(); var v = self.input.value.trim(); if (!v) return; self.input.value = ''; self.say(v);
       });
       root.querySelector('.c-reset').onclick = function(){ self.reset('hello'); };
-      this.formEl.addEventListener('click', function(e){ if (e.target === self.formEl) self.closeForm(); });
+      this.formEl.addEventListener('click', function(e){ if (e.target === self.formEl && root.id !== 'guided-chat') self.closeForm(); });
       this.formSheet.addEventListener('keydown', function(e){ if (e.key === 'Escape') { e.preventDefault(); self.closeForm(); } });
 
       var keys = root.querySelector('.pin-keys');
@@ -1379,9 +1475,9 @@
     // the numbered menu, exactly as Zitch sends it — every row can be tapped, or you reply with its number
     Chat.prototype.menu = function(quiet){
       var self = this, m = el('div', 'm z menu',
-        '<div class="mn-h"><span class="mn-logo"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span><span><b>Zitch</b> — what would you like to do?</span></div>' +
-        '<div class="mn-list" role="group" aria-label="Zitch menu">' + MENU.map(function(r){ return '<button class="mn" type="button" data-n="' + r[0] + '"><span class="k">' + r[0] + '</span>' + ic(r[1]) + '<span>' + r[2] + '</span></button>'; }).join('') + '</div>' +
-        '<p class="mn-f">Or just type what you want — “send 5k to Ada”, “2k airtime”. Reply <b>cancel</b> anytime.</p><span class="t">' + esc(now()) + '</span>');
+        '<div class="mn-h"><span class="mn-logo"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span><span>What would you like to do?</span></div>' +
+        '<div class="mn-list" role="group" aria-label="Zitch menu">' + MENU.map(function(r){ return '<button class="mn" type="button" data-n="' + r[0] + '"><span class="k">' + r[0] + '</span>' + '<span>' + r[2] + '</span></button>'; }).join('') + '</div>' +
+        '<p class="mn-f">Tap an option or type a number.</p><span class="t">' + esc(now()) + '</span>');
       [].forEach.call(m.querySelectorAll('.mn'), function(b){ b.onclick = function(){ self.say(b.getAttribute('data-n')); }; });
       return this.push(m, quiet, true);
     };
@@ -1412,13 +1508,13 @@
       this.tx = [['Airtime · MTN', -1000], ['From Ada Okafor', 25000], ['DStv renewal', -10000]];
       var self = this;
       this.push(el('span', 'c-day', 'Today'), true);
+      if (seed === 'guided') return;
       if (seed === 'transfer') {
         this.me('Send 5k to Ada', true);
         this.botNow('Send <b>' + N(5000) + '</b> to <b>ADA OKAFOR</b>, Access Bank ····2291?<br />Fee ' + N(10) + '.', true);
         this.me('Confirmed with PIN', true);
         this.balance = 354990; this.tx.unshift(['To Ada Okafor', -5010]);
         this.card(IC.check, N(5000) + ' sent', 'to Ada Okafor', [['Fee', N2(10)], ['Balance', N2(this.balance)], ['Ref', 'ZTC-8842-KQ']], true);
-        this.then(function(){ self.botNow('That’s the whole flow. Reply <b>menu</b> to see everything I can do.'); }, 1400);
       } else {
         this.me('Hi', true); this.menu(true);
       }
@@ -1494,7 +1590,7 @@
         if (!amt || !who) return this.flow('send', { amt: amt || 0, to: who && PEOPLE[who] ? PEOPLE[who][0] : '' });
         var P = PEOPLE[who], nameNice = P ? P[0] : esc(cap(who)), nameUp = nameNice.toUpperCase();
         p = { cost: amt, fee: 10, tx: ['To ' + nameNice, -(amt + 10)], ask: 'Send <b>' + N(amt) + '</b> to <b>' + nameUp + '</b>, ' + (P ? P[1] : 'your saved beneficiary') + '?<br />Fee ' + N(10) + '.', what: 'Send ' + N(amt) + ' to ' + nameNice,
-              done: function(){ self.card(IC.check, N(amt) + ' sent', 'to ' + nameNice, [['Fee', N2(10)], ['Balance', N2(self.balance)], ['Ref', ref()]]); } };
+              done: function(){ self.card(IC.check, N(amt) + ' sent', 'to ' + nameNice, [['Fee', N2(10)], ['Total debit', N2(amt + 10)], ['Balance', N2(self.balance)], ['Ref', ref()]]); } };
       } else if (/\b(balance|wallet)\b|how much/.test(t)) {
         return this.pick(1);
       } else if (/\b(history|transactions?|statement)\b/.test(t)) {
@@ -1525,7 +1621,7 @@
     Chat.prototype.openForm = function(kind, preset){
       if (this.busy()) return;
       var self = this, f = FORMS[kind], v = {}, sh = this.formSheet; preset = preset || {};
-      sh.innerHTML = '<div class="fs-h"><span class="lk">' + ic('lock') + '</span><span><h4>' + f.title + '</h4><small>Private form — these details stay out of the chat</small></span><button class="fs-x" type="button" aria-label="Close form">×</button></div>';
+      sh.innerHTML = '<div class="fs-h"><span class="lk">' + ic('lock') + '</span><span><h4>' + f.title + '</h4><small>Demo form · Sample details only</small></span><button class="fs-x" type="button" aria-label="Close form">×</button></div>';
       f.fields.forEach(function(fd){
         var key = fd[0];
         sh.appendChild(el('div', 'fs-l', fd[1]));
@@ -1542,16 +1638,19 @@
           v[key] = preset[key] || fd[3];
           var box = el('label', 'fs-amt', '<span aria-hidden="true">₦</span>'), inp = el('input');
           inp.type = 'text'; inp.inputMode = 'numeric'; inp.setAttribute('aria-label', fd[1] + ' in naira'); inp.value = v[key].toLocaleString('en-NG'); inp.maxLength = 9;
-          inp.oninput = function(){ var n = parseInt(inp.value.replace(/\D/g, ''), 10) || 0; v[key] = n; inp.value = n ? n.toLocaleString('en-NG') : ''; };
+          inp.oninput = function(){ box.classList.remove('bad'); error.textContent = ''; var n = parseInt(inp.value.replace(/\D/g, ''), 10) || 0; v[key] = n; inp.value = n ? n.toLocaleString('en-NG') : ''; };
           box.appendChild(inp); sh.appendChild(box);
         }
       });
+      var error = el('p', 'fs-error');
+      error.setAttribute('role', 'alert');
+      sh.appendChild(error);
       var go = el('button', 'fs-go'); go.type = 'button'; go.textContent = 'Continue';
       go.onclick = function(){
-        if (!v.amt || v.amt < 50) { var a = sh.querySelector('.fs-amt'); if (a) { a.classList.add('bad'); a.querySelector('input').focus(); } return; }
-        self.closeForm(); self.me('Details sent on the secure form'); self.respond(f.make(v));
+        if (!v.amt || v.amt < 50) { var a = sh.querySelector('.fs-amt'); if (a) { a.classList.add('bad'); error.textContent = 'Enter at least ₦50.'; a.querySelector('input').focus(); } return; }
+        self.closeForm(); self.me(self === journey ? f.title + ' · ' + N(v.amt) : 'Details sent on the secure form'); self.respond(f.make(v));
       };
-      sh.appendChild(go); sh.appendChild(el('p', 'fs-n', 'Demo — sample names and prices. Nothing moves until your PIN.'));
+      sh.appendChild(go); sh.appendChild(el('p', 'fs-n', self === journey ? 'You can review the amount before you confirm.' : 'Use sample details only. No money will move.'));
       sh.querySelector('.fs-x').onclick = function(){ self.closeForm(); };
       this.formEl.hidden = false;
       try { sh.focus({ preventScroll: true }); } catch (e) {}
@@ -1584,6 +1683,97 @@
 
     var chats = {};
     [].forEach.call(document.querySelectorAll('[data-chat]'), function(n){ chats[n.getAttribute('data-chat')] = new Chat(n); });
+    // The walkthrough has an isolated sample balance. Reuse the same forms,
+    // confirmation and receipts as the two inline demos.
+    const guide = document.getElementById('walkthrough');
+    const options = guide.querySelectorAll('[data-kind]');
+    const journey = new Chat(document.getElementById('guided-chat'));
+    [journey.formSheet, journey.sheet].forEach(panel => {
+      panel.setAttribute('role', 'group');
+      panel.removeAttribute('aria-modal');
+    });
+    const meter = guide.querySelector('progress');
+    let current = 'send';
+    function step(number, label){
+      meter.value = number;
+      guide.querySelector('.guide-progress span').textContent = number + ' of 4 · ' + label;
+      guide.scrollTop = 0;
+    }
+    function start(kind){
+      current = kind;
+      options.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === kind)));
+      journey.reset('guided');
+      step(1, 'Payment details');
+      journey.openForm(kind);
+      journey.formSheet.scrollTop = 0;
+    }
+    function action(parent, label, run, secondary){
+      const button = el('button', 'guide-action' + (secondary ? ' secondary' : ''));
+      button.textContent = label;
+      button.type = 'button';
+      button.onclick = run;
+      parent.appendChild(button);
+      return button;
+    }
+    journey.confirm = function(p){
+      if (p.cost + (p.fee || 0) > this.balance) {
+        step(2, 'Check amount');
+        this.botNow('This exceeds the sample balance of <b>' + N2(this.balance) + '</b>.');
+        action(this.body, 'Change amount', () => start(current)).focus();
+        return;
+      }
+      step(2, 'Review payment');
+      this.botNow(p.ask + '<br><strong>Total debit ' + N2(p.cost + (p.fee || 0)) + '</strong>');
+      const group = el('div', 'acts');
+      this.push(group, true);
+      action(group, 'Edit', () => {
+        this.body.innerHTML = '';
+        step(1, 'Payment details');
+        this.formEl.hidden = false;
+        this.formSheet.focus();
+      }, true);
+      const confirm = action(group, 'Confirm', () => {
+        step(3, 'Demo PIN');
+        this.openPin(p);
+        const sheet = this.sheet;
+        sheet.querySelectorAll('.guide-action').forEach(b => b.remove());
+        sheet.querySelector('h4').textContent = 'Approve this sample payment';
+        sheet.querySelector('.pin-note').textContent = 'Use the sample PIN below. Never share your own PIN.';
+        const approve = action(sheet, 'Use demo PIN 1234', () => {
+          approve.disabled = true;
+          this.closePin();
+          this.balance -= p.cost + (p.fee || 0) - (p.back || 0);
+          this.body.innerHTML = '';
+          this.me('Approved with demo PIN', true);
+          p.done();
+          step(4, 'Sample receipt');
+          const again = action(this.body, 'Try another payment', () => start(current));
+          action(this.body, 'Done', () => guide.close(), true);
+          this.body.scrollTop = 0;
+          again.focus({preventScroll:true});
+        });
+        action(sheet, 'Back to review', () => {
+          this.closePin();
+          step(2, 'Review payment');
+          confirm.focus();
+        }, true);
+        approve.focus({preventScroll:true});
+      });
+      confirm.focus({preventScroll:true});
+    };
+    // Only the synthetic approval button can complete a guided payment.
+    journey.key = function(){};
+    guide.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); guide.close(); }
+    }, true);
+    options.forEach(b => b.onclick = () => start(b.dataset.kind));
+    guide.querySelector('.guide-close').onclick = () => guide.close();
+    document.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => {
+      const nav = document.getElementById('nav');
+      if (nav.classList.contains('open')) document.getElementById('burgerBtn').click();
+      guide.showModal();
+      start('send');
+    });
     // "Try it" buttons type straight into the main demo
     [].forEach.call(document.querySelectorAll('[data-say]'), function(b){
       b.addEventListener('click', function(){
@@ -1595,195 +1785,66 @@
     });
   })();
 
-  // ---------- 3D phones: the screens sit on the render, then lift out into two phones you can use.
-  //            Everything that moves is a transform or an opacity written straight to one element, so the browser can
-  //            animate it on the compositor: no filters, shadows or inherited variables change per frame. ----------
   (function(){
-    var stage = document.getElementById('s3dStage'); if (!stage) return;
-    var host = stage.parentNode, btn = document.getElementById('s3dBtn'), seg = document.getElementById('s3dSeg'), live = document.getElementById('appLive');
-    var one = function(root, sel){ return root.querySelector(sel); };
-    var parts = [].slice.call(stage.querySelectorAll('.s3d-ph')).map(function(ph){
-      return { ph: ph, scr: one(ph, '.s3d-scr'), bz: one(ph, '.s3d-bz'), isl: one(ph, '.s3d-isl'), gl: one(ph, '.s3d-gl'), dm: one(ph, '.s3d-dm') };
+    const demo = document.querySelector('#demo');
+    const switches = demo.querySelectorAll('.switcher button');
+    switches.forEach((button,index) => button.onclick = () => {
+      demo.classList.toggle('app', index === 1);
+      switches.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
     });
-    var pan = one(stage, '.s3d-pan'), blur = one(stage, '.s3d-blur'), shade = one(stage, '.s3d-shade'), glow = one(stage, '.s3d-glow');
-    var fls = [].slice.call(stage.querySelectorAll('.s3d-fl'));
-    var mq = function(q){ return !!(window.matchMedia && window.matchMedia(q).matches); };
-    var RM = mq('(prefers-reduced-motion: reduce)'), touch = mq('(hover: none), (pointer: coarse)');
-    var SRC_W = 2000, BW = 414, BH = 868, DEG = Math.PI / 180;
-    var APP_SRC = 'prototype.html?embed=1';   // fixed address of the live app demo
-    // screen corners in the 2000 × 1333 render: top-left, top-right, bottom-right, bottom-left
-    var QUADS = [
-      [[524.5,155.4],[944.9,246.4],[957.6,1120.5],[614.8,984.7]],
-      [[1069.4,392.4],[1473.8,289.0],[1388.9,1073.5],[1057.9,1214.1]]
-    ];
-    var p = 0, target = 0, f = 0, ft = 0, hover = false, force = null, raf = 0, lastT = 0, geo = null, isOn = false, wasMoving = null;
-    var tx = 0, ty = 0, sx = 0, sy = 0, calmT = [0, 0], calm = [0, 0], ptr = null;
-    var clamp = function(v, a, b){ return v < a ? a : v > b ? b : v; };
-    var ease = function(t){ return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
-    var set = function(el, prop, val){ if (el && el['_' + prop] !== val) { el['_' + prop] = val; el.style[prop] = val; } };   // write only what changed
+    const gallery = document.querySelectorAll('.stage-phones .ph');
+    const choices = document.querySelectorAll('.gallery-nav button');
+    choices.forEach((button, index) => button.onclick = () => {
+      choices.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+      gallery.forEach((phone, i) => phone.classList.toggle('selected', i === index));
+    });
 
-    function solve(A, b){                       // Gaussian elimination, 8 × 8
-      var n = b.length, i, j, k;
-      for (i = 0; i < n; i++) {
-        var mx = i; for (j = i + 1; j < n; j++) if (Math.abs(A[j][i]) > Math.abs(A[mx][i])) mx = j;
-        var t = A[i]; A[i] = A[mx]; A[mx] = t; var tb = b[i]; b[i] = b[mx]; b[mx] = tb;
-        for (j = i + 1; j < n; j++) { var fc = A[j][i] / A[i][i]; b[j] -= fc * b[i]; for (k = i; k < n; k++) A[j][k] -= fc * A[i][k]; }
-      }
-      var x = new Array(n);
-      for (i = n - 1; i >= 0; i--) { var s = b[i]; for (j = i + 1; j < n; j++) s -= A[i][j] * x[j]; x[i] = s / A[i][i]; }
-      return x;
-    }
-    function toMatrix(q){                       // CSS matrix3d taking the BW × BH box onto four points
-      var src = [[0,0],[BW,0],[BW,BH],[0,BH]], A = [], b = [];
-      for (var i = 0; i < 4; i++) {
-        var x = src[i][0], y = src[i][1], u = q[i][0], v = q[i][1];
-        A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
-        A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
-      }
-      var h = solve(A, b);
-      return 'matrix3d(' + [h[0], h[3], 0, h[6], h[1], h[4], 0, h[7], 0, 0, 1, 0, h[2], h[5], 0, 1].map(function(n){ return +n.toFixed(6); }).join(',') + ')';
-    }
-    function measure(){
-      var W = stage.clientWidth, H = W * 2 / 3, k = W / SRC_W;
-      var V = Math.min(W, host.clientWidth || W);            // the part of the stage that is on screen
-      var narrow = V < 620, pw = narrow ? Math.min(V * 0.74, 300) : clamp(V * 0.27, 150, 320), ph = pw * BH / BW;
-      host.classList.toggle('narrow', narrow);
-      stage.style.setProperty('--grow', Math.max(0, Math.ceil((ph - H) / 2 + 30)) + 'px');
-      geo = { W: W, H: H, V: V, narrow: narrow, pw: pw, ph: ph, y: (H - ph) / 2, gap: Math.max(44, V * 0.08), flat: [] };
-      parts.forEach(function(o, i){
-        var q = QUADS[i], cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
-        geo.flat.push(q.map(function(pt){ return [(cx + (pt[0] - cx) * 1.014) * k, (cy + (pt[1] - cy) * 1.014) * k]; }));
-      });
-      paint();
-    }
-    function front(i){ return geo.narrow ? (i ? f : 1 - f) : 1; }      // 1 = this phone is the one in front
-    // Where a phone rests once it is out: a real rectangle in space, turned a few degrees — toward its neighbour,
-    // and toward the cursor — and projected with perspective. In use it eases back to flat so it is crisp and steady.
-    function dest(i){
-      var g = geo, w = g.pw, h = g.ph, x, y = g.y, fi = front(i), turn;
-      if (!g.narrow) { x = g.W / 2 + (i ? g.gap / 2 : -g.gap / 2 - w); turn = i ? 5 : -5; }
-      else { var s = .8 + .2 * fi; w *= s; h *= s; x = g.W / 2 + (i ? 1 : -1) * (1 - fi) * g.V * .43 - w / 2; y += (g.ph - h) / 2; turn = (i ? 1 : -1) * (1 - fi) * 14; }
-      var lv = 1 - calm[i], ay = (turn - sx * 5) * lv * DEG, ax = -sy * 3.5 * lv * DEG;
-      var ca = Math.cos(ay), sa = Math.sin(ay), cb = Math.cos(ax), sb = Math.sin(ax), cx = x + w / 2, cy = y + h / 2, D = 1500;
-      return [[-1,-1],[1,-1],[1,1],[-1,1]].map(function(c){
-        var dx = c[0] * w / 2, dy = c[1] * h / 2, x1 = dx * ca, z1 = dx * sa, y2 = dy * cb - z1 * sb, z2 = dy * sb + z1 * cb, k = D / (D - z2);
-        return [cx + x1 * k, cy + y2 * k];
-      });
-    }
-    function wake(){                            // boot the live app only when someone reaches for it — it is the one heavy thing on the page
-      if (!live || live._on) return; live._on = true;
-      stage.classList.add('booting');
-      live.src = APP_SRC;
-      var tries = 0, t = setInterval(function(){
-        var ok = false;
-        try { var r = live.contentDocument && live.contentDocument.getElementById('root'); ok = !!(r && r.childNodes.length); } catch (e) { ok = tries > 12; }
-        if (ok || ++tries > 60) {
-          clearInterval(t); stage.classList.remove('booting'); if (!ok) return;
-          try { var st = live.contentDocument.createElement('style'); st.textContent = '#root *{font-family:Manrope,system-ui,sans-serif !important}'; live.contentDocument.head.appendChild(st); } catch (e) {}
-          setTimeout(function(){ live.classList.add('ready'); stage.classList.add('live'); }, 350);
+    // The embedded app already sizes its 414 x 868 design to the iframe viewport.
+    // Keep the screenshot in place until the app has painted and its splash is gone.
+    const screen = demo.querySelector('.ph:last-child .scr');
+    const fallback = demo.querySelector('.app-help');
+    const loadApp = () => {
+      const frame = document.createElement('iframe');
+      frame.className = 'app-live';
+      frame.title = 'Zitch app demo with sample data';
+      frame.inert = true;
+      frame.src = 'prototype.html?embed=1';
+      screen.append(frame);
+      let attempts = 0;
+      const poll = setInterval(() => {
+        const doc = frame.contentDocument;
+        if (doc?.querySelector('#root > *') && !doc.querySelector('#zboot')) {
+          clearInterval(poll);
+          frame.inert = false;
+          frame.classList.add('ready');
+          screen.querySelector('img').hidden = true;
+        } else if (++attempts >= 120) {
+          clearInterval(poll);
+          frame.remove();
+          fallback.hidden = false;
         }
-      }, 250);
-    }
-    function paint(){
-      if (!geo) return;
-      var moving = p > 0.0008;
-      if (moving !== wasMoving) { wasMoving = moving; stage.classList.toggle('moving', moving); }   // the moment they lift, the screens come in front of the bezel layer
-      set(pan, 'transform', 'scale(' + (1 + p * .06).toFixed(4) + ')');
-      set(blur, 'opacity', p.toFixed(3)); set(shade, 'opacity', (p * .52).toFixed(3)); set(glow, 'opacity', p.toFixed(3));
-      // out of the render is one thing; usable is another — on touch screens they only take input once tapped, so the page still scrolls past
-      var on = p > 0.985 && (!touch || force === 1);
-      parts.forEach(function(o, i){
-        // the second phone follows the first by a beat; every corner travels in a straight, eased line
-        var t = ease(clamp(p * 1.16 - i * 0.16, 0, 1)), a = geo.flat[i], b = dest(i), fi = front(i);
-        set(o.ph, 'transform', toMatrix(a.map(function(pt, j){ return [pt[0] + (b[j][0] - pt[0]) * t, pt[1] + (b[j][1] - pt[1]) * t]; })));
-        set(o.scr, 'borderRadius', Math.round(26 + t * 20) + 'px');
-        set(o.bz, 'opacity', t.toFixed(3));
-        set(o.isl, 'opacity', Math.min(1, t * 5).toFixed(2));
-        set(o.gl, 'opacity', Math.max(0, 1 - t * 3).toFixed(2));
-        set(o.dm, 'opacity', ((1 - fi) * t * .32).toFixed(3));
-        set(o.ph, 'zIndex', moving ? (fi > .5 ? '4' : '3') : '');
-        var off = !(on && fi > .5); if (o.off !== off) { o.off = off; if ('inert' in o.ph) o.ph.inert = off; }
+      }, 150);
+    };
+    if ('IntersectionObserver' in window) {
+      const watch = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        watch.disconnect();
+        loadApp();
       });
-      var k = ease(clamp((p - .7) / .3, 0, 1));
-      fls.forEach(function(el, i){
-        set(el, 'opacity', k.toFixed(3));
-        set(el, 'transform', 'translate3d(' + (sx * (i ? 14 : -14)).toFixed(1) + 'px,' + ((1 - k) * 22 + sy * 9).toFixed(1) + 'px,0)');
-      });
-      if (on !== isOn) {
-        isOn = on; stage.classList.toggle('pop', on);
-        if (btn) { btn.setAttribute('aria-pressed', on ? 'true' : 'false'); btn.querySelector('span').textContent = on ? 'Put the phones back' : (touch ? 'Tap to use the phones' : 'Lift the phones out'); }
-      }
-      if (seg) [].forEach.call(seg.children, function(b, i){ var v = (ft > .5) === !!i ? 'true' : 'false'; if (b._v !== v) { b._v = v; b.setAttribute('aria-pressed', v); } });
-    }
-    function scrollT(){                         // 0 while the render is arriving, 1 once it is centred on screen
-      var r = stage.getBoundingClientRect(), vh = window.innerHeight || 800, c = r.top + r.height / 2;
-      var a = Math.min(vh * 0.98, c + (window.pageYOffset || 0)), b = Math.min(vh * 0.56, a - 240);
-      return clamp((a - c) / (a - b), 0, 1);
-    }
-    function point(){                           // where the cursor is over the stage, −1 … 1
-      if (!ptr) { tx = ty = 0; calmT[0] = calmT[1] = 0; }
-      else {
-        var r = stage.getBoundingClientRect(), vx = clamp((ptr.x - r.left - (r.width - geo.V) / 2) / geo.V, 0, 1), vy = clamp((ptr.y - r.top) / r.height, 0, 1);
-        tx = vx * 2 - 1; ty = vy * 2 - 1;
-        parts.forEach(function(o, i){ calmT[i] = ptr.el && o.ph.contains(ptr.el) ? 1 : 0; });
-      }
-      parts.forEach(function(o, i){ if (o.ph.contains(document.activeElement)) calmT[i] = 1; });
-      if (touch) { calmT[0] = calmT[1] = isOn ? 1 : 0; tx = ty = 0; }
-    }
-    function tick(now){
-      raf = 0; var dt = lastT ? Math.min(64, now - lastT) : 16.7; lastT = now;
-      var kp = 1 - Math.exp(-dt / 150), kf = 1 - Math.exp(-dt / 105), kt = 1 - Math.exp(-dt / 190), done = true;
-      point();
-      var step = function(v, to, k, eps){ var d = to - v; if (Math.abs(d) < eps) return to; done = false; return v + d * k; };
-      p = step(p, target, kp, 0.0012); f = step(f, ft, kf, 0.002);
-      sx = step(sx, tx, kt, 0.004); sy = step(sy, ty, kt, 0.004);
-      calm[0] = step(calm[0], calmT[0], kt, 0.004); calm[1] = step(calm[1], calmT[1], kt, 0.004);
-      paint();
-      if (!done) raf = requestAnimationFrame(tick); else { lastT = 0; stage.classList.remove('anim'); }   // settled: let the browser re-draw the screens sharp at their final size
-    }
-    function update(){
-      target = force != null ? force : (hover ? 1 : scrollT());
-      if (RM) { p = target; f = ft; point(); sx = sy = 0; calm[0] = calm[1] = 1; paint(); return; }
-      if (!raf) { stage.classList.add('anim'); raf = requestAnimationFrame(tick); }
-    }
-    function show(i){ ft = i; update(); }
-    parts.forEach(function(o){ if ('inert' in o.ph) o.ph.inert = true; o.off = true; });
-    if (touch && btn) btn.querySelector('span').textContent = 'Tap to use the phones';
-    measure(); stage.classList.add('ready'); update();
-    var rz = 0; window.addEventListener('resize', function(){ if (rz) return; rz = requestAnimationFrame(function(){ rz = 0; measure(); update(); }); });
-    if (window.ResizeObserver) new ResizeObserver(function(){ measure(); }).observe(stage);
-    // Scroll work runs once per frame, and only while the stage is near the screen: reading its position on every
-    // scroll event forced a layout each time, all the way down the page.
-    var near = true, sq = 0;
-    if ('IntersectionObserver' in window) new IntersectionObserver(function(es){
-      near = es[0].isIntersecting;
-      if (!near) force = null;                  // far away: back to automatic
-      update();
-    }, { rootMargin: '200px' }).observe(stage);
-    window.addEventListener('scroll', function(){
-      if (!near || sq) return;
-      sq = requestAnimationFrame(function(){ sq = 0; update(); });
-    }, { passive: true });
-    if (!touch) {
-      stage.addEventListener('pointerenter', function(){ hover = true; update(); });
-      stage.addEventListener('pointerleave', function(){ hover = false; ptr = null; update(); });
-      stage.addEventListener('pointermove', function(e){ ptr = { x: e.clientX, y: e.clientY, el: e.target }; if (!raf) update(); }, { passive: true });
-      if (parts[1]) parts[1].ph.addEventListener('pointerenter', wake);
-    }
-    // once someone is using the phones, keep them out until they choose to put them back
-    stage.addEventListener('pointerdown', function(){ if (isOn) { force = 1; update(); } });
-    stage.addEventListener('focusin', function(e){ if (isOn) { force = 1; if (parts[1] && parts[1].ph.contains(e.target)) wake(); update(); } });
-    stage.addEventListener('click', function(e){
-      if (!isOn) { force = 1; update(); return; }           // first tap brings them out and switches them on
-      if (geo.narrow) {
-        var back = ft > .5 ? 0 : 1, rb = parts[back].ph.getBoundingClientRect(), rf = parts[1 - back].ph.getBoundingClientRect();
-        var inside = function(r){ return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
-        if (inside(rb) && !inside(rf)) { show(back); if (back) wake(); return; }   // tap the phone behind to bring it forward
-      }
-      if (parts[1] && parts[1].ph.contains(e.target)) wake();
-    });
-    if (btn) btn.addEventListener('click', function(e){ e.stopPropagation(); force = (isOn || force === 1) ? 0 : 1; update(); });
-    if (seg) [].forEach.call(seg.children, function(b, i){ b.addEventListener('click', function(e){ e.stopPropagation(); force = 1; show(i); if (i) wake(); }); });
+      watch.observe(screen);
+    } else loadApp();
+    const search = document.querySelector('#questions');
+    const items = Array.from(document.querySelectorAll('.qa'));
+    search.oninput = () => {
+      const terms = search.value.toLowerCase().trim().split(/\s+/);
+      const count = items.filter(item => {
+        const body = item.textContent.toLowerCase();
+        item.hidden = !terms.every(term => body.includes(term));
+        return !item.hidden;
+      }).length;
+      document.querySelector('#matches').textContent = !search.value ? '' : count ?
+        count + (count === 1 ? ' question' : ' questions') : 'No matches. Try “fees” or “BVN”.';
+    };
   })();
 
   // ---------- Depth: cards tilt toward the cursor, scroll turns the 3D pieces ----------
@@ -1932,31 +1993,16 @@
     var nav = document.getElementById('nav'), btn = document.getElementById('burgerBtn');
     if (!nav || !btn) return;
     var set = function(open){ nav.classList.toggle('open', open); btn.setAttribute('aria-expanded', open ? 'true' : 'false'); btn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu'); };
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape' && nav.classList.contains('open')) { set(false); btn.focus(); }
+    });
+    document.addEventListener('click', function(e){ if (!nav.contains(e.target)) set(false); });
+    nav.addEventListener('focusout', function(e){ if (e.relatedTarget && !nav.contains(e.relatedTarget)) set(false); });
     btn.addEventListener('click', function(){ set(!nav.classList.contains('open')); });
     nav.querySelectorAll('.m-menu a').forEach(function(a){ a.addEventListener('click', function(){ set(false); }); });
   })();
 
-  // Hero: the headline rolls through the languages Zitch speaks
-  (function(){
-    var host = document.getElementById('roll'); if (!host) return;
-    var W = ['your language.','Yoruba.','Igbo.','Hausa.','Pidgin.','WhatsApp.'];
-    var els = W.map(function(w, i){
-      var s = document.createElement('span'); s.className = 'word' + (i ? '' : ' on'); s.textContent = w;
-      if (i) s.setAttribute('aria-hidden', 'true');
-      host.appendChild(s); return s;
-    });
-    host.querySelector('.sizer').setAttribute('aria-hidden', 'true');
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    var i = 0;
-    setInterval(function(){
-      var cur = els[i], nxt = els[i = (i + 1) % els.length];
-      cur.classList.remove('on'); cur.classList.add('out');
-      nxt.classList.remove('out'); void nxt.offsetWidth; nxt.classList.add('on');
-      setTimeout(function(){ cur.classList.remove('out'); }, 600);
-    }, 2600);
-  })();
-
-  // "What you keep" calculator
+  // "Calculator" calculator
   (function(){
     var who = document.getElementById('kWho'); if (!who) return;
     // [label, airtime, bills, transfers, example line]
