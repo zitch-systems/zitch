@@ -9,7 +9,7 @@ Pages: `index.html` (landing) · `terms.html` · `privacy.html` · `pay.html`. T
 
 What is on the landing page:
 
-- **Product demos** — interactive WhatsApp example and an app preview inside responsive device frames. On narrow displays, switch between previews. Only “Try the app” loads the embedded prototype.
+- **Product demos** — interactive WhatsApp example and an app preview inside responsive device frames. On narrow displays, switch between previews. The app loads when its frame first enters view. The gallery below shows all three screens on wide displays and offers Wallet, Home and Airtime controls on smaller displays.
 - **Help** — the search box filters the existing FAQ questions and answers locally.
 - **Chat demo** — a scripted copy of the real WhatsApp flow: "Hi" → numbered menu → reply with a
   number or type it → private form → name check → PIN → receipt. Every name, account and price
