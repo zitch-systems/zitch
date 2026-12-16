@@ -870,10 +870,21 @@
   .guide-progress progress{width:26%;height:6px;appearance:none;border:0;border-radius:9px;overflow:hidden;background:#dfefeb;accent-color:var(--teal)}
   .guide-progress progress::-webkit-progress-bar{background:#dfefeb}
   .guide-progress progress::-webkit-progress-value{background:var(--teal)}
-  .guide-view{position:relative;container-type:inline-size;height:clamp(416px,calc(94dvh - 195px),535px)}
-  #guided-chat{--u:clamp(4px,1.15cqw,4.8px)}
+  .guide-view{position:relative;container-type:inline-size;background:white}
+  #guided-chat{--u:clamp(4px,1.15cqw,4.8px);position:relative}
+  #guided-chat .c-body{flex:auto;overflow:visible;padding:18px;gap:12px}
+  #guided-chat .c-body > :first-child{margin-top:0}
+  #guided-chat .c-body .guide-action{margin-top:0}
+  #guided-chat .c-body .rc{border-radius:16px;box-shadow:0 6px 20px #0626300d}
+  #guided-chat .c-body .rc-top{padding:17px}
+  #guided-chat .c-body .rc-row{padding:10px 14px}
+  #guided-chat .c-body .rc-row b{font-size:13px}
+  #guided-chat .c-body .secondary{background:white}
+  #guided-chat .fs-h small{display:none}
+  #guided-chat .fs-l{font-size:12px;letter-spacing:.08em}
+  #guided-chat .fs-amt input{width:100%}
   #guided-chat :is(.c-head,.c-sug,.c-in,.pin-keys,.pin-dots),#guided-chat:before,#guided-chat:after{display:none}
-  #guided-chat :is(.c-form,.c-pin){background:#fff;justify-content:flex-start}
+  #guided-chat :is(.c-form,.c-pin){position:relative;background:#fff;justify-content:flex-start}
   #guided-chat :is(.form-sheet,.pin-sheet){max-height:100%;padding:6px 18px 18px;animation:none;overflow:auto}
   #guided-chat .fs-x{display:none}
   #guided-chat .acts .guide-action{flex:1;min-width:0}
@@ -886,7 +897,7 @@
   #guided-chat .form-sheet::-webkit-scrollbar{display:block;width:4px}
   #guided-chat .form-sheet::-webkit-scrollbar-thumb{background:#87acaa}
   #guided-chat .form-sheet:focus,#guided-chat .pin-sheet:focus{outline:none}
-  #guided-chat:has(.c-form:not([hidden]),.c-pin:not([hidden])) .c-body{visibility:hidden}
+  #guided-chat:has(.c-form:not([hidden]),.c-pin:not([hidden])) .c-body{display:none}
   #walkthrough .guide-action:focus-visible{outline-offset:1px}
   #guided-chat .fs-chip{min-height:40px;font-size:14px}
   #guided-chat .fs-n,#guided-chat .pin-note{font-size:13px!important}
@@ -981,7 +992,7 @@
 
 <dialog id="walkthrough" aria-labelledby="guide-title">
   <div class="guide-bar">
-    <div><h2 id="guide-title">Try a payment</h2><p>Sample details only. No money moves.</p></div>
+    <div><h2 id="guide-title">Try a payment</h2><p>Demo only. No money moves.</p></div>
     <button type="button" class="guide-close" aria-label="Close demo">×</button>
   </div>
   <div class="guide-options" role="group" aria-label="Payment type">
@@ -1579,7 +1590,7 @@
         if (!amt || !who) return this.flow('send', { amt: amt || 0, to: who && PEOPLE[who] ? PEOPLE[who][0] : '' });
         var P = PEOPLE[who], nameNice = P ? P[0] : esc(cap(who)), nameUp = nameNice.toUpperCase();
         p = { cost: amt, fee: 10, tx: ['To ' + nameNice, -(amt + 10)], ask: 'Send <b>' + N(amt) + '</b> to <b>' + nameUp + '</b>, ' + (P ? P[1] : 'your saved beneficiary') + '?<br />Fee ' + N(10) + '.', what: 'Send ' + N(amt) + ' to ' + nameNice,
-              done: function(){ self.card(IC.check, N(amt) + ' sent', 'to ' + nameNice, [['Fee', N2(10)], ['Balance', N2(self.balance)], ['Ref', ref()]]); } };
+              done: function(){ self.card(IC.check, N(amt) + ' sent', 'to ' + nameNice, [['Fee', N2(10)], ['Total debit', N2(amt + 10)], ['Balance', N2(self.balance)], ['Ref', ref()]]); } };
       } else if (/\b(balance|wallet)\b|how much/.test(t)) {
         return this.pick(1);
       } else if (/\b(history|transactions?|statement)\b/.test(t)) {
@@ -1637,9 +1648,9 @@
       var go = el('button', 'fs-go'); go.type = 'button'; go.textContent = 'Continue';
       go.onclick = function(){
         if (!v.amt || v.amt < 50) { var a = sh.querySelector('.fs-amt'); if (a) { a.classList.add('bad'); error.textContent = 'Enter at least ₦50.'; a.querySelector('input').focus(); } return; }
-        self.closeForm(); self.me(self === journey ? f.make(v) : 'Details sent on the secure form'); self.respond(f.make(v));
+        self.closeForm(); self.me(self === journey ? f.title + ' · ' + N(v.amt) : 'Details sent on the secure form'); self.respond(f.make(v));
       };
-      sh.appendChild(go); sh.appendChild(el('p', 'fs-n', 'Use sample details only. No money will move.'));
+      sh.appendChild(go); sh.appendChild(el('p', 'fs-n', self === journey ? 'You can review the amount before you confirm.' : 'Use sample details only. No money will move.'));
       sh.querySelector('.fs-x').onclick = function(){ self.closeForm(); };
       this.formEl.hidden = false;
       try { sh.focus({ preventScroll: true }); } catch (e) {}
@@ -1706,12 +1717,13 @@
     }
     journey.confirm = function(p){
       if (p.cost + (p.fee || 0) > this.balance) {
+        step(2, 'Check amount');
         this.botNow('This exceeds the sample balance of <b>' + N2(this.balance) + '</b>.');
         action(this.body, 'Change amount', () => start(current)).focus();
         return;
       }
       step(2, 'Review payment');
-      this.botNow(p.ask);
+      this.botNow(p.ask + '<br><strong>Total debit ' + N2(p.cost + (p.fee || 0)) + '</strong>');
       const group = el('div', 'acts');
       this.push(group, true);
       action(group, 'Edit', () => {
