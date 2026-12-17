@@ -1152,6 +1152,71 @@
     .hero-in{padding-top:27px}
   }
 
+  /* Landing artwork. Each scene owns its clipping and stacking context.
+     The phones and copy stay in normal flow at every animation phase. */
+  .scene,.scene *{pointer-events:none;user-select:none}
+  .hero{background:radial-gradient(ellipse 49% 72% at 78% 54%,#76e9c9,transparent 83%),
+    linear-gradient(118deg,#fbfefc 15%,#edfcf6 46%,#c5f6e6 85%,#a3efd8)}
+  .sky{position:absolute;inset:0;overflow:hidden}
+  .sky:before,.stage:before{
+    content:"";position:absolute;inset:0;background:radial-gradient(#047b6c35 .95px,transparent 1.3px) 0 0/20px 20px;
+    mask-image:linear-gradient(110deg,#000,transparent 15%,transparent 40%,#000 65%,transparent 82%,#000);
+    pointer-events:none
+  }
+  .aura{position:absolute;inset:-14% -6% 10% 26%;mask-image:linear-gradient(transparent,#000 18%,#000 78%,transparent);
+    background:radial-gradient(ellipse 31% 47% at 44% 18%,#b2fff19c,transparent),
+    radial-gradient(ellipse 28% 44% at 77% 56%,#33ddbf8c,transparent)}
+  .tide{position:absolute;left:-7%;bottom:-3%;width:114%;height:51%;color:#0d947e;opacity:.31}
+  .hero .halo{opacity:1;overflow:visible}
+  .motion-button{position:absolute;bottom:14px;right:16px;z-index:3;
+    width:40px;height:40px;border:1px solid #07584938;border-radius:50%;
+    display:grid;place-items:center;color:#075849;background:#ffffffce;box-shadow:0 3px 9px #03584e12}
+  .motion-button:hover{background:white}
+  .motion-button:focus-visible{outline:3px solid #00655a;outline-offset:2px}
+  .motion-button[hidden],.motion-button .play,.art-paused .motion-button .pause{display:none}
+  .art-paused .motion-button .play{display:block}
+  .wa{background:radial-gradient(ellipse 44% 70% at 25% 52%,#0a7163,transparent 88%),
+     linear-gradient(117deg,#032c34,#03423e)}
+  .wa-demo{isolation:isolate}
+  .signal{position:absolute;width:155%;left:50%;top:48%;transform:translate(-50%,-50%);z-index:-1;
+    mask-image:radial-gradient(ellipse closest-side,#000 50%,transparent 98%)}
+  .app-layout .stage{isolation:isolate;background:linear-gradient(143deg,#ecfff6 3%,#b0f2dd 34%,#3fbaab 76%,#078076)}
+  .stage:before{z-index:-2;mask-image:linear-gradient(#000,transparent 65%)}
+  .folds{position:absolute;width:135%;height:88%;left:-17%;top:7%;z-index:-1}
+  .fx-band{position:relative;isolation:isolate;overflow:hidden}
+  .fx-band .tide{height:86%;color:#61f8d2;opacity:.19;z-index:-1;
+    mask-image:linear-gradient(90deg,#000,transparent 47%,transparent 76%,#000)}
+  .cta-box .tide{height:83%;color:#aaffdd;opacity:.3;mask-image:linear-gradient(90deg,#000,transparent 21%,#000 49%,transparent 68%)}
+  .keep{background:radial-gradient(ellipse at 100% 100%,#bcf3dc,transparent 45%),linear-gradient(140deg,#e2f9f0 0%,#f6fbf9 50%,#e7faf6)}
+  @media(max-width:800px){
+    .hero{background:radial-gradient(ellipse 84% 40% at 50% 78%,#68e4c9,transparent),linear-gradient(#fbfffd,#dbf9ec 52%,#adf3da)}
+    .sky:before{mask-image:linear-gradient(90deg,#000,transparent 22%,transparent 78%,#000)}
+    .aura{inset:29% -22% -6%;mask-image:linear-gradient(transparent,#000 32%,#000 87%,transparent)}
+    .hero .tide{bottom:4%;height:55%;width:180%;left:-40%}
+    .wa{background:radial-gradient(ellipse 85% 40% at 50% 62%,#0c7362,transparent),#03383b}
+    .signal{width:min(202%,720px)}
+    .cta-box .tide{height:44%;bottom:35%;mask-image:linear-gradient(#000 25%,transparent 75%)}
+  }
+  @media(max-width:520px){
+    .motion-button{top:14px;right:10px;bottom:auto}
+    .hero .eyebrow{max-width:calc(100% - 72px)}
+  }
+  @keyframes driftLight{to{transform:translate(-9%,9%) scale(1.09);opacity:.64}}
+  @keyframes swell{from{transform:translate(-3%,5%) rotate(-1deg)}to{transform:translate(3%,-4%) rotate(2deg)}}
+  @keyframes tiltRibbon{from{transform:rotate(-4deg)}to{transform:rotate(6deg)}}
+  @keyframes orbitSignal{to{transform:rotate(360deg)}}
+  @keyframes scatter{to{transform:translateY(-16px);opacity:.56}}
+  @media(prefers-reduced-motion:no-preference){
+    .art-enabled .aura{animation:driftLight 10s ease-in-out infinite alternate}
+    .art-enabled .tide,.art-enabled .folds{animation:swell 9s ease-in-out -3s infinite alternate}
+    .art-enabled .coil-art{animation:tiltRibbon 8s ease-in-out -2s infinite alternate;transform-origin:center}
+    .art-enabled .beacons{animation:orbitSignal 38s linear infinite;transform-origin:center}
+    .art-enabled .glints{animation:scatter 3.8s ease-in-out infinite alternate}
+    .art-enabled .scene,.art-enabled .scene *{animation-play-state:var(--art-state,paused)}
+    .scene.on-screen{--art-state:running}
+    .art-paused .scene,.art-hidden .scene{--art-state:paused}
+  }
+  @media(prefers-reduced-motion:reduce),print{.motion-button{display:none}}
 </style>
 <noscript><style>
   .rev{opacity:1;transform:none}
@@ -1161,6 +1226,30 @@
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<symbol id="z-wave" viewBox="0 0 1440 400" preserveAspectRatio="none" fill="none" stroke="currentColor">
+  <g stroke-width="1.1">
+    <path d="M-10 80 C340 475 620 288 922 142 S1310 44 1450 110"/>
+    <path d="M-10 94 C340 467 620 301 922 150 S1310 58 1450 103"/>
+    <path d="M-10 108 C340 459 620 314 922 158 S1310 72 1450 96"/>
+    <path d="M-10 122 C340 451 620 327 922 166 S1310 86 1450 89"/>
+    <path d="M-10 136 C340 443 620 340 922 174 S1310 100 1450 82"/>
+    <path d="M-10 150 C340 435 620 353 922 182 S1310 114 1450 75"/>
+    <path d="M-10 164 C340 427 620 366 922 190 S1310 128 1450 68"/>
+    <path d="M-10 178 C340 419 620 379 922 198 S1310 142 1450 61"/>
+    <path d="M-10 192 C340 411 620 392 922 206 S1310 156 1450 54"/>
+    <path d="M-10 206 C340 403 620 405 922 214 S1310 170 1450 47"/>
+    <path d="M-10 220 C340 395 620 418 922 222 S1310 184 1450 40"/>
+    <path d="M-10 234 C340 387 620 431 922 230 S1310 198 1450 33"/>
+    <path d="M-10 248 C340 379 620 444 922 238 S1310 212 1450 26"/>
+    <path d="M-10 262 C340 371 620 457 922 246 S1310 226 1450 19"/>
+    <path d="M-10 276 C340 363 620 470 922 254 S1310 240 1450 12"/>
+    <path d="M-10 290 C340 355 620 483 922 262 S1310 254 1450 5"/>
+    <path d="M-10 304 C340 347 620 496 922 270 S1310 268 1450 -2"/>
+    <path d="M-10 318 C340 339 620 509 922 278 S1310 282 1450 -9"/>
+    <path d="M-10 332 C340 331 620 522 922 286 S1310 296 1450 -16"/>
+  </g>
+</symbol>
+<path id="z-spark" d="M0-12Q1-1 12 0Q1 1 0 12Q-1 1-12 0Q-1-1 0-12Z"/>
 <symbol id="i-send" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".16" stroke="none" d="M21 3 10.6 13.4l3.9 7.6z"/><path d="M21 3 3 9.6l7.6 3.8 3.9 7.6L21 3z"/><path d="M10.6 13.4 21 3"/></symbol>
 <symbol id="i-airtime" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".16" stroke="none" d="M7.200 4h4.600A2.200 2.200 0 0 1 14 6.200v12.600a2.200 2.200 0 0 1-2.200 2.200H7.200A2.200 2.200 0 0 1 5 18.800V6.200A2.200 2.200 0 0 1 7.200 4z"/><path d="M7.200 4h4.600A2.200 2.200 0 0 1 14 6.200v12.600a2.200 2.200 0 0 1-2.200 2.200H7.200A2.200 2.200 0 0 1 5 18.800V6.200A2.200 2.200 0 0 1 7.200 4z"/><path d="M8.600 17.800h1.800"/><path d="M17 9.600a3.400 3.400 0 0 1 0 4.800"/><path d="M19.300 7.200a6.800 6.800 0 0 1 0 9.600"/></symbol>
 <symbol id="i-bolt" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".16" stroke="none" d="M13.200 2.500 5 13.400h5.600l-1 8.100 8.400-11h-5.700l.900-8z"/><path d="M13.200 2.500 5 13.400h5.600l-1 8.100 8.400-11h-5.700l.900-8z"/></symbol>
@@ -1241,6 +1330,10 @@
 
 <!-- ================= HERO ================= -->
 <section class="hero" id="hero">
+  <div class="sky" aria-hidden="true">
+    <div class="scene aura"></div>
+    <svg class="scene tide" aria-hidden="true" viewBox="0 0 1440 400" preserveAspectRatio="none"><use href="#z-wave" width="1440" height="400"/></svg>
+  </div>
   <div class="wrap hero-in">
     <div class="hero-copy">
       <span class="eyebrow"><img class="wa-logo" src="assets/landing-v1/whatsapp.svg" alt="" width="16" height="16" />WhatsApp banking</span>
@@ -1253,11 +1346,32 @@
       <div class="hero-note"><span><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Never share your PIN in a message.</span></div>
     </div>
     <div id="demo" class="showcase">
-      <svg aria-hidden="true" class="halo" viewBox="0 0 900 630" fill="none">
-        <defs><linearGradient id="loop" x1="0" y1="0" x2="1" y2=".6"><stop stop-color="#a4f6cf"/><stop offset=".55" stop-color="#39cdb2"/><stop offset="1" stop-color="#007f72"/></linearGradient></defs>
-        <ellipse cx="450" cy="315" rx="370" ry="217" stroke="url(#loop)" stroke-width="96"/>
-        <ellipse cx="450" cy="315" rx="433" ry="278" stroke="#008773" stroke-opacity=".3"/>
-        <ellipse cx="450" cy="315" rx="314" ry="158" stroke="#fff" stroke-width="2"/>
+      <svg aria-hidden="true" class="scene halo" viewBox="0 0 900 630" fill="none">
+        <defs>
+          <linearGradient id="loop" x1="0" y1="0" x2="1" y2=".45">
+            <stop stop-color="#8defbd"/><stop offset=".18" stop-color="#34ceab"/>
+            <stop offset=".46" stop-color="#00635e"/><stop offset=".74" stop-color="#48e6c8"/>
+            <stop offset=".9" stop-color="#06a999"/><stop offset="1" stop-color="#00726e"/>
+          </linearGradient>
+          <linearGradient id="rim" x1="0" y1="0" x2=".2" y2="1">
+            <stop stop-color="#fff"/><stop offset=".47" stop-color="#fff" stop-opacity=".05"/>
+            <stop offset="1" stop-color="#b9ffec"/>
+          </linearGradient>
+        </defs>
+        <g class="coil-art">
+          <ellipse cx="450" cy="315" rx="363" ry="222" stroke="url(#loop)" stroke-width="97"/>
+          <ellipse cx="450" cy="315" rx="402" ry="262" stroke="url(#rim)" stroke-width="16"/>
+          <ellipse cx="450" cy="315" rx="343" ry="202" stroke="#00584c" stroke-opacity=".19" stroke-width="55"/>
+          <ellipse cx="450" cy="315" rx="314" ry="173" stroke="#fff" stroke-width="2"/>
+          <ellipse cx="450" cy="315" rx="427" ry="289" stroke="#008773" stroke-opacity=".48"/>
+          <ellipse cx="450" cy="315" rx="448" ry="310" stroke="white" stroke-width="2"/>
+          <g class="glints">
+            <use href="#z-spark" fill="#058475" transform="translate(99 107) scale(1.4)"/>
+            <use href="#z-spark" fill="#fff" transform="translate(71 121) scale(.8)"/>
+            <use href="#z-spark" fill="white" transform="translate(823 330) scale(1.65)"/>
+            <circle cx="41" cy="399" r="7" fill="#078676" stroke="#effff6" stroke-width="3"/>
+          </g>
+        </g>
       </svg>
       <div class="switcher" role="group" aria-label="Choose a demo">
         <button type="button" aria-pressed="true">WhatsApp</button>
@@ -1275,6 +1389,11 @@
       <a hidden class="app-help" href="prototype.html" target="_blank" rel="noopener">Open the app demo in a new window ↗</a>
     </div>
   </div>
+  <button class="motion-button" type="button" hidden aria-label="Pause background animation">
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+      <path class="pause" d="M5 3h3.5v14H5zm6.5 0H15v14h-3.5z"/><path class="play" d="M5 2l12 8-12 8z"/>
+    </svg>
+  </button>
 </section>
 
 <!-- ================= STATS + PROVIDERS ================= -->
@@ -1328,7 +1447,6 @@
 
 <!-- ================= CHAT BANKING ================= -->
 <section class="wa block" id="whatsapp">
-  <img class="rib" src="assets/landing-v2/ribbon-l.webp?v=coil" alt="" width="818" height="1125" loading="lazy" decoding="async" />
   <div class="wrap">
     <div class="wa-grid">
       <div class="rev wa-copy">
@@ -1355,6 +1473,17 @@
       </div>
 
       <div class="rev wa-demo" style="--d:.1s">
+        <svg class="scene signal" aria-hidden="true" viewBox="0 0 800 800" fill="none">
+          <g stroke="#91ffe1" stroke-opacity=".3">
+            <circle cx="400" cy="400" r="218"/><circle cx="400" cy="400" r="262"/>
+            <circle cx="400" cy="400" r="306"/><circle cx="400" cy="400" r="350"/>
+          </g>
+          <g class="beacons" fill="#9effdc">
+            <circle cx="138" cy="400" r="14" opacity=".22"/><circle cx="138" cy="400" r="5"/>
+            <circle cx="706" cy="400" r="17" opacity=".22"/><circle cx="706" cy="400" r="6"/>
+            <path d="M138 400a262 262 0 0 1 25-112M706 400a306 306 0 0 1-16 98" fill="none" stroke="#6affd5" stroke-width="3" stroke-linecap="round"/>
+          </g>
+        </svg>
         <div class="wa-phone">
           <div class="ph"><span class="keyrail"></span><div class="scr"><div class="chat" id="chatMain" data-chat="main" data-seed="hello"></div></div></div>
         </div>
@@ -1377,7 +1506,11 @@
 
     <div class="app-layout">
     <div class="stage rev">
-      <img class="rib" src="assets/landing-v2/ribbon-l.webp?v=coil" alt="" width="818" height="1125" loading="lazy" decoding="async" />
+      <svg class="scene folds" aria-hidden="true" viewBox="0 0 600 620" preserveAspectRatio="none" fill="none">
+        <path d="M-50 548Q178 575 653 50" stroke="#046e69" stroke-width="134" opacity=".38"/>
+        <path d="M-50 509Q176 516 653 0" stroke="#bcffdf" stroke-width="68" opacity=".71"/>
+        <path d="M-50 454Q166 470 653 -49M-50 617Q207 647 653 150" stroke="white" stroke-width="2" opacity=".74"/>
+      </svg>
       <div class="gallery-nav" role="group" aria-label="Preview an app screen">
         <button type="button" aria-pressed="false">Wallet</button>
         <button type="button" aria-pressed="true">Home</button>
@@ -1408,6 +1541,7 @@
 <section class="block" id="fx" style="padding-top:0">
   <div class="wrap">
     <div class="fx-band rev">
+      <svg class="scene tide" aria-hidden="true" viewBox="0 0 1440 400" preserveAspectRatio="none"><use href="#z-wave" width="1440" height="400"/></svg>
       <div>
         <span class="eyebrow">Currency preview</span>
         <h3>How far does your naira go?</h3>
@@ -1521,6 +1655,7 @@
 <section class="cta" id="cta">
   <div class="wrap">
     <div class="cta-box rev">
+      <svg class="scene tide" aria-hidden="true" viewBox="0 0 1440 400" preserveAspectRatio="none"><use href="#z-wave" width="1440" height="400"/></svg>
       <h2>Start with a “Hi”</h2>
       <p>Open WhatsApp and send “Hi” to see the Zitch menu.</p>
       <div class="row">
@@ -2163,6 +2298,36 @@
       mark(hAir, AIR, st.air); mark(hBil, BIL, st.bil); mark(hTrf, TRF, st.trf);
     }
     paint();
+  })();
+
+  // Background motion is opt-in via JS, independent of demo interactions.
+  (function () {
+    const root = document.documentElement;
+    const button = document.querySelector('.motion-button');
+    if (!button || !('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => entry.target.classList.toggle('on-screen', entry.isIntersecting));
+    });
+    document.querySelectorAll('.scene').forEach(scene => observer.observe(scene));
+    function setPaused(paused) {
+      root.classList.toggle('art-paused', paused);
+      const label = (paused ? 'Resume' : 'Pause') + ' background animation';
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    }
+    let paused = false;
+    try { paused = localStorage.getItem('zitch-art-paused') === '1'; } catch {}
+    setPaused(paused);
+    button.addEventListener('click', () => {
+      paused = !paused;
+      setPaused(paused);
+      try { localStorage.setItem('zitch-art-paused', paused ? '1' : '0'); } catch {}
+    });
+    function syncVisibility() { root.classList.toggle('art-hidden', document.hidden); }
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
+    root.classList.add('art-enabled');
+    button.hidden = false;
   })();
 </script>
 </body>
