@@ -2840,19 +2840,18 @@ def _funding_spending_notice(funding: dict) -> str:
 
 
 def _do_balance(user, msisdn: str) -> None:
-    # The bank sends no deposit notification. Read this customer's statement
-    # before answering, so a transfer they have just made shows up now instead
-    # of at the next background pass. Bounded: a slow bank delays the reply by
-    # a few seconds at most, and a deposit found later still gets its alert.
     from wallet.deposit_sync import refresh_deposits_briefly
 
+    # Only spend a small part of the chat response budget waiting for Wema.
+    # A slow statement continues in the existing deduplicated background job.
+    pending = False
     if _REPLY_SINK.get() is None:
-        # Shown in the form, the answer has Meta's ~10 seconds; the background
-        # deposit pass still catches a transfer that has just arrived.
-        refresh_deposits_briefly(user)
+        pending = refresh_deposits_briefly(user, max_wait_seconds=0.2) is None
     bals = all_balances(user)
     funding = customer_funding_account(user)
     notice = _funding_spending_notice(funding)
+    if pending and getattr(settings, "WEMA_DEPOSIT_SYNC_WAIT_SECONDS", 5) > 0:
+        notice += "\n\nChecking recent deposits. They may take a moment to appear."
     balances = wallet_balance_payload(user)
     total, available = balances["balance"], balances["available_balance"]
     historical = balances["historical_balance"]
