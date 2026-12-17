@@ -1163,7 +1163,7 @@
     mask-image:linear-gradient(110deg,#000,transparent 15%,transparent 40%,#000 65%,transparent 82%,#000);
     pointer-events:none
   }
-  .aura{position:absolute;inset:-14% -6% 10% 26%;
+  .aura{position:absolute;inset:-14% -6% 10% 26%;mask-image:linear-gradient(transparent,#000 18%,#000 78%,transparent);
     background:radial-gradient(ellipse 31% 47% at 44% 18%,#b2fff19c,transparent),
     radial-gradient(ellipse 28% 44% at 77% 56%,#33ddbf8c,transparent)}
   .tide{position:absolute;left:-7%;bottom:-3%;width:114%;height:51%;color:#0d947e;opacity:.31}
@@ -1191,7 +1191,7 @@
   @media(max-width:800px){
     .hero{background:radial-gradient(ellipse 84% 40% at 50% 78%,#68e4c9,transparent),linear-gradient(#fbfffd,#dbf9ec 52%,#adf3da)}
     .sky:before{mask-image:linear-gradient(90deg,#000,transparent 22%,transparent 78%,#000)}
-    .aura{inset:36% -22% 0}
+    .aura{inset:29% -22% -6%;mask-image:linear-gradient(transparent,#000 32%,#000 87%,transparent)}
     .hero .tide{bottom:4%;height:55%;width:180%;left:-40%}
     .wa{background:radial-gradient(ellipse 85% 40% at 50% 62%,#0c7362,transparent),#03383b}
     .signal{width:min(202%,720px)}
@@ -1511,7 +1511,7 @@
         <path d="M-50 509Q176 516 653 0" stroke="#bcffdf" stroke-width="68" opacity=".71"/>
         <path d="M-50 454Q166 470 653 -49M-50 617Q207 647 653 150" stroke="white" stroke-width="2" opacity=".74"/>
       </svg>
-          <div class="gallery-nav" role="group" aria-label="Preview an app screen">
+      <div class="gallery-nav" role="group" aria-label="Preview an app screen">
         <button type="button" aria-pressed="false">Wallet</button>
         <button type="button" aria-pressed="true">Home</button>
         <button type="button" aria-pressed="false">Airtime</button>

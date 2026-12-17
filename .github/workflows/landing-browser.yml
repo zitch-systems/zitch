@@ -37,7 +37,7 @@ jobs:
                   if width != 1440:
                       expect(toggle).to_be_hidden()
                       expect(art).to_have_css('animation-name', 'none')
-                  if width in (390, 1440):
+                  if width in (320, 390, 1440):
                       page.emulate_media(reduced_motion='no-preference')
                       expect(toggle).to_be_visible()
                       expect(art).to_have_css('animation-play-state', 'running')
@@ -45,6 +45,14 @@ jobs:
                       expect(page.locator('.beacons')).to_have_css('animation-play-state', 'paused')
                       assert page.locator('.scene').evaluate_all(
                           "els => els.every(el => getComputedStyle(el).pointerEvents === 'none')")
+                      assert toggle.evaluate("""button => {
+                          const rect = button.getBoundingClientRect()
+                          return [...document.querySelectorAll('.hero-copy > *, .devices .ph, .switcher')].every(el => {
+                              const box = el.getBoundingClientRect()
+                              return box.bottom <= rect.top || box.top >= rect.bottom ||
+                                     box.right <= rect.left || box.left >= rect.right
+                          })
+                      }""")
                       await_motion = "el => el.getAnimations()[0].currentTime"
                       before = art.evaluate(await_motion)
                       page.wait_for_timeout(300)
@@ -55,7 +63,7 @@ jobs:
                       expect(toggle).to_have_accessible_name('Resume background animation')
                       toggle.press('Enter')
                       expect(art).to_have_css('animation-play-state', 'running')
-                      if width == 390:
+                      if width != 1440:
                           page.emulate_media(reduced_motion='reduce')
                   print(width, page.locator('.devices .ph:visible').count(), 'phones')
                   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
