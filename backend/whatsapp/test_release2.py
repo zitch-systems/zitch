@@ -665,12 +665,34 @@ class MenuFormTests(_MoneyBase):
     def menu_token(self):
         sent, flow = self.say("menu")
         kwargs = flow.call_args.kwargs
-        self.assertEqual(kwargs["body"], "What would you like to do?")
+        self.assertIn("*1.*", kwargs["body"])
         self.assertEqual(kwargs["cta"], "☰ Menu")
         self.assertEqual(kwargs["screen"], flows.MENU_SCREEN)
         self.assertScreen({"screen": kwargs["screen"], "data": kwargs["screen_data"]})
-        self.assertIn("*1.*", sent[-1])                  # the numbered list follows
+        self.assertEqual(sent, [])  # no second Graph request
         return flow.call_args.args[1]
+
+    def test_hi_uses_one_send_and_records_the_menu(self):
+        sent, flow = self.say("Hi")
+        flow.assert_called_once()
+        self.assertEqual(sent, [])
+        self.assertTrue(WaMessageLog.objects.filter(
+            direction=WaMessageLog.OUT, text__contains="*1.*").exists())
+
+    def test_rejected_menu_card_falls_back_to_one_text(self):
+        from .router import handle_inbound
+        with patch("whatsapp.router.flows_live", return_value=True), \
+             patch("whatsapp.router.send_flow", return_value={"success": False}) as flow, \
+             patch("whatsapp.router.reply") as reply:
+            handle_inbound(MSISDN, "hi")
+        flow.assert_called_once()
+        reply.assert_called_once_with(MSISDN, flow.call_args.kwargs["body"])
+
+    def test_oversized_card_keeps_the_entire_menu_in_text(self):
+        with patch("whatsapp.router.menu_text", return_value="a" * 1025):
+            sent, flow = self.say("hello")
+        flow.assert_not_called()
+        self.assertEqual(sent, ["a" * 1025])
 
     def test_menu_lists_the_chat_menu_in_its_order(self):
         items = release2.menu_items()

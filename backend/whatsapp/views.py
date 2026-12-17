@@ -150,8 +150,9 @@ def webhook(request):
                             "statuses": [{"id": s.get("id", ""), "status": s.get("status", "")}
                                          for s in statuses]},
                    action=f"messages:{len(messages)} statuses:{len(statuses)}")
+    greeting_pk = None
     for message in messages:
-        _process(message)
+        greeting_pk = _process(message)
     for status in statuses:
         _apply_status(status)
     if messages and not getattr(settings, "WHATSAPP_PROCESS_INLINE", False):
@@ -161,9 +162,10 @@ def webhook(request):
         # jobs.drain_in_background. Skipped in inline mode: the message was just
         # handled in this request, and inline exists for hosts where a daemon
         # thread is reaped before it runs — spawning one there is pure noise.
-        from .jobs import drain_in_background
+        from .jobs import drain_in_background, dispatch_greeting
 
-        drain_in_background()
+        if len(messages) != 1 or greeting_pk is None or not dispatch_greeting(greeting_pk):
+            drain_in_background()
     return JsonResponse({"status": True})
 
 
@@ -486,7 +488,7 @@ def _inbound_throttled(msisdn: str) -> bool:
         return False
 
 
-def _process(msg: dict) -> None:
+def _process(msg: dict) -> int | None:
     mid = msg.get("id", "")
     frm = msg.get("from", "")
     # Real Meta messages always carry a stable id; without one we cannot dedupe,
@@ -605,6 +607,8 @@ def _process(msg: dict) -> None:
             raise_errors=bool(getattr(settings, "DEBUG", False)
                               or getattr(settings, "TESTING", False)),
         )
+    elif _created and msg_type == "text" and body.strip().lower() in ("hi", "menu", "hello", "start"):
+        return row.pk
 
 
 # --------------------------------------------------------------------------- #

@@ -517,23 +517,23 @@ def menu_screen(error: str = "") -> dict:
     return {"screen": F.MENU_SCREEN, "data": {"items": menu_items(), "error": _warn(error)}}
 
 
-def send_menu_form(msisdn: str) -> bool:
-    """The "☰ Menu" card. True when it was sent; the caller sends the numbered
-    menu text after it either way, so typing a number keeps working."""
-    from .router import active_link_for, flows_live, send_flow
+def send_menu_form(msisdn: str, body: str) -> bool:
+    """Keep all options in the card. Fall back to text if it would be cut."""
+    from .router import _log_out, active_link_for, flows_live, send_flow
 
-    if not (F.menu_form_live() and flows_live()):
+    if len(body.encode("utf-16-le")) > 2048 or not (F.menu_form_live() and flows_live()):
         return False
     link = active_link_for(msisdn)
     if link is None:
         return False
     first = menu_screen()
     res = send_flow(msisdn, sign_menu_token(link), header="",
-                    body="What would you like to do?", screen=F.MENU_SCREEN,
+                    body=body, screen=F.MENU_SCREEN,
                     screen_data=first["data"], cta="☰ Menu")
     if not res.get("success"):
         log.warning("wa_menu_form_send_failed detail=%r", res.get("error_detail", ""))
         return False
+    _log_out(msisdn, body, res)
     return True
 
 

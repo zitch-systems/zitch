@@ -651,19 +651,14 @@ def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "") -> None:
 
 
 def send_menu(msisdn: str) -> None:
-    """The main menu as a plain numbered list - reply with the number (1–6) or
-    type the action (e.g. \"send 5k\"). Kept as text rather than a tappable list
-    so it reads as the classic numbered menu.
-
-    With WHATSAPP_FLOW['MENU_FORM'] on, a one-line "What would you like to do?"
-    card with a "☰ Menu" Flow button goes first; the numbered list still follows,
-    so typing a number works exactly as before."""
-    card = False
-    if menu_form_live():
+    """Deliver the numbers and optional Flow button in a single message."""
+    body = menu_text()
+    if menu_form_live() and _REPLY_SINK.get() is None:
         from .release2 import send_menu_form
 
-        card = send_menu_form(msisdn)
-    reply(msisdn, menu_text(header=not card))
+        if send_menu_form(msisdn, body):
+            return
+    reply(msisdn, body)
 
 
 def _ask_network(msisdn: str) -> None:
@@ -1358,7 +1353,8 @@ def _send_confirm(pa: PendingAction, msisdn: str, body: str, logo: str = "") -> 
 
 
 def active_link_for(msisdn: str) -> WhatsAppLink | None:
-    return WhatsAppLink.objects.filter(wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE).first()
+    return WhatsAppLink.objects.select_related("user").filter(
+        wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE).first()
 
 
 def is_awaiting_pin(msisdn: str) -> bool:
