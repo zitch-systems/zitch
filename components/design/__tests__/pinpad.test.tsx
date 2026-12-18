@@ -139,6 +139,71 @@ describe('PinPad submission guard', () => {
     act(() => tree.unmount());
   });
 
+  it('takes a typed PIN after a fingerprint attempt that ended with no error on the pad', async () => {
+    // A dropped connection is reported in a toast, and the same refusal twice
+    // leaves the error text unchanged. Neither changed `error`, which was the
+    // only thing that released the pad after a scan: every key stayed dead
+    // until the sheet was closed and reopened.
+    const bio = require('@/lib/biometrics');
+    const store = require('@/lib/secureStore');
+    bio.isBiometricTxnEnabled.mockResolvedValue(true);
+    bio.isBiometricAvailable.mockResolvedValue(true);
+    bio.biometricLabel.mockResolvedValue('fingerprint');
+    store.hasTransactionPin.mockResolvedValue(true);
+    store.getTransactionPin.mockResolvedValue('654321');
+    const onComplete = jest.fn();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<PinPad onComplete={onComplete} />); });
+    expect(onComplete).toHaveBeenCalledWith('654321', true);
+    await act(async () => { tree.update(<PinPad onComplete={onComplete} busy />); });
+    await act(async () => { tree.update(<PinPad onComplete={onComplete} busy={false} />); });
+    // "Tap the icon to scan again" scans again.
+    await act(async () => {
+      tree.root.findAllByProps({ accessibilityLabel: 'Approve with fingerprint' })[0].props.onPress();
+    });
+    expect(onComplete).toHaveBeenCalledTimes(2);
+    await act(async () => { tree.update(<PinPad onComplete={onComplete} busy />); });
+    await act(async () => { tree.update(<PinPad onComplete={onComplete} busy={false} />); });
+    // And "Use PIN instead" gives a keypad that takes a PIN.
+    await act(async () => {
+      tree.root.findAllByProps({ accessibilityLabel: 'Use PIN instead' })[0].props.onPress();
+    });
+    for (const digit of ['1', '2', '3', '4', '5', '6']) {
+      await act(async () => { tree.root.findByProps({ accessibilityLabel: `Digit ${digit}` }).props.onPress(); });
+    }
+    act(() => { jest.advanceTimersByTime(150); });
+    expect(onComplete).toHaveBeenCalledTimes(3);
+    expect(onComplete).toHaveBeenLastCalledWith('123456', false);
+    act(() => tree.unmount());
+  });
+
+  it('stays locked while a fingerprint submission is still in flight', async () => {
+    const bio = require('@/lib/biometrics');
+    const store = require('@/lib/secureStore');
+    bio.isBiometricTxnEnabled.mockResolvedValue(true);
+    bio.isBiometricAvailable.mockResolvedValue(true);
+    bio.biometricLabel.mockResolvedValue('fingerprint');
+    store.hasTransactionPin.mockResolvedValue(true);
+    store.getTransactionPin.mockResolvedValue('654321');
+    const onComplete = jest.fn();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<PinPad onComplete={onComplete} />); });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    // The parent has not rendered busy yet: nothing more may be submitted.
+    await act(async () => {
+      tree.root.findAllByProps({ accessibilityLabel: 'Approve with fingerprint' })[0].props.onPress();
+    });
+    await act(async () => {
+      tree.root.findAllByProps({ accessibilityLabel: 'Use PIN instead' })[0].props.onPress();
+    });
+    for (const digit of ['1', '2', '3', '4', '5', '6']) {
+      await act(async () => { tree.root.findByProps({ accessibilityLabel: `Digit ${digit}` }).props.onPress(); });
+    }
+    act(() => { jest.advanceTimersByTime(150); });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    act(() => tree.unmount());
+  });
+
   it('keeps the cached PIN when a typed PIN is refused', async () => {
     const store = require('@/lib/secureStore');
     const onComplete = jest.fn();

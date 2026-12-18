@@ -52,6 +52,16 @@ export type DeviceSignals = {
 
 let cachedId: string | null | undefined;
 let pendingId: Promise<string> | undefined;
+// Stand-in used only while the keychain cannot be read. It is never kept as the
+// install id: the session is bound to the real one, so a stand-in that lasted
+// the whole run turned one failed read (the phone still locked when the app was
+// woken, the keystore busy for a moment) into a sign-out. Every request carried
+// an id the server had never bound the session to, the refresh was refused for
+// the same reason, and the app then cleared a session that was perfectly good.
+// The keychain is asked again after a short wait, and the real id takes over.
+let standInId: string | undefined;
+let keychainRetryAt = 0;
+const KEYCHAIN_RETRY_MS = 2000;
 
 function randomId(): string {
   // This value now participates in server-side session binding, so it must be
@@ -60,9 +70,18 @@ function randomId(): string {
   return Array.from(Crypto.getRandomBytes(20), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * True while requests carry the stand-in because the keychain could not be read.
+ * A refusal in that window is about the id, not about the session.
+ */
+export function deviceIdIsStandIn(): boolean {
+  return !cachedId && !!standInId;
+}
+
 /** A stable per-install id, created on first call and kept in the keychain. */
 export async function getDeviceId(): Promise<string> {
   if (cachedId) return cachedId;
+  if (standInId && Date.now() < keychainRetryAt) return standInId;
   // Parallel first requests must share one install ID; otherwise a refresh token
   // can bind to one generated ID while the last keychain write persists another.
   if (!pendingId) pendingId = loadDeviceId().finally(() => { pendingId = undefined; });
@@ -87,11 +106,12 @@ async function loadDeviceId(): Promise<string> {
     cachedId = created;
     return created;
   } catch {
-    // A keychain failure must not break the request. An ephemeral id degrades risk
-    // scoring for this process only; failing the call would take the whole app down
-    // over telemetry.
-    cachedId = `eph-${randomId()}`;
-    return cachedId;
+    // A keychain failure must not break the request: failing the call would take
+    // the whole app down. The stand-in keeps requests in this window consistent
+    // with each other, and the next call after the wait reads the keychain again.
+    standInId = standInId || `eph-${randomId()}`;
+    keychainRetryAt = Date.now() + KEYCHAIN_RETRY_MS;
+    return standInId;
   }
 }
 
@@ -158,4 +178,6 @@ export function __resetDeviceCache(): void {
   cachedId = undefined;
   pendingId = undefined;
   cachedRooted = undefined;
+  standInId = undefined;
+  keychainRetryAt = 0;
 }

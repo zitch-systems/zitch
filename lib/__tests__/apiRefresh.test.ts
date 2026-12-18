@@ -15,7 +15,11 @@ jest.mock('expo-crypto', () => ({ randomUUID: () => 'uuid' }));
 jest.mock('@/components/configFiles/apiConfig', () => ({ __esModule: true, default: 'https://api.test' }));
 jest.mock('@/lib/session', () => ({ touchActivity: jest.fn() }));
 jest.mock('@/lib/netPatch', () => ({ USER_AGENT: 'zitch-test', isEdgeBlockMessage: () => false }));
-jest.mock('@/lib/deviceIntegrity', () => ({ deviceHeaders: async () => ({}) }));
+const mockStandIn = jest.fn(() => false);
+jest.mock('@/lib/deviceIntegrity', () => ({
+  deviceHeaders: async () => ({}),
+  deviceIdIsStandIn: () => mockStandIn(),
+}));
 jest.mock('@/lib/secureStore', () => ({
   getToken: jest.fn(),
   getSessionGeneration: jest.fn().mockReturnValue(0),
@@ -155,6 +159,21 @@ describe('refresh on 401', () => {
     await apiPost('/api/wallet/');
 
     expect(mockClearSession).toHaveBeenCalled();
+  });
+
+  it('does not wipe a session refused while the device id could not be read', async () => {
+    // The keychain failed, so the requests carried a stand-in id the session was
+    // never bound to. Both refusals are about that id.
+    mockStandIn.mockReturnValue(true);
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce(json(401, {}))
+      .mockResolvedValueOnce(json(401, { message: 'Your session has expired. Please sign in again.' }));
+
+    const res = await apiPost('/api/wallet/');
+
+    expect(res.status).toBe(401);
+    expect(mockClearSession).not.toHaveBeenCalled();
+    mockStandIn.mockReturnValue(false);
   });
 
   it('does not wipe a session when the refresh fails on the network', async () => {

@@ -16,7 +16,7 @@ import { touchActivity } from '@/lib/session';
 // directly, not just apiPost). USER_AGENT is reused here so an explicit apiPost
 // header and the guard agree. WAF refusals are never routed around the edge.
 import { USER_AGENT, EDGE_BLOCK_USER_MESSAGE, isEdgeBlockMessage } from '@/lib/netPatch';
-import { deviceHeaders } from '@/lib/deviceIntegrity';
+import { deviceHeaders, deviceIdIsStandIn } from '@/lib/deviceIntegrity';
 
 // On an authenticated 401 the session is dead (expired or revoked): clear it and
 // bounce to sign-in. Guarded so several in-flight requests failing together only
@@ -109,6 +109,10 @@ async function refreshSession(generation: number): Promise<RefreshOutcome> {
         if (generation !== getSessionGeneration()) return 'changed';
         return 'renewed';
       }
+      // The refresh token is bound to this install's id. While the keychain
+      // cannot be read the request carried a stand-in, so the refusal is about
+      // that id: the session is kept and the next attempt uses the real one.
+      if (res.status === 401 && deviceIdIsStandIn()) return 'unavailable';
       // A 401 here is the server's verdict on the refresh token itself. A 5xx or
       // a gateway page is not a verdict about the session at all.
       return res.status === 401 ? 'rejected' : 'unavailable';
