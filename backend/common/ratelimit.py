@@ -206,3 +206,44 @@ def clear_login_failures(scope: str, identifier: str) -> None:
     if getattr(settings, "RATELIMIT_ENABLE", True):
         cache.delete(_lockout_key(scope, identifier))
 
+
+# One allowance per operator account, shared by every sign-in form.
+#
+# The counters above are kept per form and per identifier typed. An operator
+# account answers to a username, an email and a phone, on the Django admin, the
+# admin API, the operator portal and the customer sign-in, and each of those had
+# its own allowance: about 38 password guesses per window against one account
+# from rotating addresses, where the setting says 5. This counter is keyed on the
+# account itself and every one of those forms reads and counts it, on top of its
+# own. Only staff accounts have one; a customer account is covered by the
+# customer sign-in lockout, which is already per account.
+_OPERATOR_ACCOUNT_SCOPE = "operator-account"
+
+
+def _operator_account_key(user) -> str | None:
+    if user is None or not getattr(user, "is_staff", False) or getattr(user, "pk", None) is None:
+        return None
+    return f"u{user.pk}"
+
+
+def operator_login_locked(user) -> bool:
+    """True when this staff account has used its shared failed sign-in allowance."""
+    key = _operator_account_key(user)
+    return key is not None and login_locked(_OPERATOR_ACCOUNT_SCOPE, key)
+
+
+def note_operator_login_failure(user) -> None:
+    """Count one failed sign-in against the staff account, whichever form took it."""
+    key = _operator_account_key(user)
+    if key is not None:
+        note_login_failure(_OPERATOR_ACCOUNT_SCOPE, key)
+
+
+def clear_operator_login_failures(user) -> None:
+    """Reset the shared counter. Call only after a full operator sign-in (password
+    and second factor): the customer sign-in proves the password alone, so it
+    counts failures here and honours the lock but never clears it."""
+    key = _operator_account_key(user)
+    if key is not None:
+        clear_login_failures(_OPERATOR_ACCOUNT_SCOPE, key)
+

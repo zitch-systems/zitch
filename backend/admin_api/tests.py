@@ -860,6 +860,19 @@ class TokenScopeTests(TestCase):
         res = self.client.get("/api/admin/bootstrap", HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
         self.assertEqual(res.status_code, 200)
 
+    def test_admin_scoped_token_rejected_on_customer_endpoints(self):
+        """The other half of the boundary. A console token is issued to a browser
+        and is not bound to a device; on the app surface it acted as the staff
+        member's own customer account with the device binding skipped."""
+        admin_tok = AccessToken.issue(self.staff, scope=AccessToken.ADMIN).key
+        def post(path, token):
+            return self.client.post(path, data="{}", content_type="application/json",
+                                    HTTP_AUTHORIZATION=f"Bearer {token}").status_code
+
+        for path in ("/api/wallet_balance/", "/api/user-transaction-history/"):
+            self.assertEqual(post(path, admin_tok), 401, path)
+        self.assertEqual(post("/api/wallet_balance/", AccessToken.issue(self.staff).key), 200)
+
     def test_admin_login_issues_admin_scoped_token(self):
         self.staff.set_password("S3cret#pass"); self.staff.save()
         res = self.client.post("/api/admin/login",

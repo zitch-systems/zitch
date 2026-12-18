@@ -389,7 +389,10 @@ def login(request):
 
     from accounts.models import AccessToken, User
     from common.http import mask_pii
-    from common.ratelimit import clear_login_failures, login_locked, note_login_failure
+    from common.ratelimit import (
+        clear_login_failures, clear_operator_login_failures, login_locked, note_login_failure,
+        note_operator_login_failure, operator_login_locked,
+    )
     from whatsapp.ops import record_audit
 
     # text_field, not .get(): a JSON number or object here raised on .strip() /
@@ -406,10 +409,17 @@ def login(request):
     from accounts.models import user_by_unique_email
 
     user = User.objects.filter(username__iexact=ident).first() or user_by_unique_email(ident)
+    # The allowance above is per identifier typed, so the username and the email
+    # each had their own, and the other operator sign-in forms theirs. A staff
+    # account also has one counter shared by all of them.
+    if operator_login_locked(user):
+        record_audit("admin.login_locked", target=mask_pii(ident), actor_type="system")
+        return fail("Too many failed attempts. Try again later.", status=429, code="locked")
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.check_password(password):
         note_login_failure("admin", ident)
+        note_operator_login_failure(user)
         # Log the masked identifier only — never the raw email/phone, so the
         # audit trail can't be harvested as a plaintext account list.
         record_audit("admin.login_failed", target=mask_pii(ident), actor_type="system")
@@ -427,9 +437,11 @@ def login(request):
     mfa_error = _mfa_login_error(user, text_field(data, "code") or text_field(data, "mfa_code"))
     if mfa_error is not None:
         note_login_failure("admin", ident)
+        note_operator_login_failure(user)
         record_audit("admin.login_mfa_failed", target=mask_pii(ident), actor_type="system")
         return mfa_error
     clear_login_failures("admin", ident)
+    clear_operator_login_failures(user)
     # Admin-scoped, short-lived token (ADMIN_TOKEN_TTL_HOURS): it resolves only on
     # staff endpoints and never on the mobile app surface.
     token = AccessToken.issue(user, scope=AccessToken.ADMIN)
