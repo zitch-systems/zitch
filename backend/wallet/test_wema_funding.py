@@ -783,7 +783,7 @@ class WemaReversalGuardTests(TestCase):
     def test_already_reversed_payout_not_credited_again(self):
         # Phase 2 (payout poller) reversed it in an earlier run…
         from wallet.services import reverse_transfer
-        reverse_transfer(self.PAYOUT_REF)
+        reverse_transfer(self.PAYOUT_REF, only_if_pending=False)
         self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("5000.00"))
         # …then the bounce appears in the polled history: no second credit.
         self._run([self._bounce()])
@@ -1593,7 +1593,7 @@ class WemaPartialReversalTests(TestCase):
         self.assertTrue(((self.payout.meta or {})
                          .get("wema_reversal_quarantine") or {}).get("active"))
         self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("5000.00"))
-        self.assertIsNone(reverse_transfer(self.PAYOUT_REF))
+        self.assertIsNone(reverse_transfer(self.PAYOUT_REF, only_if_pending=False))
         self.assertIsNone(settle_payout(self.PAYOUT_REF))
         self.assertEqual(settle_or_refund(
             self.payout, {"success": False, "pending": False, "status": "FAILED"}),

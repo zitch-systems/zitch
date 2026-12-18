@@ -109,6 +109,38 @@ class FitImageTests(TestCase):
         self.assertEqual(llm.fit_image(b"not an image", "image/jpeg"),
                          (b"not an image", "image/jpeg"))
 
+    def _png_declaring(self, w, h):
+        """A few hundred bytes whose header claims w x h pixels."""
+        import struct
+        import zlib
+
+        raw = bytearray(self._png(1, 1))
+        header = struct.pack(">II", w, h) + bytes(raw[24:29])
+        raw[16:29] = header
+        raw[29:33] = struct.pack(">I", zlib.crc32(b"IHDR" + header) & 0xFFFFFFFF)
+        return bytes(raw)
+
+    def test_a_picture_declaring_too_many_pixels_is_refused_before_decoding(self):
+        # A 17 KB PNG declaring 12000 x 12000 took over 700 MB to decode, enough
+        # to kill the worker that also runs other customers' payments.
+        bomb = self._png_declaring(9000, 9000)
+        self.assertLess(len(bomb), 1000)
+        with mock.patch("PIL.Image.Image.convert") as convert:
+            with self.assertRaises(llm.ImageTooLarge):
+                llm.fit_image(bomb, "image/png")
+        convert.assert_not_called()
+
+    def test_an_oversized_picture_is_never_sent_to_the_provider(self):
+        _claude_main()
+        fake = mock.Mock()
+        with mock.patch.dict("sys.modules", {"anthropic": fake}):
+            out = llm.describe_image(self._png_declaring(9000, 9000), "image/png")
+        self.assertEqual(out, "")
+        fake.Anthropic.assert_not_called()
+
+    def test_the_largest_phone_photo_still_goes_through(self):
+        self.assertGreaterEqual(llm._IMAGE_MAX_PIXELS, 8160 * 6120)   # 50 Mpx sensors
+
     def test_claude_receives_the_shrunk_image_with_thinking_off(self):
         _claude_main()
         sent = {}

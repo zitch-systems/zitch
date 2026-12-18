@@ -921,6 +921,19 @@ def wema_transaction_callback(request):
             log.warning("wema_txn_cb_wrong_rail ref=%s ip=%s", ref, request.wema_ip)
     else:
         outcome = f"already_{txn.transaction_status}"
+        if (txn.transaction_status == Transaction.FAILED and bank_source
+                and is_vas_purchase(txn)
+                and payload_status.casefold().strip() in {
+                    "successful", "success", "completed", "complete", "200"}):
+            # The row was refunded and the bank now says it delivered. Nothing is
+            # settled or moved (settle_or_refund answers "failed" for a row already
+            # Failed); it stamps the row and tells the operator, where this used to
+            # log "already_Failed" and nothing else.
+            settle_or_refund(txn, {
+                "success": True, "pending": False, "status": "CALLBACK_SUCCESS",
+                "reference": ref, "message": payload_status,
+            })
+            outcome = "delivered_after_refund"
         if (token and txn.transaction_status == Transaction.SUCCESS
                 and not str((txn.meta or {}).get("token") or "").strip()):
             # Paid already (a synchronous answer, or an earlier callback without

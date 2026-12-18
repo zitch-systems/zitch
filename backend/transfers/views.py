@@ -290,6 +290,7 @@ def _name_enquiry_failure(result):
 
 
 @api
+@ratelimit("transfer_charge", limit=60, window=60)
 @require_user
 def transfer_charge(request):
     """POST /api/transfers/charge/ {access_token, amount, bank?} -> {fee, total}

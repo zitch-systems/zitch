@@ -46,5 +46,5 @@ class ReverseTransferOnlyIfPendingTests(TestCase):
 
     def test_without_the_flag_a_later_bank_reversal_still_refunds_a_settled_payout(self):
         txn = self._payout(Transaction.SUCCESS)
-        self.assertIsNotNone(reverse_transfer(txn.reference))
+        self.assertIsNotNone(reverse_transfer(txn.reference, only_if_pending=False))
         self.assertEqual(self._balance(), Decimal("1500"))

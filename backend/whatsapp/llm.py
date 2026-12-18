@@ -542,13 +542,24 @@ IMAGE_PROMPT = (
 #: larger upload only costs upload time; and it rejects images over 5 MB.
 _IMAGE_LONG_EDGE = 1568
 _IMAGE_MAX_BYTES = 3_500_000  # stays under 5 MB once base64-encoded
+#: The most pixels an inbound picture may declare and still be decoded. A phone
+#: camera tops out around 50 Mpx (a 200 Mpx sensor bins down to 12-50). The byte
+#: cap on the download says nothing about this: a 17 KB PNG can declare
+#: 12000 x 12000, and decoding it took over 700 MB, enough to kill the worker
+#: that also runs other customers' payments.
+_IMAGE_MAX_PIXELS = 50_000_000
+
+
+class ImageTooLarge(ValueError):
+    """An image that declares more pixels than we are willing to decode."""
 
 
 def fit_image(data: bytes, mime: str) -> tuple:
     """(bytes, mime) small enough for every vision model: long edge at most
     1568 px, under ~3.5 MB. A phone photo is often 4000 px and 4-6 MB; sent as
     is, Claude rejects the big ones and is slower on the rest. Returns the input
-    unchanged when it already fits or cannot be decoded."""
+    unchanged when it already fits or cannot be decoded. Raises ImageTooLarge,
+    before decoding anything, for a picture that declares too many pixels."""
     supported = mime in ("image/jpeg", "image/png", "image/webp", "image/gif")
     try:
         import io
@@ -556,6 +567,10 @@ def fit_image(data: bytes, mime: str) -> tuple:
         from PIL import Image
 
         img = Image.open(io.BytesIO(data))
+        # Image.open reads only the header, so this costs nothing; the pixels are
+        # decoded by convert() below.
+        if img.width * img.height > _IMAGE_MAX_PIXELS:
+            raise ImageTooLarge(f"{img.width}x{img.height}")
         if supported and len(data) <= _IMAGE_MAX_BYTES and max(img.size) <= _IMAGE_LONG_EDGE:
             return data, mime
         img = img.convert("RGB")
@@ -563,6 +578,8 @@ def fit_image(data: bytes, mime: str) -> tuple:
         out = io.BytesIO()
         img.save(out, format="JPEG", quality=85)
         return out.getvalue(), "image/jpeg"
+    except ImageTooLarge:
+        raise
     except Exception as exc:  # noqa: BLE001 — a picture we cannot resize is still sent
         log.warning("llm_image_resize_failed error_type=%s", type(exc).__name__)
         return data, mime
@@ -590,7 +607,13 @@ def describe_image(data: bytes, mime: str, cfg: dict | None = None) -> str:
         return ""
     import base64
 
-    data, mime = fit_image(data, mime)
+    try:
+        data, mime = fit_image(data, mime)
+    except ImageTooLarge as exc:
+        # Not decoded and not sent on: the customer is told the picture could not
+        # be read, the same as any other picture nothing could be made of.
+        log.warning("llm_image_too_large size=%s", exc)
+        return ""
     b64 = base64.b64encode(data).decode()
     media_type = mime if mime.startswith("image/") else "image/jpeg"
     try:

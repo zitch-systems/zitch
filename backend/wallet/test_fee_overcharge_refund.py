@@ -89,7 +89,7 @@ class FeeOverchargeRefundTests(TestCase):
     def test_a_transfer_reversed_after_its_refund_returns_the_fee_once(self):
         payout = self.send("11.56", "a")
         self.run_refund("--before", LATER, "--apply")
-        reverse_transfer(payout.reference)
+        reverse_transfer(payout.reference, only_if_pending=False)
         self.assertEqual(self.balance(), Decimal("10000.00"))
         taken_back = Transaction.objects.get(
             reference=overcharge_refund_reference(fee_reference(payout.reference)) + "-REV")
@@ -100,7 +100,7 @@ class FeeOverchargeRefundTests(TestCase):
 
     def test_a_reversal_without_a_refund_is_unchanged(self):
         payout = self.send("10.75", "a")
-        reverse_transfer(payout.reference)
+        reverse_transfer(payout.reference, only_if_pending=False)
         self.assertEqual(self.balance(), Decimal("10000.00"))
         self.assertFalse(Transaction.objects.filter(service=REFUND_TAKEN_BACK_SERVICE).exists())
         self.assert_ledger_agrees()
@@ -117,7 +117,7 @@ class FeeOverchargeRefundTests(TestCase):
         report = self.run_refund("--before", LATER, "--apply")
         self.assertEqual([row["fee_status"] for row in report["fees"]], [Transaction.PENDING])
         self.assertEqual(report["summary"]["to_refund"], "0.81")
-        reverse_transfer(payout.reference)
+        reverse_transfer(payout.reference, only_if_pending=False)
         self.assertEqual(self.balance(), Decimal("10000.00"))
         self.assert_ledger_agrees()
 
@@ -126,7 +126,7 @@ class FeeOverchargeRefundTests(TestCase):
 
         payout = self.send("11.56", "a")
         fee = Transaction.objects.get(reference=fee_reference(payout.reference))
-        reverse_transfer(payout.reference)            # lands between listing and posting
+        reverse_transfer(payout.reference, only_if_pending=False)            # lands between listing and posting
         posted = Command()._post(fee, Decimal("0.81"),
                                  overcharge_refund_reference(fee.reference))
         self.assertFalse(posted)
