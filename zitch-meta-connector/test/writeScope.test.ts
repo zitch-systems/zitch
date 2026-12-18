@@ -12,8 +12,8 @@ import { checkAuth } from '../src/auth.js';
 import type { Config } from '../src/config.js';
 import { renderConsentPage } from '../src/oauth/consent.js';
 import {
-  OAUTH_SCOPE,
-  OAUTH_WRITE_SCOPE,
+  READ_SCOPE,
+  WRITE_SCOPE,
   grantedScope,
   scopeAllowsWrites,
 } from '../src/oauth/router.js';
@@ -59,23 +59,23 @@ const req = (headers: Record<string, string>) =>
 describe('scope granted at consent', () => {
   it('is read-only on a read-only instance whatever the client asks for', () => {
     const ro = config({ readOnly: true });
-    expect(grantedScope(ro, undefined)).toBe(OAUTH_SCOPE);
-    expect(grantedScope(ro, 'mcp:read mcp:write')).toBe(OAUTH_SCOPE);
-    expect(grantedScope(ro, 'admin everything')).toBe(OAUTH_SCOPE);
+    expect(grantedScope(ro, undefined)).toBe(READ_SCOPE);
+    expect(grantedScope(ro, 'mcp:read mcp:write')).toBe(READ_SCOPE);
+    expect(grantedScope(ro, 'admin everything')).toBe(READ_SCOPE);
   });
 
   it('offers write only while writes are enabled', () => {
     const rw = config({ readOnly: false });
-    expect(grantedScope(rw, undefined)).toBe(`${OAUTH_SCOPE} ${OAUTH_WRITE_SCOPE}`);
-    expect(grantedScope(rw, 'mcp:read mcp:write')).toBe(`${OAUTH_SCOPE} ${OAUTH_WRITE_SCOPE}`);
+    expect(grantedScope(rw, undefined)).toBe(`${READ_SCOPE} ${WRITE_SCOPE}`);
+    expect(grantedScope(rw, 'mcp:read mcp:write')).toBe(`${READ_SCOPE} ${WRITE_SCOPE}`);
   });
 
   it('keeps a client that asked for read alone at read', () => {
-    expect(grantedScope(config({ readOnly: false }), 'mcp:read')).toBe(OAUTH_SCOPE);
+    expect(grantedScope(config({ readOnly: false }), 'mcp:read')).toBe(READ_SCOPE);
   });
 
   it('never signs a client-invented scope string into the grant', () => {
-    expect(grantedScope(config({ readOnly: false }), 'root')).toBe(OAUTH_SCOPE);
+    expect(grantedScope(config({ readOnly: false }), 'root')).toBe(READ_SCOPE);
   });
 
   it('recognises the write scope only as a whole word', () => {
@@ -90,13 +90,13 @@ describe('consent page wording', () => {
   const base = { clientName: 'Claude', redirectUri: 'https://claude.ai/cb', request: 'blob' };
 
   it('says read-only for a read grant', () => {
-    const html = renderConsentPage({ ...base, scope: OAUTH_SCOPE });
+    const html = renderConsentPage({ ...base, scope: READ_SCOPE });
     expect(html).toContain('read-only');
     expect(html).not.toContain('CHANGE');
   });
 
   it('spells out write access for a write grant', () => {
-    const html = renderConsentPage({ ...base, scope: `${OAUTH_SCOPE} ${OAUTH_WRITE_SCOPE}` });
+    const html = renderConsentPage({ ...base, scope: `${READ_SCOPE} ${WRITE_SCOPE}` });
     expect(html).toContain('read AND CHANGE');
     expect(html).toContain('cannot be undone');
     expect(html).not.toContain('This grants read-only access');
@@ -108,7 +108,7 @@ describe('what a credential may do once writes are enabled', () => {
 
   it('a token approved as read-only cannot write after writes are switched on', () => {
     // Issued while the instance was read-only, presented after the flip.
-    const token = issueAccessToken({ clientId: 'c1', scope: OAUTH_SCOPE, audience: undefined }, KEY);
+    const token = issueAccessToken({ clientId: 'c1', scope: READ_SCOPE, audience: undefined }, KEY);
     const result = checkAuth(req({ authorization: `Bearer ${token}` }), rw);
     expect(result.ok).toBe(true);
     expect(result.method).toBe('oauth');
@@ -118,7 +118,7 @@ describe('what a credential may do once writes are enabled', () => {
 
   it('a token whose consent granted write can', () => {
     const token = issueAccessToken(
-      { clientId: 'c1', scope: `${OAUTH_SCOPE} ${OAUTH_WRITE_SCOPE}`, audience: undefined },
+      { clientId: 'c1', scope: `${READ_SCOPE} ${WRITE_SCOPE}`, audience: undefined },
       KEY,
     );
     const result = checkAuth(req({ authorization: `Bearer ${token}` }), rw);
