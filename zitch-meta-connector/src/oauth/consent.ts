@@ -75,6 +75,17 @@ export function renderConsentPage(opts: {
   const error = opts.error
     ? `<p class="err">${esc(opts.error)}</p>`
     : '';
+  // What the operator is told has to match what the token will be able to do.
+  const canWrite = opts.scope.split(/\s+/).includes('mcp:write');
+  const grantText = canWrite
+    ? `<p class="scope"><strong>This grants access to read AND CHANGE live
+  WhatsApp/Meta configuration:</strong> create, edit and delete message
+  templates, edit and publish Flows, deprecate a Flow (which cannot be undone)
+  and edit the business profile. It never exposes the Meta access token, and no
+  customer data is reachable through this connector.</p>`
+    : `<p class="scope">This grants read-only access to WhatsApp/Meta configuration
+  diagnostics. It never exposes the Meta access token, and no customer data is
+  reachable through this connector.</p>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -88,7 +99,7 @@ export function renderConsentPage(opts: {
   <dl>
     <dt>Application</dt><dd>${esc(opts.clientName)}</dd>
     <dt>Redirects to</dt><dd>${esc(opts.redirectUri)}</dd>
-    <dt>Access</dt><dd>${esc(opts.scope)} — read-only</dd>
+    <dt>Access</dt><dd>${esc(opts.scope)} — ${canWrite ? 'read and CHANGE configuration' : 'read-only'}</dd>
   </dl>
   <form method="post" action="/oauth/authorize">
     <input type="hidden" name="request" value="${esc(opts.request)}">
@@ -97,9 +108,7 @@ export function renderConsentPage(opts: {
            autofocus required>
     <button type="submit">Approve</button>
   </form>
-  <p class="scope">This grants read-only access to WhatsApp/Meta configuration
-  diagnostics. It never exposes the Meta access token, and no customer data is
-  reachable through this connector.</p>
+  ${grantText}
 </div></body></html>`;
 }
 

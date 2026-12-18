@@ -62,7 +62,12 @@ the response includes `retry_with_same_request_id` and `retry_instruction` to
 make that requirement visible to the MCP host. Responses also preserve
 `http_status`/`http_ok` when an HTTP response was received. A structured
 pre-execution `pin_locked`, `velocity`, or `rate_limited` 429 remains a definitive
-`failed` outcome because the money handler did not run.
+`failed` outcome because the money handler did not run. An HTTP 409 is treated
+the same way as a timeout (`unknown`, retry with the same `request_id`) unless
+its `code` is one of the refusals made before any debit (`price_changed`,
+`account_mismatch`, `recipient_changed`, `rrr_amount_changed`, `active_loan`,
+`bank_account_required`): a 409 `duplicate` means the first attempt is still
+running and can still pay out.
 
 ## Setup
 
@@ -96,6 +101,12 @@ Add to your MCP client's `mcpServers`:
 }
 ```
 Add `"ZITCH_MCP_READONLY": "1"` to that `env` block for a read-only connection.
+
+A token issued to the mobile app is bound to that install. Set
+`"ZITCH_DEVICE_ID"` to the same install identifier (it is sent as the
+`X-Zitch-Device` header); without it the API answers 401 for a token that is
+otherwise valid. Access tokens also expire, and this server does not refresh
+them: a 401 after a working period means a new token is needed.
 
 ## Security
 

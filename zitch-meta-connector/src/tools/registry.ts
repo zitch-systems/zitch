@@ -308,6 +308,18 @@ export function toolsFor(config: Config): readonly ToolDefinition[] {
   return config.readOnly ? TOOL_REGISTRY.filter((t) => !t.write) : TOOL_REGISTRY;
 }
 
+/** The tools one caller may see and call. Write tools need writes to be enabled
+ * on the instance AND a credential that was granted them (the operator's API
+ * key, or an OAuth token carrying `mcp:write`); every other caller gets the
+ * read tools only, exactly as on a read-only instance. */
+export function toolsForCaller(
+  config: Config,
+  canWrite: boolean | undefined,
+): readonly ToolDefinition[] {
+  const tools = toolsFor(config);
+  return canWrite === true ? tools : tools.filter((t) => !t.write);
+}
+
 /**
  * The resource a write call is about, for the audit log — read from whichever
  * identifying field the tool uses.

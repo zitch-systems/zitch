@@ -21,8 +21,9 @@
  *      non-browser caller for no gain, since it remains exactly as strong a
  *      secret as it was before OAuth existed.
  *
- * Both paths land on the same read-only tools with the same rate limits and
- * the same audit logging. Neither ever exposes META_ACCESS_TOKEN: an OAuth
+ * Both paths land on the same read tools with the same rate limits and the
+ * same audit logging. Write tools (when the operator has enabled them) need
+ * more: the API key, or an OAuth token whose consent granted `mcp:write`. Neither ever exposes META_ACCESS_TOKEN: an OAuth
  * token authenticates the CALLER to this connector and is never itself a Meta
  * credential.
  */
@@ -31,7 +32,7 @@ import type { NextFunction, Request, Response } from 'express';
 import type { Config } from './config.js';
 import { safeEqualString } from './oauth/sign.js';
 import { verifyAccessToken } from './oauth/tokens.js';
-import { resourceUri } from './oauth/router.js';
+import { resourceUri, scopeAllowsWrites } from './oauth/router.js';
 
 function bearerToken(req: Request): string | undefined {
   const auth = req.header('authorization');
@@ -53,12 +54,16 @@ export interface AuthResult {
   keyFingerprint: string;
   /** How the caller authenticated, for the audit trail. */
   method: 'api_key' | 'oauth' | 'none';
+  /** Whether this credential may call write tools when writes are enabled. The
+   * operator's own API key may. An OAuth token may only if its consent screen
+   * granted `mcp:write` (see oauth/router.ts grantedScope). */
+  canWrite: boolean;
 }
 
 export function checkAuth(req: Request, config: Config): AuthResult {
   const presented = extractKey(req);
   if (!presented) {
-    return { ok: false, keyFingerprint: '(none)', method: 'none' };
+    return { ok: false, keyFingerprint: '(none)', method: 'none', canWrite: false };
   }
   const keyFingerprint = presented.slice(0, 6);
 
@@ -67,7 +72,7 @@ export function checkAuth(req: Request, config: Config): AuthResult {
   // both run to completion on failure — but the common non-browser case is
   // cheaper this way.
   if (safeEqualString(presented, config.connectorApiKey)) {
-    return { ok: true, keyFingerprint, method: 'api_key' };
+    return { ok: true, keyFingerprint, method: 'api_key', canWrite: true };
   }
 
   const bearer = bearerToken(req);
@@ -78,11 +83,16 @@ export function checkAuth(req: Request, config: Config): AuthResult {
       // the same encoded `{"typ":…` bytes, so those identify nothing and would
       // make every OAuth caller look identical in the audit log. The per-token
       // random id does distinguish them, and reveals nothing usable.
-      return { ok: true, keyFingerprint: claims.tokenId?.slice(0, 8) ?? 'oauth', method: 'oauth' };
+      return {
+        ok: true,
+        keyFingerprint: claims.tokenId?.slice(0, 8) ?? 'oauth',
+        method: 'oauth',
+        canWrite: scopeAllowsWrites(claims.scope),
+      };
     }
   }
 
-  return { ok: false, keyFingerprint, method: 'none' };
+  return { ok: false, keyFingerprint, method: 'none', canWrite: false };
 }
 
 /**
@@ -100,6 +110,7 @@ export function requireApiKey(config: Config) {
     const result = checkAuth(req, config);
     res.locals.keyFingerprint = result.keyFingerprint;
     res.locals.authMethod = result.method;
+    res.locals.canWrite = result.canWrite;
     if (!result.ok) {
       const metadataUrl = `${resourceUri(req, config).replace(/\/mcp$/, '')}/.well-known/oauth-protected-resource`;
       res

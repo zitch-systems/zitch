@@ -16,10 +16,10 @@ import { Router as createRouter } from 'express';
 import { ZodError } from 'zod';
 
 import type { Config } from './config.js';
-import { withAudit } from './audit.js';
+import { auditLog, withAudit } from './audit.js';
 import { MetaApiError } from './metaClient.js';
 import { redactDeep } from './redact.js';
-import { targetOf, toolsFor } from './tools/registry.js';
+import { targetOf, toolsFor, toolsForCaller } from './tools/registry.js';
 import { ConfirmationError } from './tools/writes.js';
 
 /** Query params arrive as strings; coerce the couple of numeric fields the
@@ -55,6 +55,19 @@ export function buildRestRouter(config: Config): Router {
         ip: req.ip,
         ...(tool.write ? { write: true, target: targetOf(raw) } : {}),
       };
+      // A write needs a credential that was granted writes: the operator's API
+      // key, or an OAuth token whose consent screen said so (auth.ts). A token
+      // approved as read-only stays read-only after writes are switched on.
+      if (tool.write && res.locals.canWrite !== true) {
+        auditLog({ ...meta, outcome: 'denied', durationMs: 0, errorMessage: 'credential lacks mcp:write' });
+        res.status(403).json({
+          error: 'insufficient_scope',
+          message:
+            `${tool.name} changes Meta configuration. This credential was authorized for ` +
+            'read-only access; authorize again to grant write access, or use the CONNECTOR_API_KEY.',
+        });
+        return;
+      }
       try {
         const result = await withAudit(meta, async () => {
           const input = tool.schema.parse(raw);
@@ -84,9 +97,10 @@ export function buildRestRouter(config: Config): Router {
   }
 
   router.get('/', (_req, res) => {
+    const visible = toolsForCaller(config, res.locals.canWrite === true);
     res.status(200).json({
-      readOnly: config.readOnly,
-      tools: toolsFor(config).map((t) => ({
+      readOnly: !visible.some((t) => t.write),
+      tools: visible.map((t) => ({
         name: t.name,
         method: t.write ? 'POST' : 'GET',
         path: `/rest/${t.name.replace(/_/g, '-')}`,

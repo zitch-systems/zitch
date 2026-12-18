@@ -88,8 +88,26 @@ export function rateLimitMiddleware(_config: Config, limiter: RateLimiter) {
 /** Pre-auth limiter: keyed by remote IP alone, since no key has been
  * validated (or even necessarily presented) yet at this point in the chain.
  * Must run before `requireApiKey` — see the module comment above. */
+/** Requests each limiter has already charged. Weak on both sides so neither a
+ * limiter nor a finished request is kept alive by this bookkeeping. */
+const countedRequests = new WeakMap<RateLimiter, WeakSet<object>>();
+
 export function ipRateLimitMiddleware(limiter: RateLimiter) {
   return (req: Request, res: Response, next: NextFunction): void => {
+    // One request spends one unit, however many times this middleware is on its
+    // path. index.ts mounts it app-wide in front of the OAuth router (which has
+    // no path, so it runs for every request) and again in the /mcp and /rest
+    // chains; counting both halved the real budget for authenticated callers.
+    let counted = countedRequests.get(limiter);
+    if (!counted) {
+      counted = new WeakSet<object>();
+      countedRequests.set(limiter, counted);
+    }
+    if (counted.has(req)) {
+      next();
+      return;
+    }
+    counted.add(req);
     const result = limiter.consume(req.ip || 'unknown');
     if (!result.allowed) {
       respondRateLimited(res, result.retryAfterMs);
