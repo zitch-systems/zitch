@@ -19,6 +19,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 
 import { loadConfig } from './config.js';
 import { registerSecret } from './redact.js';
+import { installClientIp } from './clientIp.js';
 import { requireApiKey } from './auth.js';
 import {
   RateLimiter,
@@ -41,10 +42,10 @@ registerSecret(config.connectorApiKey);
 if (config.metaAppSecret) registerSecret(config.metaAppSecret);
 
 const app = express();
-// Behind a hosting proxy (Render, Cloudflare) req.ip would otherwise be the proxy's
-// address for every caller, putting everyone in one rate-limit bucket that a
-// single client could exhaust. Trust the configured number of proxy hops.
-app.set('trust proxy', Number.parseInt(process.env.TRUST_PROXY_HOPS ?? '1', 10) || 0);
+// req.ip is the caller's own address for every handler (the per-IP rate limit,
+// the audit log). See clientIp.ts: on Render, Express's own answer is one of the
+// platform's internal proxies, shared by every caller.
+installClientIp(app);
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
