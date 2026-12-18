@@ -228,7 +228,12 @@ def active_config() -> dict:
     spec = PROVIDERS.get(provider) or PROVIDERS["anthropic"]
     model = (SystemSetting.get(K_MODEL, "") or env.get("MODEL") or spec["default_model"]).strip()
     api_key = stored_api_key() or (env.get("API_KEY") or "").strip()
-    base_url = (SystemSetting.get(K_BASE_URL, "") or spec["base_url"] or "").strip().rstrip("/")
+    # Only `custom` has an operator-supplied endpoint. A built-in provider always
+    # uses its own URL, whatever is stored: the stored value is not validated for
+    # them, and honouring it sent the provider key and customer messages to any
+    # host a saved setting named, with custom endpoints switched off.
+    stored_url = SystemSetting.get(K_BASE_URL, "") if provider == "custom" else ""
+    base_url = (stored_url or spec["base_url"] or "").strip().rstrip("/")
     if provider == "custom" and not custom_endpoint_allowed():
         # A stale custom configuration fails closed after a production hardening
         # deploy, even before an operator revisits the settings page.

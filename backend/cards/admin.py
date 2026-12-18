@@ -8,7 +8,18 @@ class VirtualCardAdmin(admin.ModelAdmin):
     list_display = ("user", "brand", "last4", "expiry", "balance", "status", "created")
     list_filter = ("status", "brand", "created")
     search_fields = ("user__phone", "user__email", "last4")
-    readonly_fields = ("card_token", "created")
+    # A balance set here matched nothing at the issuer, and a status set here
+    # never reached it: a card marked frozen stayed live. Both change only
+    # through cards.services and the staff freeze action, which call the issuer
+    # first and write an audit record.
+    readonly_fields = ("card_token", "user", "brand", "last4", "expiry", "holder",
+                       "balance", "status", "created")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CardIssuance)

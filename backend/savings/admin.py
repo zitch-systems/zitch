@@ -10,4 +10,13 @@ class FixedSaveAdmin(admin.ModelAdmin):
     search_fields = ("reference", "user__phone", "user__email")
     # Money and payout state change only through savings.services (lock and
     # pay_out); editing them here could mark a plan paid that was never credited.
-    readonly_fields = ("reference", "status", "paid_out", "principal", "interest", "created", "updated")
+    # The maturity date and rate are money too: moved to today, a plan was paid
+    # out early with its full interest by the next sweep.
+    readonly_fields = ("reference", "user", "status", "paid_out", "principal", "interest",
+                       "rate", "duration_days", "matures_at", "created", "updated")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

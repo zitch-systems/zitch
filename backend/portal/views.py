@@ -642,7 +642,13 @@ def card_action(request):
     # Freeze/unfreeze at the ISSUER first, exactly like the user-facing
     # cards.toggle_freeze. Flipping only our DB row left the real card active at
     # the issuer — an admin fraud-freeze that didn't actually stop the card.
-    result = card_set_status(card.card_token, active=going_active)
+    # ...and at the issuer that CREATED this card, with its masked PAN, as the
+    # customer path does. See admin_api.views._staff_card_status.
+    from admin_api.views import _staff_card_status
+
+    refusal, result = _staff_card_status(card, card_set_status, active=going_active)
+    if refusal is not None:
+        return refusal
     if not result.get("success"):
         return fail(result.get("message", "Could not update card"), status=502)
     before = {"status": card.status}
@@ -928,6 +934,10 @@ def ai_config_save(request):
         err = llm.base_url_error(base_url)
         if err:
             return fail(err)
+    else:
+        # ...so nothing supplied for them is kept. Stored unvalidated, it used to
+        # replace the provider's own URL (llm.active_config).
+        base_url = ""
     if not model:
         return fail("Choose a model")
 

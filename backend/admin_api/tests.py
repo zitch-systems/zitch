@@ -318,7 +318,51 @@ class AdminApiTests(TestCase):
             res, _ = self.post("cards/freeze", self.finance_token,
                                {"card_id": card.id, "status": "frozen"})
         self.assertEqual(res.status_code, 200)
-        m.assert_called_once_with("ct_9", active=False)
+        from cards.views import _provider_for_card
+        m.assert_called_once_with("ct_9", active=False,
+                                  provider=_provider_for_card(card),
+                                  masked_pan=card.masked)
+
+    def test_card_freeze_goes_to_the_backend_that_issued_the_card(self):
+        # The call used to be routed by today's deployment-wide provider. After
+        # that setting changes, a fraud freeze went to a backend that never
+        # issued the card.
+        from unittest.mock import patch
+
+        from cards.models import CardIssuance
+
+        card = VirtualCard.objects.create(user=self.customer, card_token="0155500011",
+                                          last4="9036", expiry="11/27")
+        CardIssuance.objects.create(user=self.customer, card=card, provider="wema",
+                                    state=CardIssuance.SUCCEEDED,
+                                    idempotency_key_hash="a" * 64,
+                                    reference="ZCARD-AUDIT-1")
+        with patch("cards.views.card_provider", return_value="issuer"), \
+                patch("utility.providers.card_set_status",
+                      return_value={"success": True}) as m:
+            res, _ = self.post("cards/freeze", self.finance_token,
+                               {"card_id": card.id, "status": "frozen"})
+        self.assertEqual(res.status_code, 200)
+        m.assert_called_once_with("0155500011", active=False, provider="wema",
+                                  masked_pan=card.masked)
+
+    def test_card_freeze_with_an_unknown_issuer_outcome_changes_nothing_here(self):
+        from unittest.mock import patch
+
+        card = VirtualCard.objects.create(user=self.customer, card_token="ct_10",
+                                          last4="9037", expiry="11/27")
+        for outcome in ({"success": False, "pending": True}, None):
+            with patch("utility.providers.card_set_status", return_value=outcome):
+                res, body = self.post("cards/freeze", self.finance_token,
+                                      {"card_id": card.id, "status": "frozen"})
+            self.assertEqual(res.status_code, 409)
+            self.assertEqual(body["code"], "card_status_pending")
+        with patch("utility.providers.card_set_status", side_effect=RuntimeError("timeout")):
+            res, _ = self.post("cards/freeze", self.finance_token,
+                               {"card_id": card.id, "status": "frozen"})
+        self.assertEqual(res.status_code, 409)
+        card.refresh_from_db()
+        self.assertEqual(card.status, VirtualCard.ACTIVE)
 
     def test_kyc_reject_clears_unverified_submission(self):
         self.customer.set_bvn("12345678901")
@@ -977,6 +1021,40 @@ class ManualCreditCapTests(TestCase):
             res2 = self.credit("100000", key="mk2")
             self.assertEqual(res2.status_code, 403)
             self.assertEqual(res2.json().get("code"), "credit_daily_cap")
+
+    def test_an_approved_credit_locks_the_maker_as_well_as_the_approver(self):
+        """The maker's cap is read on the approved path, so the maker's row has to
+        be locked for that read. With only the approver's locked, two approvers
+        acting on one maker's held credits at once each read the maker's total
+        before the other's row existed, and both passed the maker's cap."""
+        from decimal import Decimal
+        from unittest.mock import patch
+
+        from admin_api.views import _perform_manual_credit
+
+        checker = make_staff("cap_lock_chk", role="finance")
+        manager_cls = type(User.objects)
+        real = manager_cls.select_for_update
+        locked = []
+
+        def spy(manager, *args, **kwargs):
+            queryset = real(manager, *args, **kwargs)
+            real_get = queryset.get
+
+            def get(*get_args, **get_kwargs):
+                locked.append(get_kwargs.get("pk"))
+                return real_get(*get_args, **get_kwargs)
+
+            queryset.get = get
+            return queryset
+
+        with patch.object(manager_cls, "select_for_update", spy):
+            _perform_manual_credit(user=self.customer, amount=Decimal("1000"),
+                                   reason="Goodwill manual credit", actor=checker,
+                                   maker=self.finance, idempotency_key="lock-both")
+
+        # Both staff rows, lowest pk first so two such credits cannot deadlock.
+        self.assertEqual(locked[:2], sorted([self.finance.id, checker.id]))
 
     def test_daily_cap_across_credits(self):
         from django.test import override_settings
