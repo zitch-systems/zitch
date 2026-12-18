@@ -157,7 +157,7 @@ class TransferFeeLedgerTests(TestCase):
     def test_a_transfer_the_bank_later_reverses_returns_its_fee(self):
         payout = self._send(result=QUEUED)
 
-        reverse_transfer(payout.reference)
+        reverse_transfer(payout.reference, only_if_pending=False)
 
         self.assertEqual(self._fee_row(payout).transaction_status, Transaction.FAILED)
         self.assertEqual(self._balance(), Decimal("10000.00"))

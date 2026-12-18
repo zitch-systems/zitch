@@ -748,8 +748,14 @@ export const PinPad = ({ onComplete, length = TRANSACTION_PIN_LENGTH, busy = fal
       }
     }
     else if (sawBusy.current) {
+      // The submission this pad started has ended. Release both locks: the
+      // fingerprint one was released only when `error` changed, so an attempt
+      // that ended any other way (a dropped connection reported in a toast, the
+      // same refusal twice) left every key and "scan again" dead until the
+      // sheet was closed and reopened.
       sawBusy.current = false;
       pinCompleted.current = false;
+      bioCompleted.current = false;
     }
   }, [busy]);
   // Whether the submission now in flight came from the cached biometric PIN.

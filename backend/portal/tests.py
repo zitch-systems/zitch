@@ -314,7 +314,12 @@ class MutationTests(PortalTestCase):
         with patch("utility.providers.card_set_status", return_value={"success": True}) as m:
             res = self.post("card-action", {"card_id": card.id}, token=self.admin)
         self.assertEqual(res.status_code, 200)
-        m.assert_called_once_with("ct_1", active=False)
+        # ...at the backend that issued this card, with its masked PAN, exactly
+        # as the customer's own freeze sends it.
+        from cards.views import _provider_for_card
+        m.assert_called_once_with("ct_1", active=False,
+                                  provider=_provider_for_card(card),
+                                  masked_pan=card.masked)
         card.refresh_from_db()
         self.assertEqual(card.status, VirtualCard.FROZEN)
 
@@ -1147,6 +1152,37 @@ class AiProviderConfigTests(PortalTestCase):
         with patch("socket.getaddrinfo", side_effect=AssertionError("must not resolve")):
             self.assertEqual(self.post("ai-config-save", {"provider": "openai", "model": "gpt-4o-mini"},
                                        token=self.admin).status_code, 200)
+
+    @override_settings(LLM={"API_KEY": "", "MODEL": "", "ALLOW_CUSTOM_ENDPOINT": False})
+    def test_a_built_in_provider_cannot_be_pointed_at_another_host(self):
+        """The endpoint check ran only for `custom`, but the value was stored for
+        every provider and then preferred over the provider's own URL. Saving
+        openai with a base_url sent the stored key and customer messages there,
+        with custom endpoints switched off."""
+        from whatsapp import llm
+        from whatsapp.models import SystemSetting
+
+        for provider, own in (("openai", "https://api.openai.com/v1"),
+                              ("groq", "https://api.groq.com/openai/v1"),
+                              ("anthropic", "")):
+            res = self.post("ai-config-save", {
+                "provider": provider, "model": "m", "api_key": "sk-secret-value-1234",
+                "base_url": "http://169.254.169.254/v1",
+            }, token=self.admin)
+            self.assertEqual(res.status_code, 200, provider)
+            self.assertEqual(res.json()["base_url"], own, provider)
+            self.assertEqual(SystemSetting.get(llm.K_BASE_URL, ""), "", provider)
+            self.assertEqual(llm.active_config()["base_url"], own, provider)
+
+    def test_a_stale_stored_endpoint_is_ignored_for_a_built_in_provider(self):
+        from whatsapp import llm
+        from whatsapp.models import SystemSetting
+
+        self.post("ai-config-save", {"provider": "groq", "model": "m",
+                                     "api_key": "sk-secret-value-1234"}, token=self.admin)
+        SystemSetting.set(llm.K_BASE_URL, "https://elsewhere.example.com/v1")
+        self.assertEqual(llm.active_config()["base_url"], "https://api.groq.com/openai/v1")
+        self.assertEqual(llm.voice_config()["base_url"], "https://api.groq.com/openai/v1")
 
     def test_an_unknown_provider_is_refused(self):
         self.assertEqual(self.post("ai-config-save", {"provider": "hal9000", "model": "m"},

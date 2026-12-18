@@ -231,6 +231,32 @@ class WalletTests(TestCase):
         self.assertNotIn("recipient_alias", expected)
         self.assertNotIn("recipient-alias@zitch.test", expected)
 
+    def test_a_lookup_by_email_or_tag_does_not_hand_back_the_phone_number(self):
+        # It used to: any signed-in customer could turn a list of email addresses
+        # into full names and full phone numbers.
+        recipient = User.objects.create(
+            username="quiet_recipient", email="quiet@zitch.test", email_verified=True,
+            phone="08031112222", first_name="Quiet", last_name="Recipient")
+        for identifier in ("quiet@zitch.test", "@quiet_recipient"):
+            _, body = self.post("/api/transfer/resolve/", {
+                "access_token": self.token, "identifier": identifier})
+            self.assertEqual(body["name"], "Quiet Recipient")
+            self.assertEqual(body["phone"], "•••••••2222", identifier)
+            self.assertNotIn(recipient.phone, json.dumps(body, ensure_ascii=False))
+        # Someone who typed the number already has it.
+        for identifier in ("08031112222", "+2348031112222"):
+            _, body = self.post("/api/transfer/resolve/", {
+                "access_token": self.token, "identifier": identifier})
+            self.assertEqual(body["phone"], "08031112222", identifier)
+
+    def test_a_nameless_recipient_found_by_email_is_not_named_by_their_phone(self):
+        User.objects.create(username="nameless_r", email="nameless@zitch.test",
+                            email_verified=True, phone="08034445555")
+        _, body = self.post("/api/transfer/resolve/", {
+            "access_token": self.token, "identifier": "nameless@zitch.test"})
+        self.assertEqual(body["name"], "•••••••5555")
+        self.assertNotIn("08034445555", json.dumps(body, ensure_ascii=False))
+
     def test_an_unverified_email_does_not_name_a_recipient(self):
         # Anyone can type someone else's address at sign-up; only a confirmed one
         # may receive a transfer addressed to it.

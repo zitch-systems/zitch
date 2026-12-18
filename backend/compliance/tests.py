@@ -340,6 +340,72 @@ class DataSubjectErasureTests(TestCase):
         self.assertEqual(Transaction.objects.filter(user=self.user).count(), before)
         self.assertIn("ledger_transactions", outcome["retained"])
 
+    def test_erasure_reaches_every_copy_of_the_identity_and_says_what_it_did(self):
+        """The record said the verification hashes were cleared. They were cleared on
+        the user row only: the same hash, the last four digits and the legal name the
+        provider returned stayed in the proof and session tables, with the refresh
+        token, the push token and the device list."""
+        from accounts.models import (IdentityProof, KnownDevice, PremblyFaceSession,
+                                     PushDevice, RefreshToken, record_identity_proof)
+        from transfers.models import Beneficiary
+        from wallet.models import WemaFaceSession, WemaProvisioningAttempt
+        from whatsapp.models import ConversationState, WaMessageLog, WhatsAppLink
+
+        later = timezone.now() + timedelta(hours=1)
+        bvn_hash = "a" * 64
+        record_identity_proof(self.user, IdentityProof.BVN, bvn_hash, prehashed=True,
+                              source=IdentityProof.WEMA_FACE, provider_reference="corr-77",
+                              verified_name="ADA OKAFOR", last4="1234")
+        PremblyFaceSession.objects.create(
+            user=self.user, widget_id="w", identity_type="bvn", identity_hash=bvn_hash,
+            credential_stamp="s", expires_at=later)
+        WemaFaceSession.objects.create(
+            user=self.user, state="state-1", identity_type="bvn", identity_hash=bvn_hash,
+            correlation_id="corr-77", expires_at=later)
+        WemaProvisioningAttempt.objects.create(
+            user=self.user, tracking_id="trk-1", identity_type="bvn", identity_hash=bvn_hash,
+            identity_last4="1234", expires_at=later)
+        refresh = RefreshToken.issue(self.user, device_id="device-1")
+        PushDevice.objects.create(user=self.user, token="ExponentPushToken[x]")
+        KnownDevice.objects.create(user=self.user, device_id="device-1", last_ip="10.0.0.9")
+        Beneficiary.objects.create(user=self.user, name="BOLA A", account_number="0123456789",
+                                   bank_name="Wema")
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn="2348088880005",
+                                    status=WhatsAppLink.ACTIVE)
+        ConversationState.objects.create(msisdn="2348088880005")
+        WaMessageLog.objects.create(msisdn="2348088880005", direction=WaMessageLog.IN,
+                                    text="send 500 to Bola")
+
+        outcome = erase_user_data(self.user)
+
+        for model in (IdentityProof, PremblyFaceSession, PushDevice, KnownDevice,
+                      Beneficiary, WhatsAppLink, RefreshToken):
+            self.assertFalse(model.objects.filter(user=self.user).exists(), model.__name__)
+        self.assertFalse(ConversationState.objects.filter(msisdn="2348088880005").exists())
+        self.assertIsNone(RefreshToken.rotate(refresh.key, device_id="device-1")[0])
+        # The bank's references stay; the hash that names the person does not.
+        face = WemaFaceSession.objects.get(user=self.user)
+        attempt = WemaProvisioningAttempt.objects.get(user=self.user)
+        self.assertEqual((face.correlation_id, attempt.tracking_id), ("corr-77", "trk-1"))
+        self.assertNotIn(bvn_hash, (face.identity_hash, attempt.identity_hash))
+        self.assertEqual(attempt.identity_last4, "")
+
+        self.assertIs(outcome["verification_hashes_cleared"], True)
+        self.assertEqual(outcome["identity_verifications"], [{
+            "type": "bvn", "source": IdentityProof.WEMA_FACE, "provider_reference": "corr-77",
+            "verified_on": timezone.now().date().isoformat()}])
+        self.assertEqual(outcome["deleted"]["refresh_tokens"], 1)
+        self.assertEqual(outcome["deleted"]["identity_proofs"], 1)
+        self.assertEqual(outcome["deleted"]["saved_recipients"], 1)
+        self.assertEqual(outcome["scrubbed"],
+                         {"bank_face_sessions": 1, "bank_account_requests": 1})
+        # Kept and said so: nothing in the record claims the number is gone from here.
+        self.assertTrue(WaMessageLog.objects.filter(msisdn="2348088880005").exists())
+        self.assertIn("retained with the WhatsApp number",
+                      outcome["retained"]["whatsapp_message_log"])
+        self.assertNotIn(bvn_hash, json.dumps(outcome))
+        self.assertNotIn("ADA OKAFOR", json.dumps(outcome))
+
     def test_erasure_kills_the_session(self):
         # A live token would keep the "erased" account reachable as if nothing happened.
         from accounts.models import AccessToken

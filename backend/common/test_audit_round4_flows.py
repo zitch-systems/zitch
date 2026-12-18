@@ -157,10 +157,14 @@ class AccountTests(TestCase):
     def test_a_replayed_refresh_token_closes_the_access_tokens_too(self):
         account()
         first_access, first_refresh = self.sign_in()
-        second_access, _ = self.refresh(first_refresh)
-        self.assertTrue(self.alive(second_access))
+        second_access, second_refresh = self.refresh(first_refresh)
+        # The replacement goes into use, so the first one coming back is not a
+        # retry after a lost reply (which is allowed, once, from the same device).
+        third_access, _ = self.refresh(second_refresh)
+        self.assertTrue(self.alive(third_access))
         # The first refresh token is used again: two holders, so the chain closes.
         self.assertEqual(self.post("/api/token/refresh/", {"refresh_token": first_refresh})[0], 401)
+        self.assertFalse(self.alive(third_access))
         self.assertFalse(self.alive(second_access))
         self.assertFalse(self.alive(first_access))
 

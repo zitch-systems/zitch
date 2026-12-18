@@ -9,6 +9,9 @@ unchanged — there is no second path to money.
 Auth & config (environment):
   ZITCH_API_URL        Base URL, e.g. https://api.zitch.ng (default) or a dev host.
   ZITCH_ACCESS_TOKEN   A normal user access token (the same one the app uses).
+  ZITCH_DEVICE_ID      The install identifier that token was issued to. Required
+                       for a token taken from the app (those are device-bound);
+                       sent as the X-Zitch-Device header.
   ZITCH_MCP_READONLY   "1"/"true" to expose ONLY read tools (no money movement).
 
 Transfer tools require the user's transaction PIN as an argument; it is forwarded
@@ -28,6 +31,9 @@ from mcp.server.fastmcp import FastMCP
 
 API_URL = os.environ.get("ZITCH_API_URL", "https://api.zitch.ng").rstrip("/")
 TOKEN = os.environ.get("ZITCH_ACCESS_TOKEN", "")
+# App tokens are bound to the install that signed in. The API rejects a bound
+# token presented without that install's identifier, so it has to travel with it.
+DEVICE_ID = os.environ.get("ZITCH_DEVICE_ID", "").strip()[:64]
 READ_ONLY = os.environ.get("ZITCH_MCP_READONLY", "").strip().lower() in ("1", "true", "yes", "on")
 TIMEOUT = 30.0
 
@@ -36,6 +42,20 @@ mcp = FastMCP("zitch")
 
 _TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 _PRE_EXECUTION_FAILURE_CODES = frozenset({"pin_locked", "velocity", "rate_limited"})
+# HTTP 409 refusals the money endpoints return BEFORE any debit or payout: a
+# changed quote, a recipient who no longer matches the confirmed name, an RRR
+# whose amount changed, a loan refused before disbursement. Every other 409 can
+# be an in-flight duplicate of a request that is still executing (the backend's
+# code="duplicate"), so it is ambiguous, never a failure. Keep this list in step
+# with PRE_EXECUTION_CONFLICT_CODES in lib/spendOutcome.ts.
+_PRE_EXECUTION_CONFLICT_CODES = frozenset({
+    "price_changed",
+    "account_mismatch",
+    "recipient_changed",
+    "rrr_amount_changed",
+    "active_loan",
+    "bank_account_required",
+})
 _SAME_REQUEST_ID_INSTRUCTION = (
     "The payment outcome is not confirmed. Do not create a new request_id. "
     "Check transaction history first; if you retry this intended payment, reuse "
@@ -88,7 +108,13 @@ def _money_response(data: dict, status: int) -> dict:
         payload["outcome"] = "failed"
         return payload
 
-    ambiguous_status = status in _TRANSIENT_HTTP_STATUSES or status >= 500
+    # A 409 that is not a known pre-execution refusal may be the retry of a
+    # request that is still running: the first attempt can yet debit and pay
+    # out. Calling that "failed" invites a second payment under a new
+    # request_id, so it stays unknown and keeps the same-request_id instruction.
+    in_flight_conflict = status == 409 and code not in _PRE_EXECUTION_CONFLICT_CODES
+    ambiguous_status = (status in _TRANSIENT_HTTP_STATUSES or status >= 500
+                        or in_flight_conflict)
     if ambiguous_status:
         return _unknown_money_response(
             str(data.get("message") or f"Zitch returned an uncertain HTTP {status} response."),
@@ -131,6 +157,8 @@ def _call(path: str, body: dict | None = None, *, money: bool = False) -> dict:
     headers = {"Content-Type": "application/json"}
     if TOKEN:
         headers["Authorization"] = f"Bearer {TOKEN}"
+    if DEVICE_ID:
+        headers["X-Zitch-Device"] = DEVICE_ID
     try:
         with httpx.Client(timeout=TIMEOUT) as client:
             resp = client.post(f"{API_URL}{path}", json=payload, headers=headers)
@@ -154,7 +182,10 @@ def _call(path: str, body: dict | None = None, *, money: bool = False) -> dict:
             "success": False,
             "outcome": "failed" if money else "unavailable",
             "code": "unauthorized",
-            "message": "Unauthorized — ZITCH_ACCESS_TOKEN is missing or expired.",
+            "message": (
+                "Unauthorized — ZITCH_ACCESS_TOKEN is missing or expired, or it is "
+                "bound to a device and ZITCH_DEVICE_ID is unset or does not match."
+            ),
             **_http_metadata(status),
         }
     try:

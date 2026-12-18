@@ -773,6 +773,9 @@ class RefreshToken(models.Model):
     # existence is what makes a replay detectable.
     used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    # The hash of the token this one was rotated into. It is what lets a retry
+    # after a lost reply be told apart from a theft (see _retry_after_lost_reply).
+    replaced_by = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         indexes = [models.Index(fields=["user", "family"])]
@@ -851,6 +854,9 @@ class RefreshToken(models.Model):
                 return None, cls.UNKNOWN
             now = timezone.now()
             if tok.used_at is not None:
+                retried = cls._retry_after_lost_reply(tok, device_id, now)
+                if retried is not None:
+                    return retried, tok.user
                 # A second presentation of a spent token: the real client and
                 # someone else both hold this chain. End the whole family.
                 revoked = cls.revoke_family(tok.user_id, tok.family)
@@ -879,7 +885,65 @@ class RefreshToken(models.Model):
                 return None, cls.REUSED
             fresh = cls.issue(tok.user, device_id=tok.device_id,
                               family=tok.family, family_started=tok.family_started)
+            cls.objects.filter(pk=tok.pk).update(replaced_by=cls._hash(fresh.key))
         return fresh, tok.user
+
+    @classmethod
+    def _retry_grace(cls) -> timedelta:
+        return timedelta(seconds=max(0, int(getattr(
+            settings, "REFRESH_RETRY_GRACE_SECONDS", 120))))
+
+    @classmethod
+    def _retry_after_lost_reply(cls, tok, device_id, now):
+        """A new token for a client whose last refresh reply never arrived, or None.
+
+        The server rotates and commits, then the reply is lost on a bad network.
+        The app still holds the old token, so its next refresh presents a spent
+        one. That used to be read as theft: the family was revoked, the customer
+        was signed out, and a `refresh_token_reuse` line was logged for what was
+        a dropped connection.
+
+        It is treated as a retry only when all of these hold, and the caller
+        holds this row's lock:
+
+        * the token is bound to a device and the same device presents it;
+        * it was spent no longer ago than REFRESH_RETRY_GRACE_SECONDS (0 turns
+          this off);
+        * the token it was rotated into has never been presented, which is what
+          a lost reply looks like and what a thief racing the real client
+          cannot keep true for long.
+
+        The undelivered replacement is then burned without a successor of its
+        own, so it can never use this path. If anyone does hold it (the theft
+        case: the real client got its reply, and a thief replayed the old token
+        inside the window), presenting it is an ordinary replay that ends the
+        family. Theft is still detected at the real client's next refresh, as it
+        is for a thief holding the current token; it is not hidden.
+        """
+        grace = cls._retry_grace()
+        if not grace or tok.revoked_at is not None or not tok.replaced_by:
+            return None
+        if not tok.device_id or device_id is None or not same_device(
+                tok.device_id, (device_id or "").strip()[:64]):
+            return None
+        if now - tok.used_at > grace or not tok.user.is_active:
+            return None
+        if (now - tok.created > cls._idle_ttl()
+                or now - tok.family_started > cls._absolute_ttl()):
+            return None
+        replacement = (cls.objects.select_for_update()
+                       .filter(key=tok.replaced_by, user_id=tok.user_id,
+                               family=tok.family).first())
+        if (replacement is None or replacement.used_at is not None
+                or replacement.revoked_at is not None):
+            return None
+        cls.objects.filter(pk=replacement.pk).update(used_at=now)
+        fresh = cls.issue(tok.user, device_id=tok.device_id,
+                          family=tok.family, family_started=tok.family_started)
+        cls.objects.filter(pk=tok.pk).update(replaced_by=cls._hash(fresh.key))
+        log.info("refresh_retry_after_lost_reply user=%s family=%s",
+                 tok.user_id, tok.family)
+        return fresh
 
     def __str__(self):
         return f"{self.user} · {self.family[:8]}…"

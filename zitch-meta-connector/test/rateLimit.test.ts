@@ -73,6 +73,39 @@ describe('ipRateLimitMiddleware', () => {
     expect(status).not.toHaveBeenCalled();
   });
 
+  it('charges one request once even when it is mounted twice on the path', () => {
+    // index.ts runs this app-wide (in front of the OAuth router) and again in
+    // the /mcp and /rest chains. Each request must still cost one unit.
+    const limiter = new RateLimiter(60_000, 2);
+    const appWide = ipRateLimitMiddleware(limiter);
+    const perRoute = ipRateLimitMiddleware(limiter);
+
+    for (let i = 0; i < 2; i += 1) {
+      const { req, res, next, status } = fakeReqRes('10.0.0.9');
+      appWide(req, res, next);
+      perRoute(req, res, next);
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(status).not.toHaveBeenCalled();
+    }
+
+    // The budget is 2 requests, and exactly 2 have been spent.
+    const third = fakeReqRes('10.0.0.9');
+    appWide(third.req, third.res, third.next);
+    expect(third.next).not.toHaveBeenCalled();
+    expect(third.status).toHaveBeenCalledWith(429);
+  });
+
+  it('keeps separate limiters separate for the same request', () => {
+    const a = new RateLimiter(60_000, 1);
+    const b = new RateLimiter(60_000, 1);
+    const { req, res, next } = fakeReqRes('10.0.0.10');
+    ipRateLimitMiddleware(a)(req, res, next);
+    ipRateLimitMiddleware(b)(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(a.consume('10.0.0.10').allowed).toBe(false);
+    expect(b.consume('10.0.0.10').allowed).toBe(false);
+  });
+
   it('blocks with 429 once an IP is over budget, auth never having been checked', () => {
     const limiter = new RateLimiter(60_000, 1);
     const mw = ipRateLimitMiddleware(limiter);

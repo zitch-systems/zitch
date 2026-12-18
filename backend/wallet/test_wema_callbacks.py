@@ -1015,6 +1015,37 @@ class WemaVasTerminalCallbackTests(TestCase):
         self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("50000"))
         self.assertEqual(query.call_count, 1)
 
+    @patch("utility.alerts.alert")
+    @patch("utility.providers.vtu_requery", return_value={"pending": True})
+    def test_delivery_reported_after_a_refund_is_recorded_and_raised_once(self, query, alert):
+        # The purchase was refunded, then the bank says it delivered. The customer
+        # may hold both. The ledger is left alone; the row is stamped and one
+        # email goes out, where this used to log "already_Failed" and nothing else.
+        with self.captureOnCommitCallbacks(execute=True):
+            self.post_status("Failed")
+            self.post_status("Successful")
+            self.post_status("Successful")
+        self.txn.refresh_from_db()
+        self.assertEqual(self.txn.transaction_status, Transaction.FAILED)
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("50000"))
+        self.assertEqual(self.txn.meta["delivered_after_refund"]["status"], "CALLBACK_SUCCESS")
+        raised = [c for c in alert.call_args_list
+                  if c.kwargs.get("dedupe") == f"delivered-after-refund:{self.txn.reference}"]
+        self.assertEqual(len(raised), 1)
+        query.assert_not_called()
+
+    @patch("utility.alerts.alert")
+    @patch("utility.providers.vtu_requery", return_value={"pending": True})
+    def test_an_untrusted_source_cannot_record_a_delivery_after_a_refund(self, query, alert):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.post_status("Failed")
+            self.post_status("Successful", ip="8.8.8.8")
+        self.txn.refresh_from_db()
+        self.assertEqual(self.txn.transaction_status, Transaction.FAILED)
+        self.assertNotIn("delivered_after_refund", self.txn.meta)
+        self.assertEqual([c for c in alert.call_args_list
+                          if str(c.kwargs.get("dedupe", "")).startswith("delivered-after-refund:")], [])
+
     @patch("utility.providers.vtu_requery", return_value={"pending": True})
     def test_numeric_200_is_confirmed_success(self, query):
         self.post_status(200)

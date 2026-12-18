@@ -36,8 +36,6 @@
   .badge{width:64px;height:64px;border-radius:20px;background:var(--brand-50);display:flex;align-items:center;justify-content:center;margin:0 auto 18px;font-size:30px;}
   .eyebrow{font-family:var(--font-display);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--brand-700);}
   h1{font-family:var(--font-display);font-size:26px;font-weight:800;letter-spacing:-.02em;margin:10px 0 4px;}
-  .amount{font-family:var(--font-display);font-size:40px;font-weight:800;color:var(--brand-700);margin:14px 0 2px;font-variant-numeric:tabular-nums;}
-  .note{font-size:14.5px;color:var(--fg-2);margin-top:8px;line-height:1.55;}
   .how{margin-top:26px;text-align:left;border-top:1px solid var(--border-1);padding-top:20px;}
   .how h2{font-family:var(--font-display);font-size:14px;font-weight:700;margin-bottom:12px;}
   .step{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px;font-size:14px;color:var(--fg-2);line-height:1.5;}
@@ -54,9 +52,8 @@
   <div class="card">
     <div class="badge">💸</div>
     <div class="eyebrow">Payment request</div>
-    <h1 id="headline">Someone is requesting a payment</h1>
-    <div class="amount" id="amount" hidden></div>
-    <p class="note" id="note" hidden></p>
+    <!-- Fixed wording: nothing on this page is taken from the link that opened it. -->
+    <h1>Someone is requesting a payment</h1>
     <div class="how">
       <h2>How to pay</h2>
       <div class="step"><span class="n">1</span><span>Open the Zitch app (or download it below) and sign in.</span></div>
@@ -68,28 +65,5 @@
   </div>
 </div></main>
 <footer>© Zitch Technologies · <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></footer>
-<script>
-  // Personalise from the query string — every value is rendered via textContent
-  // only (never innerHTML), so a crafted link can't inject markup or script.
-  (function () {
-    var p = new URLSearchParams(location.search);
-    var to = (p.get('to') || '').slice(0, 40).trim();
-    var note = (p.get('note') || '').slice(0, 80).trim();
-    // Amount: digits only, bounded, formatted server-of-truth-free (display only).
-    var amtRaw = (p.get('amount') || '').replace(/\D/g, '').slice(0, 10);
-    var amt = amtRaw ? parseInt(amtRaw, 10) : 0;
-    if (to) document.getElementById('headline').textContent = to + ' is requesting a payment';
-    if (amt > 0) {
-      var el = document.getElementById('amount');
-      el.textContent = '₦' + amt.toLocaleString('en-NG');
-      el.hidden = false;
-    }
-    if (note) {
-      var n = document.getElementById('note');
-      n.textContent = 'For: ' + note;
-      n.hidden = false;
-    }
-  })();
-</script>
 </body>
 </html>

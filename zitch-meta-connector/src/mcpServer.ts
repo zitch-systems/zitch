@@ -13,16 +13,22 @@ import type { Config } from './config.js';
 import { withAudit } from './audit.js';
 import { MetaApiError } from './metaClient.js';
 import { redactDeep } from './redact.js';
-import { targetOf, toolsFor } from './tools/registry.js';
+import { targetOf, toolsForCaller, type ToolDefinition } from './tools/registry.js';
 import { ConfirmationError } from './tools/writes.js';
 
 export interface RequestMeta {
   keyFingerprint: string;
   authMethod?: string;
   ip: string | undefined;
+  /** Whether this caller's credential may use write tools (see auth.ts). Kept
+   * out of the audit line: it describes the credential, not the call. */
+  canWrite?: boolean;
 }
 
 export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpServer {
+  const { canWrite, ...auditMeta } = requestMeta;
+  const tools = toolsForCaller(config, canWrite);
+  const writable = tools.some((t) => t.write);
   const server = new McpServer(
     { name: 'zitch-meta-connector', version: '1.0.0' },
     {
@@ -35,7 +41,7 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
         "data) is ever reachable through this server — it only talks to Meta's Graph API. " +
         'Messages can never be sent from here, webhook subscriptions can never be changed, ' +
         'and no token-rotation or payment tools exist. ' +
-        (config.readOnly
+        (!writable
           ? 'This instance is READ-ONLY: every tool below only reads.'
           : 'This instance has CONFIG WRITES enabled: tools named create_/update_/delete_/' +
             'publish_/deprecate_ change live Meta configuration for a production banking ' +
@@ -45,7 +51,7 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
     },
   );
 
-  for (const tool of toolsFor(config)) {
+  for (const tool of tools) {
     server.registerTool(
       tool.name,
       {
@@ -53,33 +59,48 @@ export function buildMcpServer(config: Config, requestMeta: RequestMeta): McpSer
         description: tool.description,
         inputSchema: tool.schema.shape,
       },
-      async (rawArgs: unknown) => {
-        const rawInput = (rawArgs ?? {}) as Record<string, unknown>;
-        return withAudit(
-          {
-            tool: tool.name,
-            ...requestMeta,
-            ...(tool.write ? { write: true, target: targetOf(rawInput) } : {}),
-          },
-          async () => {
-          try {
-            const input = tool.schema.parse(rawArgs ?? {});
-            const result = await tool.handler(config, input);
-            return {
-              content: [{ type: 'text' as const, text: JSON.stringify(redactDeep(result), null, 2) }],
-            };
-          } catch (err) {
-            return {
-              isError: true,
-              content: [{ type: 'text' as const, text: safeErrorMessage(err) }],
-            };
-          }
-        });
-      },
+      (rawArgs: unknown) => callTool(config, tool, rawArgs, auditMeta),
     );
   }
 
   return server;
+}
+
+/** Runs one tool call and shapes the MCP result.
+ *
+ * The catch sits OUTSIDE withAudit on purpose. withAudit decides the logged
+ * outcome from whether its callback throws, so an error caught inside it was
+ * recorded as `outcome: "success"`: a write Meta rejected, a refused
+ * confirmation and an expired Meta token all read in the audit log as changes
+ * that happened. rest.ts has always let the error escape first; this matches it. */
+export async function callTool(
+  config: Config,
+  tool: ToolDefinition,
+  rawArgs: unknown,
+  requestMeta: Omit<RequestMeta, 'canWrite'>,
+) {
+  const rawInput = (rawArgs ?? {}) as Record<string, unknown>;
+  try {
+    const result = await withAudit(
+      {
+        tool: tool.name,
+        ...requestMeta,
+        ...(tool.write ? { write: true, target: targetOf(rawInput) } : {}),
+      },
+      async () => {
+        const input = tool.schema.parse(rawArgs ?? {});
+        return tool.handler(config, input);
+      },
+    );
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(redactDeep(result), null, 2) }],
+    };
+  } catch (err) {
+    return {
+      isError: true,
+      content: [{ type: 'text' as const, text: safeErrorMessage(err) }],
+    };
+  }
 }
 
 /** Never lets a raw exception (which could include stack traces, internal

@@ -854,7 +854,12 @@ def require_user(view):
         # that performed authentication.  Passing an empty value is deliberate: a
         # caller cannot bypass the binding by stripping the header.
         device_id = (request.headers.get("X-Zitch-Device") or "").strip()[:64]
-        user = AccessToken.resolve(resolve_token(request), device_id=device_id)
+        # App scope only. A staff console token is never bound to a device and
+        # is issued to a browser; resolved here it acted as that staff member's
+        # own customer account on every customer endpoint, with the device
+        # binding above skipped. The staff surfaces already refuse app tokens.
+        user = AccessToken.resolve(resolve_token(request), required_scope=AccessToken.APP,
+                                   device_id=device_id)
         if user is None:
             return fail("Invalid or expired session", status=401)
         request.user_obj = user

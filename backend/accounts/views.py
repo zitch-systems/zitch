@@ -25,6 +25,8 @@ from common.ratelimit import (
     client_ip,
     login_locked,
     note_login_failure,
+    note_operator_login_failure,
+    operator_login_locked,
     ratelimit,
 )
 
@@ -457,7 +459,13 @@ def signin(request):
     # phone also counts against the email and username, so knowing all three
     # buys no extra guesses (each had its own 8 per window).
     account_idents = _account_login_identifiers(user) if user is not None else set()
-    if any(login_locked("user", i, settings.USER_LOGIN_MAX_FAILS) for i in account_idents):
+    # A staff account's password is the same one the operator sign-in forms
+    # check, so a guess here is a guess there: it shares their counter. Without
+    # this, the customer form was eight more tries at an operator's password
+    # after the operator forms had locked. Read and counted, never cleared: a
+    # sign-in here proves the password only, not the second factor.
+    if (any(login_locked("user", i, settings.USER_LOGIN_MAX_FAILS) for i in account_idents)
+            or operator_login_locked(user)):
         log.warning("signin_locked ident=%r ip=%s", mask_pii(ident), client_ip(request))
         return fail("Too many failed attempts. Please wait before trying again.", status=429)
     if user is None:
@@ -467,6 +475,7 @@ def signin(request):
         # the logs (the per-IP rate limiter caps it; this makes it observable).
         for bucket in {ident} | account_idents:
             note_login_failure("user", bucket, settings.USER_LOGIN_LOCKOUT_SECONDS)
+        note_operator_login_failure(user)
         log.warning("signin_failed ident=%r ip=%s", mask_pii(ident), client_ip(request))
         return fail("Incorrect details", status=401)
 
@@ -1003,7 +1012,8 @@ def _session_password_check(request, user, password: str):
     and counts every identifier the sign-in form finds this account by.
     """
     identifiers = _account_login_identifiers(user)
-    if any(login_locked("user", ident, settings.USER_LOGIN_MAX_FAILS) for ident in identifiers):
+    if (any(login_locked("user", ident, settings.USER_LOGIN_MAX_FAILS) for ident in identifiers)
+            or operator_login_locked(user)):
         log.warning("session_password_locked user=%s ip=%s", user.pk, client_ip(request))
         return False, fail("Too many failed attempts. Please wait before trying again.", status=429)
     if password and user.check_password(password):
@@ -1011,6 +1021,8 @@ def _session_password_check(request, user, password: str):
     if password:
         for ident in identifiers:
             note_login_failure("user", ident, settings.USER_LOGIN_LOCKOUT_SECONDS)
+        # A staff account's password is also its operator password (see signin).
+        note_operator_login_failure(user)
         log.warning("session_password_failed user=%s ip=%s", user.pk, client_ip(request))
     return False, None
 

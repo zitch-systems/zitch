@@ -103,6 +103,7 @@ app.post('/mcp', ...authenticated, async (req, res) => {
     keyFingerprint: (res.locals.keyFingerprint as string | undefined) ?? '(none)',
     authMethod: res.locals.authMethod as string | undefined,
     ip: req.ip,
+    canWrite: res.locals.canWrite === true,
   };
   const server = buildMcpServer(config, requestMeta);
   try {

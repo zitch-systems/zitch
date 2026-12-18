@@ -259,6 +259,11 @@ ERASE_FIELDS = ("first_name", "last_name", "email", "phone", "address", "avatar"
                 "bvn_last4", "nin_last4", "id_document_type")
 
 
+# Written over an identity hash on a row that is kept for the bank's reference. Not
+# a hash of anything: no BVN or NIN can be made to match it.
+ERASED_HASH = "erased"
+
+
 class ErasureBlocked(Exception):
     """The subject still has money or obligations on the platform, so erasing them now
     would strand it: the account is deactivated and the identifiers needed to return the
@@ -335,9 +340,13 @@ def _erase_user_data(user, *, actor=None, note=""):
     Returns the outcome dict that is stored on the DataSubjectRequest — the artifact an
     examiner or the data subject actually asks for.
     """
-    from accounts.models import AccessToken, OperatorTotp
+    from accounts.models import (AccessToken, IdentityProof, KnownDevice, LoginChallenge,
+                                 OperatorTotp, PremblyFaceSession, PushDevice, RefreshToken)
     from banklink.models import LinkedBankAccount
-    from whatsapp.models import WhatsAppLink
+    from transfers.models import Beneficiary
+    from wallet.models import WemaFaceSession, WemaProvisioningAttempt
+    from whatsapp.models import (BroadcastRecipient, ConversationState, PendingAction,
+                                 ScanSession, WaMessageLog, WaOnboarding, WhatsAppLink)
     from whatsapp.ops import record_audit
 
     # Refuse before touching anything: an erasure that strands a balance or a debt is
@@ -364,24 +373,89 @@ def _erase_user_data(user, *, actor=None, note=""):
     user.transaction_pin = ""
     user.save()
 
+    # The same BVN/NIN hash is also written wherever a verification ran. Clearing it
+    # on the user row alone left it in four other tables, next to the last four
+    # digits and the legal name the provider returned, while this record said the
+    # hashes were cleared. The proof rows go; what they prove that names nobody (which
+    # check, through whom, the provider's own reference, the date) moves into the
+    # outcome. Rows the bank issued a reference for are kept without the hash.
+    verifications = [
+        {"type": proof.identity_type, "source": proof.source,
+         "provider_reference": proof.provider_reference,
+         "verified_on": proof.created.date().isoformat()}
+        for proof in IdentityProof.objects.filter(user=user).order_by("created")
+    ]
+    proofs = IdentityProof.objects.filter(user=user).delete()[0]
+    challenges = LoginChallenge.objects.filter(user=user).delete()[0]
+    face_checks = PremblyFaceSession.objects.filter(user=user).delete()[0]
+    bank_face = WemaFaceSession.objects.filter(user=user).update(identity_hash=ERASED_HASH)
+    bank_requests = WemaProvisioningAttempt.objects.filter(user=user).update(
+        identity_hash=ERASED_HASH, identity_last4="")
+
     # Credentials and channel links cannot survive an erasure: a live session or an
     # active WhatsApp link would keep the account reachable as if nothing happened.
+    # A refresh token is a session, and a push token still reaches the person's phone.
     tokens = AccessToken.objects.filter(user=user).delete()[0]
+    refresh = RefreshToken.objects.filter(user=user).delete()[0]
+    push = PushDevice.objects.filter(user=user).delete()[0]
+    devices = KnownDevice.objects.filter(user=user).delete()[0]
+    wa_numbers = sorted({number for number in WhatsAppLink.objects.filter(user=user)
+                         .values_list("wa_msisdn", flat=True) if number})
     links = WhatsAppLink.objects.filter(user=user).delete()[0]
+    # Chat state is keyed by the WhatsApp number, the identifier just cleared above.
+    chat_state = (PendingAction.objects.filter(user=user).delete()[0]
+                  + ScanSession.objects.filter(user=user).delete()[0])
+    if wa_numbers:
+        chat_state += ConversationState.objects.filter(msisdn__in=wa_numbers).delete()[0]
+        chat_state += WaOnboarding.objects.filter(msisdn__in=wa_numbers).delete()[0]
     banks = LinkedBankAccount.objects.filter(user=user).delete()[0]
+    recipients = Beneficiary.objects.filter(user=user).delete()[0]
     OperatorTotp.objects.filter(user=user).delete()
+
+    # Counted, not assumed: this line is what the record is read for.
+    hash_copies = (
+        IdentityProof.objects.filter(user=user).count()
+        + PremblyFaceSession.objects.filter(user=user).count()
+        + WemaFaceSession.objects.filter(user=user).exclude(identity_hash=ERASED_HASH).count()
+        + WemaProvisioningAttempt.objects.filter(user=user)
+        .exclude(identity_hash=ERASED_HASH).count())
+    retained = {
+        "ledger_transactions": "retained — 5+ year AML record-keeping commitment",
+        "audit_log": "retained — immutable by design",
+        "aml_cases": "retained — regulatory record",
+        "bank_account": "retained — the account number and account name issued by the "
+                        "bank, part of the financial record",
+    }
+    if bank_face or bank_requests:
+        retained["bank_verification_references"] = (
+            "retained without the identity hash — the bank's own reference for each check")
+    # Said, not left out: these two tables are keyed by the number itself, so the
+    # number is still in them. Whether they fall under the retention commitment
+    # is a decision for the data protection officer, not for this function.
+    messages = WaMessageLog.objects.filter(msisdn__in=wa_numbers).count() if wa_numbers else 0
+    if messages:
+        retained["whatsapp_message_log"] = (
+            f"retained with the WhatsApp number — {messages} message(s), the record of "
+            "the customer's instructions; review against the retention policy")
+    receipts = BroadcastRecipient.objects.filter(user=user).count()
+    if receipts:
+        retained["whatsapp_broadcast_receipts"] = (
+            f"retained with the WhatsApp number — {receipts} delivery record(s); "
+            "review against the retention policy")
 
     outcome = {
         "pseudonym": pseudonym,
         "cleared_fields": sorted(cleared),
-        "verification_hashes_cleared": True,
-        "deleted": {"access_tokens": tokens, "whatsapp_links": links,
-                    "linked_banks": banks},
-        "retained": {
-            "ledger_transactions": "retained — 5+ year AML record-keeping commitment",
-            "audit_log": "retained — immutable by design",
-            "aml_cases": "retained — regulatory record",
-        },
+        "verification_hashes_cleared": hash_copies == 0,
+        "identity_verifications": verifications,
+        "deleted": {"access_tokens": tokens, "refresh_tokens": refresh,
+                    "sign_in_challenges": challenges, "push_devices": push,
+                    "known_devices": devices, "identity_proofs": proofs,
+                    "face_check_sessions": face_checks, "whatsapp_links": links,
+                    "whatsapp_chat_state": chat_state, "linked_banks": banks,
+                    "saved_recipients": recipients},
+        "scrubbed": {"bank_face_sessions": bank_face, "bank_account_requests": bank_requests},
+        "retained": retained,
         "note": note,
     }
     record_audit("dsr.erased", actor=actor, target=pseudonym, after=outcome)

@@ -70,6 +70,44 @@ describe('getDeviceId', () => {
     store.getItemAsync.mockRejectedValue(new Error('keychain locked'));
     expect(await getDeviceId()).toMatch(/^eph-/);
   });
+
+  describe('after a failed keychain read', () => {
+    beforeEach(() => jest.useFakeTimers({ now: 1_700_000_000_000 }));
+    afterEach(() => jest.useRealTimers());
+
+    it('goes back to the real id once the keychain answers', async () => {
+      // The session is bound to the stored id. A stand-in kept for the whole
+      // run made every later request, and the refresh, look like another
+      // device: one failed read signed the customer out.
+      store.getItemAsync.mockRejectedValueOnce(new Error('keychain locked'));
+      store.getItemAsync.mockResolvedValue('existing-id');
+      expect(await getDeviceId()).toMatch(/^eph-/);
+      jest.advanceTimersByTime(2001);
+      expect(await getDeviceId()).toBe('existing-id');
+      expect(await getDeviceId()).toBe('existing-id');
+      expect(store.getItemAsync).toHaveBeenCalledTimes(2);
+      expect(store.setItemAsync).not.toHaveBeenCalled();
+    });
+
+    it('keeps one stand-in, and does not ask the keychain on every request, while it is down', async () => {
+      store.getItemAsync.mockRejectedValue(new Error('keychain locked'));
+      const first = await getDeviceId();
+      expect(await getDeviceId()).toBe(first);
+      expect(await getDeviceId()).toBe(first);
+      expect(store.getItemAsync).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(2001);
+      expect(await getDeviceId()).toBe(first);
+      expect(store.getItemAsync).toHaveBeenCalledTimes(2);
+    });
+
+    it('never stores the stand-in as the install id', async () => {
+      store.getItemAsync.mockRejectedValue(new Error('keychain locked'));
+      await getDeviceId();
+      jest.advanceTimersByTime(2001);
+      await getDeviceId();
+      expect(store.setItemAsync).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('getDeviceSignals', () => {

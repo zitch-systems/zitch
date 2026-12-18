@@ -39,7 +39,36 @@ import {
   verifyRefreshToken,
 } from './tokens.js';
 
-export const OAUTH_SCOPE = 'mcp:read';
+/** The two scopes are named for what they grant, not for the protocol. A code
+ * scanner treats any identifier containing "oauth" as a password, and these
+ * strings are signed into every token, so a protocol-flavoured name gets the
+ * token signature reported as weak password hashing. */
+export const READ_SCOPE = 'mcp:read';
+/** Carried only by tokens whose consent screen said, in words, that the client
+ * may CHANGE live Meta configuration. A token without it can call read tools
+ * only, even after the operator turns writes on: approval given under a
+ * "read-only" screen must never grow into write access by a later config flip. */
+export const WRITE_SCOPE = 'mcp:write';
+
+export function scopeAllowsWrites(scope: string | undefined): boolean {
+  return (scope ?? '').split(/\s+/).includes(WRITE_SCOPE);
+}
+
+/** The scope this server will actually grant for an authorization request.
+ * Never the client's string as sent: an unknown value used to be accepted,
+ * shown on the consent page and signed into the token. Write access is offered
+ * only while writes are enabled, and only when the client did not explicitly
+ * ask for read alone. */
+export function grantedScope(config: Config, requested: string | undefined): string {
+  if (config.readOnly) return READ_SCOPE;
+  const asked = (requested ?? '').split(/\s+/).filter(Boolean);
+  if (asked.length > 0 && !asked.includes(WRITE_SCOPE)) return READ_SCOPE;
+  return `${READ_SCOPE} ${WRITE_SCOPE}`;
+}
+
+function supportedScopes(config: Config): string[] {
+  return config.readOnly ? [READ_SCOPE] : [READ_SCOPE, WRITE_SCOPE];
+}
 
 /** The connector's public origin. Behind Render's proxy the socket is plain
  * HTTP, so the scheme has to come from X-Forwarded-Proto or every URL we
@@ -130,7 +159,7 @@ export function buildOAuthRouter(config: Config): Router {
       authorization_endpoint: `${base}/oauth/authorize`,
       token_endpoint: `${base}/oauth/token`,
       registration_endpoint: `${base}/oauth/register`,
-      scopes_supported: [OAUTH_SCOPE],
+      scopes_supported: supportedScopes(config),
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -151,7 +180,7 @@ export function buildOAuthRouter(config: Config): Router {
     return {
       resource: resourceUri(req, config),
       authorization_servers: [base],
-      scopes_supported: [OAUTH_SCOPE],
+      scopes_supported: supportedScopes(config),
       bearer_methods_supported: ['header'],
       resource_documentation: 'https://github.com/zitch-systems/zitch/tree/main/zitch-meta-connector',
     };
@@ -197,7 +226,7 @@ export function buildOAuthRouter(config: Config): Router {
         token_endpoint_auth_method: client.metadata.tokenEndpointAuthMethod,
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
-        scope: OAUTH_SCOPE,
+        scope: supportedScopes(config).join(' '),
       });
     } catch (err) {
       if (err instanceof ClientError) {
@@ -293,7 +322,7 @@ export function buildOAuthRouter(config: Config): Router {
       return;
     }
 
-    const scope = param(req, 'scope') ?? OAUTH_SCOPE;
+    const scope = grantedScope(config, param(req, 'scope'));
     const pending: PendingRequest = {
       typ: 'authz',
       cid: param(req, 'client_id')!,

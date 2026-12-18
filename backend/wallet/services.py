@@ -464,6 +464,10 @@ def refund(txn: Transaction) -> bool:
     current = Transaction.objects.select_for_update().select_related("user").get(pk=txn.pk)
     if current.transaction_status != Transaction.PENDING:
         return False
+    if _active_reversal_quarantine(current):
+        # The same hold settle_or_refund and reverse_transfer honour: a payout whose
+        # bank return is under review must not be refunded a second way.
+        return False
     wallet = Wallet.objects.select_for_update().get(user=current.user)
     wallet.balance += current.amount
     wallet.save(update_fields=["balance", "updated"])
@@ -508,6 +512,8 @@ def settle_or_refund(txn: Transaction, result: dict) -> str:
             # retry key non-terminal until two operators classify it.
             _hold_provider_success_after_refund_locked(txn)
             return "quarantined"
+        if result.get("success"):
+            _note_delivery_after_refund_locked(txn, result)
         return "failed"
 
     meta = dict(txn.meta or {})
@@ -553,6 +559,50 @@ def settle_or_refund(txn: Transaction, result: dict) -> str:
     _release_bill_funding(txn)
     _follow_transfer_fee(txn)
     return "failed"
+
+
+def _note_delivery_after_refund_locked(txn: Transaction, result: dict) -> None:
+    """Record a provider reporting delivery of a purchase the ledger already refunded.
+
+    The provider call runs with no lock held, so a failure (a callback, a refusal,
+    a requery) can refund the row before a success for the same reference arrives.
+    The customer then holds the airtime, data or bill payment and the refund. A
+    bank payout in that position is quarantined for two operators (above). A
+    purchase left no trace at all: this function answered "failed" and the bank's
+    callback logged "already_Failed".
+
+    The ledger is not moved here. Taking the money back is an operator's decision,
+    made against the provider's own record. The row is stamped once, under the lock
+    ``settle_or_refund`` already holds, and the operator is emailed the reference.
+    """
+    meta = dict(txn.meta or {})
+    if meta.get("delivered_after_refund"):
+        return
+    provider_status = str(result.get("status") or "")[:64]
+    meta["delivered_after_refund"] = {
+        "at": timezone.now().isoformat(),
+        "status": provider_status,
+        "provider_reference": str(result.get("reference") or "")[:64],
+    }
+    txn.meta = meta
+    txn.save(update_fields=["meta"])
+    reference, service, amount = txn.reference, txn.service, str(txn.amount)
+    log.error("purchase_delivered_after_refund reference=%s status=%s", reference,
+              provider_status)
+
+    def _tell_operator():
+        from utility.alerts import alert
+
+        alert("A purchase was reported delivered after it had been refunded",
+              level="error", reference=reference, service=service, amount=amount,
+              provider_status=provider_status or "(none)",
+              next_step=("The customer may hold both the purchase and the refund. "
+                         "Confirm the delivery with the provider by this reference "
+                         "before correcting the wallet. Nothing was changed "
+                         "automatically."),
+              dedupe=f"delivered-after-refund:{reference}")
+
+    db_transaction.on_commit(_tell_operator, robust=True)
 
 
 def _release_bill_funding(txn):
@@ -1260,7 +1310,7 @@ def pending_card_fundings(cutoff):
 
 
 @db_transaction.atomic
-def reverse_transfer(reference: str, *, only_if_pending: bool = False) -> Transaction | None:
+def reverse_transfer(reference: str, *, only_if_pending: bool) -> Transaction | None:
     """Refund a settled outbound transfer the provider later failed/reversed.
 
     Bank payouts are settled optimistically on send, so the disbursement webhook
@@ -1274,6 +1324,9 @@ def reverse_transfer(reference: str, *, only_if_pending: bool = False) -> Transa
     success callback may have settled the row; refunding it then would pay the
     customer back for money that did reach the recipient. Such a row is left as
     it is and logged for review instead.
+
+    The argument has no default on purpose. With ``False`` this refunds a payout
+    already marked Successful, so every caller has to say which it means.
     """
     txn = (
         Transaction.objects.select_for_update()

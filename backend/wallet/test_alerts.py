@@ -182,7 +182,7 @@ class TransactionAlertTests(TestCase):
 
         with patch("utility.providers.send_email") as email:
             with self.captureOnCommitCallbacks(execute=True):
-                reverse_transfer(txn.reference)
+                reverse_transfer(txn.reference, only_if_pending=False)
         email.assert_called_once()
         self.assertIn("Reversal", email.call_args[0][1])
         self.assertIn("returned to your Zitch account", email.call_args[0][2])
@@ -364,7 +364,7 @@ class WhatsAppChannelAlertTests(TestCase):
         with patch("utility.providers.send_email") as email, \
              patch("whatsapp.router.reply") as wa_reply:
             with self.captureOnCommitCallbacks(execute=True):
-                reverse_transfer(txn.reference)
+                reverse_transfer(txn.reference, only_if_pending=False)
         email.assert_called_once()
         wa_reply.assert_called_once()
         self.assertIn("Reversal", wa_reply.call_args[0][1])
@@ -395,7 +395,7 @@ class WhatsAppChannelAlertTests(TestCase):
              patch("whatsapp.router.reply",
                    return_value={"success": True, "message_id": "wamid.reversal"}) as wa_reply:
             with self.captureOnCommitCallbacks(execute=True):
-                reverse_transfer(txn.reference)
+                reverse_transfer(txn.reference, only_if_pending=False)
 
         wa_reply.assert_called_once()
         self.assertIn("Reversal", wa_reply.call_args[0][1])

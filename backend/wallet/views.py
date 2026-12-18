@@ -1668,6 +1668,7 @@ def fund_initialize(request):
 
 
 @api
+@ratelimit("fund_verify", limit=30, window=60)
 @require_user
 def fund_verify(request):
     """POST /api/fund/verify/ {access_token, reference}
@@ -2152,7 +2153,18 @@ def resolve_recipient(request):
         return fail("No Zitch user found with that detail", status=404)
     if recipient.id == request.user_obj.id:
         return fail("You can't send money to yourself", status=400)
-    name = (recipient.get_full_name() or recipient.phone or "Zitch user").strip()
+    # The recipient's phone goes back only to a caller who already typed it. A
+    # lookup by email or @tag used to return the full number, so any signed-in
+    # customer could turn a list of email addresses into names and phone numbers.
+    from common.phones import normalize_nigerian_mobile
+
+    typed = str(request.data.get("identifier") or "").strip().lstrip("@")
+    own_phone = recipient.phone or ""
+    typed_the_phone = bool(own_phone) and own_phone in (
+        typed, normalize_nigerian_mobile(typed) or typed)
+    shown_phone = own_phone if typed_the_phone else (
+        f"•••••••{own_phone[-4:]}" if len(own_phone) >= 4 else "")
+    name = (recipient.get_full_name() or shown_phone or "Zitch user").strip()
     # The client uses this opaque, immutable identity only to bind a durable
     # idempotency attempt to the resolved recipient. Phone/email/username are
     # mutable aliases and two aliases for the same customer must not mint two
@@ -2163,7 +2175,7 @@ def resolve_recipient(request):
     return ok(
         success=True,
         name=name,
-        phone=recipient.phone or "",
+        phone=shown_phone,
         recipient_key=recipient_key,
     )
 

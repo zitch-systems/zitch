@@ -314,6 +314,11 @@ ADMIN_TOKEN_TTL_HOURS = int(os.environ.get("ADMIN_TOKEN_TTL_HOURS", "2"))
 # it has been, so a session cannot outlive its credential indefinitely.
 REFRESH_TOKEN_TTL_DAYS = int(os.environ.get("REFRESH_TOKEN_TTL_DAYS", "30"))
 REFRESH_ABSOLUTE_DAYS = int(os.environ.get("REFRESH_ABSOLUTE_DAYS", "90"))
+# How long after a refresh the SAME device may present the token it just spent
+# and be given a new one, provided the replacement was never used. That is a
+# reply lost on a bad network, which used to sign the customer out as a theft.
+# 0 turns the allowance off. See accounts.RefreshToken._retry_after_lost_reply.
+REFRESH_RETRY_GRACE_SECONDS = int(os.environ.get("REFRESH_RETRY_GRACE_SECONDS", "120"))
 
 # Manual wallet credit guardrails (admin_api.wallet_credit). A single manual
 # credit can't exceed ADMIN_MAX_MANUAL_CREDIT, and one operator's manual credits

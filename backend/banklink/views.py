@@ -21,6 +21,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, fail, id_field, ok, parse_amount, require_user, spend_key
 from common.http import fail as _fail
+from common.ratelimit import ratelimit
 from utility import mono
 from wallet.models import FundingIntent, Transaction
 from wallet.services import make_reference, settle_funding
@@ -384,6 +385,7 @@ def _serialize(a: LinkedBankAccount) -> dict:
 
 
 @api
+@ratelimit("banklink_connect_init", limit=20, window=60)
 @require_user
 def connect_init(request):
     """POST /api/banklink/connect-init/ {access_token, redirect_url}
@@ -420,6 +422,7 @@ def connect_init(request):
 
 
 @api
+@ratelimit("banklink_connect", limit=20, window=60)
 @require_user
 def connect(request):
     """POST /api/banklink/connect/ {access_token, code, state}
@@ -481,6 +484,7 @@ def list_accounts(request):
 
 
 @api
+@ratelimit("banklink_refresh", limit=20, window=60)
 @require_user
 def refresh(request):
     """POST /api/banklink/refresh/ {access_token, linked_id} -> {success, account}
@@ -511,6 +515,7 @@ def unlink(request):
 
 
 @api
+@ratelimit("banklink_fund", limit=12, window=60)
 @require_user
 def fund(request):
     """POST /api/banklink/fund/ {access_token, linked_id, amount, idempotency_key}

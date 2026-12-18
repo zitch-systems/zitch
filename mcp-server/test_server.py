@@ -140,6 +140,75 @@ class CallOutcomeTests(unittest.TestCase):
         self.assertTrue(pending["retry_with_same_request_id"])
         self.assertEqual(succeeded["outcome"], "success")
 
+    def test_in_flight_duplicate_409_is_unknown_not_failed(self):
+        # The transfer views answer 409 code="duplicate" when a retry lands while
+        # the first attempt is still executing. That attempt can still pay out, so
+        # the caller must keep its request_id rather than start a second payment.
+        result = self.call(_Response(409, {
+            "success": False,
+            "code": "duplicate",
+            "duplicate": True,
+            "message": "This transfer was already submitted. Check your transaction history.",
+        }))
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["outcome"], "unknown")
+        self.assertTrue(result["unknown"])
+        self.assertEqual(result["http_status"], 409)
+        self.assertTrue(result["retry_with_same_request_id"])
+        self.assertIn("Do not create a new request_id", result["retry_instruction"])
+
+        # A 409 with no code at all ("Duplicate request") is just as ambiguous.
+        bare = self.call(_Response(409, {"success": False, "message": "Duplicate request"}))
+        self.assertEqual(bare["outcome"], "unknown")
+        self.assertTrue(bare["retry_with_same_request_id"])
+
+    def test_pre_execution_409_refusals_stay_definitive(self):
+        for code in ("price_changed", "account_mismatch", "recipient_changed",
+                     "rrr_amount_changed", "active_loan", "bank_account_required"):
+            with self.subTest(code=code):
+                result = self.call(_Response(409, {"success": False, "code": code,
+                                                   "message": "Refused before execution"}))
+                self.assertEqual(result["outcome"], "failed")
+                self.assertNotIn("unknown", result)
+                self.assertNotIn("retry_with_same_request_id", result)
+
+    def test_conflict_codes_match_the_app_contract(self):
+        # lib/spendOutcome.ts is the reference for which 409s are safe to call
+        # failed; a code added there and not here would be reported as unknown
+        # (safe), but one added here and not there could cause a double payment.
+        import pathlib
+        import re
+
+        source = (pathlib.Path(__file__).resolve().parent.parent / "lib" / "spendOutcome.ts").read_text()
+        block = re.search(r"PRE_EXECUTION_CONFLICT_CODES = new Set\(\[(.*?)\]\)", source, re.S)
+        self.assertIsNotNone(block)
+        app_codes = set(re.findall(r"^\s*'([a-z_]+)',", block.group(1), re.M))
+        self.assertEqual(set(server._PRE_EXECUTION_CONFLICT_CODES), app_codes)
+
+    def test_device_id_is_sent_with_the_bound_token(self):
+        seen = {}
+
+        class _Capturing(_Client):
+            def post(self, *_args, **kwargs):
+                seen.update(kwargs.get("headers") or {})
+                return self.response
+
+        client = _Capturing(response=_Response(200, {"success": True}))
+        with patch.object(server.httpx, "Client", return_value=client, create=True), \
+                patch.object(server, "TOKEN", "tok"), \
+                patch.object(server, "DEVICE_ID", "install-123"):
+            server._call("/api/wallet/", {}, money=False)
+        self.assertEqual(seen.get("X-Zitch-Device"), "install-123")
+        self.assertEqual(seen.get("Authorization"), "Bearer tok")
+
+        seen.clear()
+        with patch.object(server.httpx, "Client", return_value=client, create=True), \
+                patch.object(server, "TOKEN", "tok"), \
+                patch.object(server, "DEVICE_ID", ""):
+            server._call("/api/wallet/", {}, money=False)
+        self.assertNotIn("X-Zitch-Device", seen)
+
     def test_unauthorized_money_call_is_definitive_and_preserves_status(self):
         result = self.call(_Response(401, invalid_json=True))
 

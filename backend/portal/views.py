@@ -56,7 +56,10 @@ def login(request):
     accounts are visible.
     """
     from common.http import mask_pii
-    from common.ratelimit import clear_login_failures, login_locked, note_login_failure
+    from common.ratelimit import (
+        clear_login_failures, clear_operator_login_failures, login_locked, note_login_failure,
+        note_operator_login_failure, operator_login_locked,
+    )
 
     # text_field: a JSON number here raised, and it raised only when no account
     # matched, so a 500 against a 401 told a caller whether the account existed.
@@ -78,8 +81,11 @@ def login(request):
     def note_failure():
         for value in idents:
             note_login_failure("ops", value)
+        # And once against the account itself, on the counter the Django admin,
+        # the admin API and the customer sign-in share with this form.
+        note_operator_login_failure(user)
 
-    if any(login_locked("ops", value) for value in idents):
+    if any(login_locked("ops", value) for value in idents) or operator_login_locked(user):
         record_audit("ops.login_locked", target=mask_pii(ident), actor_type="system")
         return fail("Too many failed attempts. Try again later.", status=429, code="locked")
     if user is None:
@@ -108,6 +114,7 @@ def login(request):
         return mfa_error
     for value in idents:
         clear_login_failures("ops", value)
+    clear_operator_login_failures(user)
     # Admin-scoped, short-lived token so it never resolves on the mobile surface.
     token = AccessToken.issue(user, scope=AccessToken.ADMIN)
     record_audit("ops.login", actor=user, target=user.username)
@@ -642,7 +649,13 @@ def card_action(request):
     # Freeze/unfreeze at the ISSUER first, exactly like the user-facing
     # cards.toggle_freeze. Flipping only our DB row left the real card active at
     # the issuer — an admin fraud-freeze that didn't actually stop the card.
-    result = card_set_status(card.card_token, active=going_active)
+    # ...and at the issuer that CREATED this card, with its masked PAN, as the
+    # customer path does. See admin_api.views._staff_card_status.
+    from admin_api.views import _staff_card_status
+
+    refusal, result = _staff_card_status(card, card_set_status, active=going_active)
+    if refusal is not None:
+        return refusal
     if not result.get("success"):
         return fail(result.get("message", "Could not update card"), status=502)
     before = {"status": card.status}
@@ -928,6 +941,10 @@ def ai_config_save(request):
         err = llm.base_url_error(base_url)
         if err:
             return fail(err)
+    else:
+        # ...so nothing supplied for them is kept. Stored unvalidated, it used to
+        # replace the provider's own URL (llm.active_config).
+        base_url = ""
     if not model:
         return fail("Choose a model")
 

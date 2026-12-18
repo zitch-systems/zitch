@@ -6,6 +6,7 @@ the server-side RBAC matrix and append to the immutable AuditLog. The portal is
 served same-origin from `/portal/`, so these are plain bearer-token JSON calls
 (no cookies / CSRF).
 """
+import logging
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -19,6 +20,8 @@ from common.http import fail, ok, parse_json_object, resolve_token, text_field
 from common.ratelimit import ratelimit
 
 from .auth import ROLES, staff_endpoint, staff_role, audit, CAN
+
+log = logging.getLogger("zitch")
 
 # Capabilities surfaced to the portal so its UI can gate consistently with the
 # server (the server remains the real gate via @staff_endpoint perm=...).
@@ -386,7 +389,10 @@ def login(request):
 
     from accounts.models import AccessToken, User
     from common.http import mask_pii
-    from common.ratelimit import clear_login_failures, login_locked, note_login_failure
+    from common.ratelimit import (
+        clear_login_failures, clear_operator_login_failures, login_locked, note_login_failure,
+        note_operator_login_failure, operator_login_locked,
+    )
     from whatsapp.ops import record_audit
 
     # text_field, not .get(): a JSON number or object here raised on .strip() /
@@ -403,10 +409,17 @@ def login(request):
     from accounts.models import user_by_unique_email
 
     user = User.objects.filter(username__iexact=ident).first() or user_by_unique_email(ident)
+    # The allowance above is per identifier typed, so the username and the email
+    # each had their own, and the other operator sign-in forms theirs. A staff
+    # account also has one counter shared by all of them.
+    if operator_login_locked(user):
+        record_audit("admin.login_locked", target=mask_pii(ident), actor_type="system")
+        return fail("Too many failed attempts. Try again later.", status=429, code="locked")
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
     if user is None or not user.check_password(password):
         note_login_failure("admin", ident)
+        note_operator_login_failure(user)
         # Log the masked identifier only — never the raw email/phone, so the
         # audit trail can't be harvested as a plaintext account list.
         record_audit("admin.login_failed", target=mask_pii(ident), actor_type="system")
@@ -424,9 +437,11 @@ def login(request):
     mfa_error = _mfa_login_error(user, text_field(data, "code") or text_field(data, "mfa_code"))
     if mfa_error is not None:
         note_login_failure("admin", ident)
+        note_operator_login_failure(user)
         record_audit("admin.login_mfa_failed", target=mask_pii(ident), actor_type="system")
         return mfa_error
     clear_login_failures("admin", ident)
+    clear_operator_login_failures(user)
     # Admin-scoped, short-lived token (ADMIN_TOKEN_TTL_HOURS): it resolves only on
     # staff endpoints and never on the mobile app surface.
     token = AccessToken.issue(user, scope=AccessToken.ADMIN)
@@ -747,6 +762,38 @@ def txn_flag(request):
     return ok(success=True, ref=ref, flagged=flagged, status=display)
 
 
+def _staff_card_status(card, card_set_status, *, active: bool):
+    """Change a card's status at the backend that ISSUED it.
+
+    Returns ``(refusal, result)``: a response to send back as it is, or the
+    issuer's result. The call used to go out with no provider and no masked PAN,
+    so it was routed by today's deployment-wide card provider. After that setting
+    changes, a freeze on a card under fraud review went to a backend that never
+    issued it: an error, or, where that backend is mocked, a "success" that
+    marked the card frozen here while it stayed live. The customer path has
+    always bound the call to the issuing backend (cards.views.toggle_freeze).
+    """
+    from cards.views import _provider_for_card
+    from utility.providers import card_capabilities
+
+    provider = _provider_for_card(card)
+    if active and not card_capabilities(provider)["can_unfreeze"]:
+        return fail("This card was permanently blocked at the bank and cannot be "
+                    "reactivated.", status=422, code="card_unfreeze_unsupported"), None
+    try:
+        result = card_set_status(card.card_token, active=active, provider=provider,
+                                 masked_pan=card.masked)
+    except Exception:  # noqa: BLE001 - the request may have reached the issuer
+        log.exception("staff_card_status_provider_exception card_id=%s", card.id)
+        result = None
+    if not isinstance(result, dict) or result.get("pending"):
+        # Unknown outcome: do not show FROZEN or ACTIVE here until the issuer says.
+        return fail("The card issuer has not confirmed this change yet. Reload "
+                    "before trying again.", status=409, code="card_status_pending",
+                    pending=True), None
+    return None, result
+
+
 @staff_endpoint(methods=("POST",), perm="money")
 def card_freeze(request):
     """POST {card_id, status: active|frozen} — freeze/unfreeze a virtual card.
@@ -765,7 +812,10 @@ def card_freeze(request):
         return fail("status must be active or frozen")
     # Freeze/unfreeze at the ISSUER first (same as the user-facing
     # cards.toggle_freeze) — a DB-only flip left the real card transacting.
-    result = card_set_status(card.card_token, active=(status == VirtualCard.ACTIVE))
+    refusal, result = _staff_card_status(card, card_set_status,
+                                         active=(status == VirtualCard.ACTIVE))
+    if refusal is not None:
+        return refusal
     if not result.get("success"):
         return fail(result.get("message", "Could not update card"), status=502)
     before = card.status
@@ -1251,7 +1301,13 @@ def _perform_manual_credit(*, user, amount, reason, actor, idempotency_key=None,
         # the check, and mint past the cap (the control this bounds). Locking the
         # operator's own staff row is a cheap per-operator mutex; credit() then
         # locks the target wallet row, in a consistent order (no deadlock).
-        _User.objects.select_for_update().get(pk=actor.id)
+        # An approved credit is charged to its maker as well (below), so the
+        # maker's row is locked too. With only the approver's, two approvers
+        # acting on the same maker's held credits at once each read the maker's
+        # total before the other's row existed, and both passed the maker's cap.
+        # Lowest pk first, so two such transactions cannot deadlock.
+        for staff_pk in sorted({actor.id, *([maker.id] if maker else [])}):
+            _User.objects.select_for_update().get(pk=staff_pk)
         # Scanned in Python over the 24h window rather than per-operator in SQL: a
         # credit is charged to whoever MADE it and whoever APPROVED it, and the maker
         # lives in the row's JSON. The window holds a handful of rows, and this loop

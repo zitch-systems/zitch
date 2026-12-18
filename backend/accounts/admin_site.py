@@ -12,7 +12,8 @@ from django.utils.decorators import method_decorator
 
 from common.http import mask_pii
 from common.ratelimit import (
-    clear_login_failures, login_locked, note_login_failure, ratelimit,
+    clear_login_failures, clear_operator_login_failures, login_locked, note_login_failure,
+    note_operator_login_failure, operator_login_locked, ratelimit,
 )
 
 SESSION_PROOF_KEY = "zitch_admin_factor_proof"
@@ -51,13 +52,23 @@ class ZitchAdminAuthenticationForm(AdminAuthenticationForm):
         from whatsapp.ops import record_audit
 
         identifier = str(self.cleaned_data.get("username") or "").strip()
-        if login_locked("django-admin", identifier):
+        # The account the identifier names, resolved the way the sign-in itself
+        # resolves it, so the failed-attempt allowance belongs to the account
+        # and is shared with the other operator sign-in forms. Counted per
+        # identifier alone, the username, the email and the phone each had
+        # their own five tries here, on top of five on each other form.
+        from accounts.auth_backends import UsernameOrEmailOrPhoneBackend
+        from django.contrib.auth import get_user_model
+
+        account = UsernameOrEmailOrPhoneBackend()._resolve(get_user_model(), identifier)
+        if login_locked("django-admin", identifier) or operator_login_locked(account):
             record_audit("django_admin.login_locked", target=mask_pii(identifier), actor_type="system")
             raise ValidationError("Too many failed attempts. Try again later.", code="locked")
         try:
             cleaned = super().clean()
         except ValidationError:
             note_login_failure("django-admin", identifier)
+            note_operator_login_failure(account)
             record_audit("django_admin.login_failed", target=mask_pii(identifier), actor_type="system")
             raise
         user = self.get_user()
@@ -71,12 +82,14 @@ class ZitchAdminAuthenticationForm(AdminAuthenticationForm):
             error = _mfa_login_error(user, cleaned.get("code") or "")
         if error is not None:
             note_login_failure("django-admin", identifier)
+            note_operator_login_failure(user)
             record_audit("django_admin.login_mfa_failed", target=mask_pii(identifier), actor_type="system")
             body = json.loads(error.content)
             raise ValidationError(body["message"], code=body.get("code", "mfa_invalid"))
         if not proof:
             raise ValidationError("Authentication verification is unavailable.", code="mfa_invalid")
         clear_login_failures("django-admin", identifier)
+        clear_operator_login_failures(user)
         # auth_login may flush the previous account's session. Persist only after
         # LoginView finishes, so switching operators cannot lose the new proof.
         self.request._zitch_admin_factor_proof = proof

@@ -52,19 +52,126 @@ class RotationTests(TestCase):
         self.assertEqual({first.family, second.family, third.family}, {first.family})
 
     def test_a_replay_is_treated_as_a_theft_and_ends_the_whole_family(self):
-        """The second presentation of a spent token proves two parties hold the
-        chain. Issuing a fresh token to whoever asked would hide the breach;
-        revoking both means the victim notices, which is the outcome to want."""
+        """A spent token presented once its replacement is in use proves two
+        parties hold the chain. Issuing a fresh token to whoever asked would hide
+        the breach; revoking both means the victim notices, which is the outcome
+        to want."""
         first = RefreshToken.issue(self.user, device_id=DEVICE)
         second, _ = RefreshToken.rotate(first.key, device_id=DEVICE)
+        third, _ = RefreshToken.rotate(second.key, device_id=DEVICE)
         fresh, reason = RefreshToken.rotate(first.key, device_id=DEVICE)
         self.assertIsNone(fresh)
         self.assertEqual(reason, RefreshToken.REUSED)
         # The thief's newer token dies too — revoking only the presented row
         # would leave the live end of the chain working.
-        dead, why = RefreshToken.rotate(second.key, device_id=DEVICE)
+        dead, why = RefreshToken.rotate(third.key, device_id=DEVICE)
         self.assertIsNone(dead)
         self.assertEqual(why, RefreshToken.REVOKED)
+
+    @override_settings(REFRESH_RETRY_GRACE_SECONDS=0)
+    def test_with_the_allowance_off_any_replay_ends_the_family(self):
+        first = RefreshToken.issue(self.user, device_id=DEVICE)
+        second, _ = RefreshToken.rotate(first.key, device_id=DEVICE)
+        fresh, reason = RefreshToken.rotate(first.key, device_id=DEVICE)
+        self.assertIsNone(fresh)
+        self.assertEqual(reason, RefreshToken.REUSED)
+        self.assertEqual(RefreshToken.rotate(second.key, device_id=DEVICE),
+                         (None, RefreshToken.REVOKED))
+
+
+class LostReplyRetryTests(TestCase):
+    """The server rotates and commits, then the reply is lost on a bad network.
+
+    The app still holds the old token, so its next refresh presents a spent one.
+    That used to be read as a theft: the family was revoked and the customer had
+    to sign in again with their password, for a dropped connection."""
+
+    def setUp(self):
+        self.user = _user()
+
+    def _lost(self):
+        """A rotation whose reply never reached the app."""
+        first = RefreshToken.issue(self.user, device_id=DEVICE)
+        undelivered, _ = RefreshToken.rotate(first.key, device_id=DEVICE)
+        return first, undelivered
+
+    def test_the_same_device_retrying_is_given_a_working_session(self):
+        first, undelivered = self._lost()
+        fresh, who = RefreshToken.rotate(first.key, device_id=DEVICE)
+        self.assertEqual(who, self.user)
+        self.assertNotIn(fresh.key, (first.key, undelivered.key))
+        self.assertEqual(fresh.family, first.family)
+        # And the session carries on normally from the token the app did receive.
+        after, who = RefreshToken.rotate(fresh.key, device_id=DEVICE)
+        self.assertEqual(who, self.user)
+        self.assertIsNotNone(after)
+
+    def test_a_second_lost_reply_inside_the_window_is_survivable_too(self):
+        first, _ = self._lost()
+        RefreshToken.rotate(first.key, device_id=DEVICE)          # lost again
+        fresh, who = RefreshToken.rotate(first.key, device_id=DEVICE)
+        self.assertEqual(who, self.user)
+        self.assertIsNotNone(fresh)
+
+    def test_the_undelivered_token_is_dead_and_presenting_it_ends_the_family(self):
+        """The theft case: the real client DID get its reply, and a thief replayed
+        the old token inside the window. The thief is handed a token, and the
+        real client's next refresh then closes the whole chain, the thief's
+        token included. The breach is not hidden, only found one refresh later,
+        exactly as for a thief holding the current token."""
+        first, held_by_the_real_client = self._lost()
+        thief, _ = RefreshToken.rotate(first.key, device_id=DEVICE)
+        self.assertIsNotNone(thief)
+        self.assertEqual(
+            RefreshToken.rotate(held_by_the_real_client.key, device_id=DEVICE),
+            (None, RefreshToken.REUSED))
+        self.assertEqual(RefreshToken.rotate(thief.key, device_id=DEVICE),
+                         (None, RefreshToken.REVOKED))
+
+    def test_another_device_replaying_is_a_theft_at_once(self):
+        first, undelivered = self._lost()
+        self.assertEqual(RefreshToken.rotate(first.key, device_id="install-b"),
+                         (None, RefreshToken.REUSED))
+        self.assertEqual(RefreshToken.rotate(undelivered.key, device_id=DEVICE),
+                         (None, RefreshToken.REVOKED))
+
+    def test_a_token_bound_to_no_device_gets_no_allowance(self):
+        first = RefreshToken.issue(self.user)
+        RefreshToken.rotate(first.key, device_id="")
+        self.assertEqual(RefreshToken.rotate(first.key, device_id=""),
+                         (None, RefreshToken.REUSED))
+
+    def test_a_caller_naming_no_device_gets_no_allowance(self):
+        first, _ = self._lost()
+        self.assertEqual(RefreshToken.rotate(first.key, device_id=None),
+                         (None, RefreshToken.REUSED))
+
+    def test_a_retry_after_the_window_is_a_theft(self):
+        first, undelivered = self._lost()
+        RefreshToken.objects.filter(key=RefreshToken._hash(first.key)).update(
+            used_at=timezone.now() - timedelta(seconds=121))
+        self.assertEqual(RefreshToken.rotate(first.key, device_id=DEVICE),
+                         (None, RefreshToken.REUSED))
+        self.assertEqual(RefreshToken.rotate(undelivered.key, device_id=DEVICE),
+                         (None, RefreshToken.REVOKED))
+
+    def test_a_retry_once_the_replacement_is_in_use_is_a_theft(self):
+        first, delivered = self._lost()
+        RefreshToken.rotate(delivered.key, device_id=DEVICE)      # the real client moved on
+        self.assertEqual(RefreshToken.rotate(first.key, device_id=DEVICE),
+                         (None, RefreshToken.REUSED))
+
+    def test_a_deactivated_account_gets_no_allowance(self):
+        first, _ = self._lost()
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        self.assertEqual(RefreshToken.rotate(first.key, device_id=DEVICE),
+                         (None, RefreshToken.REUSED))
+
+    def test_a_revoked_chain_gets_no_allowance(self):
+        first, _ = self._lost()
+        RefreshToken.revoke_family(self.user.pk, first.family)
+        fresh, _ = RefreshToken.rotate(first.key, device_id=DEVICE)
+        self.assertIsNone(fresh)
 
     def test_an_unknown_token_is_refused_without_creating_anything(self):
         fresh, reason = RefreshToken.rotate("deadbeef" * 8, device_id=DEVICE)
@@ -254,7 +361,9 @@ class EndpointTests(TestCase):
         device. The distinction stays in the logs."""
         body = self._signin()
         good = body["refresh_token"]
-        self._refresh(good)                              # burn it
+        # Burn it, and put its replacement into use: a replay now is a theft,
+        # not a retry after a lost reply.
+        self._refresh(self._refresh(good).json()["refresh_token"])
         answers = {
             "reused": self._refresh(good),
             "unknown": self._refresh("00" * 32),
@@ -270,8 +379,21 @@ class EndpointTests(TestCase):
     def test_a_replay_through_the_endpoint_ends_the_family(self):
         body = self._signin()
         second = self._refresh(body["refresh_token"]).json()["refresh_token"]
+        third = self._refresh(second).json()["refresh_token"]
         self.assertEqual(self._refresh(body["refresh_token"]).status_code, 401)
-        self.assertEqual(self._refresh(second).status_code, 401)
+        self.assertEqual(self._refresh(third).status_code, 401)
+
+    def test_a_lost_reply_does_not_sign_the_customer_out(self):
+        body = self._signin()
+        self._refresh(body["refresh_token"])                      # reply never arrives
+        retried = self._refresh(body["refresh_token"])
+        self.assertEqual(retried.status_code, 200)
+        renewed = retried.json()
+        res = self.client.post(
+            "/api/wallet_balance/", {}, content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {renewed['access_token']}", **self.headers)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self._refresh(renewed["refresh_token"]).status_code, 200)
 
     def test_signing_out_revokes_the_chain_not_just_the_access_token(self):
         """Otherwise "sign out" would mean "signed out for a few hours"."""
