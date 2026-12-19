@@ -5,6 +5,7 @@ Reported reference/amount matches are investigative hints, not settlement proof.
 """
 import json
 import re
+from time import monotonic as _monotonic
 from collections import Counter, defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -143,7 +144,16 @@ def pool_evidence():
     return report
 
 
-def build_evidence(wallet, *, days=90, max_rows=50):
+def build_evidence(wallet, *, days=90, max_rows=50, time_budget_seconds=None):
+    """Read-only evidence for one wallet.
+
+    ``time_budget_seconds`` bounds the bank-history reads for a caller that must
+    answer inside a web request (the operator console sits behind a proxy that
+    cuts a request at about 100 seconds). When it runs out, reading stops before
+    the next week, the report says so and names the first day it did not read,
+    and the status is ``observations_incomplete``. The command passes none.
+    """
+    deadline = None if time_budget_seconds is None else _monotonic() + time_budget_seconds
     today = timezone.localdate()
     start = max(timezone.localdate(wallet.created), today - timedelta(days=days - 1))
     checkpoints = BankHistoryCheckpoint.objects.filter(wallet=wallet)
@@ -222,7 +232,11 @@ def build_evidence(wallet, *, days=90, max_rows=50):
     seen, duplicate_rows, malformed_rows, windows = set(), 0, 0, 0
     complete, failure_status = True, None
     cursor = start
+    unread_from = None
     while cursor <= today:
+        if deadline is not None and _monotonic() >= deadline:
+            complete, unread_from = False, cursor
+            break
         end = min(today, cursor + timedelta(days=6))
         result = wema.get_transactions(wallet.account_number, cursor.isoformat(), end.isoformat())
         windows += 1
@@ -284,6 +298,9 @@ def build_evidence(wallet, *, days=90, max_rows=50):
         debit_observations_truncated=sum(count for (direction, _), count in counts.items()
                                          if direction == "debit") > len(rows_out),
     )
+    if deadline is not None:
+        report.update(history_time_budget_exhausted=unread_from is not None,
+                      history_unread_from=unread_from.isoformat() if unread_from else None)
     return report
 
 
