@@ -120,7 +120,10 @@ Existing ones are listed with where each balance came from and what resolves it:
   approvals". Approval runs the same checks as the command, refuses a balance or
   origin that changed since the request, and records both operators on the debit.
   Bank-versus-ledger evidence for one wallet is under Providers & recon → "Bank vs
-  ledger evidence" (read-only, up to 30 days per request).
+  ledger evidence". It is read-only, finds the customer by user id, phone number or
+  email, reads up to 90 days per request, and lists the customer's own ledger
+  entries for the same days beside the bank rows. The bank reads stop after about
+  50 seconds; if they do, the report names the first day it did not read.
 
 The alerts stop when `unbacked_balances` reports none.
 

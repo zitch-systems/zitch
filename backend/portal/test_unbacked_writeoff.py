@@ -180,9 +180,13 @@ class ReconciliationEvidenceConsoleTests(PortalTestCase):
         super().setUp()
         self.staff = make_staff("ev-finance", role="finance")
         self.token = AccessToken.issue(self.staff, scope=AccessToken.ADMIN).key
-        self.customer = User.objects.create(username="ev-customer", phone="08012340029")
+        self.customer = User.objects.create(username="ev-customer", phone="08012340029",
+                                            email="Ev.Customer@zitch.test")
         get_or_create_wallet(self.customer)
         Wallet.objects.filter(user=self.customer).update(account_number="")
+
+    def _evidence(self, customer, **body):
+        return self.post("recon/evidence", {"customer": customer, **body}, token=self.token)
 
     def test_a_wallet_without_a_bank_account_reports_so_and_is_audited(self):
         response = self.post("recon/evidence", {"user_id": self.customer.pk, "days": 7},
@@ -190,19 +194,80 @@ class ReconciliationEvidenceConsoleTests(PortalTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         report = response.json()["report"]
         self.assertEqual(report["status"], "no_bank_account")
+        self.assertEqual(report["matched_by"], "user_id")
         self.assertTrue(report["read_only"])
         audit = AuditLog.objects.get(action="wallet.reconciliation_evidence_viewed")
-        self.assertEqual(audit.after, {"days": 7, "status": "no_bank_account"})
+        self.assertEqual(audit.after, {"days": 7, "matched_by": "user_id",
+                                       "status": "no_bank_account"})
 
-    def test_unknown_wallet_and_bad_days(self):
-        missing = self.post("recon/evidence", {"user_id": 987654}, token=self.token)
-        self.assertEqual(missing.json()["report"]["status"], "wallet_not_found")
-        for days in (0, 31, "30", True, 7.5):
-            response = self.post("recon/evidence", {"user_id": self.customer.pk, "days": days},
-                                 token=self.token)
+    def test_a_customer_is_found_by_user_id_phone_or_email(self):
+        for typed, matched_by in ((str(self.customer.pk), "user_id"),
+                                  ("08012340029", "phone"), ("2348012340029", "phone"),
+                                  ("+234 801 234 0029", "phone"), ("8012340029", "phone"),
+                                  ("(0801) 234-0029", "phone"),
+                                  ("ev.customer@ZITCH.test", "email")):
+            response = self._evidence(typed, days=7)
+            self.assertEqual(response.status_code, 200, (typed, response.content))
+            report = response.json()["report"]
+            self.assertEqual(report["user_id"], self.customer.pk, typed)
+            self.assertEqual(report["matched_by"], matched_by, typed)
+        # The audit names the user, never what the operator typed.
+        for row in AuditLog.objects.filter(action="wallet.reconciliation_evidence_viewed"):
+            self.assertNotIn("0029", str(row.after))
+            self.assertNotIn("zitch.test", str(row.after).lower())
+
+    def test_no_match_two_matches_and_bad_input_are_refused(self):
+        self.assertEqual(self._evidence("987654").status_code, 404)
+        self.assertEqual(self._evidence("08099999999").status_code, 404)
+        self.assertEqual(self._evidence("nobody@zitch.test").status_code, 404)
+        twin = User.objects.create(username="ev-twin", phone="2348055550001")
+        get_or_create_wallet(twin)
+        other = User.objects.create(username="ev-other", phone="08055550001")
+        get_or_create_wallet(other)
+        ambiguous = self._evidence("08055550001")
+        self.assertEqual(ambiguous.status_code, 409)
+        self.assertIn("user id", ambiguous.json()["message"].lower())
+        for bad in ("", "abc", "0123", "12345678901234567", "080-ABC", True, None, 7.5,
+                    "a\x00b@zitch.test"):
+            response = self.post("recon/evidence", {"customer": bad}, token=self.token)
+            self.assertEqual(response.status_code, 400, bad)
+
+    def test_up_to_ninety_days(self):
+        self.assertEqual(self._evidence(str(self.customer.pk), days=90).status_code, 200)
+        self.assertEqual(self._evidence(str(self.customer.pk)).json()["report"]["status"],
+                         "no_bank_account")
+        for days in (0, 91, "30", True, 7.5):
+            response = self._evidence(str(self.customer.pk), days=days)
             self.assertEqual(response.status_code, 400, days)
-        self.assertEqual(self.post("recon/evidence", {"user_id": "abc"},
-                                   token=self.token).status_code, 400)
+
+    def test_the_customers_ledger_entries_for_the_same_days_are_listed(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from wallet.services import debit
+
+        Wallet.objects.filter(user=self.customer).update(
+            created=timezone.now() - timedelta(days=200))
+        credit(self.customer, Decimal("300.00"), "Wallet funding", reference="EV-CR-1")
+        debit(self.customer, Decimal("55.00"), "MTN Airtime", reference="ZTCHEV55AIRTIME",
+              enforce_limits=False)
+        # Ledger rows cannot be edited after the fact (PostgreSQL enforces it),
+        # so the older entry is written as if 40 days ago.
+        with patch("django.utils.timezone.now",
+                   return_value=timezone.now() - timedelta(days=40)):
+            credit(self.customer, Decimal("10.00"), "Wallet funding", reference="EV-CR-OLD")
+        report = self._evidence("08012340029", days=30).json()["report"]
+        entries = report["ledger_entries"]
+        self.assertEqual([e["reference"] for e in entries], ["ZTCHEV55AIRTIME", "EV-CR-1"])
+        airtime = entries[0]
+        self.assertEqual((airtime["direction"], airtime["amount"], airtime["category"]),
+                         ("out", "55.00", "airtime"))
+        self.assertEqual(airtime["date"], timezone.localdate().isoformat())
+        self.assertFalse(report["ledger_entries_truncated"])
+        self.assertNotIn("meta", airtime)
+        wider = self._evidence("08012340029", days=90).json()["report"]["ledger_entries"]
+        self.assertIn("EV-CR-OLD", [e["reference"] for e in wider])
 
     def test_a_failure_is_reported_without_its_text(self):
         with patch("wallet.management.commands.reconciliation_evidence.build_evidence",
