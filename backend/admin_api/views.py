@@ -16,7 +16,7 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from common.http import fail, ok, parse_json_object, resolve_token, text_field
+from common.http import fail, id_field, ok, parse_json_object, resolve_token, text_field
 from common.ratelimit import ratelimit
 
 from .auth import ROLES, staff_endpoint, staff_role, audit, CAN
@@ -1902,6 +1902,166 @@ def _execute_funding_resolution(payload, approver, approval_request=None):
     )
 
 
+# --------------------------------------------------------------------------- #
+# Balances with no bank account behind them (test / staff wallets)
+# --------------------------------------------------------------------------- #
+WRITE_OFF_ACTION = "wallet.unbacked_balance_writeoff"
+
+
+@staff_endpoint(methods=("GET", "POST"), perm="money")
+def unbacked_balance_cases(request):
+    """List wallets holding money with no bank account, and what built each balance.
+
+    The settlement report pages on these. Real customer money is funded into the
+    customer's new account (prepare_settlement_funding); a confirmed test or staff
+    balance is written off through unbacked_balance_writeoff below.
+    """
+    from django.contrib.auth import get_user_model
+
+    from wallet.models import Transaction
+    from wallet.services import wallet_expected_balance
+    from wallet.unbacked import origins_text, unbacked_wallets
+    from whatsapp.models import ApprovalRequest
+
+    entries = unbacked_wallets()[:200]
+    ids = [entry["user_id"] for entry in entries]
+    users = {u.pk: u for u in get_user_model().objects.filter(pk__in=ids)}
+    pending_txn = set(Transaction.objects.filter(
+        user_id__in=ids, transaction_status=Transaction.PENDING,
+    ).values_list("user_id", flat=True))
+    pending_approval = {}
+    for row in ApprovalRequest.objects.filter(action=WRITE_OFF_ACTION,
+                                              status=ApprovalRequest.PENDING):
+        payload = row.payload if isinstance(row.payload, dict) else {}
+        pending_approval.setdefault(payload.get("user_id"), row.pk)
+    cases = []
+    for entry in entries:
+        user = users.get(entry["user_id"])
+        cases.append({
+            "user_id": entry["user_id"],
+            "customer": ((user.email or user.phone or str(user.pk)) if user
+                         else str(entry["user_id"])),
+            "balance": f"{entry['balance']:.2f}",
+            "origins": origins_text(entry),
+            "next_step": entry["next_step"],
+            "pending_transaction": entry["user_id"] in pending_txn,
+            "ledger_agrees": wallet_expected_balance(entry["user_id"]) == entry["balance"],
+            "pending_approval_id": pending_approval.get(entry["user_id"]),
+        })
+    return ok(success=True, cases=cases)
+
+
+@staff_endpoint(methods=("POST",), perm="money")
+def unbacked_balance_writeoff(request):
+    """POST {user_id, amount, reason, confirm_test_account} — request a write-off.
+
+    Nothing moves here. The request is checked exactly as the write-off itself
+    would check it, then held for a DIFFERENT finance operator, whose approval
+    runs wallet.unbacked.write_off_unbacked_balance with the evidence the maker
+    saw. Only a confirmed test or staff balance belongs here: real customer money
+    is owed and is funded into the customer's new account instead.
+    """
+    from wallet.unbacked import WRITE_OFF_NOTE_MAX, WriteOffRefused, write_off_unbacked_balance
+    from whatsapp.models import ApprovalRequest
+
+    user_id = id_field(request.data, "user_id")
+    if user_id is None or not 0 < user_id < 2 ** 63:
+        return fail("Choose a wallet to write off")
+    # A reason typed over two lines is still one reason: fold line breaks and tabs,
+    # which the ledger note refuses, into single spaces.
+    reason = " ".join(text_field(request.data, "reason").split())
+    if not 12 <= len(reason) <= WRITE_OFF_NOTE_MAX:
+        return fail("Say whose account this is and who confirmed it is a test or staff "
+                    f"balance (12-{WRITE_OFF_NOTE_MAX} characters)")
+    if request.data.get("confirm_test_account") is not True:
+        return fail("Confirm this is a test or staff balance, not customer money")
+    try:
+        review = write_off_unbacked_balance(user_id, request.data.get("amount"), reason,
+                                            apply=False)
+    except WriteOffRefused as exc:
+        return fail(str(exc), status=409, code="write_off_refused")
+    if review.get("already_posted"):
+        return fail("This write-off was already posted", status=409, code="write_off_refused")
+
+    payload = {
+        "user_id": user_id,
+        "amount": review["amount"],
+        "operator_reference": reason,
+        "origins": review["origins"],
+        "balance_before": review["balance_before"],
+        "reference": review["reference"],
+    }
+    existing = (ApprovalRequest.objects
+                .filter(action=WRITE_OFF_ACTION, status=ApprovalRequest.PENDING,
+                        payload__user_id=user_id)
+                .first())
+    if existing is not None:
+        if existing.payload == payload:
+            return ok(success=True, pending_approval=True, approval_id=existing.pk,
+                      message="This write-off is already waiting for a second operator.")
+        return fail("A different write-off for this wallet is already waiting for approval",
+                    status=409, code="approval_pending")
+
+    approval = _approvals.submit(WRITE_OFF_ACTION, payload=payload,
+                                 requested_by=request.staff, reason=reason)
+    audit(request, "wallet.unbacked_writeoff_requested", target=f"user:{user_id}",
+          after={"amount": review["amount"], "origins": review["origins"],
+                 "reason": reason, "approval_id": approval.pk})
+    return ok(success=True, pending_approval=True, approval_id=approval.pk,
+              message="A second finance operator must approve this write-off.")
+
+
+@_approvals.register(WRITE_OFF_ACTION, capability="money", always=True)
+def _execute_unbacked_writeoff(payload, approver, approval_request=None):
+    from wallet.unbacked import write_off_unbacked_balance
+
+    if approval_request is None:
+        raise ValueError("Approval context is required")
+    result = write_off_unbacked_balance(
+        payload.get("user_id"), payload.get("amount"), payload.get("operator_reference"),
+        apply=True, actor=approver, approval=approval_request,
+        expected_origins=payload.get("origins") or {},
+    )
+    if result.get("already_posted"):
+        return {"success": True, "status": "already_posted", "reference": result["reference"]}
+    return {"success": True, "status": "posted", "reference": result["reference"],
+            "amount": result["amount"], "balance_after": result["balance_after"]}
+
+
+@ratelimit("ops_recon_evidence", limit=20, window=300)
+@staff_endpoint(methods=("POST",), perm="money")
+def reconciliation_evidence(request):
+    """POST {user_id, days?} — read-only bank-versus-ledger evidence for one wallet.
+
+    The same redacted report as ``manage.py reconciliation_evidence``: balances,
+    totals and debit observations with reference fingerprints, never narrations,
+    names or account numbers. It reads the bank and changes nothing. One wallet and
+    at most 30 days per request, so the bank calls fit inside one web request.
+    """
+    from wallet.management.commands.reconciliation_evidence import build_evidence
+    from wallet.models import Wallet
+
+    user_id = id_field(request.data, "user_id")
+    if user_id is None or not 0 < user_id < 2 ** 63:
+        return fail("Enter a user id")
+    raw_days = request.data.get("days", 30)
+    if isinstance(raw_days, bool) or not isinstance(raw_days, int) or not 1 <= raw_days <= 30:
+        return fail("days must be a whole number from 1 to 30")
+    wallet = Wallet.objects.filter(user_id=user_id).first()
+    if wallet is None:
+        report = {"user_id": user_id, "read_only": True, "status": "wallet_not_found"}
+    else:
+        try:
+            report = build_evidence(wallet, days=raw_days, max_rows=50)
+        except Exception:  # noqa: BLE001 — provider/database text must not reach the page
+            log.exception("reconciliation_evidence_failed user=%s", user_id)
+            report = {"user_id": user_id, "read_only": True,
+                      "status": "evidence_collection_failed"}
+    audit(request, "wallet.reconciliation_evidence_viewed", target=f"user:{user_id}",
+          after={"days": raw_days, "status": report.get("status")})
+    return ok(success=True, report=report)
+
+
 def _approval_payload_for_portal(action: str, payload) -> dict:
     """Allowlist the small fields the queue needs to render.
 
@@ -1924,6 +2084,7 @@ def _approval_payload_for_portal(action: str, payload) -> dict:
             "reference", "disposition", "reason", "confirmed_amount",
             "evidence_reference",
         ),
+        WRITE_OFF_ACTION: ("user_id", "amount", "operator_reference"),
     }.get(action, ())
     clean = {key: value.get(key) for key in fields if value.get(key) is not None}
     if action == "wallet.reversal_quarantine_resolution":
@@ -1947,6 +2108,10 @@ def _approval_payload_for_portal(action: str, payload) -> dict:
         evidence = value.get("evidence_snapshot")
         if isinstance(evidence, dict):
             clean["amount"] = str(evidence.get("amount") or "")[:40]
+    elif action == WRITE_OFF_ACTION:
+        origins = value.get("origins")
+        if isinstance(origins, dict):
+            clean["origins"] = {str(k)[:20]: str(v)[:40] for k, v in list(origins.items())[:8]}
     return clean
 
 
@@ -1955,6 +2120,7 @@ def _approval_result_for_portal(result) -> dict:
     allowed = (
         "success", "status", "reference", "disposition", "error",
         "broadcast_id", "queued", "movement", "card_balance_movement",
+        "balance_after",
     )
     return {key: value.get(key) for key in allowed if value.get(key) is not None}
 

@@ -113,6 +113,15 @@ Existing ones are listed with where each balance came from and what resolves it:
   debit per wallet, posted once; refused for a wallet with a Wema account, a balance
   that moved, or a Pending transaction.
 
+  The same write-off is in the operator console, for an operator without a server
+  shell: Transactions → Money reviews → "Balances with no bank account" → Propose
+  write-off. One finance operator confirms it is a test or staff balance and gives
+  the reason; a different finance operator approves it under "Pending finance
+  approvals". Approval runs the same checks as the command, refuses a balance or
+  origin that changed since the request, and records both operators on the debit.
+  Bank-versus-ledger evidence for one wallet is under Providers & recon → "Bank vs
+  ledger evidence" (read-only, up to 30 days per request).
+
 The alerts stop when `unbacked_balances` reports none.
 
 ### When the customer's old account still holds the money

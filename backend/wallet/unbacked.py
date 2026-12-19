@@ -135,3 +135,148 @@ def unbacked_total() -> tuple[int, Decimal]:
 def summary_line(entry: dict) -> str:
     parts = ", ".join(f"{k} {v:.2f}" for k, v in sorted(entry["origins"].items()))
     return f"user {entry['user_id']}: {entry['balance']:.2f} ({parts}) -> {entry['next_step']}"
+
+
+# --------------------------------------------------------------------------- #
+# Writing off a test or staff balance
+# --------------------------------------------------------------------------- #
+WRITE_OFF_SERVICE = "Test balance written off"
+WRITE_OFF_PREFIX = "WRITEOFF-UNBACKED"
+WRITE_OFF_NOTE_MAX = 160
+
+
+class WriteOffRefused(Exception):
+    """The write-off was refused and nothing changed. The message says why."""
+
+
+def write_off_note(value) -> str:
+    """The operator reference, or WriteOffRefused if it is missing or unbounded."""
+    note = value.strip() if isinstance(value, str) else ""
+    if not note or len(note) > WRITE_OFF_NOTE_MAX or any(ord(char) < 32 for char in note):
+        raise WriteOffRefused("A bounded operator reference (who approved, and why) is "
+                              "required; nothing changed")
+    return note
+
+
+def write_off_amount(value) -> Decimal:
+    """The amount to write off as kobo-exact naira, or WriteOffRefused."""
+    from decimal import InvalidOperation
+
+    try:
+        amount = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise WriteOffRefused("The amount must be the wallet's balance, e.g. 459.00; "
+                              "nothing changed") from exc
+    if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
+        raise WriteOffRefused("The amount must be the wallet's balance, e.g. 459.00; "
+                              "nothing changed")
+    # Two decimal places always, so "459", "459.0" and "459.00" key the same posting.
+    return amount.quantize(Decimal("0.01"))
+
+
+def write_off_reference(user_id, amount: Decimal, note: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha256(f"{amount}|{note}".encode()).hexdigest()[:10].upper()
+    return f"{WRITE_OFF_PREFIX}-{user_id}-{digest}"
+
+
+def origins_text(entry: dict) -> dict:
+    return {k: str(v) for k, v in sorted(entry["origins"].items())}
+
+
+def write_off_unbacked_balance(user_id, amount, note, *, apply=False, actor=None,
+                               approval=None, expected_origins=None) -> dict:
+    """Take a test or staff balance with no bank account behind it off the ledger.
+
+    The only path that does this, for the management command and for the
+    console's second-operator approval alike:
+
+    * only a wallet with NO bank account and a positive balance qualifies;
+    * ``amount`` must equal the balance now, so a balance that moved since it
+      was reviewed is not written off unseen;
+    * a wallet with a Pending transaction, or whose stored balance disagrees
+      with its ledger, is refused;
+    * ``expected_origins`` (the evidence a maker saw) must still describe the
+      balance when it is given;
+    * one SUCCESS debit for the whole balance, keyed so it posts once, and an
+      audit row naming the operator reference and where the balance came from.
+
+    A dry run (``apply=False``) runs every check under the same lock and posts
+    nothing. Raises WriteOffRefused, with nothing changed, on any refusal.
+    """
+    from django.db import IntegrityError, transaction
+
+    from whatsapp.ops import record_audit
+
+    from .services import InsufficientFunds, debit, wallet_expected_balance
+
+    note = write_off_note(note)
+    amount = write_off_amount(amount)
+    with transaction.atomic():
+        # Lock before reviewing eligibility. A newly issued bank account, a
+        # pending debit or a changed balance must invalidate the old decision.
+        wallet = (Wallet.objects.select_for_update(of=("self",)).filter(user_id=user_id)
+                  .select_related("user").first())
+        if wallet is None:
+            raise WriteOffRefused("No wallet for that user; nothing changed")
+        reference = write_off_reference(user_id, amount, note)
+        if Transaction.objects.filter(reference=reference).exists():
+            return {"user_id": user_id, "reference": reference, "already_posted": True}
+        entry = next(iter(unbacked_wallets(user_id=user_id)), None)
+        if entry is None:
+            raise WriteOffRefused("That wallet has a bank account or no balance, so it is not "
+                                  "an unbacked balance; reconcile it against its bank statement "
+                                  "instead. Nothing changed")
+        if wallet.balance != amount:
+            raise WriteOffRefused(f"The balance is now {wallet.balance:.2f}, not {amount:.2f}; "
+                                  "review it again. Nothing changed")
+        if Transaction.objects.filter(user_id=user_id,
+                                      transaction_status=Transaction.PENDING).exists():
+            raise WriteOffRefused("This wallet has a Pending transaction; wait for it to settle. "
+                                  "Nothing changed")
+        if wallet_expected_balance(user_id) != wallet.balance:
+            raise WriteOffRefused("Stored balance and ledger disagree. Reconcile before "
+                                  "writing off. Nothing changed")
+        origins = origins_text(entry)
+        if expected_origins is not None and origins != expected_origins:
+            raise WriteOffRefused("Where this balance came from has changed since the request "
+                                  "was made; review it again. Nothing changed")
+        summary = {"user_id": user_id, "amount": str(amount), "service": WRITE_OFF_SERVICE,
+                   "origins": origins, "next_step": entry["next_step"],
+                   "balance_before": str(wallet.balance), "balance_after": "0.00",
+                   "reference": reference}
+        if not apply:
+            return {**summary, "dry_run": True}
+
+        approval_meta = {}
+        if approval is not None:
+            approval_meta = {"approval_id": approval.pk,
+                             "requested_by": approval.requested_by_id,
+                             "approved_by": getattr(actor, "id", None)}
+        try:
+            with transaction.atomic():
+                row = debit(wallet.user, amount, WRITE_OFF_SERVICE,
+                            meta={"write_off": "unbacked_test_balance",
+                                  "operator_reference": note, "origins": origins,
+                                  **approval_meta},
+                            reference=reference, enforce_limits=False)
+                row.transaction_status = Transaction.SUCCESS
+                row.save(update_fields=["transaction_status"])
+                record_audit("wallet.unbacked_balance_written_off", actor=actor,
+                             actor_type="admin" if actor is not None else "system",
+                             target=f"user:{user_id}",
+                             before={"balance": summary["balance_before"]},
+                             after={"amount": str(amount), "reference": reference,
+                                    "origins": origins, "operator_reference": note,
+                                    **approval_meta})
+        except InsufficientFunds as exc:
+            raise WriteOffRefused("The balance moved below the amount; nothing changed") from exc
+        except IntegrityError as exc:
+            raise WriteOffRefused("Write-off or audit failed. Nothing changed.") from exc
+        wallet.refresh_from_db()
+        if wallet.balance != 0 or wallet_expected_balance(user_id) != 0:
+            # Raised inside the outer atomic block, so the debit rolls back too.
+            raise WriteOffRefused("Write-off did not reconcile. Nothing changed.")
+        return {**summary, "posted": True, "balance_after": str(wallet.balance),
+                "ledger_agrees": True}
