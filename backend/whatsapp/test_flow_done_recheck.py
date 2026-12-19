@@ -53,6 +53,13 @@ class DoneRecheckTests(TestCase):
                 {"action": "data_exchange", "flow_token": self.token, "data": {"close": True}})
         return response, clock["now"] - 100.0, clock["sleeps"]
 
+    @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=8, WHATSAPP_FLOW_RESPONSE_BUDGET=None)
+    def test_done_waits_up_to_eight_seconds_under_the_default_budget(self):
+        # Seven seconds of re-reads at 0.25 s each: past the old 6 s cap.
+        response, waited, _ = self.done(settle_after=28)
+        self.assertEqual(response["data"]["status"], SUCCESS)
+        self.assertAlmostEqual(waited, 7.0)
+
     def test_done_shows_success_when_the_bank_confirms_during_the_wait(self):
         response, waited, _ = self.done(settle_after=16)
         self.assertEqual(response["data"]["status"], SUCCESS)

@@ -483,7 +483,7 @@ def _done_recheck(token: str):
     whose outcome cannot be read, will not change in a few seconds.
     """
     configured = getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 0)
-    budget = max(0.0, min(float(configured or 0), 6.0))
+    budget = max(0.0, min(float(configured or 0), 8.0))
     left = flow_time_left()
     if left is not None:
         budget = min(budget, left - 0.5)
@@ -1094,7 +1094,12 @@ def handle_flow_request(payload: dict) -> dict:
     unexpected shape resolves to a safe terminal screen so the endpoint always
     returns a well-formed (encryptable) reply."""
     started = time.monotonic()
-    budget = float(getattr(settings, "WHATSAPP_FLOW_RESPONSE_BUDGET", 7.5) or 7.5)
+    # Meta times the exchange out at 10 s ("timeout_error: It took more than 10
+    # seconds to process the endpoint request"). Waits stop half a second before
+    # this deadline, so the answer leaves by 8 s and the network has the rest.
+    # It was 7.5 s with the wait capped at 6 s: two transfers on 19 Dec answered
+    # "Pending" 6.7-6.9 s in and were confirmed at 7.0 and 7.2 s.
+    budget = float(getattr(settings, "WHATSAPP_FLOW_RESPONSE_BUDGET", 8.5) or 8.5)
     token = FLOW_DEADLINE.set(started + budget)
     try:
         response = _handle_flow_request(payload)

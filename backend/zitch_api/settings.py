@@ -1153,8 +1153,12 @@ WHATSAPP_WEB_DRAIN = env_bool("WHATSAPP_WEB_DRAIN", True)
 # later, and no receipt. 0 reports immediately.
 PAYOUT_SETTLE_WAIT_SECONDS = 0.0 if TESTING else max(0.0, min(
     float(os.environ.get("PAYOUT_SETTLE_WAIT_SECONDS", "10") or 0), 15.0))
+# Eight seconds, not six: live transfers on 19 Dec were confirmed 7.0-7.2 s into
+# the exchange, just after a 6 s wait had given up. The exchange's own deadline
+# (whatsapp.flows.handle_flow_request, 8.5 s) still bounds it, so the answer
+# leaves at most 8 s in, well inside Meta's 10 s.
 WHATSAPP_FLOW_SETTLE_WAIT = 0.0 if TESTING else max(0.0, min(
-    float(os.environ.get("WHATSAPP_FLOW_SETTLE_WAIT", "6") or 0), 6.0))
+    float(os.environ.get("WHATSAPP_FLOW_SETTLE_WAIT", "8") or 0), 8.0))
 WHATSAPP_QUEUE_KEY = os.environ.get("WHATSAPP_QUEUE_KEY", "").strip()
 WHATSAPP_QUEUE_KEY_PREV = os.environ.get("WHATSAPP_QUEUE_KEY_PREV", "").strip()
 if not WHATSAPP_QUEUE_KEY and not _PROD:
