@@ -252,9 +252,11 @@ class ReconciliationEvidenceConsoleTests(PortalTestCase):
         credit(self.customer, Decimal("300.00"), "Wallet funding", reference="EV-CR-1")
         debit(self.customer, Decimal("55.00"), "MTN Airtime", reference="ZTCHEV55AIRTIME",
               enforce_limits=False)
-        old = credit(self.customer, Decimal("10.00"), "Wallet funding", reference="EV-CR-OLD")
-        Transaction.objects.filter(pk=getattr(old, "pk", None) or Transaction.objects.get(
-            reference="EV-CR-OLD").pk).update(created=timezone.now() - timedelta(days=40))
+        # Ledger rows cannot be edited after the fact (PostgreSQL enforces it),
+        # so the older entry is written as if 40 days ago.
+        with patch("django.utils.timezone.now",
+                   return_value=timezone.now() - timedelta(days=40)):
+            credit(self.customer, Decimal("10.00"), "Wallet funding", reference="EV-CR-OLD")
         report = self._evidence("08012340029", days=30).json()["report"]
         entries = report["ledger_entries"]
         self.assertEqual([e["reference"] for e in entries], ["ZTCHEV55AIRTIME", "EV-CR-1"])
