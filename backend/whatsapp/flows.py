@@ -454,6 +454,52 @@ def _remember_shown_status(token: str, status: str) -> None:
         pass
 
 
+#: The outcome page while the bank has not answered yet. The Done re-check below
+#: keys on this exact text: it is the one Pending that is worth waiting on.
+STILL_PROCESSING = ("Still processing. Tap Done to check again, or close this form; "
+                    "we will confirm in the chat.")
+
+#: How often Done re-reads the ledger while it waits.
+_DONE_POLL = 0.25
+
+
+def _still_processing(screen) -> bool:
+    return (isinstance(screen, dict)
+            and (screen.get("data") or {}).get("message") == STILL_PROCESSING)
+
+
+def _done_recheck(token: str):
+    """Done on a Pending page: wait briefly for the bank before answering.
+
+    Wema often confirms a few seconds after the confirm exchange has already
+    given up: a live transfer showed Pending at 09:45:15, and its success
+    callback arrived at 09:45:21. Every Done tapped in between answered in
+    under 10 ms with "Still processing", so the customer had to keep tapping
+    until one landed after the callback.
+
+    Holds the exchange up to WHATSAPP_FLOW_SETTLE_WAIT (and never past the
+    exchange's own deadline), re-reading the ledger, and answers as soon as it
+    is final. Only "still processing" waits: a payment under review, or one
+    whose outcome cannot be read, will not change in a few seconds.
+    """
+    configured = getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 0)
+    budget = max(0.0, min(float(configured or 0), 6.0))
+    left = flow_time_left()
+    if left is not None:
+        budget = min(budget, left - 0.5)
+    deadline = time.monotonic() + budget
+    while True:
+        screen = _refresh_pending_result(token)
+        if screen is None:
+            screen = _refresh_recorded_result(token, closing=True)
+        if not _still_processing(screen):
+            return screen
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return screen
+        time.sleep(min(_DONE_POLL, remaining))
+
+
 def _refresh_recorded_result(token: str, *, closing=False):
     """A cached receipt is wording, never authority for a later payment status."""
     meta = _transaction_meta(token)
@@ -484,8 +530,7 @@ def _refresh_recorded_result(token: str, *, closing=False):
                               "we will confirm its final outcome in the chat.", status="pending")
     if txn.transaction_status not in (Transaction.SUCCESS, Transaction.FAILED):
         _remember_shown_status(token, "pending")
-        return _result_screen("Still processing. Tap Done to check again, or close this form; "
-                              "we will confirm in the chat.", status="pending")
+        return _result_screen(STILL_PROCESSING, status="pending")
     status = "success" if txn.transaction_status == Transaction.SUCCESS else "failed"
     if closing and meta.get("shown_status") == status:
         return None
@@ -618,15 +663,9 @@ def _refresh_pending_result(token: str):
                 return _result_screen(unsent, status="failed")
             forget_pending(token)
             return None
-        return _result_screen(
-            "Still processing. Tap Done to check again, or close this form; we will confirm in the chat.",
-            status="pending",
-        )
+        return _result_screen(STILL_PROCESSING, status="pending")
     if txn.transaction_status not in (Transaction.SUCCESS, Transaction.FAILED):
-        return _result_screen(
-            "Still processing. Tap Done to check again, or close this form; we will confirm in the chat.",
-            status="pending",
-        )
+        return _result_screen(STILL_PROCESSING, status="pending")
 
     forget_pending(token, status="success" if txn.transaction_status == Transaction.SUCCESS else "failed")
     if txn.transaction_status == Transaction.SUCCESS:
@@ -1120,13 +1159,11 @@ def _handle_flow_request(payload: dict) -> dict:
 
     # "Done" normally ends the outcome page. If the first response was pending,
     # however, the rail may have settled after Meta rendered that page. Re-read
-    # the ledger first; a terminal result is shown once, a still-pending result
-    # stays honest, and the next Done exchange closes the Flow normally.
+    # the ledger first, giving a payment still in flight a few seconds to land;
+    # a terminal result is shown once, a still-pending result stays honest, and
+    # the next Done exchange closes the Flow normally.
     if data.get("close") and action == "data_exchange":
-        refreshed = _refresh_pending_result(token)
-        if refreshed is not None:
-            return refreshed
-        refreshed = _refresh_recorded_result(token, closing=True)
+        refreshed = _done_recheck(token)
         if refreshed is not None:
             return refreshed
         return _close_flow(token)
