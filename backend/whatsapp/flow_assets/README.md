@@ -102,8 +102,9 @@ public key.
   alike at a glance. `whatsapp/router.py`'s `Outcome` carries the tag from
   whichever executor produced the line.
 
-  The endpoint waits up to **`WHATSAPP_FLOW_SETTLE_WAIT`** seconds (default 3,
-  hard-capped at 6, `0` disables) for the ledger row to become terminal before
+  The endpoint waits up to **`WHATSAPP_FLOW_SETTLE_WAIT`** seconds (default 8,
+  hard-capped at 8, `0` disables; never past half a second before the
+  exchange's 8.5 s deadline, inside Meta's 10 s) for the ledger row to become terminal before
   answering, so a rail that settles quickly closes the Flow on `✅ Successful`
   and a refusal closes on `❌ Not completed` — the outcome the customer should
   see *before* the screen closes, not only in a chat message they may scroll
