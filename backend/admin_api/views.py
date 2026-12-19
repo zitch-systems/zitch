@@ -436,6 +436,8 @@ def login(request):
     # endpoint would confirm which identifiers are real operator accounts.
     mfa_error = _mfa_login_error(user, text_field(data, "code") or text_field(data, "mfa_code"))
     if mfa_error is not None:
+        if getattr(mfa_error, "mfa_pending", False):
+            return mfa_error  # a sign-in code was emailed; not a failed attempt
         note_login_failure("admin", ident)
         note_operator_login_failure(user)
         record_audit("admin.login_mfa_failed", target=mask_pii(ident), actor_type="system")
@@ -2285,9 +2287,12 @@ def mfa_status(request):
     from accounts.models import OperatorTotp
 
     row = OperatorTotp.objects.filter(user=request.staff).first()
+    email_code = _email_code_enabled() and not (row and row.confirmed)
     return ok(enrolled=bool(row and row.confirmed),
               pending=bool(row and not row.confirmed),
-              required=_mfa_required_for(request.staff))
+              required=_mfa_required_for(request.staff),
+              email_code=email_code,
+              email_to=_masked_email(request.staff.email) if email_code else "")
 
 
 @ratelimit("ops_mfa_enroll", limit=10, window=300)
@@ -2397,6 +2402,126 @@ def _mfa_required_for(user) -> bool:
     return staff_role(user) in ("super_admin", "finance")
 
 
+def _email_code_enabled() -> bool:
+    """Whether operator sign-in needs a code emailed to the operator (settings)."""
+    from django.conf import settings
+
+    return bool(getattr(settings, "OPS_LOGIN_EMAIL_CODE", False))
+
+
+def _masked_email(address: str) -> str:
+    local, _, domain = (address or "").partition("@")
+    return f"{local[:1]}•••@{domain}" if local and domain else "your email"
+
+
+def _login_code_email(code: str) -> tuple[str, str, str]:
+    """Subject, text and HTML for an operator sign-in code."""
+    from django.utils.html import escape
+
+    subject = f"{code} is your Zitch console sign-in code"
+    text = (f"Your Zitch console sign-in code is {code}.\n\n"
+            "It works once and expires in 10 minutes.\n\n"
+            "If you did not just sign in to the Zitch operator console, someone has your "
+            "password: change it now and tell a super admin.")
+    html = (
+        '<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;'
+        'padding:24px;color:#02344A">'
+        '<p style="font-size:13px;letter-spacing:.12em;font-weight:700;margin:0 0 16px">ZITCH ADMIN</p>'
+        '<p style="margin:0 0 8px">Your console sign-in code is</p>'
+        f'<p style="font-size:32px;font-weight:700;letter-spacing:.3em;margin:0 0 16px">{escape(code)}</p>'
+        '<p style="margin:0 0 16px;color:#4A6670">It works once and expires in 10 minutes.</p>'
+        '<p style="margin:0;color:#4A6670;font-size:13px">If you did not just sign in to the Zitch '
+        'operator console, someone has your password: change it now and tell a super admin.</p>'
+        '</div>')
+    return subject, text, html
+
+
+def _email_code_error(user, code):
+    """The emailed sign-in code: None once a correct code is given, else a reply.
+
+    Runs only after a correct password on a staff account (all three sign-in
+    forms check those first), so nobody without the password can make Zitch
+    email an operator. Without a code it emails one and answers 401
+    ``email_code_required`` (with ``mfa_pending`` set on the response, so the
+    caller does not count it as a failed sign-in). A repeat within a minute
+    reuses the code already sent. Wrong codes count against the code (five
+    allowed) and against the account, like a wrong password.
+    """
+    import secrets as _secrets
+    from datetime import timedelta as _td
+
+    from django.conf import settings
+
+    from accounts.models import OTP, OperatorLoginCode
+    from utility.providers import send_email
+    from whatsapp.ops import record_audit
+
+    address = (user.email or "").strip()
+    if "@" not in address:
+        return fail("Sign-in codes go to the email address on your account, and yours has "
+                    "none. Ask a super admin to add one.", status=403,
+                    code="email_code_unavailable")
+    masked = _masked_email(address)
+    now = timezone.now()
+    latest = (OperatorLoginCode.objects.select_for_update()
+              .filter(user=user, used=False).order_by("-created", "-pk").first())
+    live = (latest is not None and not latest.is_expired
+            and latest.attempts < OperatorLoginCode.MAX_ATTEMPTS)
+    code = (code or "").strip()
+    if code:
+        if not live:
+            return fail("That code has expired. Sign in again to get a new one.", status=401,
+                        code="email_code_expired")
+        if not latest.matches(code):
+            latest.attempts += 1
+            latest.save(update_fields=["attempts"])
+            if latest.attempts >= OperatorLoginCode.MAX_ATTEMPTS:
+                return fail("That code is not right, and it has now been cancelled. Sign in "
+                            "again to get a new one.", status=401, code="email_code_expired")
+            return fail(f"That code is not right. Check the latest email sent to {masked}.",
+                        status=401, code="email_code_invalid", sent_to=masked)
+        latest.used = True
+        latest.save(update_fields=["used"])
+        return None
+
+    def sent():
+        response = fail(f"We emailed a 6-digit sign-in code to {masked}. Enter it to finish "
+                        "signing in.", status=401, code="email_code_required", sent_to=masked)
+        response.mfa_pending = True
+        return response
+
+    if live and (now - latest.created).total_seconds() < OperatorLoginCode.RESEND_AFTER_SECONDS:
+        return sent()
+    recent = OperatorLoginCode.objects.filter(user=user, created__gte=now - _td(hours=1)).count()
+    if recent >= OperatorLoginCode.MAX_PER_HOUR:
+        return fail("Too many sign-in codes have been sent to this account. Try again in an "
+                    "hour.", status=429, code="email_code_limit")
+    raw = f"{_secrets.randbelow(10 ** 6):06d}"
+    subject, text, html = _login_code_email(raw)
+    try:
+        result = send_email(address, subject, text, html=html, timeout=10)
+    except Exception:  # noqa: BLE001 — provider text never reaches the reply
+        log.exception("ops_login_code_email_failed user=%s", user.pk)
+        result = {"success": False}
+    if result.get("mock"):
+        if not settings.DEBUG:
+            log.error("ops_login_code_email_unconfigured user=%s", user.pk)
+            return fail("Sign-in codes cannot be emailed right now because email is not set "
+                        "up. Ask an engineer to check it.", status=503,
+                        code="email_code_unavailable")
+        # Local development without an email key: the code goes to the console log.
+        log.warning("ops_login_code_dev user=%s code=%s (DEBUG only; email not configured)",
+                    user.pk, raw)
+    elif not result.get("success"):
+        log.warning("ops_login_code_email_failed user=%s", user.pk)
+        return fail("We could not email your sign-in code. Try again in a minute.", status=503,
+                    code="email_code_unavailable")
+    OperatorLoginCode.objects.filter(user=user, used=False).update(used=True)
+    OperatorLoginCode.objects.create(user=user, code_hash=OTP.hash_code(raw))
+    record_audit("ops.login_code_sent", actor=user, target=user.username)
+    return sent()
+
+
 @transaction.atomic
 def _mfa_login_error(user, code):
     """None when the operator may sign in; a failure response otherwise.
@@ -2418,6 +2543,8 @@ def _mfa_login_error(user, code):
             return fail("Two-factor authentication is required for your role. Ask a super "
                         "admin to reset your access so you can enrol.",
                         status=403, code="mfa_enrolment_required")
+        if _email_code_enabled():
+            return _email_code_error(user, code)
         return None
     if not code:
         return fail("Enter the code from your authenticator app.", status=401,

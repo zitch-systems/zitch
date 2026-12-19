@@ -622,6 +622,14 @@ NEW_DEVICE_SIGNIN_FACE_CHECK = os.environ.get(
 # admin_api.views._mfa_required_for. An operator who HAS enrolled is always challenged
 # regardless of this flag.
 OPS_REQUIRE_MFA = env_bool("OPS_REQUIRE_MFA", False)
+# Operator sign-in code by email (accounts.OperatorLoginCode): after a correct
+# password, the operator console, the admin API and the Django admin email a
+# 6-digit code to the operator's address and finish sign-in only with it. An
+# operator with an authenticator app uses that instead. On unless set to false
+# (an emergency switch if email delivery breaks). The test runner defaults it off
+# so the many tests that sign in with a password keep testing what they test;
+# the sign-in code tests switch it on.
+OPS_LOGIN_EMAIL_CODE = env_bool("OPS_LOGIN_EMAIL_CODE", not TESTING)
 # Application-layer encryption for operator TOTP seeds.  Comma-separated, current
 # write key first and old decrypt-only keys after it.  Defaulting to SECRET_KEY keeps
 # deployments safe on upgrade; production can move to a dedicated KMS-managed value

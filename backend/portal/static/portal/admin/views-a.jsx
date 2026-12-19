@@ -14,7 +14,7 @@ function PageHead({ title, sub, right }) {
 // ================= OVERVIEW =================
 function Overview({ toast }) {
   const s = D.SUMMARY;
-  if (!s) return <Empty text="Loading overview…" />;
+  if (!s) return <ViewLoader text="Loading overview…" />;
   const series = (D.VOLUME_14D || []).length ? D.VOLUME_14D : [0];
   const latest = s.latest || [];
   const max = Math.max(...series, 1);

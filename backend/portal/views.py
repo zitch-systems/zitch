@@ -109,6 +109,8 @@ def login(request):
     mfa_error = _mfa_login_error(
         user, text_field(request.data, "code") or text_field(request.data, "mfa_code"))
     if mfa_error is not None:
+        if getattr(mfa_error, "mfa_pending", False):
+            return mfa_error  # a sign-in code was emailed; not a failed attempt
         note_failure()
         record_audit("ops.login_mfa_failed", target=mask_pii(ident), actor_type="system")
         return mfa_error

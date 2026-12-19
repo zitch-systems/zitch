@@ -601,6 +601,7 @@ function OperatorMfaCard() {
   return (
     <Card title="Two-factor authentication">
       {status?.enrolled && <p>Authenticator sign-in is on for your account.</p>}
+      {status?.email_code && <p>Each sign-in asks for a 6-digit code emailed to <b>{status.email_to}</b>. You can set up an authenticator app instead, and its code then replaces the email.</p>}
       {status && !status.enrolled && !secret && (
         <button className="btn primary" type="button" disabled={busy} onClick={enroll}>Set up authenticator</button>
       )}
