@@ -85,7 +85,7 @@ class WriteOffUnbackedTests(TestCase):
 
         from django.db import IntegrityError
 
-        with patch("wallet.management.commands.write_off_unbacked_balance.record_audit",
+        with patch("whatsapp.ops.record_audit",
                    side_effect=IntegrityError("unavailable")), self.assertRaises(CommandError):
             self._apply("459.00", "reviewed", "--apply")
         self.assertEqual(self._balance(), Decimal("459.00"))

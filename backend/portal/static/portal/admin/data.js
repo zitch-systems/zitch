@@ -28,7 +28,7 @@ window.ZADM = (function () {
     TXNS: [],
     REVERSAL_CASES: [], REVERSAL_DISPOSITIONS: [],
     CARD_FUNDING_CASES: [], CARD_FUNDING_DISPOSITIONS: [],
-    FUNDING_REVIEW_CASES: [], FUNDING_REVIEW_DISPOSITIONS: [],
+    FUNDING_REVIEW_CASES: [], FUNDING_REVIEW_DISPOSITIONS: [], UNBACKED_CASES: [],
     CONVOS: [],           // inbox rows (threads fetched per selection)
     BROADCASTS: [], BC_META: { opted_in: 0, linked: 0 }, APPROVALS: [],
     AUDIT: [],

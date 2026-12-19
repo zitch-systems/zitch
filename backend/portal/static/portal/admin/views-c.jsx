@@ -246,6 +246,82 @@ function Recon({ toast, refresh }) {
           </Card>
         </div>
       </div>
+      <ReconEvidence toast={toast} />
+    </div>
+  );
+}
+
+// Read-only bank-versus-ledger evidence for one wallet: the same redacted report as
+// `manage.py reconciliation_evidence`. It reads the bank and changes nothing.
+function ReconEvidence({ toast }) {
+  const { can } = useRole();
+  const [uid, setUid] = useStateC('');
+  const [days, setDays] = useStateC(30);
+  const [busy, setBusy] = useStateC(false);
+  const [report, setReport] = useStateC(null);
+  const fetchIt = async () => {
+    const id = String(uid).trim();
+    if (!/^[1-9][0-9]{0,18}$/.test(id)) return toast('⚠ Enter a user id, e.g. 29');
+    setBusy(true);
+    try { setReport((await ZAPI.reconEvidence(Number(id), Number(days))).report); }
+    catch (e) { toast('⚠ ' + e.message); }
+    setBusy(false);
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(JSON.stringify(report, null, 2)); toast('Evidence copied'); }
+    catch (e) { toast('⚠ Copy failed — select the text below instead'); }
+  };
+  const money = (v) => (v === null || v === undefined || v === '') ? '—' : '₦' + v;
+  const r = report || {};
+  const cp = r.current_checkpoint || null;
+  return (
+    <div style={{ marginTop: 16 }}>
+      <Card title="Bank vs ledger evidence" sub="Read-only. Reads the bank for one wallet and changes nothing. References are fingerprints; no names or account numbers.">
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input className="f-input" style={{ maxWidth: 160, margin: 0 }} inputMode="numeric" placeholder="User id" value={uid} onChange={(e) => setUid(e.target.value)} />
+          <select className="f-input" style={{ maxWidth: 140, margin: 0 }} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {[7, 14, 30].map((d) => <option key={d} value={d}>Last {d} days</option>)}
+          </select>
+          <button className="btn primary" disabled={!can.money || busy} onClick={fetchIt}>{busy ? 'Reading the bank…' : 'Fetch evidence'}</button>
+          {report && <button className="btn ghost" onClick={copy}>Copy JSON</button>}
+        </div>
+        {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
+        {report && (
+          <div style={{ marginTop: 12 }}>
+            <div className="kv"><span>Status</span><b className="mono">{r.status}</b></div>
+            <div className="kv"><span>Ledger balance</span><b className="num">{money(r.ledger_balance)}</b></div>
+            <div className="kv"><span>Stored balance</span><b className="num">{money(r.stored_balance)}</b></div>
+            <div className="kv"><span>Bank available balance</span><b className="num">{money(r.bank_available_balance)}</b></div>
+            <div className="kv"><span>Ledger minus bank</span><b className="num">{money(r.ledger_minus_bank_available)}</b></div>
+            {cp && <div className="kv"><span>Opening balance review</span><b>{cp.opening_review_required ? 'required' : 'not required'}{cp.covered_through ? ' · history to ' + cp.covered_through : ''}</b></div>}
+            {r.from && <div className="kv"><span>Window</span><b className="mono">{r.from} → {r.to}{r.bank_history_range_complete === false ? ' (incomplete)' : ''}</b></div>}
+            {!!(r.bank_totals || []).length && (
+              <table className="tbl" style={{ marginTop: 8 }}>
+                <thead><tr><th>Bank</th><th>Status</th><th className="r">Count</th><th className="r">Amount</th></tr></thead>
+                <tbody>{r.bank_totals.map((t, i) => (
+                  <tr key={'bt-' + i}><td>{t.direction}</td><td>{t.status}</td><td className="r num">{t.count}</td><td className="r num">{money(t.amount)}</td></tr>
+                ))}</tbody>
+              </table>
+            )}
+            {!!(r.bank_debit_observations || []).length && (
+              <table className="tbl" style={{ marginTop: 8 }}>
+                <thead><tr><th>Date</th><th className="r">Bank debit</th><th>Kind</th><th>Matches in ledger</th><th>Ledger status</th></tr></thead>
+                <tbody>{r.bank_debit_observations.map((o, i) => (
+                  <tr key={'obs-' + i}>
+                    <td className="mono sm">{o.date}</td>
+                    <td className="r num">{money(o.amount)}</td>
+                    <td>{o.category_hint}</td>
+                    <td>{o.exact_reference_matches ? o.exact_reference_matches + ' by reference' : o.same_amount_matches ? o.same_amount_matches + ' by amount' : <Badge v="flagged">none</Badge>}</td>
+                    <td className="sm">{(o.ledger_statuses || []).join(', ') || '—'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+            <p className="sm dim">{r.limitation}</p>
+            <pre className="mono sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 280, overflow: 'auto', margin: 0 }}>{JSON.stringify(report, null, 2)}</pre>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

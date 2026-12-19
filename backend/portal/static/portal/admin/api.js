@@ -93,13 +93,15 @@ window.ZAPI = (function () {
         D.REVERSAL_CASES = [];
         D.CARD_FUNDING_CASES = [];
         D.FUNDING_REVIEW_CASES = [];
+        D.UNBACKED_CASES = [];
         return;
       }
-      const [approvals, reversals, cards, funding] = await Promise.all([
+      const [approvals, reversals, cards, funding, unbacked] = await Promise.all([
         call('approvals', { status: 'pending' }),
         call('txn/reversal-cases'),
         call('txn/card-funding-cases'),
         call('txn/funding-review-cases'),
+        call('txn/unbacked-balances'),
       ]);
       D.APPROVALS = approvals.rows;
       D.REVERSAL_CASES = reversals.cases || [];
@@ -108,6 +110,7 @@ window.ZAPI = (function () {
       D.CARD_FUNDING_DISPOSITIONS = cards.dispositions || [];
       D.FUNDING_REVIEW_CASES = funding.cases || [];
       D.FUNDING_REVIEW_DISPOSITIONS = funding.dispositions || [];
+      D.UNBACKED_CASES = unbacked.cases || [];
     },
     inbox: async () => { D.CONVOS = (await call('inbox')).rows; },
     broadcasts: async () => {
@@ -157,6 +160,8 @@ window.ZAPI = (function () {
     reversalResolution: (payload) => call('txn/reversal-resolution', payload),
     cardFundingResolution: (payload) => call('txn/card-funding-resolution', payload),
     fundingResolution: (payload) => call('txn/funding-resolution', payload),
+    unbackedWriteoff: (payload) => call('txn/unbacked-writeoff', payload),
+    reconEvidence: (user_id, days) => call('recon/evidence', { user_id, days }),
     fxMargin: (bps) => call('fx-margin', { bps }),
     fxCorridor: (currency, enabled) => call('fx-corridor', { currency, enabled }),
     cardAction: (card_id) => call('card-action', { card_id }),

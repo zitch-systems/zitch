@@ -107,6 +107,27 @@ function MoneyReviews({ toast, refresh }) {
     });
   };
   const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
+  // Balances with no bank account: a confirmed test/staff balance is written off,
+  // never real customer money (that is funded into the customer's new account).
+  const [wo, setWo] = useState(null);
+  const origins = (row) => Object.entries(row.origins || {}).map(([k, v]) => label(k) + ' ₦' + v).join(', ') || '—';
+  const openWriteOff = (row) => setWo({ row, reason: '', confirmed: false });
+  const submitWriteOff = async () => {
+    if (!wo.confirmed) return toast('⚠ Confirm this is a test or staff balance, not customer money');
+    if (wo.reason.trim().length < 12) return toast('⚠ Say whose account this is and who confirmed it (at least 12 characters)');
+    if (wo.reason.trim().length > 160) return toast('⚠ Keep the reason to 160 characters');
+    setBusy(true);
+    try {
+      const result = await ZAPI.unbackedWriteoff({
+        user_id: wo.row.user_id, amount: wo.row.balance,
+        reason: wo.reason.trim(), confirm_test_account: true,
+      });
+      toast('Write-off request #' + result.approval_id + ' created — a different finance operator must approve it');
+      setWo(null);
+      await refresh();
+    } catch (e) { toast('⚠ ' + e.message); }
+    setBusy(false);
+  };
   const submit = async () => {
     if (!form.disposition) return toast('⚠ Choose an accounting treatment');
     if (form.kind === 'reversal' && form.payoutReferences.length > 1 && !form.payoutReference) return toast('⚠ Choose the payout this evidence resolves');
@@ -133,11 +154,12 @@ function MoneyReviews({ toast, refresh }) {
     } catch (e) { toast('⚠ ' + e.message); }
     setBusy(false);
   };
-  const empty = !D.REVERSAL_CASES.length && !D.CARD_FUNDING_CASES.length && !D.FUNDING_REVIEW_CASES.length;
+  const unbacked = D.UNBACKED_CASES || [];
+  const empty = !D.REVERSAL_CASES.length && !D.CARD_FUNDING_CASES.length && !D.FUNDING_REVIEW_CASES.length && !unbacked.length;
   return (
     <div style={{ marginTop: 16 }}>
       <Card title="Money reviews" sub="Provider evidence is held here until one operator proposes a treatment and another approves it" pad={false}>
-        {empty && <Empty text="No reversal, card-funding, or wallet-funding cases need review." />}
+        {empty && <Empty text="No reversal, card-funding, wallet-funding or unbacked-balance cases need review." />}
         {!!D.REVERSAL_CASES.length && (
           <React.Fragment>
             <div className="card-sub" style={{ padding: '14px 16px 4px' }}>Bank returns / payout reversals</div>
@@ -192,7 +214,51 @@ function MoneyReviews({ toast, refresh }) {
             </table>
           </React.Fragment>
         )}
+        {!!unbacked.length && (
+          <React.Fragment>
+            <div className="card-sub" style={{ padding: '14px 16px 4px' }}>Balances with no bank account (the settlement report's shortfall)</div>
+            <table className="tbl">
+              <thead><tr><th>User</th><th>Customer</th><th className="r">Balance</th><th>Built from</th><th>State</th><th></th></tr></thead>
+              <tbody>{unbacked.map((r) => {
+                const blocked = r.pending_approval_id ? 'Request #' + r.pending_approval_id + ' waiting'
+                  : r.pending_transaction ? 'Pending transaction'
+                  : !r.ledger_agrees ? 'Ledger mismatch' : '';
+                return (
+                  <tr key={'unbacked-' + r.user_id}>
+                    <td className="mono">#{r.user_id}</td>
+                    <td>{r.customer}</td>
+                    <td className="r num">{D.fmtN(Number(r.balance), 'NGN')}</td>
+                    <td className="sm">{origins(r)}</td>
+                    <td>{blocked ? <Badge v="pending">{blocked}</Badge> : <Badge v="flagged">no bank account</Badge>}</td>
+                    <td className="r"><button className="btn primary sm-btn" disabled={!!blocked} onClick={() => openWriteOff(r)}>Propose write-off</button></td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </React.Fragment>
+        )}
       </Card>
+      <Drawer open={!!wo} onClose={() => !busy && setWo(null)} title="Write off a test or staff balance">
+        {wo && (
+          <div>
+            <div className="note warn"><Icon name="alert" size={15} /> Only for a test or staff account. Real customer money is owed to the customer and must be funded into their new account instead. Nothing moves until a different finance operator approves.</div>
+            <div className="kv"><span>User</span><b className="mono">#{wo.row.user_id} · {wo.row.customer}</b></div>
+            <div className="kv"><span>Balance to write off</span><b className="num">{D.fmtN(Number(wo.row.balance), 'NGN')}</b></div>
+            <div className="kv"><span>Built from</span><b>{origins(wo.row)}</b></div>
+            <p className="sm dim">{wo.row.next_step}</p>
+            <label className="sm" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', margin: '12px 0' }}>
+              <input type="checkbox" checked={wo.confirmed} onChange={(e) => setWo((old) => ({ ...old, confirmed: e.target.checked }))} />
+              <span>I have confirmed this is a test or staff account and nobody is owed this money.</span>
+            </label>
+            <label className="f-label">Reason</label>
+            <textarea className="f-input" rows="3" maxLength={160} value={wo.reason} onChange={(e) => setWo((old) => ({ ...old, reason: e.target.value }))} placeholder="Whose account this is and who confirmed it, e.g. staff test account, confirmed by Ade" />
+            <div className="drawer-actions">
+              <button className="btn ghost" disabled={busy} onClick={() => setWo(null)}>Cancel</button>
+              <button className="btn primary" disabled={busy || !wo.confirmed} onClick={submitWriteOff}>{busy ? 'Submitting…' : 'Send for second approval'}</button>
+            </div>
+          </div>
+        )}
+      </Drawer>
       <Drawer open={!!form} onClose={() => !busy && setForm(null)} title="Propose money-review resolution">
         {form && (
           <div>
@@ -297,13 +363,17 @@ function Transactions({ toast, refresh }) {
                   <td className="mono">#{r.id}</td>
                   <td className="mono">{r.action}</td>
                   <td>
-                    <b className="mono">{(r.payload || {}).reference || (r.payload || {}).evidence_reference || ((r.payload || {}).uid ? 'user #' + (r.payload || {}).uid : '—')}</b>
+                    <b className="mono">{(r.payload || {}).reference || (r.payload || {}).evidence_reference || ((r.payload || {}).uid || (r.payload || {}).user_id ? 'user #' + ((r.payload || {}).uid || (r.payload || {}).user_id) : '—')}</b>
                     {(r.payload || {}).evidence_reference && (r.payload || {}).reference
                       ? <div className="sm dim">Evidence: {(r.payload || {}).evidence_reference}</div> : null}
-                    <div className="sm dim">{(r.payload || {}).disposition || 'manual credit'}</div>
+                    <div className="sm dim">{r.action === 'wallet.unbacked_balance_writeoff'
+                      ? 'write off test balance (debit to zero)'
+                      : ((r.payload || {}).disposition || 'manual credit')}</div>
+                    {r.action === 'wallet.unbacked_balance_writeoff' && (r.payload || {}).origins
+                      ? <div className="sm dim">Built from: {Object.entries((r.payload || {}).origins).map(([k, v]) => k.replace(/_/g, ' ') + ' ₦' + v).join(', ')}</div> : null}
                     {((r.payload || {}).confirmed_amount || (r.payload || {}).amount)
                       ? <div className="sm num">Amount: ₦{(r.payload || {}).confirmed_amount || (r.payload || {}).amount}</div> : null}
-                    <div className="sm dim">{r.reason || (r.payload || {}).reason || ''}</div>
+                    <div className="sm dim">{r.reason || (r.payload || {}).reason || (r.payload || {}).operator_reference || ''}</div>
                   </td>
                   <td>{r.requested_by}{r.is_own_request ? ' (you)' : ''}</td>
                   <td className="r">
