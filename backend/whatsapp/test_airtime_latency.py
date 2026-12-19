@@ -27,13 +27,34 @@ class AirtimeScreenTests(SimpleTestCase):
             result = router._await_settlement(17, object(), kind)
         return result, elapsed
 
-    def test_pending_airtime_returns_to_pending_screen_after_200ms(self):
-        result, elapsed = self.check_screen("airtime")
-        self.assertIsNone(result)
-        self.assertAlmostEqual(elapsed, 0.2)
+    def test_pending_airtime_waits_like_every_product(self):
+        # Wema confirms airtime a few seconds after the PIN; a 200 ms cap showed
+        # "Pending" for purchases that succeeded moments later.
+        for kind in ("airtime", "transfer", "data"):
+            with self.subTest(kind=kind):
+                result, elapsed = self.check_screen(kind)
+                self.assertIsNone(result)
+                self.assertAlmostEqual(elapsed, 6)
 
-    def test_other_products_keep_configured_wait(self):
-        self.assertAlmostEqual(self.check_screen("transfer")[1], 6)
+    def test_airtime_settling_mid_wait_shows_its_outcome(self):
+        rows = iter([None] * 30 + [SimpleNamespace(transaction_status=Transaction.SUCCESS, pk=17)])
+        elapsed = 0.0
+
+        def advance(delay):
+            nonlocal elapsed
+            elapsed += delay
+
+        with patch.object(router, "time") as clock, \
+             patch.object(Transaction.objects, "filter") as query, \
+             patch("whatsapp.flows.flow_time_left", return_value=None), \
+             patch("whatsapp.flows.unsent_outcome", return_value=None), \
+             patch("wallet.review_state.transaction_review_map", return_value={}):
+            query.return_value.only.return_value.first.side_effect = lambda: next(rows)
+            clock.monotonic.side_effect = lambda: elapsed
+            clock.sleep.side_effect = advance
+            result = router._await_settlement(17, object(), "airtime")
+        self.assertEqual(result.status, router.OUTCOME_SUCCESS)
+        self.assertLess(elapsed, 6)
 
     def test_short_exchange_deadline_wins(self):
         self.assertAlmostEqual(self.check_screen("airtime", left=0.55)[1], 0.05)

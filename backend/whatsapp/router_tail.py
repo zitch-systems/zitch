@@ -3093,7 +3093,7 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
     """Poll the ledger for this action's outcome, briefly. Returns a tagged
     Outcome once the row is terminal, or None if it is still processing.
 
-    Bounded by WHATSAPP_FLOW_SETTLE_WAIT (6s maximum, 200ms for airtime). Meta
+    Bounded by WHATSAPP_FLOW_SETTLE_WAIT (6s maximum). Meta
     allows the data-exchange about ten seconds before showing the customer
     "Couldn't load content. Try again later." - the failure that moving
     execution off this thread was introduced to fix - so this deliberately stays
@@ -3108,11 +3108,12 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
 
     configured_budget = getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 3)
     budget = 3 if configured_budget is None else float(configured_budget)
-    # Airtime may still be pending after a full six-second wait. Give an
-    # immediate terminal result a chance to arrive, then use the existing
-    # Pending screen, Done recheck and chat receipt. Never cancel or retry
-    # the actual purchase on this UI deadline.
-    budget = max(0, min(budget, 0.2 if action_type == "airtime" else 6))
+    # Airtime waits like every other product. It was cut to 200 ms while Wema's
+    # gateway was failing and airtime sat on Pending for the whole six seconds;
+    # with the gateway answering, Wema confirms airtime 3.8-5.9 s after the PIN
+    # is accepted (live traces, 18 Dec), so the cut turned every purchase that
+    # was about to succeed into "Pending". Never cancels or retries the purchase.
+    budget = max(0, min(budget, 6))
     # Never past the exchange's own deadline: the PIN check and the queueing
     # before this point already spent part of Meta's ~10s, and a fixed budget
     # on top of a slow start is how "Couldn't load content" happened.
