@@ -255,15 +255,15 @@ function Recon({ toast, refresh }) {
 // `manage.py reconciliation_evidence`. It reads the bank and changes nothing.
 function ReconEvidence({ toast }) {
   const { can } = useRole();
-  const [uid, setUid] = useStateC('');
-  const [days, setDays] = useStateC(30);
+  const [who, setWho] = useStateC('');
+  const [days, setDays] = useStateC(90);
   const [busy, setBusy] = useStateC(false);
   const [report, setReport] = useStateC(null);
   const fetchIt = async () => {
-    const id = String(uid).trim();
-    if (!/^[1-9][0-9]{0,18}$/.test(id)) return toast('⚠ Enter a user id, e.g. 29');
+    const customer = String(who).trim();
+    if (!customer || customer.length > 254) return toast('⚠ Enter a user id, phone number or email');
     setBusy(true);
-    try { setReport((await ZAPI.reconEvidence(Number(id), Number(days))).report); }
+    try { setReport((await ZAPI.reconEvidence(customer, Number(days))).report); }
     catch (e) { toast('⚠ ' + e.message); }
     setBusy(false);
   };
@@ -276,18 +276,19 @@ function ReconEvidence({ toast }) {
   const cp = r.current_checkpoint || null;
   return (
     <div style={{ marginTop: 16 }}>
-      <Card title="Bank vs ledger evidence" sub="Read-only. Reads the bank for one wallet and changes nothing. References are fingerprints; no names or account numbers.">
+      <Card title="Bank vs ledger evidence" sub="Read-only. Reads the bank for one customer's wallet and changes nothing. Bank references are fingerprints, with no names or account numbers. The customer's own ledger entries for the same days are listed below them.">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input className="f-input" style={{ maxWidth: 160, margin: 0 }} inputMode="numeric" placeholder="User id" value={uid} onChange={(e) => setUid(e.target.value)} />
+          <input className="f-input" style={{ maxWidth: 260, margin: 0 }} maxLength={254} placeholder="User id, phone or email" value={who} onChange={(e) => setWho(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && can.money) fetchIt(); }} />
           <select className="f-input" style={{ maxWidth: 140, margin: 0 }} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            {[7, 14, 30].map((d) => <option key={d} value={d}>Last {d} days</option>)}
+            {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>Last {d} days</option>)}
           </select>
-          <button className="btn primary" disabled={!can.money || busy} onClick={fetchIt}>{busy ? 'Reading the bank…' : 'Fetch evidence'}</button>
+          <button className="btn primary" disabled={!can.money || busy} onClick={fetchIt}>{busy ? 'Reading the bank (up to a minute)…' : 'Fetch evidence'}</button>
           {report && <button className="btn ghost" onClick={copy}>Copy JSON</button>}
         </div>
         {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
         {report && (
           <div style={{ marginTop: 12 }}>
+            <div className="kv"><span>Customer</span><b>user #{r.user_id}{r.matched_by ? ' · found by ' + r.matched_by.replace('_', ' ') : ''}</b></div>
             <div className="kv"><span>Status</span><b className="mono">{r.status}</b></div>
             <div className="kv"><span>Ledger balance</span><b className="num">{money(r.ledger_balance)}</b></div>
             <div className="kv"><span>Stored balance</span><b className="num">{money(r.stored_balance)}</b></div>
@@ -295,6 +296,7 @@ function ReconEvidence({ toast }) {
             <div className="kv"><span>Ledger minus bank</span><b className="num">{money(r.ledger_minus_bank_available)}</b></div>
             {cp && <div className="kv"><span>Opening balance review</span><b>{cp.opening_review_required ? 'required' : 'not required'}{cp.covered_through ? ' · history to ' + cp.covered_through : ''}</b></div>}
             {r.from && <div className="kv"><span>Window</span><b className="mono">{r.from} → {r.to}{r.bank_history_range_complete === false ? ' (incomplete)' : ''}</b></div>}
+            {r.history_time_budget_exhausted && <p className="rbac-note"><Icon name="alert" size={13} /> The bank was slow, so its history from {r.history_unread_from} was not read. Try a shorter period.</p>}
             {!!(r.bank_totals || []).length && (
               <table className="tbl" style={{ marginTop: 8 }}>
                 <thead><tr><th>Bank</th><th>Status</th><th className="r">Count</th><th className="r">Amount</th></tr></thead>
@@ -316,6 +318,26 @@ function ReconEvidence({ toast }) {
                   </tr>
                 ))}</tbody>
               </table>
+            )}
+            {Array.isArray(r.ledger_entries) && (
+              <div style={{ marginTop: 8 }}>
+                <div className="sm dim">Ledger entries in this window ({r.ledger_entries.length}{r.ledger_entries_truncated ? ', newest shown' : ''})</div>
+                {r.ledger_entries.length ? (
+                  <table className="tbl" style={{ marginTop: 4 }}>
+                    <thead><tr><th>Date</th><th>Reference</th><th>What</th><th>Kind</th><th className="r">Amount</th><th>Status</th></tr></thead>
+                    <tbody>{r.ledger_entries.map((t, i) => (
+                      <tr key={'le-' + i}>
+                        <td className="mono sm" title={t.created}>{t.date}</td>
+                        <td className="mono sm">{t.reference}</td>
+                        <td className="sm">{t.service}</td>
+                        <td>{t.category}</td>
+                        <td className="r num">{(t.direction === 'out' ? '−' : '+') + money(t.amount)}</td>
+                        <td className="sm">{t.status}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                ) : <p className="sm dim">None.</p>}
+              </div>
             )}
             <p className="sm dim">{r.limitation}</p>
             <pre className="mono sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 280, overflow: 'auto', margin: 0 }}>{JSON.stringify(report, null, 2)}</pre>

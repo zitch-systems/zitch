@@ -145,6 +145,46 @@ class ReconciliationEvidenceTests(TestCase):
             self.assertLessEqual((date_to - date_from).days, 6)
         self.assertFalse(BankHistoryCheckpoint.objects.exists())
 
+    def run_build(self, *, days, budget, clock):
+        from wallet.management.commands.reconciliation_evidence import build_evidence
+
+        bank = {"success": True, "balance_naira": Decimal("5000.00"), "raw": {
+            "result": {"availableBalance": "5000.00"}}}
+        with patch("utility.wema.wema_live", return_value=True), \
+                patch("utility.wema.get_balance", return_value=bank), \
+                patch("utility.wema.get_transactions", return_value={
+                    "success": True, "complete": True, "transactions": []}) as history, \
+                patch("wallet.management.commands.reconciliation_evidence._monotonic",
+                      side_effect=clock):
+            report = build_evidence(Wallet.objects.get(user=self.user), days=days,
+                                    time_budget_seconds=budget)
+        return report, history
+
+    def test_a_time_budget_stops_before_the_next_week_and_says_where(self):
+        Wallet.objects.filter(user=self.user).update(created=timezone.now() - timedelta(days=100))
+        start = self.today - timedelta(days=89)
+        # Deadline set at 0; two weeks read at 0; the third check is past it.
+        clock = iter([0, 0, 0, 100] + [100] * 20)
+        report, history = self.run_build(days=90, budget=50, clock=lambda: next(clock))
+        self.assertEqual(history.call_count, 2)
+        self.assertTrue(report["history_time_budget_exhausted"])
+        self.assertEqual(report["history_unread_from"], (start + timedelta(days=14)).isoformat())
+        self.assertFalse(report["bank_history_range_complete"])
+        self.assertEqual(report["status"], "observations_incomplete")
+
+    def test_a_budget_that_is_not_reached_reads_every_week(self):
+        Wallet.objects.filter(user=self.user).update(created=timezone.now() - timedelta(days=100))
+        report, history = self.run_build(days=90, budget=50, clock=lambda: 0)
+        self.assertEqual(history.call_count, 13)
+        self.assertFalse(report["history_time_budget_exhausted"])
+        self.assertIsNone(report["history_unread_from"])
+        self.assertEqual(report["status"], "observations_available")
+
+    def test_the_command_has_no_time_budget_fields(self):
+        report, _, _, _ = self.run_report()
+        self.assertNotIn("history_time_budget_exhausted", report)
+        self.assertNotIn("history_unread_from", report)
+
     def test_missing_or_unrecognized_account_never_calls_provider(self):
         for number, expected in (("", "no_bank_account"), ("1234567890", "unrecognized_account_provenance")):
             Wallet.objects.filter(user=self.user).update(account_number=number, account_reference="")

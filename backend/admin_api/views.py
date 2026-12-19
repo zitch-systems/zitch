@@ -2028,37 +2028,129 @@ def _execute_unbacked_writeoff(payload, approver, approval_request=None):
             "amount": result["amount"], "balance_after": result["balance_after"]}
 
 
+#: The console's evidence lookup: at most this many days per request. A week of
+#: bank history is one call, so 90 days is about 13 calls.
+EVIDENCE_MAX_DAYS = 90
+#: Seconds the console spends reading bank history before it stops and says
+#: how far it got. Cloudflare closes a request to the API at about 100 seconds,
+#: and one bank call can take 30, so this leaves room to answer.
+EVIDENCE_HISTORY_BUDGET_SECONDS = 50
+#: Ledger entries listed beside the bank rows, newest first.
+EVIDENCE_LEDGER_ROWS = 100
+
+
+def _evidence_wallet_lookup(data):
+    """Find the one wallet a console evidence lookup names.
+
+    Accepts ``customer`` (or the older ``user_id``): a user id, a phone number
+    in any common Nigerian form (0803…, 234803…, +234 803…, spaces allowed) or
+    an email address. Returns ``(wallet, matched_by, error_response)``.
+    """
+    import re
+
+    from wallet.models import Wallet
+
+    raw = data.get("customer")
+    if raw is None:
+        raw = data.get("user_id")
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        return None, None, fail("Enter a user id, phone number or email")
+    text = str(raw).strip()
+    if not text or len(text) > 254 or any(ord(ch) < 32 for ch in text):
+        return None, None, fail("Enter a user id, phone number or email")
+    wallets = Wallet.objects.all()
+    if "@" in text:
+        matched_by, matches = "email", wallets.filter(user__email__iexact=text)
+    else:
+        digits = re.sub(r"[\s().-]", "", text)
+        digits = digits[1:] if digits.startswith("+") else digits
+        if not digits.isdigit():
+            return None, None, fail("Enter a user id, phone number or email")
+        if re.fullmatch(r"[1-9][0-9]{0,8}", digits):
+            matched_by, matches = "user_id", wallets.filter(user_id=int(digits))
+        elif 10 <= len(digits) <= 15:
+            matched_by, matches = "phone", wallets.filter(user__phone__endswith=digits[-10:])
+        else:
+            return None, None, fail("Enter a user id, phone number or email")
+    found = list(matches.order_by("pk")[:2])
+    if not found:
+        return None, matched_by, fail("No wallet matches that user id, phone number or email",
+                                      status=404)
+    if len(found) > 1:
+        return None, matched_by, fail("More than one customer matches. Enter the user id instead.",
+                                      status=409)
+    return found[0], matched_by, None
+
+
+def _evidence_ledger_entries(user_id: int, start: str, end: str) -> tuple[list[dict], bool]:
+    """The customer's own NGN ledger entries dated within the report window,
+    newest first, as the console's transaction list already shows them (our
+    reference, the service label, amount, direction and status). No metadata."""
+    from datetime import date, datetime, time as dtime
+
+    from wallet.management.commands.reconciliation_evidence import _category
+    from wallet.models import Transaction
+
+    tz = timezone.get_current_timezone()
+    lower = timezone.make_aware(datetime.combine(date.fromisoformat(start), dtime.min), tz)
+    upper = timezone.make_aware(datetime.combine(date.fromisoformat(end) + timedelta(days=1),
+                                                 dtime.min), tz)
+    rows = list(Transaction.objects.filter(user_id=user_id, currency="NGN", created__gte=lower,
+                                           created__lt=upper)
+                .only("reference", "service", "amount", "direction", "transaction_status", "created")
+                .order_by("-created", "-pk")[:EVIDENCE_LEDGER_ROWS + 1])
+    entries = [{
+        "date": timezone.localdate(txn.created).isoformat(),
+        "created": timezone.localtime(txn.created).isoformat(timespec="seconds"),
+        "reference": txn.reference,
+        "service": str(txn.service or "")[:120],
+        "category": _category(txn.service),
+        "direction": "out" if txn.direction == Transaction.OUT else "in",
+        "amount": f"{txn.amount:.2f}",
+        "status": txn.transaction_status,
+    } for txn in rows[:EVIDENCE_LEDGER_ROWS]]
+    return entries, len(rows) > EVIDENCE_LEDGER_ROWS
+
+
 @ratelimit("ops_recon_evidence", limit=20, window=300)
 @staff_endpoint(methods=("POST",), perm="money")
 def reconciliation_evidence(request):
-    """POST {user_id, days?} — read-only bank-versus-ledger evidence for one wallet.
+    """POST {customer, days?} — read-only bank-versus-ledger evidence for one wallet.
 
-    The same redacted report as ``manage.py reconciliation_evidence``: balances,
-    totals and debit observations with reference fingerprints, never narrations,
-    names or account numbers. It reads the bank and changes nothing. One wallet and
-    at most 30 days per request, so the bank calls fit inside one web request.
+    ``customer`` is a user id, phone number or email (``user_id`` still works).
+    The report is the same redacted one as ``manage.py reconciliation_evidence``:
+    balances, totals and debit observations with reference fingerprints, never
+    narrations, names or account numbers. The console adds the customer's own
+    ledger entries for the same days, so a bank row can be matched to a
+    reference. It reads the bank and changes nothing. One wallet and at most 90
+    days per request; bank reads stop after a time budget and say how far they got.
     """
     from wallet.management.commands.reconciliation_evidence import build_evidence
-    from wallet.models import Wallet
 
-    user_id = id_field(request.data, "user_id")
-    if user_id is None or not 0 < user_id < 2 ** 63:
-        return fail("Enter a user id")
-    raw_days = request.data.get("days", 30)
-    if isinstance(raw_days, bool) or not isinstance(raw_days, int) or not 1 <= raw_days <= 30:
-        return fail("days must be a whole number from 1 to 30")
-    wallet = Wallet.objects.filter(user_id=user_id).first()
-    if wallet is None:
-        report = {"user_id": user_id, "read_only": True, "status": "wallet_not_found"}
-    else:
+    wallet, matched_by, error = _evidence_wallet_lookup(request.data)
+    if error is not None:
+        return error
+    raw_days = request.data.get("days", EVIDENCE_MAX_DAYS)
+    if (isinstance(raw_days, bool) or not isinstance(raw_days, int)
+            or not 1 <= raw_days <= EVIDENCE_MAX_DAYS):
+        return fail(f"days must be a whole number from 1 to {EVIDENCE_MAX_DAYS}")
+    user_id = wallet.user_id
+    try:
+        report = build_evidence(wallet, days=raw_days, max_rows=50,
+                                time_budget_seconds=EVIDENCE_HISTORY_BUDGET_SECONDS)
+    except Exception:  # noqa: BLE001 — provider/database text must not reach the page
+        log.exception("reconciliation_evidence_failed user=%s", user_id)
+        report = {"user_id": user_id, "read_only": True, "status": "evidence_collection_failed"}
+    report["matched_by"] = matched_by
+    if report.get("from") and report.get("to"):
         try:
-            report = build_evidence(wallet, days=raw_days, max_rows=50)
-        except Exception:  # noqa: BLE001 — provider/database text must not reach the page
-            log.exception("reconciliation_evidence_failed user=%s", user_id)
-            report = {"user_id": user_id, "read_only": True,
-                      "status": "evidence_collection_failed"}
+            report["ledger_entries"], report["ledger_entries_truncated"] = (
+                _evidence_ledger_entries(user_id, report["from"], report["to"]))
+        except Exception:  # noqa: BLE001
+            log.exception("reconciliation_evidence_ledger_failed user=%s", user_id)
+            report["ledger_entries"], report["ledger_entries_truncated"] = None, False
     audit(request, "wallet.reconciliation_evidence_viewed", target=f"user:{user_id}",
-          after={"days": raw_days, "status": report.get("status")})
+          after={"days": raw_days, "matched_by": matched_by, "status": report.get("status")})
     return ok(success=True, report=report)
 
 
