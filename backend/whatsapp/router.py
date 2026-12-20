@@ -170,6 +170,11 @@ def _upgrade_block(user) -> str:
     elif _kyc_outstanding(user):
         tail = ("Reply *8* to finish verifying your identity securely from WhatsApp. "
                 "Your limit changes after verification is confirmed.")
+    elif user.tier >= 2:
+        from accounts.views import tier3_claim_state
+
+        tail = ("Reply *8* to check your Tier 3 status." if tier3_claim_state(user) == "processing"
+                else "Reply *8* and tap *Upgrade to Tier 3*.")
     else:
         tail = ("Reply *8* to review your verification status. "
                 "Contact Zitch Support for help with higher limits.")
@@ -3636,7 +3641,10 @@ def _tier_ladder_lines(user) -> str:
     from accounts.models import User
     from accounts.views import tier2_claim_state, tier3_claim_state
 
-    limits = User.DAILY_TRANSFER_LIMITS
+    from wallet.models import Wallet
+
+    banked = Wallet.objects.filter(user_id=user.pk).exclude(account_number="").exists()
+    limits = {t: User.shown_daily_transfer_limit(t, banked=banked) for t in (1, 2, 3)}
     # The address saved at sign-up is what Tier 3 will check, so the card names
     # its area. Only the area: the street and house number stay out of the chat.
     # A verified address is not repeated at all (it showed in full before).
@@ -3902,14 +3910,18 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
             "Enter your BVN and NIN and take a quick selfie. Your bank checks them together.",
             [("tier2", "Upgrade to Tier 2"), ("later", "Later")],
         )
-    from accounts.views import saved_address_parts
+    from accounts.views import saved_address_parts, tier3_claim_state
 
     _house, _street, lga, state = saved_address_parts(user.address)
+    state3 = tier3_claim_state(user)
     # Only the area is shown here: the full address stays out of the chat.
+    lead = ("Your bank has verified your address. Tap below to turn on Tier 3."
+            if state3 == "ready" else
+            f"We'll verify the home address you gave at sign-up (in {lga}, {state}). "
+            "There's nothing to fill in.")
     return reply_buttons(
         msisdn,
-        status + "\n\n*Upgrade to Tier 3*\n"
-        f"We'll verify the home address you gave at sign-up (in {lga}, {state}).",
+        status + "\n\n*Upgrade to Tier 3*\n" + lead,
         [("tier3", "Upgrade to Tier 3"), ("later", "Later")],
     )
 
@@ -3940,6 +3952,16 @@ def _tier3_done_text() -> str:
             f"*{_money(User.DAILY_TRANSFER_LIMITS[3])}*.")
 
 
+#: A Tier 3 refusal this recent is not retried with the same address.
+TIER3_RETRY_AFTER = timedelta(minutes=10)
+
+
+def _tier3_refused_just_now(user) -> bool:
+    at = user.tier3_review_at
+    return bool(user.tier3_review == "rejected" and at
+                and timezone.now() - at < TIER3_RETRY_AFTER)
+
+
 def _send_tier3_from_chat(user, msisdn: str) -> None:
     """Send the sign-up address as the Tier 3 request, the same way the app does,
     or apply Tier 3 when the bank already verified it (the tap is the trigger)."""
@@ -3956,10 +3978,14 @@ def _send_tier3_from_chat(user, msisdn: str) -> None:
         return reply(msisdn, "✅ You are already on Tier 3.")
     if state3 == "processing":
         return reply(msisdn, TIER3_PROCESSING_TEXT)
-    if state3 == "not_confirmed":
-        return _address_again(user, msisdn)
-    # Not sent yet (normally it goes with Tier 2): send it now.
     parts = saved_address_parts(user.address)
+    if state3 == "not_confirmed" and (not parts or _tier3_refused_just_now(user)):
+        # The bank turned this address down moments ago: sending the same one
+        # again would only be refused again, so it is corrected on the page.
+        return _address_again(user, msisdn)
+    # Not sent yet (normally it goes with Tier 2), or an earlier check that was
+    # refused or never answered (20 Dec 2026: this asked for the address again,
+    # though the customer gave it at sign-up): send the saved address now.
     if not parts:
         from .verification_web import send_address_page
 
@@ -3999,7 +4025,7 @@ def _tier2_from_chat(user, msisdn: str) -> None:
             from accounts.models import User
 
             return reply(msisdn, "✅ *You're now Tier 2.*\n\nYour bank confirmed your NIN and face check. "
-                         f"Up to {_money(User.DAILY_TRANSFER_LIMITS[2])} a day.")
+                         f"Up to {_money(User.shown_daily_transfer_limit(2))} a day.")
         return _start_kyc(user, msisdn)
     if state == "processing":
         _clear_actions(msisdn)

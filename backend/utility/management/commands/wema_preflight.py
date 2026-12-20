@@ -102,7 +102,8 @@ class Command(BaseCommand):
             checks.append((
                 True, "Tier 3 bank address completion correlation",
                 PASS if address_ready else FAIL,
-                ("authenticated bank completion is bound to the submitted address and request"
+                ("bank address service live; a result is accepted only from the address webhook "
+                 "for the account's one waiting request, once the bank's record shows Tier 3"
                  if address_ready else
                  "unavailable: the bank account status cannot identify the submitted address or "
                  "verification request; an account-level Completed status cannot certify Tier 3"),

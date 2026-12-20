@@ -360,6 +360,22 @@ class User(AbstractUser):
     def daily_transfer_limit(self) -> Decimal:
         return self.DAILY_TRANSFER_LIMITS.get(self.tier, self.DAILY_TRANSFER_LIMITS[1])
 
+    @classmethod
+    def shown_daily_transfer_limit(cls, tier: int, banked: bool = True) -> Decimal:
+        """The daily transfer limit a customer at `tier` really has, for display.
+
+        A customer with a partner-bank account is also held to the bank's own
+        daily spend cap for that tier (wallet.services.bank_spend_error), which
+        is lower than ours at Tier 1 and Tier 2. 20 Dec 2026: the WhatsApp card
+        showed only our N1,000,000 for Tier 2 while transfers stopped at the
+        bank's N100,000.
+        """
+        from utility.wema import bank_tier_limit
+
+        ours = cls.DAILY_TRANSFER_LIMITS.get(tier, cls.DAILY_TRANSFER_LIMITS[1])
+        cap = bank_tier_limit(tier, "daily_spend") if banked else None
+        return ours if cap is None else min(ours, cap)
+
     @property
     def daily_bill_limit(self) -> Decimal:
         return self.DAILY_BILL_LIMITS.get(self.tier, self.DAILY_BILL_LIMITS[1])
