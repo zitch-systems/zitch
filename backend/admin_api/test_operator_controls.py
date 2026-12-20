@@ -331,6 +331,22 @@ class MakerCheckerTests(TestCase):
         self.assertTrue(row["is_own_request"])
         self.assertEqual(row["action"], "wallet.credit")
 
+    def test_other_teams_requests_cannot_crowd_out_this_queue(self):
+        """The page is taken after filtering by role, so a backlog this viewer
+        may not see never hides the requests they can decide."""
+        from admin_api.views import PAGE_APPROVALS
+
+        support = _operator("support-maker", role="support")
+        ApprovalRequest.objects.bulk_create([
+            ApprovalRequest(action="whatsapp.broadcast", payload={}, requested_by=support)
+            for _ in range(PAGE_APPROVALS + 5)])
+        self._credit(self.maker, Decimal("900000"))
+        res = self.client.post(
+            "/api/admin/approvals/list", data=json.dumps({}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {_admin_token(self.checker)}")
+        self.assertEqual([r["action"] for r in res.json()["rows"]], ["wallet.credit"])
+
     def test_a_failing_execution_is_recorded_not_swallowed(self):
         req_id = self._credit(self.maker, Decimal("900000")).json()["approval_id"]
         # Make the target unresolvable the way reality would: the account becomes staff.
@@ -993,6 +1009,26 @@ class FundingReviewResolutionTests(TestCase):
         decided = self._decide(requested.json()["approval_id"])
         self.assertEqual(decided.json()["status"], ApprovalRequest.EXECUTED)
         self.assertEqual(Wallet.objects.get(user=self.customer).balance, Decimal("5000"))
+
+    def test_a_refused_request_leaves_a_stuck_intent_unheld(self):
+        """A wrong amount is refused before the hold, so the top-up is not
+        frozen by a request that never reached a second operator."""
+        from whatsapp.models import AuditLog
+
+        self.intent.meta = {"provider": "mono", "provider_reference": "mono-payment-1",
+                            "directpay_state": "pending"}
+        self.intent.save(update_fields=["meta", "updated"])
+
+        refused = self._request(confirmed_amount="2500")
+
+        self.assertEqual(refused.status_code, 400)
+        self.intent.refresh_from_db()
+        self.assertNotIn("funding_review", self.intent.meta)
+        self.assertFalse(AuditLog.objects.filter(action="wallet.funding_review_held").exists())
+
+        self.assertEqual(self._request().status_code, 200)
+        self.assertTrue(AuditLog.objects.filter(
+            action="wallet.funding_review_held", target=self.intent.reference).exists())
 
     def test_approval_fails_closed_if_webhook_evidence_changes(self):
         requested = self._request()

@@ -226,14 +226,19 @@ def _parse_emv(raw: str):
     amount = None
     raw_amount = (tags.get(_TAG_AMOUNT) or "").strip()
     if raw_amount:
+        from decimal import Decimal, InvalidOperation
+
+        from common.http import parse_amount
+        # A static merchant QR carries no amount; a zero, negative, infinite or
+        # absurd one is a malformed dynamic code, and treating it as "pay ₦0"
+        # (or as Infinity, which reached the transfer flow) is worse than asking
+        # the customer what to send. parse_amount rounds sub-kobo down; a code
+        # asking for 12.345 is malformed too, not a request for 12.34.
+        amount = parse_amount(raw_amount)
         try:
-            from decimal import Decimal
-            parsed = Decimal(raw_amount)
-            # A static merchant QR carries no amount; a zero or negative one is a
-            # malformed dynamic code, and treating it as "pay ₦0" is worse than
-            # asking the customer what to send.
-            amount = parsed if parsed > 0 else None
-        except Exception:  # noqa: BLE001
+            if amount is not None and amount != Decimal(raw_amount):
+                amount = None
+        except (InvalidOperation, ValueError):
             amount = None
 
     additional = _tlv(tags.get(_TAG_ADDITIONAL) or "")

@@ -402,6 +402,22 @@ class FlowExecutionOffMetasClockTests(TestCase):
         self.assertEqual(process_inbound_message(job.pk), "dead_letter")
         self.assertEqual(get_or_create_wallet(self.user).balance, paid)
 
+    def test_an_abandoned_payment_job_releases_the_chat(self):
+        """A dead-lettered job never records a result, so the EXECUTING action
+        answered every later message "your payment is going through", for good.
+        It is retired with a message that promises nothing either way."""
+        from .jobs import DEAD_EXECUTION_MESSAGE, process_inbound_message
+
+        pa = _transfer_action(self.user)
+        self.submit_pin(pa)
+        job = self.jobs_for(pa).get()
+        with patch("whatsapp.router.run_flow_execution", side_effect=RuntimeError("boom")), \
+             patch("whatsapp.jobs.MAX_ATTEMPTS", 1):
+            self.assertEqual(process_inbound_message(job.pk), "dead_letter")
+        self.assertFalse(PendingAction.objects.filter(id=pa.id).exists())
+        self.assertTrue(WaMessageLog.objects.filter(
+            msisdn=MSISDN, direction=WaMessageLog.OUT, text=DEAD_EXECUTION_MESSAGE).exists())
+
     def test_executing_an_action_that_already_ran_is_a_no_op(self):
         # The second line of defence, for a job that outlived its action by any
         # route: no row, nothing to pay, no exception to retry on.

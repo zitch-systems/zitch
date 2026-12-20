@@ -1217,16 +1217,17 @@ def _await_vtu_settlement(txn) -> None:
     from wallet.models import Transaction
 
     grace = float(getattr(dj_settings, "VTU_PENDING_GRACE_SECONDS", 5) or 0)
-    from .flows import flow_time_left
+    from .flows import flow_time_left, settle_wait_slot
     left = flow_time_left()
     if left is not None:
         grace = min(grace, left - 0.5)
-    deadline = time.monotonic() + max(0.0, grace)
-    while time.monotonic() < deadline:
-        time.sleep(0.5)
-        txn.refresh_from_db(fields=["transaction_status", "meta", "reference"])
-        if txn.transaction_status != Transaction.PENDING:
-            return
+    with settle_wait_slot() as may_wait:
+        deadline = time.monotonic() + (max(0.0, grace) if may_wait else 0.0)
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            txn.refresh_from_db(fields=["transaction_status", "meta", "reference"])
+            if txn.transaction_status != Transaction.PENDING:
+                return
 
 
 def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: str,
@@ -3119,7 +3120,7 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
     # Never past the exchange's own deadline: the PIN check and the queueing
     # before this point already spent part of Meta's ~10s, and a fixed budget
     # on top of a slow start is how "Couldn't load content" happened.
-    from .flows import flow_time_left
+    from .flows import flow_time_left, settle_wait_slot
     left = flow_time_left()
     if left is not None:
         budget = min(budget, left - 0.5)
@@ -3130,7 +3131,15 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
     # matched nothing and timed out into "Pending" every single time, however
     # fast the rail answered.
     key = f"wa-fx-{action_id}" if action_type == "convert" else f"wa-{action_id}"
-    deadline = time.monotonic() + budget
+    # No free wait slot (flows.SETTLE_WAIT_SLOTS): read once and answer.
+    with settle_wait_slot() as may_wait:
+        return _poll_settlement(user, key, action_id, action_type, success,
+                                time.monotonic() + (budget if may_wait else 0))
+
+
+def _poll_settlement(user, key, action_id, action_type, success, deadline):
+    from wallet.models import Transaction
+
     while True:
         # .only() because this runs on the request thread and the ledger row is
         # wide; the status and the reference are all that is read.

@@ -242,12 +242,21 @@ def history_window_digest(result, rows):
 
 
 def reconcile_account_history(wallet, *, today=None, overlap_days=2, on_shape=None,
-                              on_window=None):
+                              on_window=None, deadline=None):
     """Recover missing days in bounded windows, advancing only durable coverage.
 
     No database lock spans a bank request. Repeated windows and crash retries use
     the ledger's existing provider-reference guard, so applied rows stay once-only.
+
+    ``deadline`` is a ``time.monotonic()`` value. Once it has passed, no further
+    statement read starts: the remaining windows stay as backlog for the next run.
+    The cron checked its time budget only between wallets, so one slow account
+    re-reading up to ``WEMA_HISTORY_MAX_WINDOWS`` windows could run the job into
+    its kill timeout before payout and purchase settlement had run.
     """
+    def out_of_time():
+        return deadline is not None and monotonic() >= deadline
+
     from wallet.partnership import retired_funding_destination
     if retired_funding_destination(wallet.account_number):
         return {"credited": 0, "windows": 0, "error_code": "retired_funding_account",
@@ -268,7 +277,7 @@ def reconcile_account_history(wallet, *, today=None, overlap_days=2, on_shape=No
     error_code = ""
     diagnostic = {}
     fetch_failed = False
-    if (today - start).days >= window_days:
+    if (today - start).days >= window_days and not out_of_time():
         # A long backlog - a new account number on an older wallet, or a long
         # outage - is read oldest first, a window at a time, up to max_windows a
         # run: a deposit made today waited for the fourth run or later. Read the
@@ -285,6 +294,8 @@ def reconcile_account_history(wallet, *, today=None, overlap_days=2, on_shape=No
     # as the one row stayed unsettled.
     stuck = False
     while start <= today and windows < max_windows:
+        if windows and out_of_time():
+            break
         end = min(today, start + timedelta(days=window_days - 1))
         result = wema.get_transactions(account_number, start.isoformat(), end.isoformat())
         windows += 1

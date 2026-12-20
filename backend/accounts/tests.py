@@ -108,6 +108,19 @@ class OnboardingOtpTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("access_token", body)
 
+    def test_signup_sends_no_code_to_a_foreign_number(self):
+        """Every sign-up sends an SMS, so a foreign number would let anyone
+        spend the SMS budget on premium-rate destinations."""
+        from unittest.mock import patch
+        for phone in ("+447700900123", "4477009001234", "+2341234567"):
+            with self.subTest(phone=phone), patch("accounts.views.send_sms") as sms:
+                res, body = self.post("/api/phone_verification/", {"phone": phone, "email": ""})
+                self.assertFalse(body.get("success"))
+                sms.assert_not_called()
+        with patch("accounts.views.send_sms") as sms:
+            self.post("/api/phone_verification/", {"phone": "+2348012223344", "email": ""})
+        sms.assert_called_once()
+
     def test_signup_otp_is_sent_by_sms_only_not_email(self):
         # The signup OTP proves control of the PHONE, so it must never be emailed
         # to the caller-supplied (unverified) address — that would let an attacker

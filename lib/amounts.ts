@@ -16,3 +16,16 @@ export const normalizeAmountInput = (raw: string): string | null => {
   const integer = whole.replace(/^0+(?=\d)/, '') || '0';
   return fraction === undefined ? integer : `${integer}.${fraction}`;
 };
+
+/** The same, for a field that takes whole naira only (fixed savings, loans,
+ * card funding). Stripping every non-digit turned a pasted "5,000.00" into
+ * 500000 - a hundred times the amount. Grouping and a zero kobo part are read
+ * as written; kobo, or anything ambiguous, is refused (null) and the field
+ * keeps its last accepted value. */
+export const normalizeWholeNairaInput = (raw: string): string | null => {
+  const normalized = normalizeAmountInput(raw);
+  if (normalized === null) return null;
+  const [whole, fraction] = normalized.split('.');
+  if (fraction && /[1-9]/.test(fraction)) return null;
+  return whole;
+};

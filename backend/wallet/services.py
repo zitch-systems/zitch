@@ -925,9 +925,14 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
         reconcile_meta.pop(BANK_AUTH_WINDOW_KEY, None)
         rail = "wema" if vas_type == "remita" else vas_provider()
         reconcile_meta.update(vas_type=vas_type, vas_rail=rail)
-        if rail == "wema":
-            reconcile_meta.update(bank_auth_window_stamp())
-        else:
+        # A live VTpass order collects its money with a Wema transfer that the
+        # bank must authorise through the same callback, under the same age
+        # limit, so it records the same window. Without it the reconcile cron,
+        # which has no callback settings, could never release an order whose
+        # collection never reached the bank: the customer's money stayed held
+        # until an operator retried it by hand.
+        reconcile_meta.update(bank_auth_window_stamp())
+        if rail != "wema":
             from utility import vtpass
 
             reconcile_meta["vtpass_mode"] = vtpass.mode()
@@ -2916,10 +2921,19 @@ def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
     )
 
     already_fully_reversed = bool((payout.meta or {}).get("wema_reversal"))
+    # A payout the bank already reported as delivered is never undone from a
+    # statement row alone. The match is a substring over every field, narration
+    # included, and the customer controls the narration of a transfer INTO their
+    # own account: quoting a delivered payout's reference there would otherwise
+    # mark that payout FAILED, release it from the daily caps and the AML scan,
+    # and hand the matching deposit back as a "refund". A genuine return of a
+    # delivered payout goes to an operator, who can confirm it as a full reversal.
+    reported_delivered = payout.transaction_status == Transaction.SUCCESS
     reason = ("payout_already_reversed" if already_fully_reversed else
               "partial_amount" if mismatch else
               "existing_quarantine" if active_hold else
               "payout_already_reversed" if payout.transaction_status == Transaction.FAILED else
+              "payout_reported_delivered" if reported_delivered else
               "exact_return")
     case, changed = _upsert_reversal_evidence(
         user=payout.user,
@@ -2931,7 +2945,8 @@ def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
         ledger_transaction=evidence_row,
     )
 
-    if mismatch or active_hold or payout.transaction_status == Transaction.FAILED:
+    if (mismatch or active_hold or reported_delivered
+            or payout.transaction_status == Transaction.FAILED):
         marker = _sync_reversal_quarantine_summary(payout, case)
         return {"outcome": "quarantined", "reason": case.reason,
                 "ledger_reference": ledger_ref, "payout": payout,

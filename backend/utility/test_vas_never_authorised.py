@@ -167,6 +167,25 @@ class NeverAuthorisedPurchaseTests(TestCase):
         txn = self.held_purchase()
         self.assertEqual(txn.meta[P.BANK_AUTH_WINDOW_KEY], 900)
 
+    def test_a_vtpass_order_records_the_window_too(self):
+        """A live VTpass order collects through a Wema transfer the bank must
+        authorise under the same age limit, so the cron needs the same record to
+        release one whose collection never reached the bank."""
+        seen = {}
+
+        def provider(ref):
+            seen["meta"] = dict(Transaction.objects.get(reference=ref).meta)
+            return dict(UNANSWERED)
+
+        with mock.patch("utility.providers.vas_provider", return_value="vtpass"), \
+             mock.patch("utility.providers.vas_can_settle", return_value=(True, "")), \
+             mock.patch("utility.vtpass.mode", return_value="live"), \
+             mock.patch("utility.vtpass.ready", return_value=True):
+            run_provider_purchase(self.user, Decimal("70"), "Airtime MTN 70", {},
+                                  provider)
+        self.assertEqual(seen["meta"].get("vas_rail"), "vtpass")
+        self.assertEqual(seen["meta"].get(P.BANK_AUTH_WINDOW_KEY), 900)
+
     def test_the_reconcile_cron_returns_it_without_the_callback_token(self):
         """Production: the cron receives no callbacks and is not given their token.
 

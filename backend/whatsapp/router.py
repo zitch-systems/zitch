@@ -1281,6 +1281,11 @@ def _arm_confirm(pa: PendingAction, user) -> bool:
         return False
     if flows_live() and _send_pin_flow(pa, user):
         return True
+    # The card can go out and the funds then be found short: the action was
+    # cleared and the customer told. Falling through to the fallbacks below
+    # would answer "armed" for a payment that no longer exists.
+    if pa.pk is not None and not PendingAction.objects.filter(pk=pa.pk).exists():
+        return False
     if _pin_in_chat_allowed():
         _touch(pa, state="pin", payload=pa.payload)
         return True
@@ -1603,7 +1608,18 @@ def _touch(pa: PendingAction, **fields) -> None:
     # live code challenge keeps its own (longer) deadline rather than being reset
     # to the armed-payment clock by an unrelated save.
     pa.expires_at = _flow_deadline(pa.state, pa.payload)
-    pa.save()
+    if pa.pk is None:
+        pa.save()
+        return
+    # An UPDATE only. A plain save() INSERTs when the UPDATE finds no row, so a
+    # flow that another request had just cancelled, or an execution had just
+    # finished and deleted, came back to life with its confirm still armed.
+    # A queryset update, not save(force_update=True): that marks the enclosing
+    # transaction for rollback when the row is gone.
+    values = {f.attname: getattr(pa, f.attname) for f in PendingAction._meta.concrete_fields
+              if not f.primary_key and f.name != "created"}
+    if not PendingAction.objects.filter(pk=pa.pk).update(**values):
+        log.info("wa_pending_action_gone pk=%s state=%s", pa.pk, pa.state)
 
 
 # --------------------------------------------------------------------------- #
