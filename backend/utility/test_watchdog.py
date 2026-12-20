@@ -132,12 +132,14 @@ class WemaNotificationWatchTests(TestCase):
         self.user, _token = make_user("08071250002", "notify@zitch.test")
         self.credit = credit
 
-    def deposit(self, reference="WEMA-CR-1", minutes_ago=30):
-        from wallet.models import Transaction
-
+    def deposit(self, reference="WEMA-CR-1"):
         self.credit(self.user, "100", "Deposit", reference=reference)
-        Transaction.objects.filter(reference=reference).update(
-            created=timezone.now() - timedelta(minutes=minutes_ago))
+
+    def check(self, minutes_later=30):
+        # Ledger rows cannot be backdated (a database trigger forbids it), so
+        # the check runs later instead: by default the deposit is 30 minutes old.
+        return watchdog.check_wema_notifications(
+            now=timezone.now() + timedelta(minutes=minutes_later))
 
     def notice(self, minutes_ago=1, outcome="accepted", action="reconciled:1"):
         from whatsapp.models import WebhookEvent
@@ -150,7 +152,7 @@ class WemaNotificationWatchTests(TestCase):
     def test_deposits_with_no_notification_are_reported(self):
         self.deposit()
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertFalse(watchdog.check_wema_notifications())
+            self.assertFalse(self.check())
         self.assertEqual(alert.call_args.kwargs["deposits_last_6h"], 1)
         self.assertEqual(alert.call_args.kwargs["last_notification"], "never")
 
@@ -158,14 +160,14 @@ class WemaNotificationWatchTests(TestCase):
         self.deposit()
         self.notice(minutes_ago=30)
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertTrue(watchdog.check_wema_notifications())
+            self.assertTrue(self.check())
         alert.assert_not_called()
 
     def test_a_debit_notification_cannot_hide_missing_credit_notifications(self):
         self.deposit()
         self.notice(action="ignored:not_credit_or_missing_account")
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertFalse(watchdog.check_wema_notifications())
+            self.assertFalse(self.check())
         self.assertEqual(alert.call_args.kwargs["last_notification_action"],
                          "ignored:not_credit_or_missing_account")
 
@@ -174,7 +176,7 @@ class WemaNotificationWatchTests(TestCase):
         self.notice(minutes_ago=5, outcome="rejected_ip")
         self.notice(minutes_ago=60 * 8)
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertFalse(watchdog.check_wema_notifications())
+            self.assertFalse(self.check())
         self.assertIn("rejected_ip", alert.call_args.kwargs["last_notification"])
 
     def test_a_link_preview_fetching_the_url_is_not_the_banks_last_notification(self):
@@ -185,7 +187,7 @@ class WemaNotificationWatchTests(TestCase):
         self.notice(minutes_ago=60 * 7)
         self.notice(minutes_ago=5, outcome="rejected_method")
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertFalse(watchdog.check_wema_notifications())
+            self.assertFalse(self.check())
         last = alert.call_args.kwargs["last_notification"]
         self.assertIn("(accepted)", last)
         self.assertNotIn("rejected_method", last)
@@ -193,14 +195,14 @@ class WemaNotificationWatchTests(TestCase):
     def test_a_deposit_polled_moments_ago_waits_for_its_notification(self):
         # 19 December 2026: polling credited a deposit, this check alerted
         # seconds later, and Wema's credit notification arrived 24 s after it.
-        self.deposit(minutes_ago=1)
+        self.deposit()
         self.notice(minutes_ago=60 * 4, action="ignored:not_credit_or_missing_account")
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertTrue(watchdog.check_wema_notifications())
+            self.assertTrue(self.check(minutes_later=1))
         alert.assert_not_called()
 
     def test_no_deposits_means_nothing_to_judge(self):
         with mock.patch("utility.alerts.alert") as alert:
-            self.assertTrue(watchdog.check_wema_notifications())
+            self.assertTrue(self.check())
         alert.assert_not_called()
 
