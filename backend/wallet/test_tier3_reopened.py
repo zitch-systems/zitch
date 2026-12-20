@@ -84,8 +84,8 @@ class AlreadyVerifiedTests(TestCase):
 
 
 class ShownLimitTests(TestCase):
-    def test_tier_2_with_a_bank_account_shows_the_bank_cap(self):
-        self.assertEqual(User.shown_daily_transfer_limit(2), Decimal("100000"))
+    def test_tier_2_with_a_bank_account_shows_the_updated_daily_limit(self):
+        self.assertEqual(User.shown_daily_transfer_limit(2), Decimal("1000000"))
         self.assertEqual(User.shown_daily_transfer_limit(1), Decimal("30000"))
         self.assertEqual(User.shown_daily_transfer_limit(3), Decimal("5000000"))
 
@@ -98,8 +98,7 @@ class ShownLimitTests(TestCase):
         user, _ = make_user("08031110072", "t3c@zitch.app", tier=2)
         Wallet.objects.filter(user=user).update(account_number="0155500072", bank_tier=2)
         lines = _tier_ladder_lines(user)
-        self.assertIn("100,000", lines)
-        self.assertNotIn("1,000,000", lines)
+        self.assertIn("1,000,000", lines)
 
 
 class CapMessageTests(TestCase):
@@ -110,8 +109,8 @@ class CapMessageTests(TestCase):
         self.user.refresh_from_db()
 
     def test_saved_address_means_nothing_to_fill_in(self):
-        msg = bank_spend_error(self.user, Decimal("100001"))
-        self.assertIn("100,000", msg)
+        msg = bank_spend_error(self.user, Decimal("1000001"))
+        self.assertIn("1,000,000", msg)
         self.assertNotIn("next verification step", msg)
         self.assertIn("Upgrade to Tier 3", msg)
         self.assertIn("nothing to fill in", msg)
@@ -121,7 +120,7 @@ class CapMessageTests(TestCase):
             address_verification_pending=True, tier3_review="pending",
             tier3_review_at=timezone.now())
         self.user.refresh_from_db()
-        msg = bank_spend_error(self.user, Decimal("100001"))
+        msg = bank_spend_error(self.user, Decimal("1000001"))
         self.assertIn("checking your address", msg)
 
 
