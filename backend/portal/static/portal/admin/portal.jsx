@@ -89,6 +89,23 @@ function viewFromHash() {
   return VIEW_KEYS.includes(key) ? key : 'overview';
 }
 
+// One view throwing while it renders must not take the whole console down to
+// a white screen: show a retry card for that view and keep the shell working.
+class ViewBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { if (window.console) console.error('Console view failed', error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <Card title="This page hit an error">
+        <p className="dim" style={{ marginTop: 0 }}>{String(this.state.error.message || this.state.error)}</p>
+        <button className="btn primary" onClick={() => { this.setState({ error: null }); this.props.onRetry(); }}>Try again</button>
+      </Card>
+    );
+  }
+}
+
 function AdminApp() {
   const [authed, setAuthed] = useState(!!ZAPI.token);
   const [notice, setNotice] = useState('');
@@ -227,7 +244,11 @@ function AdminApp() {
             </button>
           </header>
           <main className="content">
-            {isReady && !ready.error && <View key={ver} toast={toast} refresh={() => refresh(view)} />}
+            {isReady && !ready.error && (
+              <ViewBoundary key={view + ':' + ver} onRetry={() => refresh(view)}>
+                <View key={ver} toast={toast} refresh={() => refresh(view)} />
+              </ViewBoundary>
+            )}
             {isReady && ready.error && (
               <Card title="This page couldn't load">
                 <p className="dim" style={{ marginTop: 0 }}>{ready.error}</p>

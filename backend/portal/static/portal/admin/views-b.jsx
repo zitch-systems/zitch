@@ -20,9 +20,11 @@ function WaInbox({ toast, refresh }) {
   const [fetchThread] = useLatestRequest((r) => { setMsgs(r.msgs || []); setThreadBusy(false); },
     (e) => { setThreadBusy(false); toast('⚠ ' + e.message); });
   const loadThread = (msisdn) => { setThreadBusy(true); fetchThread(() => ZAPI.thread(msisdn)); };
+  // A failing background poll says so once, not every 20 seconds.
+  const pollFailed = React.useRef(false);
   const reload = () =>
-    ZAPI.call('inbox').then((r) => { DB.CONVOS = r.rows; setConvos(r.rows); if (c) loadThread(c.msisdn); })
-      .catch((e) => toast('⚠ ' + e.message));
+    ZAPI.call('inbox').then((r) => { pollFailed.current = false; DB.CONVOS = r.rows; setConvos(r.rows); if (c) loadThread(c.msisdn); })
+      .catch((e) => { if (!pollFailed.current) toast('⚠ ' + e.message); pollFailed.current = true; });
   useEffectB(() => { if (c) loadThread(c.msisdn); else setMsgs([]); }, [c && c.msisdn]);
   // Newest message is at the bottom; open the thread there.
   useEffectB(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs]);
@@ -147,8 +149,17 @@ function Broadcasts({ toast, refresh }) {
     if (!ok) return;
     setBusy(true);
     try {
-      await ZAPI.approvalDecide(id, approve, approve ? 'Campaign checked' : 'Campaign rejected');
-      toast(approve ? 'Campaign approved and queued for delivery' : 'Campaign rejected');
+      const result = await ZAPI.approvalDecide(id, approve, approve ? 'Campaign checked' : 'Campaign rejected');
+      const out = (result && result.result) || {};
+      if (!approve) {
+        toast('Campaign rejected');
+      } else if (result.status !== 'executed') {
+        toast('⚠ Campaign #' + id + ' was not sent (' + result.status + ')' + (out.error ? ': ' + out.error : ''));
+      } else if (out.queued === 0) {
+        toast('⚠ Campaign approved, but no one is eligible to receive it, so nothing was sent');
+      } else {
+        toast('Campaign approved and queued for ' + (out.queued != null ? out.queued.toLocaleString() + ' number(s)' : 'delivery'));
+      }
       await refresh();
     } catch (e) { toast('⚠ ' + e.message); }
     setBusy(false);
@@ -234,9 +245,10 @@ function AiControls({ toast, refresh }) {
   };
   const on = DB.AI.enabled;
   const cfgNow = DB.AI_CFG || {};
-  const configured = cfgNow.configured;
-  const providerLabel = ((cfgNow.providers || []).find((p) => p.id === cfgNow.provider) || {}).label;
-  const modelLabel = [providerLabel, cfgNow.model].filter(Boolean).join(' · ');
+  const configured = DB.AI.configured != null ? DB.AI.configured : cfgNow.configured;
+  const providerLabel = DB.AI.provider_label
+    || ((cfgNow.providers || []).find((p) => p.id === cfgNow.provider) || {}).label;
+  const modelLabel = [providerLabel, DB.AI.model || cfgNow.model].filter(Boolean).join(' · ');
   // Four scopes gate the AI and only two are knowable from here, so the page
   // says which of those two is blocking rather than leaving an operator to
   // guess why a switch reading ON produces no intents.
@@ -310,6 +322,13 @@ function ModelProviderCard({ toast, refresh }) {
     return (
       <Card title="Model provider">
         <p className="rbac-note"><Icon name="lock" size={13} /> Super admin only.</p>
+      </Card>
+    );
+  }
+  if (cfg.failed) {
+    return (
+      <Card title="Model provider">
+        <p className="rbac-note"><Icon name="alert" size={13} /> Could not load the model settings: {cfg.message}. Refresh to try again.</p>
       </Card>
     );
   }

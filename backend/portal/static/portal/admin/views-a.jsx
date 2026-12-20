@@ -274,8 +274,16 @@ function MoneyReviews({ toast, refresh }) {
             ) : (
               <div className="kv"><span>Reference</span><b className="mono">{form.kind === 'reversal' ? (form.payoutReference || 'unmatched') : form.row.reference}</b></div>
             )}
-            <label className="f-label">Provider evidence reference</label>
-            <input className="f-input" value={form.evidence} onChange={(e) => update('evidence', e.target.value)} placeholder="Statement, trace or settlement reference" />
+            {form.kind === 'reversal' ? (
+              // For a returned credit this value is how the server finds the
+              // evidence row, so it is fixed; notes belong in Reason.
+              <div className="kv"><span>Bank evidence</span><b className="mono">{form.evidence || '—'}</b></div>
+            ) : (
+              <React.Fragment>
+                <label className="f-label">Provider evidence reference</label>
+                <input className="f-input" value={form.evidence} onChange={(e) => update('evidence', e.target.value)} placeholder="Statement, trace or settlement reference" />
+              </React.Fragment>
+            )}
             <label className="f-label">Confirmed amount</label>
             {form.kind === 'reversal' && (form.row.observed_amounts || []).length > 1
               ? <select className="f-input" value={form.amount} onChange={(e) => update('amount', e.target.value)}>
@@ -400,7 +408,11 @@ function Transactions({ toast, refresh }) {
               ? <div className="note warn"><Icon name="alert" size={15} /> Conflicting provider evidence is under finance review. Do not mark this settled or ask the customer to retry.</div>
               : sel.canRequery
               ? <div className="note warn"><Icon name="alert" size={15} /> Provider timeout — money held PENDING. Requery settles it (success) or refunds it (definitive failure), exactly like the reconcile cron.</div>
-              : <div className="note"><Icon name="check" size={15} /> Settled. Failed payouts auto-refund via the reversal webhook; purchases via reconciliation.</div>}
+              : sel.status === 'success'
+              ? <div className="note"><Icon name="check" size={15} /> Settled. Failed payouts auto-refund via the reversal webhook; purchases via reconciliation.</div>
+              : sel.status === 'failed'
+              ? <div className="note warn"><Icon name="alert" size={15} /> Failed. Check the customer's history for the matching refund before telling them anything.</div>
+              : <div className="note warn"><Icon name="alert" size={15} /> Not settled yet. The provider or bank has not confirmed it; reconciliation settles or refunds it.</div>}
             <div className="drawer-actions">
               <button className="btn primary" disabled={!can.money || !sel.canRequery} onClick={requery}>Requery provider</button>
             </div>
@@ -418,7 +430,11 @@ function Users({ toast }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(null);
   const [rows, setRows] = useState(D.USERS);
-  const KYC_LABEL = { face: 'Tier 3 · Face', nin: 'Tier 2 · NIN', bvn: 'Tier 1 · BVN', pending: 'Pending' };
+  // The strongest check passed, and the tier the server computed. The tier is
+  // not a function of the check (BVN or NIN gives Tier 1; face gives Tier 2), so
+  // it comes from the row rather than from this label.
+  const CHECK_LABEL = { face: 'Face verified', nin: 'NIN verified', bvn: 'BVN verified', pending: 'Pending' };
+  const KYC_LABEL = (u) => (u.kyc === 'pending' ? 'Pending' : 'Tier ' + u.tier + ' · ' + (CHECK_LABEL[u.kyc] || u.kyc));
   const [search, searching] = useLatestRequest((r) => { D.USERS = r.rows; D.USERS_TOTAL = r.total; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
   const refetch = (nq, debounce) => search(() => ZAPI.call('users', { q: nq }), { debounce });
   const CONFIRM = {
@@ -446,7 +462,7 @@ function Users({ toast }) {
                 <tr key={u.id} className="click" onClick={() => setSel(u)}>
                   <td><div className="u-cell"><span className="avatar">{initials(u.name)}</span><div><b>{u.name}</b><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
                   <td className="dim">{u.phone}<div className="sm">{u.email}</div></td>
-                  <td><Badge v={u.kyc}>{KYC_LABEL[u.kyc] || u.kyc}</Badge></td>
+                  <td><Badge v={u.kyc}>{KYC_LABEL(u)}</Badge></td>
                   <td><Badge v={u.wa === 'active' ? 'whatsapp' : u.wa}>{u.wa === 'active' ? 'linked' : u.wa}</Badge></td>
                   <td className="r num">{D.fmtN((u.wallets || {}).NGN || 0, 'NGN')}</td>
                   <td><Badge v={u.status} /></td>
@@ -459,7 +475,7 @@ function Users({ toast }) {
       <Drawer open={!!sel} onClose={() => setSel(null)} title={sel ? sel.name : ''}>
         {sel && (
           <div>
-            <div className="kv"><span>KYC level</span><Badge v={sel.kyc}>{KYC_LABEL[sel.kyc] || sel.kyc}</Badge></div>
+            <div className="kv"><span>Strongest check</span><Badge v={sel.kyc}>{CHECK_LABEL[sel.kyc] || sel.kyc}</Badge></div>
             <div className="kv"><span>Tier</span><b>Tier {sel.tier}</b></div>
             <div className="kv"><span>Account status</span><Badge v={sel.status} /></div>
             <div className="kv"><span>WhatsApp</span><b>{sel.wa === 'active' ? 'Linked · AI ' + (sel.aiEnabled ? 'on' : 'off') : sel.wa}</b></div>
@@ -537,7 +553,7 @@ function Fx({ toast, refresh }) {
         <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
           <Card title="FX margin" sub="fx_margin_bps — applied to every quote">
             <div className="margin-edit">
-              <input type="range" min="0" max="300" step="5" value={margin} disabled={!can.money} onChange={(e) => setMargin(+e.target.value)} />
+              <input type="range" min="0" max="1000" step="5" value={margin} disabled={!can.money} onChange={(e) => setMargin(+e.target.value)} />
               <div className="margin-val num">{margin} <span>bps</span></div>
             </div>
             <button className="btn primary w100" disabled={!can.money || margin === D.FX.margin} onClick={applyMargin}>Apply margin</button>
@@ -547,6 +563,11 @@ function Fx({ toast, refresh }) {
             {D.FX.float.map((f) => (
               <div key={f.cur} className="kv tight"><span>{f.cur} <em className="dim">· {f.provider}</em></span><b className="num">{D.fmtN(f.bal, f.cur)}</b></div>
             ))}
+            {D.FX.ngn_test_balance > 0 && (
+              <p className="dim sm" style={{ marginTop: 8 }}>
+                Excludes {D.fmtN(D.FX.ngn_test_balance, 'NGN')} of test funds in {D.FX.ngn_test_wallets} test wallet{D.FX.ngn_test_wallets === 1 ? '' : 's'}.
+              </p>
+            )}
           </Card>
         </div>
       </div>

@@ -259,8 +259,8 @@ def summary(request):
     ).aggregate(v=Sum("amount"))["v"] or 0
 
     return ok(
-        users=User.objects.filter(is_active=True).count(),
-        users_month=User.objects.filter(date_joined__gte=month_ago).count(),
+        users=User.objects.filter(is_active=True, is_staff=False).count(),
+        users_month=User.objects.filter(is_staff=False, date_joined__gte=month_ago).count(),
         volume_all=float(success.aggregate(v=Sum("amount"))["v"] or 0),
         volume_week=float(success.filter(created__gte=week_ago).aggregate(v=Sum("amount"))["v"] or 0),
         wa_linked=WhatsAppLink.objects.filter(status=WhatsAppLink.ACTIVE).count(),
@@ -405,9 +405,15 @@ def kyc_queue(request):
             "user": (f"{u.first_name} {u.last_name}".strip() or u.username),
             "id": u.id,
             "type": "nin" if (u.nin_hash and not u.nin_verified) else ("bvn" if u.bvn_hash else "pending"),
+            # Every unverified submission that "Clear" would discard, so the
+            # dialog can name them all.
+            "pending_checks": [c for c, h, v in (("bvn", u.bvn_hash, u.bvn_verified),
+                                                 ("nin", u.nin_hash, u.nin_verified)) if h and not v],
             "submitted": u.date_joined.isoformat(),
             "note": f"BVN {'✓' if u.bvn_verified else '—'} · NIN {'✓' if u.nin_verified else '—'} · Face {'✓' if u.face_verified else '—'}",
-            "tier": f"{u.tier} → {min(u.tier + 1, 3)}",
+            # The current tier. This used to read "1 → 2", predicting an upgrade
+            # that clearing a submission never makes.
+            "tier": u.tier,
         }
         for u in qs[:PAGE]
     ]
@@ -647,7 +653,16 @@ def card_action(request):
     card = VirtualCard.objects.filter(id=id_field(request.data, "card_id")).first()
     if card is None:
         return fail("Card not found", status=404)
-    going_active = card.status == VirtualCard.FROZEN
+    # The operator asks for a state, not a flip. A toggle based on the row as it
+    # is now would unfreeze a card that the customer or another operator froze
+    # after the page loaded, while the dialog said "Freeze".
+    wanted = str(request.data.get("status") or "")
+    if wanted not in (VirtualCard.ACTIVE, VirtualCard.FROZEN):
+        return fail("Say which state the card should be in: active or frozen.", status=400)
+    if card.status == wanted:
+        return fail(f"This card is already {wanted}. Refresh to see its current state.",
+                    status=409, code="card_already_in_state", status_now=card.status)
+    going_active = wanted == VirtualCard.ACTIVE
     # Freeze/unfreeze at the ISSUER first, exactly like the user-facing
     # cards.toggle_freeze. Flipping only our DB row left the real card active at
     # the issuer — an admin fraud-freeze that didn't actually stop the card.
@@ -674,14 +689,23 @@ def loan_remind(request):
     loan = Loan.objects.select_related("user").filter(reference=request.data.get("reference")).first()
     if loan is None:
         return fail("Loan not found", status=404)
+    if loan.status != Loan.ACTIVE:
+        return fail("This loan is already repaid.", status=409)
     link = WhatsAppLink.objects.filter(user=loan.user, status=WhatsAppLink.ACTIVE).first()
     if link is None:
         return fail("Borrower has no linked WhatsApp", status=409)
     outstanding = max(loan.principal + loan.interest - loan.amount_repaid, Decimal("0"))
-    wa_reply(link.wa_msisdn,
-             f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
-             f"({loan.reference}) has ₦{outstanding:,.2f} outstanding, due {loan.due_date:%b %d}. "
-             "Open the app to repay.")
+    result = wa_reply(link.wa_msisdn,
+                      f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
+                      f"({loan.reference}) has ₦{outstanding:,.2f} outstanding, due "
+                      f"{timezone.localtime(loan.due_date):%b %d}. Open the app to repay.")
+    # WhatsApp refuses free text to anyone who has not messaged in the last 24
+    # hours, and wa_reply reports that rather than raising. Say so instead of
+    # telling the operator the reminder went.
+    if not (isinstance(result, dict) and result.get("success")):
+        message = (result or {}).get("message") if isinstance(result, dict) else ""
+        return fail(message or "WhatsApp did not deliver the reminder. The borrower may not have "
+                    "messaged Zitch in the last 24 hours.", status=502, code="reminder_not_sent")
     record_audit("loan.reminder", actor=request.user_obj, target=loan.reference)
     return ok(success=True)
 
@@ -770,7 +794,7 @@ def thread(request):
             "t": m.created.isoformat(),
             "intent": m.intent_json or None,
             "flagged": m.flagged,
-            "agent": m.text.startswith("[Agent"),
+            "agent": m.sent_by_agent,
         }
         for m in reversed(latest)
     ]
@@ -827,8 +851,18 @@ def ai_state(request):
         }
         for m in WaMessageLog.objects.exclude(intent_json={}).order_by("-created")[:25]
     ]
+    from whatsapp import llm
+
+    cfg = llm.active_config()
+    spec = llm.PROVIDERS.get(cfg["provider"]) or {}
     return ok(
         enabled=ai.global_enabled(),
+        # Whether a model key is installed, for every role that can see this page.
+        # It used to come only from ai-config (settings capability), so support and
+        # finance were told "No model key saved" when one was. No key material here.
+        configured=llm.configured(),
+        provider_label=spec.get("label", cfg["provider"] or ""),
+        model=cfg["model"] or "",
         # Per-user consent is the scope operators cannot set and cannot see, so
         # it is the one that silently explains "the AI is on and does nothing".
         # The customer grants it themselves by replying "ai on".
@@ -1001,6 +1035,13 @@ def django_admin(request):
     if not request.user_obj.is_superuser:
         return ok(available=False,
                   message="The Django admin is restricted to superusers. Ask an owner to make the change.")
+    from django.conf import settings as dj_settings
+
+    # The admin is only mounted when DJANGO_ADMIN_ENABLED is on; links to an
+    # unmounted admin would all 404.
+    if not getattr(dj_settings, "DJANGO_ADMIN_ENABLED", False):
+        return ok(available=False,
+                  message="The Django admin is switched off on this server (DJANGO_ADMIN_ENABLED).")
     base = "/admin/"
     return ok(
         available=True,
@@ -1046,7 +1087,12 @@ def audit(request):
     q = text_field(request.data, "q").strip()
     qs = AuditLog.objects.order_by("-created")
     if q:
-        qs = qs.filter(Q(action__icontains=q) | Q(target__icontains=q) | Q(actor_id__icontains=q))
+        # Console rows store the operator's numeric id, but the screen shows their
+        # email, so a search for the email must also match their id.
+        staff_ids = [str(i) for i in User.objects.filter(is_staff=True).filter(
+            Q(email__icontains=q) | Q(username__icontains=q)).values_list("id", flat=True)[:50]]
+        qs = qs.filter(Q(action__icontains=q) | Q(target__icontains=q) | Q(actor_id__icontains=q)
+                       | Q(actor_id__in=staff_ids))
     rows = list(qs[:PAGE])
     emails = _actor_emails(rows)
     return ok(rows=[_audit_row(a, emails) for a in rows])
@@ -1055,13 +1101,21 @@ def audit(request):
 @api
 @require_cap()
 def recon(request):
-    rows = list(
-        AuditLog.objects.filter(
-            Q(action__startswith="webhook.") | Q(action__startswith="recon.")
-        ).order_by("-created")[:PAGE]
-    )
+    from whatsapp.models import WebhookEvent
+
+    rows = list(AuditLog.objects.filter(action__startswith="recon.").order_by("-created")[:PAGE])
     emails = _actor_emails(rows)
-    return ok(rows=[_audit_row(a, emails) for a in rows], providers=_providers())
+    # Inbound callbacks are recorded in WebhookEvent, not AuditLog: nothing ever
+    # wrote "webhook.*" audit rows, so the log read from there was always empty
+    # and its "verified" badge was hard-coded. Serve the real outcome instead.
+    # The stored payload stays out of the console.
+    webhooks = [
+        {"source": w.source, "outcome": w.outcome, "verified": w.verified,
+         "http_status": w.http_status, "reference": w.reference, "action": w.action,
+         "t": w.created.isoformat()}
+        for w in WebhookEvent.objects.order_by("-created")[:PAGE]
+    ]
+    return ok(rows=[_audit_row(a, emails) for a in rows], webhooks=webhooks, providers=_providers())
 
 
 SETTING_DESCRIPTIONS = {
@@ -1087,13 +1141,25 @@ _SECRET_SETTING_MARKERS = ("key", "secret", "token", "password", "_enc")
 #: Editable from the console, with the type each value must parse as. Anything
 #: not listed is shown but not writable: a money-math or security setting gets
 #: its own audited endpoint (fx/margin, ai-global) rather than a free-text box.
+#: Only settings some code reads. wa_pin_max_attempts, fx_quote_ttl_seconds,
+#: broadcast_marketing_optin_only and cny_settlement_enabled were editable here
+#: but nothing consumed them: an operator could "change" them, see the change
+#: audited, and nothing happened.
 _EDITABLE_SETTINGS = {
     "wa_reauth_idle_minutes": ("int", 0, 1440),
-    "wa_pin_max_attempts": ("int", 1, 10),
-    "fx_quote_ttl_seconds": ("int", 5, 3600),
-    "broadcast_marketing_optin_only": ("bool", None, None),
-    "cny_settlement_enabled": ("bool", None, None),
 }
+
+
+def _setting_default(key: str) -> str:
+    """What the runtime uses when no row is saved, so the table never shows a
+    blank for a setting that is in force."""
+    from django.conf import settings as dj_settings
+
+    return {
+        "ai_enabled_global": "false",
+        "wa_reauth_idle_minutes": str(getattr(dj_settings, "WA_REAUTH_IDLE_MINUTES", 15)),
+        "fx_margin_bps": "0",
+    }.get(key, "")
 
 
 def _is_secret_setting(key: str) -> bool:
@@ -1126,7 +1192,7 @@ def settings_view(request):
     keys = sorted(set(SETTING_DESCRIPTIONS) | set(SystemSetting.objects.values_list("key", flat=True)))
     rows = [
         {"key": k,
-         "value": "••••••••" if _is_secret_setting(k) else SystemSetting.get(k, ""),
+         "value": "••••••••" if _is_secret_setting(k) else (SystemSetting.get(k, "") or _setting_default(k)),
          "secret": _is_secret_setting(k),
          "editable": k in _EDITABLE_SETTINGS,
          "desc": SETTING_DESCRIPTIONS.get(k, "")}

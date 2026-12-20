@@ -37,6 +37,10 @@ PERMS_MATRIX = [
 ]
 
 # Known runtime settings + human descriptions (merged with live SystemSetting rows).
+# Only settings some code reads. Four more (wa_pin_max_attempts,
+# fx_quote_ttl_seconds, cny_settlement_enabled, broadcast_marketing_optin_only)
+# were listed and writable, but nothing consumed them, so a change was audited
+# and had no effect.
 SETTING_DEFS = [
     # "false" because that is what the runtime actually reads: every consumer calls
     # SystemSetting.get_bool("ai_enabled_global", False). Advertising "true" here
@@ -46,22 +50,15 @@ SETTING_DEFS = [
     ("ai_enabled_global", "false", "Master switch for the WhatsApp AI intent layer. Off ⇒ channel is fully menu-driven."),
     ("wa_reauth_idle_minutes", "15", "Minutes of silence before WhatsApp re-confirms identity (biometric in the app, or PIN) before revealing balance or account details. 0 disables."),
     ("fx_margin_bps", "0", "Margin (basis points) added over the provider rate on every conversion quote."),
-    ("fx_quote_ttl_seconds", "60", "How long a conversion quote stays valid. Expired quotes are never settled."),
-    ("wa_pin_max_attempts", "1", "Wrong-PIN attempts before a WhatsApp flow is cancelled."),
-    ("cny_settlement_enabled", "false", "CNY corridor — quote/display only until a settlement partner is live."),
-    ("broadcast_marketing_optin_only", "true", "Marketing templates only reach users with marketing_opt_in = true."),
 ]
 
 # Type + range constraints per setting key. A runtime setting drives money math
-# (fx_margin_bps) and security behaviour (wa_pin_max_attempts, the AI kill
+# (fx_margin_bps) and security behaviour (the re-auth window, the AI kill
 # switch), so an operator can't write a value the consumers can't parse — a
-# non-numeric fx_margin_bps would raise mid-quote, and an absurd
-# wa_pin_max_attempts would neuter the WhatsApp PIN throttle.
-_BOOL_SETTINGS = {"ai_enabled_global", "cny_settlement_enabled", "broadcast_marketing_optin_only"}
+# non-numeric fx_margin_bps would raise mid-quote.
+_BOOL_SETTINGS = {"ai_enabled_global"}
 _INT_SETTINGS = {
     "fx_margin_bps": (0, 1000),          # ≤10% margin
-    "fx_quote_ttl_seconds": (5, 3600),   # 5s – 1h quote validity
-    "wa_pin_max_attempts": (1, 10),      # keep the throttle meaningful
     "wa_reauth_idle_minutes": (0, 1440),  # 0 = off, up to a day
 }
 
@@ -325,20 +322,19 @@ _WEBHOOK_SOURCES = {"whatsapp": "Meta WA", "mono": "Mono"}
 
 
 def _webhook_rows(limit=40) -> list:
-    """Inbound-callback history from the audit trail (webhook.* entries are
-    only written after signature verification, hence sig=verified)."""
-    from whatsapp.models import AuditLog
+    """Inbound-callback history from WebhookEvent, the table every callback is
+    recorded in, refused ones included. Nothing writes "webhook.*" audit rows,
+    so reading those gave an empty list with a hard-coded "verified" label."""
+    from whatsapp.models import WebhookEvent
 
     rows = []
-    for a in AuditLog.objects.filter(action__startswith="webhook.")[:limit]:
-        src_key = a.action.split(".", 1)[1] if "." in a.action else a.action
-        note = ""
-        if isinstance(a.after, dict) and a.after:
-            note = " · ".join(f"{k}: {v}" for k, v in list(a.after.items())[:3])
+    for w in WebhookEvent.objects.order_by("-created")[:limit]:
+        src_key = w.source.split(".", 1)[0]
         rows.append({
-            "src": _WEBHOOK_SOURCES.get(src_key, src_key.replace("_", " ").title()),
-            "event": a.action, "ref": a.target, "sig": "verified",
-            "code": 200, "time": _ms(a.created), "note": note,
+            "src": _WEBHOOK_SOURCES.get(src_key, w.source.replace("_", " ").replace(".", " · ").title()),
+            "event": w.action or w.outcome, "ref": w.reference,
+            "sig": "verified" if w.verified else w.outcome,
+            "code": w.http_status, "time": _ms(w.created), "note": w.source,
         })
     return rows
 
@@ -949,10 +945,18 @@ def loan_remind(request):
     link = WhatsAppLink.objects.filter(user=loan.user, status=WhatsAppLink.ACTIVE).first()
     if link is None:
         return fail("Borrower has no linked WhatsApp", status=409)
-    wa_send(link.wa_msisdn,
-            f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
-            f"({loan.reference}) has ₦{loan.outstanding:,.2f} outstanding, due {timezone.localtime(loan.due_date):%b %d}. "
-            "Open the app to repay.")
+    if loan.status != Loan.ACTIVE:
+        return fail("This loan is already repaid.", status=409)
+    result = wa_send(link.wa_msisdn,
+                     f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
+                     f"({loan.reference}) has ₦{loan.outstanding:,.2f} outstanding, due {timezone.localtime(loan.due_date):%b %d}. "
+                     "Open the app to repay.")
+    # A refused send (outside WhatsApp's 24-hour window) comes back as a result,
+    # not an exception: report it rather than claiming the reminder went.
+    if not (isinstance(result, dict) and result.get("success")):
+        message = (result or {}).get("message") if isinstance(result, dict) else ""
+        return fail(message or "WhatsApp did not deliver the reminder. The borrower may not have "
+                    "messaged Zitch in the last 24 hours.", status=502, code="reminder_not_sent")
     audit(request, "loan.reminder", target=ref)
     return ok(success=True, ref=ref)
 
@@ -1016,7 +1020,7 @@ def wa_reply(request):
     text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")
-    result = wa_send(msisdn, text)
+    result = wa_send(msisdn, text, agent=True)
     if not result.get("success"):
         return fail(result.get("message", "WhatsApp delivery failed"), status=502)
     audit(request, "conversation.agent_reply", target=msisdn, after={"chars": len(text)})
@@ -2275,7 +2279,10 @@ def approvals_decide(request):
                          note=note)
     except ApprovalError as exc:
         return fail(str(exc), status=409, code="approval_conflict")
-    return ok(success=True, id=decided.pk, status=decided.status, result=decided.result)
+    # Same filter as the list: the stored result can carry more than a screen
+    # should show.
+    return ok(success=True, id=decided.pk, status=decided.status,
+              result=_approval_result_for_portal(decided.result))
 
 
 # --------------------------------------------------------------------------- #
