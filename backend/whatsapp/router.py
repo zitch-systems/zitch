@@ -50,6 +50,7 @@ from wallet.forex import FxError, all_balances, create_fx_quote, currency_balanc
 from wallet.models import Wallet, WemaProvisioningAttempt
 from wallet.services import (
     DuplicateTransaction,
+    DAILY_LIMIT_MESSAGE,
     InsufficientFunds,
     LimitExceeded,
     attach_existing_bank_account,
@@ -186,6 +187,8 @@ def _limit_reply(msisdn: str, user, msg: str) -> None:
     """Send a limit refusal together with the way out of it. A bare "you've hit
     your limit" leaves the customer with nowhere to go, which is how a cap reads
     as a dead end rather than a step."""
+    if msg == DAILY_LIMIT_MESSAGE:
+        return reply(msisdn, msg)
     reply(msisdn, f"{msg}\n\n{_upgrade_block(user)}")
 
 
@@ -5880,7 +5883,7 @@ def _blocked_from_spending(user, msisdn: str, *, biller: bool = False) -> bool:
     if not message:
         return False
     _clear_actions(msisdn)
-    reply(msisdn, f"🔒 {message}")
+    reply(msisdn, message if message == DAILY_LIMIT_MESSAGE else f"🔒 {message}")
     return True
 
 

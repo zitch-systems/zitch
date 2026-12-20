@@ -85,7 +85,7 @@ class AlreadyVerifiedTests(TestCase):
 
 class ShownLimitTests(TestCase):
     def test_tier_2_with_a_bank_account_shows_the_updated_daily_limit(self):
-        self.assertEqual(User.shown_daily_transfer_limit(2), Decimal("1000000"))
+        self.assertEqual(User.shown_daily_transfer_limit(2), Decimal("100000"))
         self.assertEqual(User.shown_daily_transfer_limit(1), Decimal("30000"))
         self.assertEqual(User.shown_daily_transfer_limit(3), Decimal("5000000"))
 
@@ -98,7 +98,8 @@ class ShownLimitTests(TestCase):
         user, _ = make_user("08031110072", "t3c@zitch.app", tier=2)
         Wallet.objects.filter(user=user).update(account_number="0155500072", bank_tier=2)
         lines = _tier_ladder_lines(user)
-        self.assertIn("1,000,000", lines)
+        self.assertIn("100,000", lines)
+        self.assertNotIn("1,000,000", lines)
 
 
 class CapMessageTests(TestCase):
@@ -108,20 +109,22 @@ class CapMessageTests(TestCase):
         Wallet.objects.filter(user=self.user).update(account_number="0155500073", bank_tier=2)
         self.user.refresh_from_db()
 
-    def test_saved_address_means_nothing_to_fill_in(self):
-        msg = bank_spend_error(self.user, Decimal("1000001"))
-        self.assertIn("1,000,000", msg)
-        self.assertNotIn("next verification step", msg)
-        self.assertIn("Upgrade to Tier 3", msg)
-        self.assertIn("nothing to fill in", msg)
+    def test_tier2_limit_message_is_concise(self):
+        self.assertEqual(bank_spend_error(self.user, Decimal("100001")), "Limit exceeded.")
 
-    def test_address_with_the_bank_says_so(self):
+    def test_pending_address_does_not_change_the_limit_message(self):
         User.objects.filter(pk=self.user.pk).update(
             address_verification_pending=True, tier3_review="pending",
             tier3_review_at=timezone.now())
         self.user.refresh_from_db()
-        msg = bank_spend_error(self.user, Decimal("1000001"))
-        self.assertIn("checking your address", msg)
+        self.assertEqual(bank_spend_error(self.user, Decimal("100001")), "Limit exceeded.")
+
+    def test_whatsapp_sends_only_the_limit_message(self):
+        from whatsapp.router import _limit_reply
+
+        with patch("whatsapp.router.reply") as reply:
+            _limit_reply("2348031110073", self.user, "Limit exceeded.")
+        reply.assert_called_once_with("2348031110073", "Limit exceeded.")
 
 
 class ChatTapTests(TestCase):

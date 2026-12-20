@@ -500,6 +500,9 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
         result = _stored_provider_result(txn)
         reason = customer_safe_failure(
             result, service="transfer", fallback="the bank did not complete it")
+        if reason == DAILY_LIMIT_MESSAGE:
+            reply(msisdn, reason)
+            return Outcome(reason, OUTCOME_FAILED)
         lead = "That earlier transfer" if replay else "Your transfer"
         line = (f"❌ {lead} of {_money(amount)} to {who} failed: {reason}. "
                 f"Any held amount was returned. Ref {txn.reference}.")
