@@ -29,6 +29,11 @@ class Tier3WithTier2Tests(TestCase):
         self.pa = PendingAction.objects.create(
             user=self.user, msisdn=MSISDN, action_type=ACTION_TYPE, state=FACE_PROCESSING,
             payload={}, expires_at=timezone.now() + timedelta(minutes=30))
+        # These cover the address page itself; its unavailable path is tested in
+        # test_verification_web.AddressPageWhileUnavailableTests.
+        self.enterContext(patch(
+            "wallet.address_verification.tier3_address_capability", return_value={
+                "tier3_address_available": True, "tier3_address_unavailable_reason": ""}))
 
     def finish(self, outcome, result=(True, "processing", "")):
         with patch("accounts.views.send_tier3_address", return_value=result) as sent, \
