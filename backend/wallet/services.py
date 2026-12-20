@@ -4219,8 +4219,31 @@ def bank_spend_error(user, amount, *, biller=False) -> str | None:
     if amount > remaining:
         if remaining <= 0:
             return (f"You've reached your bank account's daily limit of ₦{cap:,.0f}. "
-                    "Complete the next verification step to raise it.")
+                    + bank_cap_hint(user, bank_tier))
         return (f"This would pass your bank account's daily limit of ₦{cap:,.0f} — "
-                f"₦{remaining:,.0f} left today. "
-                "Complete the next verification step to raise it.")
+                f"₦{remaining:,.0f} left today. " + bank_cap_hint(user, bank_tier))
     return None
+
+
+def bank_cap_hint(user, bank_tier: int) -> str:
+    """How the bank's daily cap goes up for this customer, in one line.
+
+    20 Dec 2026: every refusal said "Complete the next verification step", which
+    pointed a Tier 2 customer at an address they had already given at sign-up
+    (and at a Tier 3 that could not be started). It now says where they stand.
+    """
+    from accounts.views import saved_address_parts, tier3_claim_state
+
+    if user.tier < 2:
+        return "Upgrade to Tier 2 to raise it."
+    if bank_tier < 2:
+        return "Your bank is still moving your account to Tier 2; the limit rises when it's done."
+    state3 = tier3_claim_state(user)
+    if state3 == "processing":
+        return "Your bank is checking your address for Tier 3; the limit goes up once it's done."
+    if state3 == "ready":
+        return "Your bank has verified your address: upgrade to Tier 3 to lift it."
+    if saved_address_parts(user.address):
+        return ("Upgrade to Tier 3 to lift it. It uses the address you gave at sign-up, "
+                "so there's nothing to fill in.")
+    return "Add your home address for Tier 3 to lift it."

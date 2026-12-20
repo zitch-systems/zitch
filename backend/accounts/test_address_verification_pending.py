@@ -91,10 +91,15 @@ class AddressVerificationPendingTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
-    def test_new_tier3_capability_is_explicitly_unavailable(self):
+    def test_new_tier3_capability_follows_the_bank_address_service(self):
+        # 20 Dec 2026: Tier 3 is open again while the bank's address service is
+        # live; this test used to pin it closed.
         from wallet.address_verification import tier3_address_capability
 
-        capability = tier3_address_capability()
+        with patch("utility.wema.address_verify_live", return_value=True):
+            self.assertIs(tier3_address_capability()["tier3_address_available"], True)
+        with patch("utility.wema.address_verify_live", return_value=False):
+            capability = tier3_address_capability()
         self.assertIs(capability["tier3_address_available"], False)
         self.assertIsInstance(capability["tier3_address_unavailable_reason"], str)
         self.assertTrue(capability["tier3_address_unavailable_reason"].strip())
@@ -241,7 +246,8 @@ class AddressVerificationPendingTests(TestCase):
         self.assertEqual(self.wallet.bank_tier, 3)
         self.assertEqual(self._snapshot(), before)
 
-    def test_authenticated_status_exposes_unavailable_capability_and_preserves_pending(self):
+    @patch("utility.wema.address_verify_live", return_value=False)
+    def test_authenticated_status_exposes_unavailable_capability_and_preserves_pending(self, _live):
         before = self._mark_pending()
         body = self._authenticated_status()
         self.assertFalse(body["tier3_address_available"])
@@ -255,7 +261,8 @@ class AddressVerificationPendingTests(TestCase):
         self.assertEqual(self._snapshot(), before)
         self._assert_no_address_provider_call()
 
-    def test_authenticated_status_preserves_historical_verification(self):
+    @patch("utility.wema.address_verify_live", return_value=False)
+    def test_authenticated_status_preserves_historical_verification(self, _live):
         before = self._mark_verified()
         body = self._authenticated_status()
         self.assertFalse(body["tier3_address_available"])

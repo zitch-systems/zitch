@@ -10,12 +10,22 @@ ADDRESS_VERIFICATION_UNAVAILABLE_MESSAGE = (
 
 
 def tier3_address_capability():
-    """Account-level bank status does not identify a submitted address or request.
+    """Whether a Tier 3 address can be sent to the bank now.
 
-    This is a contract requirement, not a configurable bypass. Until an
-    authenticated, correlated terminal-result adapter exists, collecting a new
-    address would create a request whose completion we cannot safely establish.
+    Available whenever the bank's address service (the Account Upgrade product)
+    is live. A sent address is still only verified by Wema's address webhook,
+    which names the account and arrives while that account's one request is
+    waiting (send_tier3_address allows one at a time), and then only once the
+    bank's own record shows Tier 3 (wema_callbacks.grant_tier3_once_bank_shows_it).
+
+    20 Dec 2026: this answered "unavailable" unconditionally, which left every
+    customer whose first address check was refused or unanswered with no way to
+    Tier 3, and so with no way past the bank's Tier 2 daily cap of N100,000.
     """
+    from utility import wema
+
+    if wema.address_verify_live():
+        return {"tier3_address_available": True, "tier3_address_unavailable_reason": ""}
     return {
         "tier3_address_available": False,
         "tier3_address_unavailable_reason": ADDRESS_VERIFICATION_UNAVAILABLE_MESSAGE,

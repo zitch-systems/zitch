@@ -214,7 +214,11 @@ class PartnershipJourneyTests(TestCase):
 
     def test_a_refused_tier3_tap_says_not_approved_and_sends_nothing_again(self):
         self._tier2_user()
-        type(self.user).objects.filter(pk=self.user.pk).update(tier3_review="rejected")
+        # Refused moments ago: the same address is not sent again (20 Dec 2026:
+        # an older refusal resends the sign-up address, see
+        # wallet.test_tier3_reopened.ChatTapTests).
+        type(self.user).objects.filter(pk=self.user.pk).update(
+            tier3_review="rejected", tier3_review_at=timezone.now())
         self.user.refresh_from_db()
         with patch.object(router, "reply_buttons") as buttons:
             router._offer_tier_upgrade(self.user, MSISDN)

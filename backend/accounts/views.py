@@ -1861,7 +1861,11 @@ def _kyc_state(user) -> dict:
         "tier": user.tier,
         "tier_name": _TIER_NAMES.get(user.tier, "Unverified"),
         "transaction_limit": str(user.transaction_limit),
-        "daily_transfer_limit": str(user.daily_transfer_limit),
+        # The lower of ours and the bank's own cap at the account's bank tier:
+        # the amount a transfer can actually reach today.
+        "daily_transfer_limit": str(min(
+            [user.daily_transfer_limit] + ([Decimal(bank_limits["daily_spend"])]
+                                           if bank_limits.get("daily_spend") else []))),
         "daily_bill_limit": str(user.daily_bill_limit),
         "bvn_verified": user.bvn_verified,
         "nin_verified": user.nin_verified,
@@ -1896,7 +1900,8 @@ def _kyc_state(user) -> dict:
         "tier_ladder": [
             {"tier": t, "name": _TIER_NAMES[t],
              "per_transfer": str(User.TIER_LIMITS[t]),
-             "daily_transfer": str(User.DAILY_TRANSFER_LIMITS[t]),
+             "daily_transfer": str(User.shown_daily_transfer_limit(
+                 t, banked=bool(wallet and wallet.account_number and not held))),
              "daily_bill": str(User.DAILY_BILL_LIMITS[t])}
             for t in (1, 2, 3)
         ],
@@ -3176,6 +3181,18 @@ def _bank_status(raw) -> str:
     return ",".join(f"{k}={_bank_reason(str(v))[:40]}" for k, v in found.items()) or "-"
 
 
+_ADDRESS_ALREADY_VERIFIED = re.compile(r"address\b.*\balready\b.*\bverified|already\b.*\bverified\b.*\baddress", re.I)
+
+
+def bank_says_address_verified(res) -> bool:
+    """Whether the bank refused a Tier 3 request only because it has already
+    verified this account's address ("Customer's Address has already been
+    verified")."""
+    if not isinstance(res, dict):
+        return False
+    return bool(_ADDRESS_ALREADY_VERIFIED.search(str(res.get("message") or "")))
+
+
 def send_tier3_address(user, house, street, state, lga):
     """Save the address and send it to the bank as its own Tier 3 request.
     Returns ``(sent, tier3_state, address)``. Used by the app (sign-up and the
@@ -3205,6 +3222,22 @@ def send_tier3_address(user, house, street, state, lga):
             tier3_review="pending", tier3_review_at=now)
         log.info("kyc_tier3_sent user=%s account=%s", user.pk, wallet.account_number)
         return True, "processing", user.address
+    if bank_says_address_verified(res):
+        # 20 Dec 2026: "Customer's Address has already been verified" was taken
+        # as a refusal, so a customer the bank had already passed was told Tier 3
+        # was not approved and was asked for the address again. The bank has
+        # passed THIS account's address: record it the way its address webhook
+        # does, and finish Tier 3 once its own record shows Tier 3 (until then
+        # the reconcile job keeps checking; the note never expires).
+        from wallet.wema_callbacks import TIER3_BANK_OK, grant_tier3_once_bank_shows_it
+
+        User.objects.filter(pk=user.pk).update(
+            address_verification_pending=True, address_verification_requested_at=now,
+            address_verification_account_number=wallet.account_number,
+            tier3_review=TIER3_BANK_OK, tier3_review_at=now)
+        log.info("kyc_tier3_already_verified user=%s account=%s", user.pk, wallet.account_number)
+        outcome = grant_tier3_once_bank_shows_it(user, wallet)
+        return True, ("ready" if outcome in ("verified", "already_verified") else "processing"), user.address
     User.objects.filter(pk=user.pk).update(tier3_review="rejected", tier3_review_at=now)
     # The bank's own reason, readable. mask_pii kept only the first four and last
     # two characters ("Cust***ed"), which hid why every attempt failed (5 Dec
@@ -3253,9 +3286,12 @@ def verify_kyc_address(user, data):
             and user.phone_verified):
         return fail("Complete Tier 2 identity and liveness verification before verifying your address.",
                     status=409, upgrade_required=True, required_tier=2)
+    # This free-text endpoint stays closed: a Tier 3 address is sent through
+    # kyc_tier3_send or the WhatsApp Tier 3 page, which take it in parts.
     return fail(ADDRESS_VERIFICATION_UNAVAILABLE_MESSAGE, status=503,
                 success=False, code="address_verification_unavailable",
-                **tier3_address_capability())
+                tier3_address_available=False,
+                tier3_address_unavailable_reason=ADDRESS_VERIFICATION_UNAVAILABLE_MESSAGE)
 
 
 def submit_tier3_address(user, data):

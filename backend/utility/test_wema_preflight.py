@@ -206,19 +206,24 @@ class PreflightLaunchScopeTests(TestCase):
         self.assertIn("RESULT: NOT READY — launch_scope=full", out)
         self.assertNotIn("RESULT: GO", out)
 
-    def test_full_scope_cannot_pass_without_correlated_tier3_bank_completion(self):
-        # Even if a real Tier 2 adapter existed and the address API were keyed,
-        # account-level status could still describe an older address check.
+    def test_full_scope_cannot_pass_without_the_bank_address_service(self):
         with mock.patch("utility.management.commands.wema_preflight.tier2_face_available", return_value=True), \
-                mock.patch("utility.wema.address_verify_live", return_value=True):
+                mock.patch("utility.wema.address_verify_live", return_value=False):
             out, code = self.run_with_capabilities(True)
         self.assertEqual(code, 1)
         self.assertIn("[PASS] GATE Tier 2 provider-verified live session", out)
         self.assertIn("[FAIL] GATE Tier 3 bank address completion correlation", out)
         self.assertIn("an account-level Completed status cannot certify Tier 3", out)
-        self.assertIn("key presence does not certify Tier 3 address completion", out)
         self.assertIn("RESULT: NOT READY — launch_scope=full", out)
         self.assertNotIn("RESULT: GO", out)
+
+    def test_tier3_gate_passes_while_the_bank_address_service_is_live(self):
+        # 20 Dec 2026: Tier 3 is open again; the gate follows the bank's service.
+        with mock.patch("utility.management.commands.wema_preflight.tier2_face_available", return_value=True), \
+                mock.patch("utility.wema.address_verify_live", return_value=True):
+            out, _code = self.run_with_capabilities(True)
+        self.assertIn("[PASS] GATE Tier 3 bank address completion correlation", out)
+        self.assertIn("key presence does not certify Tier 3 address completion", out)
 
 
 @override_settings(
