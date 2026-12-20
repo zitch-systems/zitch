@@ -108,6 +108,7 @@ NICKNAMES = {
     "gomoney": "gomoney",
     "hope": "hope",
     "jaiz": "jaiz",
+    "flutterwave": "flutterwave", "orokam": "flutterwave", "flutterwavemfb": "flutterwave",
     "keystone": "keystone",
     "lotus": "lotus",
     "mint": "mint", "mintyn": "mint",
@@ -210,6 +211,8 @@ CANONICAL_NAMES = {
     "taj": ("TAJ Bank",),
     "titan": ("Titan Trust Bank",),
     "vbank": ("V Bank (VFD MFB)", "VFD MFB", "VFD Microfinance Bank"),
+    # Flutterwave bought Orokam MFB (090567); people call it by either name.
+    "flutterwave": ("Flutterwave MFB (Orokam)", "Flutterwave MFB", "OROKAM MFB"),
 }
 
 

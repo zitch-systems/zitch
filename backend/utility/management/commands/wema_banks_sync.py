@@ -82,22 +82,31 @@ class Command(BaseCommand):
                 f"transfers.services._ALIAS_GROUPS.")
 
         differing = len(cmp["differ"])
+        agreeing = len(cmp["agree"])
         if options["apply"] and differing:
             self.stdout.write(self.style.SUCCESS(
                 f"Updated {apply_bank_codes(cmp['differ'])} bank code(s)."))
+            # The updated rows agree now. Dropping them from the count instead
+            # made the summary report 35 fewer banks than we carry (19 Dec 2026).
+            agreeing += differing
             differing = 0
 
-        extra = cmp["remote_count"] - len(cmp["agree"]) - differing
+        extra = cmp["remote_count"] - agreeing - differing
         self.stdout.write(
-            f"\n{len(cmp['agree']) + differing + len(cmp['ambiguous']) + len(cmp['unmatched'])} "
-            f"active bank(s) here, {cmp['remote_count']} on the rail — {len(cmp['agree'])} agree, "
+            f"\n{agreeing + differing + len(cmp['ambiguous']) + len(cmp['unmatched'])} "
+            f"active bank(s) here, {cmp['remote_count']} on the rail — {agreeing} agree, "
             f"{differing} differ, {len(cmp['ambiguous'])} ambiguous, {len(cmp['unmatched'])} unmatched"
             + (f", {extra} rail bank(s) not in our picker" if extra > 0 else ""))
         problems = differing + len(cmp["ambiguous"]) + len(cmp["unmatched"])
         if problems:
+            # --apply only fixes a DIFF; telling someone who just ran it to run
+            # it again sent them round in a circle.
             self.stdout.write(self.style.WARNING(
                 "Recipient resolution uses these codes, so a wrong one reads to the user as "
-                "'account enquiry failed'. Re-run with --apply to take the rail's codes."))
+                "'account enquiry failed'. "
+                + ("Re-run with --apply to take the rail's codes." if differing else
+                   "AMBIG and MISS rows are not changed by --apply: set their code by hand "
+                   "(Django admin -> Banks) or add the spelling to _ALIAS_GROUPS.")))
         return self._exit(1 if problems else 0)
 
     def _exit(self, code: int):
