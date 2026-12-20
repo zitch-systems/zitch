@@ -5,22 +5,34 @@ function Login({ onDone, notice }) {
   const [ident, setIdent] = useState('');
   const [pw, setPw] = useState('');
   const [code, setCode] = useState('');
-  const [needsCode, setNeedsCode] = useState(false);
+  // Which second factor the server asked for: '' (none yet), 'email' (a code
+  // it emailed) or 'totp' (an authenticator app).
+  const [factor, setFactor] = useState('');
+  const [info, setInfo] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
-    e.preventDefault();
+  const attempt = async (withCode) => {
     setBusy(true); setErr('');
-    try { await ZAPI.login(ident, pw, code); onDone(); }
+    try { await ZAPI.login(ident, pw, withCode); onDone(); }
     catch (ex) {
-      if (ex.code === 'mfa_required' || ex.code === 'mfa_invalid') {
-        setNeedsCode(true);
-        setCode('');
+      if (ex.code === 'email_code_required') {
+        setFactor('email'); setCode(''); setInfo(ex.message);
+      } else if (ex.code === 'email_code_invalid') {
+        setFactor('email'); setCode(''); setErr(ex.message);
+      } else if (ex.code === 'email_code_expired') {
+        setFactor('email'); setCode(''); setInfo(''); setErr(ex.message);
+      } else if (ex.code === 'mfa_required' || ex.code === 'mfa_invalid') {
+        setFactor('totp'); setCode(''); setInfo('');
+        if (ex.code === 'mfa_invalid') setErr(ex.message); else setInfo(ex.message);
+      } else {
+        setErr(ex.message);
       }
-      setErr(ex.message);
     }
     setBusy(false);
   };
+  const submit = (e) => { e.preventDefault(); attempt(code); };
+  const resetFactor = () => { setCode(''); setFactor(''); setInfo(''); };
+  const needsCode = !!factor;
   return (
     <div className="login-veil">
       <form className="card login-card" onSubmit={submit}>
@@ -29,20 +41,26 @@ function Login({ onDone, notice }) {
         <p className="dim sm" style={{ textAlign: 'center', margin: '4px 0 16px' }}>Staff sign-in · every action is audit-logged</p>
         <label className="f-label" htmlFor="ops-login-identifier">Email / username</label>
         <input id="ops-login-identifier" className="f-input" autoComplete="username" value={ident}
-          onChange={(e) => { setIdent(e.target.value); setCode(''); setNeedsCode(false); }} autoFocus />
+          onChange={(e) => { setIdent(e.target.value); resetFactor(); }} autoFocus />
         <label className="f-label" htmlFor="ops-login-password">Password</label>
         <input id="ops-login-password" className="f-input" type="password" autoComplete="current-password"
-          value={pw} onChange={(e) => setPw(e.target.value)} />
+          value={pw} onChange={(e) => { setPw(e.target.value); resetFactor(); }} />
         {needsCode && <>
-          <label className="f-label" htmlFor="ops-login-code">Authenticator code</label>
+          <label className="f-label" htmlFor="ops-login-code">{factor === 'email' ? 'Code from your email' : 'Authenticator code'}</label>
           <input autoFocus id="ops-login-code" className="f-input" inputMode="numeric" autoComplete="one-time-code"
             maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
         </>}
-        {!err && notice && <div role="status" className="note" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> {notice}</div>}
+        {info && !err && <div role="status" className="note" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> {info}</div>}
+        {!info && !err && notice && <div role="status" className="note" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> {notice}</div>}
         {err && <div role="alert" className="note warn" style={{ marginTop: 10 }}><Icon name="alert" size={14} /> {err}</div>}
         <button className="btn primary w100" style={{ marginTop: 14 }} disabled={busy || !ident || !pw || (needsCode && code.length !== 6)}>
-          {busy ? 'Signing in…' : 'Sign in'}
+          {busy ? 'Signing in…' : needsCode ? 'Verify and sign in' : 'Sign in'}
         </button>
+        {factor === 'email' && (
+          <button type="button" className="btn ghost w100" style={{ marginTop: 8 }} disabled={busy} onClick={() => attempt('')}>
+            Email me a new code
+          </button>
+        )}
       </form>
     </div>
   );
@@ -71,6 +89,23 @@ function viewFromHash() {
   return VIEW_KEYS.includes(key) ? key : 'overview';
 }
 
+// One view throwing while it renders must not take the whole console down to
+// a white screen: show a retry card for that view and keep the shell working.
+class ViewBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { if (window.console) console.error('Console view failed', error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <Card title="This page hit an error">
+        <p className="dim" style={{ marginTop: 0 }}>{String(this.state.error.message || this.state.error)}</p>
+        <button className="btn primary" onClick={() => { this.setState({ error: null }); this.props.onRetry(); }}>Try again</button>
+      </Card>
+    );
+  }
+}
+
 function AdminApp() {
   const [authed, setAuthed] = useState(!!ZAPI.token);
   const [notice, setNotice] = useState('');
@@ -82,6 +117,12 @@ function AdminApp() {
   const [ready, setReady] = useState({ view: null, error: '' });
   const [updated, setUpdated] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
+  // True while the drawer is open because the mouse reached the window's left
+  // edge (narrow windows): leaving the drawer then closes it again. Opened with
+  // the menu button, it stays open until closed.
+  const hoverNav = React.useRef(false);
+  const openNavOnHover = () => { if (!navOpen) { hoverNav.current = true; setNavOpen(true); } };
+  const closeHoverNav = () => { if (hoverNav.current) { hoverNav.current = false; setNavOpen(false); } };
   const [toasts, setToasts] = useState([]);
   const seq = React.useRef(0);
 
@@ -94,6 +135,7 @@ function AdminApp() {
   };
 
   const setView = (key) => {
+    hoverNav.current = false;
     setNavOpen(false);
     if (key === view) return;
     window.location.hash = '#/' + key;   // hashchange updates the state
@@ -155,7 +197,8 @@ function AdminApp() {
   return (
     <RoleCtx.Provider value={ctx}>
       <div className={'shell' + (navOpen ? ' nav-open' : '')} data-screen-label={'Admin · ' + view}>
-        <aside className="side" aria-label="Sections">
+        <div className="side-edge" aria-hidden="true" onMouseEnter={openNavOnHover}></div>
+        <aside className="side" aria-label="Sections" onMouseLeave={closeHoverNav}>
           <div className="side-brand">
             <img src="/static/portal/assets/brand/zitch-coil-128.png" alt="Zitch" />
             <span>ZITCH <em>Admin</em></span>
@@ -176,7 +219,7 @@ function AdminApp() {
         <div className="side-scrim" onClick={() => setNavOpen(false)}></div>
         <div className="main">
           <header className="topbar">
-            <button className="icon-btn nav-toggle" aria-label="Open menu" onClick={() => setNavOpen((o) => !o)}>
+            <button className="icon-btn nav-toggle" aria-label="Open menu" onClick={() => { hoverNav.current = false; setNavOpen((o) => !o); }}>
               <Icon name="menu" size={18} />
             </button>
             <div className={'env-pill' + (loading ? ' busy' : '')}><span className="dot"></span> {loading ? 'Loading…' : 'Live'}</div>
@@ -201,14 +244,18 @@ function AdminApp() {
             </button>
           </header>
           <main className="content">
-            {isReady && !ready.error && <View key={ver} toast={toast} refresh={() => refresh(view)} />}
+            {isReady && !ready.error && (
+              <ViewBoundary key={view + ':' + ver} onRetry={() => refresh(view)}>
+                <View key={ver} toast={toast} refresh={() => refresh(view)} />
+              </ViewBoundary>
+            )}
             {isReady && ready.error && (
               <Card title="This page couldn't load">
                 <p className="dim" style={{ marginTop: 0 }}>{ready.error}</p>
                 <button className="btn primary" onClick={() => refresh(view)}>Try again</button>
               </Card>
             )}
-            {!isReady && <div className="view-loading"><span className="spinner"></span> Loading {((NAV.find((n) => n.key === view) || {}).label || '').toLowerCase()}…</div>}
+            {!isReady && <ViewLoader text={'Loading ' + ((NAV.find((n) => n.key === view) || {}).label || '').toLowerCase() + '…'} />}
           </main>
         </div>
         <ToastHost toasts={toasts} onDismiss={dismiss} />

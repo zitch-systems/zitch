@@ -9,8 +9,11 @@ Drives the real HTTP surface the way the clients do:
   D. the WhatsApp ops endpoints + webhook
   E. every web surface (landing, portals, prototype, health probes)
 
-Usage:
-    python manage.py migrate && python manage.py seed_plans
+Usage (the server and this runner share one environment, so the runner can
+plant codes and catalogue rows in the same database):
+    export DJANGO_DEBUG=true WEMA_SIMULATION=true SIMULATE_DEPOSIT_TOKEN=<any local value>
+    export ZITCH_DEMO_OPERATOR_PASSWORD=<any local value>
+    python manage.py migrate && python manage.py seed_plans && python manage.py seed_ops
     python manage.py runserver 0.0.0.0:8000 &
     python e2e_smoke.py [BASE_URL]
 
@@ -22,6 +25,7 @@ import random
 import sys
 import time
 import uuid
+from decimal import Decimal
 
 import django
 import requests
@@ -36,6 +40,10 @@ from accounts.models import OTP, User  # noqa: E402
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
 OPS_PASSWORD = os.environ.get("ZITCH_DEMO_OPERATOR_PASSWORD", "")
 PASSED, FAILED = [], []
+# Customer PINs are six digits and may not be a repeat or a straight run
+# (accounts.models.transaction_pin_rejection), so "1234" is refused at signup.
+PIN = "582913"
+WRONG_PIN = "582914"
 
 
 def check(name, cond, detail=""):
@@ -51,6 +59,48 @@ def post(path, body=None, token=None):
     return requests.post(BASE + path, json=body or {}, headers=headers, timeout=30)
 
 
+def operator_login(path, body):
+    """Sign an operator in, finishing the emailed sign-in code when the server
+    asks for one (OPS_LOGIN_EMAIL_CODE, on by default outside tests). Like the
+    customer OTP above, the code is stored hashed, so plant a known one on the
+    row the server just created and submit it with the password."""
+    r = post(path, body)
+    if j(r).get("code") != "email_code_required":
+        return r
+    from accounts.models import OperatorLoginCode
+
+    who = body.get("identifier") or body.get("username")
+    row = (OperatorLoginCode.objects.filter(user__username=who, used=False)
+           .order_by("-created").first())
+    if row is None:
+        return r
+    code = "246810"
+    row.code_hash = OTP.hash_code(code)
+    row.save(update_fields=["code_hash"])
+    return post(path, {**body, "code": code})
+
+
+def broadcast_with_approval(template, maker, checker):
+    """Request a campaign as one operator and approve it as another.
+
+    Broadcasts always need a second operator (common.approvals, always=True):
+    the request answers 202 with an approval id, the maker may not approve it,
+    and the checker's approval creates the queued broadcast.
+    Returns (last response, broadcast id or None)."""
+    r = post("/api/admin/wa/broadcast", {"template_name": template, "category": "utility"}, token=maker)
+    body = j(r)
+    if (body.get("broadcast") or {}).get("id"):
+        return r, body["broadcast"]["id"]
+    if not body.get("pending_approval"):
+        return r, None
+    own = post("/api/admin/approvals/decide", {"id": body["approval_id"], "approve": True}, token=maker)
+    if own.status_code != 409:
+        return own, None
+    r = post("/api/admin/approvals/decide", {"id": body["approval_id"], "approve": True,
+                                             "note": "e2e second operator"}, token=checker)
+    return r, (j(r).get("result") or {}).get("broadcast_id")
+
+
 def get(path, token=None):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     return requests.get(BASE + path, headers=headers, timeout=30)
@@ -63,7 +113,7 @@ def j(res):
         return {}
 
 
-def signup(phone, email, password="Sup3r#secret", pin="1234", first="Test", last="User"):
+def signup(phone, email, password="Sup3r#secret", pin=None, first="Test", last="User"):
     """Full app signup; returns an access token (None on failure)."""
     r = post("/api/phone_verification/", {"phone": phone, "email": email})
     if r.status_code != 200:
@@ -83,28 +133,45 @@ def signup(phone, email, password="Sup3r#secret", pin="1234", first="Test", last
         return None, f"verify_otp {r.status_code}: {j(r)}"
     for path, body in (("/api/set-password/", {"password": password}),
                        ("/api/update_info/", {"first_name": first, "last_name": last}),
-                       ("/api/set-transaction-pin/", {"pin": pin})):
+                       ("/api/set-transaction-pin/", {"pin": pin or PIN})):
         r = post(path, body, token=tok)
         if r.status_code != 200:
             return None, f"{path} {r.status_code}: {j(r)}"
     return tok, None
 
 
-def fund(tok, amount="50000"):
-    r = post("/api/fund/initialize/", {
-        "amount": amount,
-        "idempotency_key": f"e2e-fund-{uuid.uuid4().hex[:12]}",
-    }, token=tok)
-    ref = j(r).get("reference")
-    if not ref:
-        return False, f"fund/initialize {r.status_code}: {j(r)}"
-    r = post("/api/fund/verify/", {"reference": ref}, token=tok)
-    return j(r).get("success") is True, f"fund/verify {r.status_code}: {j(r)}"
+def fund(phone, amount="50000"):
+    """Credit a deposit the way the bank does, through the dev-only simulator
+    (/api/dev/simulate-deposit/): the old fund/initialize -> fund/verify pair is
+    gone, because deposits are credited automatically when Wema reports them.
+    The server needs WEMA_SIMULATION=true and SIMULATE_DEPOSIT_TOKEN set, and
+    this runner the same token in its environment."""
+    token = os.environ.get("SIMULATE_DEPOSIT_TOKEN", "")
+    if not token:
+        return False, "set SIMULATE_DEPOSIT_TOKEN (and WEMA_SIMULATION=true on the server)"
+    r = post("/api/dev/simulate-deposit/", {"token": token, "phone": phone, "amount": amount})
+    return j(r).get("success") is True, f"simulate-deposit {r.status_code}: {j(r)}"
 
 
 def main():
     suffix = f"{random.randint(0, 9999):04d}"
     phone_a, phone_b = f"0809{suffix}111", f"0809{suffix}222"
+    # One BVN/NIN may back only one account, so a fixed number passes once per
+    # database and then fails every later run with "already linked".
+    bvn = f"2{random.randint(0, 10**10 - 1):010d}"
+    nin = f"3{random.randint(0, 10**10 - 1):010d}"
+
+    from django.conf import settings as dj_settings
+
+    if dj_settings.WEMA.get("SIMULATION"):
+        # The bank's catalogue is not readable in simulation, and an unmapped
+        # bill is refused before any debit (utility.catalogue_fixtures). Map the
+        # test-sized catalogue the unit tests use so bills can be bought.
+        from utility.catalogue_fixtures import map_billers, map_cable, map_existing_plans
+
+        map_billers()
+        map_cable()
+        map_existing_plans()
 
     # =================================================================== A
     print("\n[A] Mobile-app journey")
@@ -120,38 +187,60 @@ def main():
     r = post("/api/wallet_balance/", token=tok)
     check("wallet_balance shape", j(r).get("success") is True and "wallet" in j(r), str(j(r)))
 
-    okf, detail = fund(tok)
-    check("fund wallet (Wema mock)", okf, detail)
+    okf, detail = fund(phone_a)
+    check("fund wallet (simulated Wema deposit)", okf, detail)
     bal = float(j(post("/api/wallet_balance/", token=tok))["wallet"])
     check("balance reflects funding", bal >= 50000, f"balance={bal}")
 
-    # KYC first (raises limits for the rest of the run). The full ladder:
-    # Tier 1 = BVN + NIN; Tier 2 adds face + address; Tier 3 adds a government ID
-    # (accounts.models.User.recompute_tier).
-    for step, body in (("bvn", {"bvn": "12345678901"}), ("nin", {"nin": "12345678901"}),
-                       ("face", {"selfie": "data:image/png;base64,aGk="}),
-                       ("address", {"address": "12 Marina Road", "city": "Lagos", "state": "Lagos"}),
-                       ("id", {"image": "data:image/png;base64,aGk=", "doc_type": "passport"})):
-        r = post(f"/api/kyc/{step}/", body, token=tok)
-        check(f"kyc/{step} verifies (mock KYC provider)", j(r).get("success") is True, f"{r.status_code} {j(r)}")
+    # KYC first (raises limits for the rest of the run). Tier 1 = BVN + NIN.
+    # Tier 2's face check now runs inside the bank's own flow, so the old selfie
+    # endpoint answers tier2_moved_to_bank and the address step (which needs
+    # Tier 2) is refused; the customer stays at Tier 1 here.
+    r = post("/api/kyc/bvn/", {"bvn": bvn}, token=tok)
+    started = j(r)
+    if started.get("otp_required") and started.get("tracking_id"):
+        # The bank's flow: it texts a code to the phone on the BVN and the
+        # confirm call opens the account. The simulator accepts any code.
+        r = post("/api/kyc/bvn/confirm/", {"tracking_id": started["tracking_id"],
+                                           "otp": "123456"}, token=tok)
+    check("kyc/bvn verifies", j(r).get("success") is True, f"{r.status_code} {j(r)}")
+    # Once the BVN has opened the bank account, the bank takes the NIN only as
+    # part of its Tier 2 upgrade, so the stand-alone NIN step points there.
+    r = post("/api/kyc/nin/", {"nin": nin}, token=tok)
+    check("kyc/nin after BVN points to the bank's Tier 2 upgrade",
+          r.status_code == 409 and j(r).get("next_step") == "tier2_upgrade",
+          f"{r.status_code} {j(r)}")
+    r = post("/api/kyc/face/", {"selfie": "data:image/png;base64,aGk="}, token=tok)
+    check("kyc/face points to the bank's face check", j(r).get("code") == "tier2_moved_to_bank",
+          f"{r.status_code} {j(r)}")
+    r = post("/api/kyc/address/", {"address": "12 Marina Road", "city": "Lagos", "state": "Lagos"}, token=tok)
+    check("kyc/address waits for Tier 2", r.status_code == 409 and j(r).get("required_tier") == 2,
+          f"{r.status_code} {j(r)}")
+    r = post("/api/kyc/id/", {"image": "data:image/png;base64,aGk=", "doc_type": "passport"}, token=tok)
+    check("kyc/id accepts a government ID (mock KYC provider)", j(r).get("success") is True,
+          f"{r.status_code} {j(r)}")
     r = post("/api/kyc/status/", token=tok)
-    check("kyc/status tier=3", j(r).get("tier") == 3, str(j(r)))
+    check("kyc/status tier=1 with BVN verified",
+          j(r).get("tier") == 1 and j(r).get("bvn_verified") is True, str(j(r))[:200])
 
-    # Dedicated (reserved) account: minted at BVN verification above; surfaced on
-    # the wallet and via the account endpoint, and fundable by bank transfer.
+    # Dedicated account: opened by the bank's partnership flow, which is not
+    # simulated locally, so the endpoint reports the funding state instead of a
+    # NUBAN. It must answer, and the wallet must agree with it.
     r = post("/api/wallet/account/", token=tok)
     acct = j(r).get("account_number")
-    check("wallet/account returns a dedicated NUBAN", bool(acct), str(j(r)))
+    check("wallet/account reports the funding state",
+          j(r).get("success") is True and "has_account" in j(r) and "can_fund" in j(r)
+          and (bool(acct) or not j(r).get("has_account")), str(j(r))[:200])
     r = post("/api/wallet_balance/", token=tok)
     check("wallet_balance surfaces the dedicated account", j(r).get("account_number") == acct, str(j(r)))
 
     idem = f"e2e-{uuid.uuid4().hex[:12]}"
     r = post("/api/utility/buyairtime/", {"network": "1", "phone": phone_a, "amount": "200",
-                                          "transaction_pin": "1234", "idempotency_key": idem}, token=tok)
+                                          "transaction_pin": PIN, "idempotency_key": idem}, token=tok)
     check("buy airtime", j(r).get("success") is True, f"{r.status_code} {j(r)}")
     ref1 = j(r).get("reference")
     r = post("/api/utility/buyairtime/", {"network": "1", "phone": phone_a, "amount": "200",
-                                          "transaction_pin": "1234", "idempotency_key": idem}, token=tok)
+                                          "transaction_pin": PIN, "idempotency_key": idem}, token=tok)
     check("idempotency replay (no double debit)", j(r).get("duplicate") is True and j(r).get("reference") == ref1, str(j(r)))
 
     # The app sends numeric codes: network "1".."4", plan type "1" (SME) / "3" (gifting).
@@ -159,7 +248,7 @@ def main():
     plans = j(r).get("data_plans") or []
     if check("data plans list", bool(plans), str(j(r))[:120]):
         r = post("/api/utility/buydata/", {"datanetwork": "1", "selectedDataPlan": plans[0]["plan_code"],
-                                           "phone": phone_a, "transaction_pin": "1234",
+                                           "phone": phone_a, "transaction_pin": PIN,
                                            "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
         check("buy data", j(r).get("success") is True, f"{r.status_code} {j(r)}")
 
@@ -169,7 +258,7 @@ def main():
     r = post("/api/utility/validate_meter/", {"meter": "04123456789", "disco": "1", "meter_type": "prepaid"}, token=tok)
     check("validate meter (mock)", r.status_code == 200 and (j(r).get("customer_name") or j(r).get("name")), f"{r.status_code} {j(r)}")
     r = post("/api/utility/buyelectricity/", {"disco": "1", "meter_type": "prepaid", "meter": "04123456789",
-                                              "amount": "1000", "transaction_pin": "1234",
+                                              "amount": "1000", "transaction_pin": PIN,
                                               "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("buy electricity", j(r).get("success") is True, f"{r.status_code} {j(r)}")
 
@@ -182,7 +271,7 @@ def main():
         r = post("/api/utility/validate_iuc/", {"iuc": "70231234567", "cablenetwork": "1"}, token=tok)
         check("validate IUC (mock)", r.status_code == 200 and (j(r).get("customer_name") or j(r).get("name")), f"{r.status_code} {j(r)}")
         r = post("/api/utility/buycable/", {"iuc": "70231234567", "cablenetwork": "1", "selectedcablePlan": code,
-                                            "transaction_pin": "1234",
+                                            "transaction_pin": PIN,
                                             "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
         check("buy cable", j(r).get("success") is True, f"{r.status_code} {j(r)}")
 
@@ -191,7 +280,7 @@ def main():
     check("second user signup", bool(tok_b), err or "")
     r = post("/api/transfer/resolve/", {"identifier": phone_b}, token=tok)
     check("zitch transfer resolve", j(r).get("success") is True and j(r).get("name"), str(j(r)))
-    r = post("/api/transfer/send/", {"identifier": phone_b, "amount": "1500", "transaction_pin": "1234",
+    r = post("/api/transfer/send/", {"identifier": phone_b, "amount": "1500", "transaction_pin": PIN,
                                      "note": "e2e", "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("zitch transfer send", j(r).get("success") is True, f"{r.status_code} {j(r)}")
     bal_b = float(j(post("/api/wallet_balance/", token=tok_b))["wallet"])
@@ -204,13 +293,13 @@ def main():
     name = j(r).get("name")
     check("bank account resolve (mock)", j(r).get("success") is True and name, str(j(r)))
     r = post("/api/transfers/send/", {"account_number": "0123456789", "bank": banks[0]["code"], "name": name,
-                                      "amount": "2000", "transaction_pin": "1234",
+                                      "amount": "2000", "transaction_pin": PIN,
                                       "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("bank transfer send", j(r).get("success") is True or j(r).get("pending") is True, f"{r.status_code} {j(r)}")
 
     r = post("/api/savings/rates/")
     check("savings rates", bool(j(r).get("rates")), str(j(r))[:120])
-    r = post("/api/savings/create/", {"amount": "5000", "days": 30, "transaction_pin": "1234",
+    r = post("/api/savings/create/", {"amount": "5000", "days": 30, "transaction_pin": PIN,
                                       "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("savings create", j(r).get("success") is True, f"{r.status_code} {j(r)}")
     r = post("/api/savings/list/", token=tok)
@@ -218,20 +307,21 @@ def main():
 
     r = post("/api/loans/status/", token=tok)
     check("loan status", "available" in j(r), str(j(r))[:160])
-    r = post("/api/loans/request/", {"amount": "10000", "tenure_days": 30, "transaction_pin": "1234"}, token=tok)
+    r = post("/api/loans/request/", {"amount": "10000", "tenure_days": 30, "transaction_pin": PIN,
+                                     "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("loan request (instant disbursal)", j(r).get("success") is True, f"{r.status_code} {j(r)}")
-    r = post("/api/loans/repay/", {"amount": "1000", "transaction_pin": "1234",
+    r = post("/api/loans/repay/", {"amount": "1000", "transaction_pin": PIN,
                                    "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("loan repay", j(r).get("success") is True, f"{r.status_code} {j(r)}")
 
-    r = post("/api/cards/create/", token=tok)
+    r = post("/api/cards/create/", {"idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("card create", j(r).get("success") is True, f"{r.status_code} {j(r)}")
-    r = post("/api/cards/fund/", {"amount": "1000", "transaction_pin": "1234",
+    r = post("/api/cards/fund/", {"amount": "1000", "transaction_pin": PIN,
                                   "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("card fund", j(r).get("success") is True, f"{r.status_code} {j(r)}")
-    r = post("/api/cards/freeze/", {"transaction_pin": "1234"}, token=tok)
+    r = post("/api/cards/freeze/", {"transaction_pin": PIN}, token=tok)
     check("card freeze toggle", j(r).get("success") is True, str(j(r)))
-    r = post("/api/cards/details/", {"transaction_pin": "1234"}, token=tok)
+    r = post("/api/cards/details/", {"transaction_pin": PIN}, token=tok)
     check("card details (PIN-gated reveal)", j(r).get("success") is True and j(r).get("pan"), str(j(r))[:120])
 
     # The converter proxies a keyless external API (open.er-api.com); when that
@@ -244,36 +334,49 @@ def main():
     check("convert fx rates (live or clean offline degrade)", bool(fx_ok or fx_offline),
           f"{r.status_code} {fx_body}")
 
+    # The list holds only what the active rail can sell. The bank rail has no
+    # exam-PIN route, so the list is empty there and a direct purchase is refused
+    # before any debit; on a rail that sells exams, buy one.
     r = post("/api/exams/list/")
     exams = j(r).get("exams") or []
-    if check("exams list", bool(exams), str(j(r))[:120]):
+    check("exams list", r.status_code == 200 and isinstance(j(r).get("exams"), list), str(j(r))[:120])
+    if exams:
         r = post("/api/exams/buy/", {"exam": exams[0]["code"], "quantity": 1, "phone": phone_a,
-                                     "transaction_pin": "1234",
+                                     "transaction_pin": PIN,
                                      "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
         check("buy exam PIN", j(r).get("success") is True, f"{r.status_code} {j(r)}")
+    else:
+        before = j(post("/api/wallet_balance/", token=tok)).get("wallet")
+        r = post("/api/exams/buy/", {"exam": "waec", "quantity": 1, "phone": phone_a,
+                                     "transaction_pin": PIN,
+                                     "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
+        after = j(post("/api/wallet_balance/", token=tok)).get("wallet")
+        check("an unlisted exam is refused before any debit",
+              r.status_code in (404, 503) and before is not None and before == after,
+              f"{r.status_code} {j(r)}")
     r = post("/api/betting/list/")
     platforms = j(r).get("platforms") or []
     if check("betting platforms", bool(platforms), str(j(r))[:120]):
-        r = post("/api/betting/fund/", {"platform": platforms[0]["code"], "user_id": "E2E-9001",
-                                        "amount": "500", "transaction_pin": "1234",
-                                        "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
-        # Betting funds through the partner bank in live mode (fail-safe fail+refund
-        # on any provider error, and refused outright when the biller is unmapped or
-        # the deploy has no status legend); mock mode succeeds. Accept either outcome.
-        check("betting fund (mock or fail-safe refund)",
-              j(r).get("success") is True or r.status_code == 502, f"{r.status_code} {j(r)}")
+        platform = next((p for p in platforms if p["code"] == "bet9ja"), platforms[0])
+        body = {"platform": platform["code"], "user_id": "E2E-9001", "amount": "500",
+                "transaction_pin": PIN, "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}
+        if Decimal(platform.get("bank_fee") or "0") > 0:
+            body["expected_total"] = str(Decimal("500") + Decimal(platform["bank_fee"]))
+        r = post("/api/betting/fund/", body, token=tok)
+        # Every listed platform has a bank route; the simulator settles it.
+        check("betting fund", j(r).get("success") is True, f"{r.status_code} {j(r)}")
 
     r = post("/api/user-transaction-history/", token=tok)
     hist = j(r).get("all_site_transactions") or []
     check("transaction history populated", len(hist) >= 6, f"{len(hist)} rows")
 
-    wrong = post("/api/transfer/send/", {"identifier": phone_b, "amount": "10", "transaction_pin": "9999",
+    wrong = post("/api/transfer/send/", {"identifier": phone_b, "amount": "100", "transaction_pin": WRONG_PIN,
                                          "idempotency_key": f"e2e-{uuid.uuid4().hex[:12]}"}, token=tok)
     check("wrong PIN rejected", wrong.status_code == 403 and "pin" in str(j(wrong)).lower(), f"{wrong.status_code} {j(wrong)}")
 
     # =================================================================== B
     print("\n[B] Ops portal API (/api/ops/)")
-    r = post("/api/ops/login/", {"identifier": "dapo", "password": OPS_PASSWORD})
+    r = operator_login("/api/ops/login/", {"identifier": "dapo", "password": OPS_PASSWORD})
     fin = j(r).get("token")
     check("ops login (finance)", bool(fin) and j(r).get("role") == "finance", str(j(r))[:160])
     for path in ("summary", "users", "transactions", "fx", "products", "kyc-queue",
@@ -295,7 +398,7 @@ def main():
     uid_b = User.objects.get(phone=phone_b).id
     r = post("/api/ops/user-action/", {"user_id": uid_b, "action": "unlock_pin"}, token=fin)
     check("ops user-action unlock_pin", j(r).get("success") is True, str(j(r)))
-    r = post("/api/ops/login/", {"identifier": "funmi", "password": OPS_PASSWORD})
+    r = operator_login("/api/ops/login/", {"identifier": "funmi", "password": OPS_PASSWORD})
     sup = j(r).get("token")
     check("ops login (support)", bool(sup) and j(r).get("role") == "support", str(j(r))[:160])
     r = post("/api/ops/fx-margin/", {"bps": 60}, token=sup)
@@ -323,14 +426,14 @@ def main():
 
     # =================================================================== C
     print("\n[C] Console admin API (/api/admin/)")
-    r = post("/api/admin/login", {"username": "amara", "password": OPS_PASSWORD})
+    r = operator_login("/api/admin/login", {"username": "amara", "password": OPS_PASSWORD})
     adm = j(r).get("token")
     check("admin login (super_admin)", bool(adm) and j(r).get("role") == "super_admin", str(j(r))[:160])
-    r = post("/api/admin/login", {"username": "dapo", "password": OPS_PASSWORD})
+    r = operator_login("/api/admin/login", {"username": "dapo", "password": OPS_PASSWORD})
     afin = j(r).get("token")
-    r = post("/api/admin/login", {"username": "funmi", "password": OPS_PASSWORD})
+    r = operator_login("/api/admin/login", {"username": "funmi", "password": OPS_PASSWORD})
     asup = j(r).get("token")
-    r = post("/api/admin/login", {"username": "ada", "password": OPS_PASSWORD})
+    r = operator_login("/api/admin/login", {"username": "ada", "password": OPS_PASSWORD})
     aro = j(r).get("token")
     check("admin logins (finance/support/read_only)", all([afin, asup, aro]), "")
 
@@ -355,12 +458,12 @@ def main():
     check("user B re-login after freeze revoked sessions", bool(j(r).get("access_token")), f"{r.status_code} {str(j(r))[:120]}")
     r = post("/api/admin/users/pin_unlock", {"uid": uid_b}, token=afin)
     check("admin users/pin_unlock", j(r).get("success") is True, f"{r.status_code} {j(r)}")
-    # Tier 1 needs BVN AND NIN (recompute_tier), so approving BVN alone keeps the
-    # user at tier 0 — approve both and expect the tier to lift.
-    r = post("/api/admin/kyc/review", {"uid": uid_b, "decision": "approve", "type": "bvn"}, token=afin)
-    check("admin kyc/review approve bvn", j(r).get("success") is True and j(r).get("tier", 0) == 0, f"{r.status_code} {j(r)}")
-    r = post("/api/admin/kyc/review", {"uid": uid_b, "decision": "approve", "type": "nin"}, token=afin)
-    check("admin kyc/review approve nin lifts tier", j(r).get("success") is True and j(r).get("tier", 0) >= 1, f"{r.status_code} {j(r)}")
+    # BVN, NIN and liveness can only be proven by the customer's own secure
+    # flow; an operator "approve" would be an unverified identity, so it is refused.
+    for kind in ("bvn", "nin"):
+        r = post("/api/admin/kyc/review", {"uid": uid_b, "decision": "approve", "type": kind}, token=afin)
+        check(f"admin kyc/review refuses a manual {kind} approval",
+              r.status_code == 409 and j(r).get("code") == "verification_required", f"{r.status_code} {j(r)}")
 
     ref = boot["txns"][0]["id"] if boot["txns"] else None
     r = post("/api/admin/txn/flag", {"ref": ref, "flagged": True}, token=afin)
@@ -405,8 +508,8 @@ def main():
     check("admin wa/conv_ai", j(r).get("enabled") is True, str(j(r)))
     r = post("/api/admin/wa/handover", {"msisdn": msisdn, "mode": "bot"}, token=asup)
     check("admin wa/handover back to bot", j(r).get("status") == "bot", str(j(r)))
-    r = post("/api/admin/wa/broadcast", {"template_name": "e2e_console", "category": "utility"}, token=asup)
-    check("admin wa/broadcast returns row", (j(r).get("broadcast") or {}).get("template") == "e2e_console", f"{r.status_code} {j(r)}")
+    r, bid = broadcast_with_approval("e2e_console", maker=asup, checker=adm)
+    check("admin wa/broadcast held, then queued by a second operator", bool(bid), f"{r.status_code} {j(r)}")
 
     r = post("/api/admin/settings/update", {"key": "ai_enabled_global", "value": "true"}, token=adm)
     check("admin settings/update (super_admin)", j(r).get("success") is True, str(j(r)))
@@ -429,7 +532,7 @@ def main():
     audit_before = len(j(r).get("rows", []))
     check("admin audit/search reachable", r.status_code == 200, f"{r.status_code}")
 
-    bid = j(post("/api/admin/wa/broadcast", {"template_name": "e2e_detail", "category": "utility"}, token=asup))["broadcast"]["id"]
+    _, bid = broadcast_with_approval("e2e_detail", maker=asup, checker=adm)
     r = post("/api/admin/wa/broadcast_detail", {"id": bid}, token=aro)
     det = j(r)
     check("admin wa/broadcast_detail", det.get("broadcast", {}).get("template") == "e2e_detail"

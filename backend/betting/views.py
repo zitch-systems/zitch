@@ -9,7 +9,7 @@ from common.http import (
 )
 from common.ratelimit import ratelimit
 from utility import vtpass
-from utility.providers import bill_charge, vtu_purchase, vtu_verify_customer
+from utility.providers import bill_charge, vas_routable, vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
 from .models import BettingPlatform
@@ -24,6 +24,16 @@ def _betting_unavailable():
                 product_available=False, unavailable_message=BETTING_UNAVAILABLE)
 
 
+def _service(platform):
+    """The bank's id for this platform: always "<name>-betting".
+
+    seed_plans stores the bare code ("bet9ja") in service_id, and the bank
+    router recognises only the "-betting" form, so a bare id never routed and
+    every funding attempt was charged and then refunded."""
+    sid = (platform.service_id or platform.code).strip()
+    return sid if sid.endswith("-betting") else f"{sid}-betting"
+
+
 @api
 def list_platforms(request):
     """List platforms and their current bank fees.
@@ -31,10 +41,13 @@ def list_platforms(request):
     Empty on the VTpass rail, which cannot fund betting accounts."""
     if vtpass.selected():
         return ok(platforms=[])
-    platforms = BettingPlatform.objects.filter(active=True)
+    # Only platforms the bank can fund: one without a biller mapping used to be
+    # listed, charged, and then refunded on every attempt.
+    platforms = [p for p in BettingPlatform.objects.filter(active=True)
+                 if vas_routable(_service(p), {"amount": "100"})]
     return ok(platforms=[
         {"code": p.code, "name": p.name, "color": p.color,
-         "bank_fee": str(bill_charge(p.service_id or f"{p.code}-betting", {"amount": "100"}))}
+         "bank_fee": str(bill_charge(_service(p), {"amount": "100"}))}
         for p in platforms
     ])
 
@@ -56,7 +69,7 @@ def verify_betting(request):
     user_id = (request.data.get("user_id") or "").strip() if isinstance(request.data.get("user_id"), str) else ""
     if len(user_id) < 4 or len(user_id) > 40:
         return fail("Enter a valid betting user ID")
-    res = vtu_verify_customer(platform.service_id or f"{platform.code}-betting", user_id)
+    res = vtu_verify_customer(_service(platform), user_id)
     if res.get("success"):
         name = str(res.get("customer_name") or "").strip()
         return ok(success=True, account_name=name, name=name)
@@ -98,8 +111,11 @@ def fund_betting(request):
     if not platform.active:
         return fail("Betting platform not found", status=404)
 
-    service_id = platform.service_id or f"{platform.code}-betting"
+    service_id = _service(platform)
     bill = {"billersCode": user_id, "amount": str(amount)}
+    if not vas_routable(service_id, bill):
+        # Same answer as the VTpass rail: the app already knows this code.
+        return _betting_unavailable()
     charge = bill_charge(service_id, bill)
     total = amount + charge
     if charge > 0 and "expected_total" not in data:

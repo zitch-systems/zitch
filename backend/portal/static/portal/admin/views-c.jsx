@@ -5,12 +5,16 @@ const DC = window.ZADM;
 // ================= KYC QUEUE =================
 function KycQueue({ toast, refresh }) {
   const { can } = useRole();
+  const checks = (it) => {
+    const list = (it.pending_checks && it.pending_checks.length) ? it.pending_checks : [it.type];
+    return list.map((c) => String(c || '').toUpperCase()).join(' and ');
+  };
   const [items, setItems] = useStateC(DC.KYCQ || []);
   const [busyId, setBusyId] = useStateC(null);
   const act = async (it) => {
     const ok = await confirmAction({
-      title: 'Clear ' + (it.user || 'this customer') + "'s " + String(it.type || '').toUpperCase() + ' submission?',
-      body: 'The unverified details are discarded and the customer has to submit again through the secure flow. Their tier does not change.',
+      title: 'Clear ' + (it.user || 'this customer') + "'s unverified " + checks(it) + '?',
+      body: 'Every unverified detail listed is discarded and the customer has to submit again through the secure flow. Their tier does not change.',
       confirmLabel: 'Clear submission', danger: true,
     });
     if (!ok) return;
@@ -28,12 +32,12 @@ function KycQueue({ toast, refresh }) {
       <Card pad={false}>
         {items.length ? (
           <table className="tbl">
-            <thead><tr><th>User</th><th>Check</th><th>Tier change</th><th>Verification state</th><th className="r">Joined</th><th className="r">Action</th></tr></thead>
+            <thead><tr><th>User</th><th>Unverified</th><th>Tier now</th><th>Verification state</th><th className="r">Joined</th><th className="r">Action</th></tr></thead>
             <tbody>
               {items.map((it) => (
                 <tr key={it.id}>
                   <td><div className="u-cell"><span className="avatar">{initials(it.user)}</span><div><b>{it.user}</b><div className="dim sm">#{it.id}</div></div></div></td>
-                  <td><Badge v={it.type}>{String(it.type || '').toUpperCase()}</Badge></td>
+                  <td><Badge v={it.type}>{checks(it)}</Badge></td>
                   <td className="num">Tier {it.tier}</td>
                   <td className="dim">{it.note}</td>
                   <td className="r dim num">{DC.fmtT(it.submitted)}</td>
@@ -57,9 +61,19 @@ function KycQueue({ toast, refresh }) {
 function Products({ toast, refresh }) {
   const { can } = useRole();
   const [tab, setTab] = useStateC('loans');
+  const [reminding, setReminding] = useStateC(null);
   const remind = async (l) => {
+    if (reminding) return;
+    const ok = await confirmAction({
+      title: 'Send a repayment reminder to ' + (l.user || 'the borrower') + '?',
+      body: 'Zitch sends it on WhatsApp. It only arrives if they have messaged Zitch in the last 24 hours.',
+      confirmLabel: 'Send reminder',
+    });
+    if (!ok) return;
+    setReminding(l.id);
     try { await ZAPI.loanRemind(l.id); toast('Repayment reminder sent to ' + l.user + ' via WhatsApp (audit logged)'); }
     catch (e) { toast('⚠ ' + e.message); }
+    finally { setReminding(null); }
   };
   const freeze = async (c) => {
     const freezing = c.status !== 'frozen';
@@ -68,9 +82,9 @@ function Products({ toast, refresh }) {
       : { title: 'Unfreeze card ···· ' + c.last4 + '?', body: 'The card can be used for payments again.', confirmLabel: 'Unfreeze card' });
     if (!ok) return;
     try {
-      const r = await ZAPI.cardAction(c.id);
+      const r = await ZAPI.cardAction(c.id, freezing ? 'frozen' : 'active');
       toast('Card ····' + c.last4 + ' now ' + r.status + ' (audit logged)'); refresh();
-    } catch (e) { toast('⚠ ' + e.message); }
+    } catch (e) { toast('⚠ ' + e.message); refresh(); }
   };
   const sweep = async () => {
     const ok = await confirmAction({
@@ -109,7 +123,7 @@ function Products({ toast, refresh }) {
                     <td className="r num">{l.outstanding ? DC.fmtN(l.outstanding, 'NGN') : '—'}</td>
                     <td><Badge v={l.status === 'active' ? 'human' : l.status === 'overdue' ? 'failed' : 'success'}>{l.status}</Badge></td>
                     <td className="r">
-                      {l.status === 'overdue' && <button className="btn ghost sm-btn" disabled={!can.money} onClick={() => remind(l)}>Send reminder</button>}
+                      {l.status === 'overdue' && <button className="btn ghost sm-btn" disabled={!can.money || reminding === l.id} onClick={() => remind(l)}>{reminding === l.id ? 'Sending…' : 'Send reminder'}</button>}
                       {l.status !== 'overdue' && <span className="dim sm">repays in-app</span>}
                     </td>
                   </tr>
@@ -186,7 +200,7 @@ function Products({ toast, refresh }) {
 function Recon({ toast, refresh }) {
   const { can } = useRole();
   const reconRows = (DC.RECON && DC.RECON.rows) || [];
-  const webhooks = reconRows.filter((r) => String(r.action || '').startsWith('webhook.'));
+  const webhooks = (DC.RECON && DC.RECON.webhooks) || [];
   const runs = reconRows.filter((r) => String(r.action || '').startsWith('recon.'));
   const [running, setRunning] = useStateC(false);
   const runNow = async () => {
@@ -205,17 +219,19 @@ function Recon({ toast, refresh }) {
     <div>
       <PageHead title="Providers & recon" sub="Webhook deliveries, reconciliation runs, and integration health." />
       <div className="grid-2-1">
-        <Card title="Webhook log" sub="Inbound callbacks — HMAC verified before processing" pad={false}>
+        <Card title="Webhook log" sub="Inbound callbacks, including the ones we refused" pad={false}>
           {webhooks.length ? (
             <table className="tbl">
-              <thead><tr><th>Source</th><th>Event</th><th>Reference</th><th>Signature</th><th className="r">When</th></tr></thead>
+              <thead><tr><th>Source</th><th>Result</th><th>Reference</th><th>Check</th><th className="r">When</th></tr></thead>
               <tbody>
                 {webhooks.map((w, i) => (
                   <tr key={i}>
-                    <td><b>{w.action.replace('webhook.', '')}</b></td>
-                    <td><span className="mono sm">{(w.after && w.after.event) || '—'}</span></td>
-                    <td className="mono sm dim">{w.target || '—'}</td>
-                    <td><Badge v="success">verified</Badge></td>
+                    <td><b>{w.source || '—'}</b></td>
+                    <td><span className="mono sm">{w.action || w.outcome || '—'}</span></td>
+                    <td className="mono sm dim">{w.reference || '—'}</td>
+                    <td>{w.verified
+                      ? <Badge v="success">verified</Badge>
+                      : <Badge v="failed">{String(w.outcome || 'refused').replace(/_/g, ' ')}</Badge>}</td>
                     <td className="r dim num">{DC.fmtT(w.t)}</td>
                   </tr>
                 ))}

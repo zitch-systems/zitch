@@ -15,8 +15,49 @@ class ScrubTests(SimpleTestCase):
 
     def test_other_urls_are_left_alone(self):
         for url in ("https://api.zitch.ng/api/transfers/send/",
-                    "https://api.zitch.ng/webhooks/wema/face", None, 42):
+                    "https://api.zitch.ng/webhooks/wema/face", None, 42,
+                    "https://api.zitch.ng/api/s/keep", "GET /api/a/keep HTTP/1.1",
+                    "/static/portal/build/admin.js"):
             self.assertEqual(scrub_text(url), url)
+
+    def test_the_customer_link_tokens_are_filtered(self):
+        # The one-time WhatsApp links: Django's own 5xx line for them used to
+        # print the live link ("Service Unavailable: /wa/verify/<token>").
+        for path in ("/wa/verify/", "/wa/approve/", "/wa/face/", "/scan/", "/a/", "/s/"):
+            for text in (f"Service Unavailable: {path}{TOKEN}",
+                         f"https://api.zitch.ng{path}{TOKEN}?x=1",
+                         f"{path}{TOKEN}"):
+                scrubbed = scrub_text(text)
+                self.assertNotIn(TOKEN, scrubbed, text)
+                self.assertIn(path + "[Filtered]", scrubbed, text)
+        self.assertEqual(scrub_text(f"/scan/{TOKEN}/frame"), "/scan/[Filtered]/frame")
+
+    def test_a_5xx_line_for_a_link_page_reaches_the_log_without_its_token(self):
+        import logging
+
+        from common.logging import RedactingFormatter
+
+        record = logging.LogRecord(
+            "django.request", logging.ERROR, __file__, 1,
+            "Service Unavailable: %s", (f"/wa/verify/{TOKEN}:1xeshh:sig",), None)
+        line = RedactingFormatter("%(message)s").format(record)
+        self.assertNotIn(TOKEN, line)
+        self.assertIn("/wa/verify/[Filtered]", line)
+
+    def test_the_access_log_and_the_app_log_hide_the_same_links(self):
+        import importlib.util
+
+        from django.conf import settings
+
+        spec = importlib.util.spec_from_file_location(
+            "gunicorn_conf_for_telemetry", str(settings.BASE_DIR / "gunicorn.conf.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for path in ("/webhooks/wema/account/", "/webhooks/wema/face/", "/wa/approve/",
+                     "/wa/verify/", "/wa/face/", "/scan/", "/a/", "/s/"):
+            line = f"GET {path}{TOKEN} HTTP/1.1"
+            self.assertNotIn(TOKEN, module._CREDENTIAL_PATH.sub(r"\1[redacted]", line), path)
+            self.assertNotIn(TOKEN, scrub_text(line), path)
 
     def test_the_event_request_transaction_and_breadcrumbs_are_scrubbed(self):
         event = {
