@@ -67,6 +67,15 @@ class DuplicateMoneyOutcomeTests(TestCase):
             meta=meta or {},
         )
 
+    def test_bank_account_type_limit_refusal_is_concise(self):
+        pa = self._transfer_action()
+        txn = self._ledger(pa, Transaction.FAILED,
+                           meta={"failure": "Transfer limit for this account Type exceeded."})
+        with patch.object(router, "reply") as reply:
+            outcome = router._transfer_outcome(pa, self.user, MSISDN, txn)
+        self.assertEqual(outcome.status, router.OUTCOME_FAILED)
+        reply.assert_called_once_with(MSISDN, "Limit exceeded.")
+
     def test_transfer_duplicate_reports_each_durable_state_without_repaying(self):
         cases = (
             (Transaction.SUCCESS, router.OUTCOME_SUCCESS, "already completed", True),

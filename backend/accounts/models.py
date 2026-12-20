@@ -366,8 +366,8 @@ class User(AbstractUser):
 
         A customer with a partner-bank account is also held to the bank's own
         daily spend cap for that tier (wallet.services.bank_spend_error). The
-        effective limit is the lower of the two; the Tier 2 bank-side value was
-        updated to N1,000,000 after the partner confirmed it on 20 Dec 2026.
+        effective limit is the lower of the two; the Tier 2 configured value was
+        restored to N100,000 after a live bank refusal on 20 Dec 2026.
         """
         from utility.wema import bank_tier_limit
 

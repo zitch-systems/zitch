@@ -20,11 +20,11 @@ from wallet.tests import make_user
 
 class BankTierLimitTests(TestCase):
     def test_configured_limits(self):
-        # Tier 2 daily spend was updated following the partner's confirmation.
+        # Tier 2 uses the restored operational daily cap.
         self.assertEqual(wema.bank_tier_limit(1, "daily_spend"), Decimal("30000"))
         self.assertEqual(wema.bank_tier_limit(1, "single_inflow"), Decimal("50000"))
         self.assertEqual(wema.bank_tier_limit(1, "max_balance"), Decimal("300000"))
-        self.assertEqual(wema.bank_tier_limit(2, "daily_spend"), Decimal("1000000"))
+        self.assertEqual(wema.bank_tier_limit(2, "daily_spend"), Decimal("100000"))
         self.assertEqual(wema.bank_tier_limit(2, "max_balance"), Decimal("500000"))
         self.assertIsNone(wema.bank_tier_limit(3, "daily_spend"))     # tier 3 uncapped
 
@@ -150,17 +150,14 @@ class BankSpendErrorTests(TestCase):
         self._set_bank_tier(2)
         self.user.face_verified = True
         self.assertIsNone(send_limit_error(self.user, Decimal("90000")))
-        self.assertIsNone(send_limit_error(self.user, Decimal("150000")))
+        self.assertEqual(send_limit_error(self.user, Decimal("150000")), "Limit exceeded.")
         self.assertIsNotNone(send_limit_error(self.user, Decimal("200001")))
 
-    def test_tier2_daily_cap_is_one_million_cumulative(self):
+    def test_tier2_daily_cap_is_one_hundred_thousand_cumulative(self):
         self._set_bank_tier(2)
-        self._payout("900000")
-        self.assertIsNone(bank_spend_error(self.user, Decimal("100000")))
-        msg = bank_spend_error(self.user, Decimal("100001"))
-        self.assertIsNotNone(msg)
-        self.assertIn("1,000,000", msg)
-        self.assertIn("100,000", msg)
+        self._payout("90000")
+        self.assertIsNone(bank_spend_error(self.user, Decimal("10000")))
+        self.assertEqual(bank_spend_error(self.user, Decimal("10001")), "Limit exceeded.")
 
     def test_our_own_tier_limit_still_applies_first(self):
         # The bank ceiling is additional, never a replacement.

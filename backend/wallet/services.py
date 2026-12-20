@@ -30,6 +30,7 @@ from .models import (
 
 log = logging.getLogger("wallet")
 INTERNAL_EVIDENCE_META_KEY = "internal_evidence"
+DAILY_LIMIT_MESSAGE = "Limit exceeded."
 
 
 class InsufficientFunds(Exception):
@@ -694,6 +695,8 @@ def customer_safe_failure(result: dict, *, service: str = "", reference: str = "
     replacing those with something vague would trade one bad failure for another.
     """
     message = str((result or {}).get("message") or "").strip()
+    if message.rstrip(".").casefold() == "transfer limit for this account type exceeded":
+        return DAILY_LIMIT_MESSAGE
     if message and _PROVIDER_FLOAT_RE.search(message):
         rail = service or (result or {}).get("vas_rail") or "?"
         # Paged, not just logged. An exhausted float fails EVERY airtime, data and
@@ -4217,6 +4220,8 @@ def bank_spend_error(user, amount, *, biller=False) -> str | None:
     amount = Decimal(str(amount))
     remaining = cap - bank_spent_today(user)
     if amount > remaining:
+        if bank_tier == 2:
+            return DAILY_LIMIT_MESSAGE
         if remaining <= 0:
             return (f"You've reached your bank account's daily limit of ₦{cap:,.0f}. "
                     + bank_cap_hint(user, bank_tier))
