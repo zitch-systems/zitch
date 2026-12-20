@@ -95,7 +95,7 @@ function AdminApp({ me, initialRole, onSignOut }) {
             <button className="btn ghost sm-btn" onClick={refresh}>
               <Icon name="refresh" size={14} /> Refresh
             </button>
-            <div className="me"><span className="avatar">{initials(me && me.name)}</span> {(me && me.name) || 'Operator'}</div>
+            <div className="me"><span className="avatar">{initials(me && me.name)}</span> <span className="me-name">{(me && me.name) || 'Operator'}</span></div>
             {/* No session to end here — this leaves the demo for the live portal. */}
             <button className="btn ghost sm-btn" onClick={onSignOut}><Icon name="logout" size={14} /> Exit demo</button>
           </header>

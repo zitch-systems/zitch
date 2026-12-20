@@ -237,6 +237,31 @@ function Empty({ text }) {
   return <div className="empty">{text}</div>;
 }
 
+// The Zitch coil, drawn live by portal/vendor/zitch-loader.v1.js: the same
+// animation as the website and the mobile app. Falls back to the small ring
+// spinner if the script did not load.
+function ZLoader({ height = 64, label = 'Loading' }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!ref.current || !window.ZitchLoader) return undefined;
+    const coil = window.ZitchLoader.mount(ref.current, { height, label });
+    return () => coil.destroy();
+  }, [height, label]);
+  if (!window.ZitchLoader) return <span className="spinner" role="img" aria-label={label}></span>;
+  const box = window.ZitchLoader.BOX;
+  return <div ref={ref} className="zloader" style={{ width: Math.round(height * box.w / box.h), height }} />;
+}
+
+// A whole view waiting for its data: the coil with a line of text under it.
+function ViewLoader({ text }) {
+  return (
+    <div className="view-loading" role="status" aria-live="polite">
+      <ZLoader height={72} label={text} />
+      <span>{text}</span>
+    </div>
+  );
+}
+
 // Two-letter avatar initials that tolerate a missing or blank name.
 function initials(name) {
   const words = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -247,4 +272,5 @@ function initials(name) {
 Object.assign(window, {
   Icon, Badge, Card, Kpi, Toggle, Drawer, RoleCtx, useRole, ROLES, CAN, ToastHost, toastKind,
   ConfirmHost, confirmAction, useLatestRequest, useEscape, SearchBox, Empty, initials,
+  ZLoader, ViewLoader,
 });

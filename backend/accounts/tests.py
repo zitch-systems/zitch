@@ -1227,11 +1227,11 @@ class FullJourneyE2ETests(TestCase):
         exam_status, exam_body = self.post("/api/exams/buy/", access_token=tok, exam="waec",
                                            quantity=1, phone=P, transaction_pin="246810",
                                            idempotency_key="journey-exam-1")
-        # Exam PINs have no current partner-bank route. The retired VTU provider
-        # must not be revived in this integration test: refusal means no success
-        # and no net wallet charge.
-        self.assertEqual(exam_status, 422)
-        self.assertFalse(exam_body.get("success"))
+        # Exam PINs have no partner-bank route, so the purchase is refused before
+        # any debit (it used to be charged and then refunded). The retired VTU
+        # provider must not be revived in this integration test.
+        self.assertEqual(exam_status, 503)
+        self.assertEqual(exam_body.get("code"), "product_unavailable")
         self.assertEqual(get_or_create_wallet(user_obj).balance, before_exam)
 
         # --- name lookups require auth ---

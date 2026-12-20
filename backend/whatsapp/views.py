@@ -732,7 +732,7 @@ def ops_reply(request):
     text = (request.data.get("text") or "").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")
-    result = reply(msisdn, text)
+    result = reply(msisdn, text, agent=True)
     if not result.get("success"):
         return fail(result.get("message", "WhatsApp delivery failed"), status=502)
     record_audit("conversation.agent_reply", actor=request.user_obj, target=f"wa:{msisdn}")

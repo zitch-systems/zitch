@@ -27,6 +27,10 @@ class ConfirmedPurchasePriceTests(TestCase):
             wema_code="C001", price=Decimal("4000"),
         )
         self.exam = ExamProduct.objects.create(code="confirmed-exam", name="Exam PIN", price=Decimal("1500"))
+        # Exam PINs need a rail that sells them; the bank rail refuses them up front.
+        routable = patch("exams.views.vas_routable", return_value=True)
+        routable.start()
+        self.addCleanup(routable.stop)
         self.routes = [
             ("/api/utility/buydata/", self.data, {"datanetwork": "1", "selectedDataPlan": self.data.plan_code,
                                               "phone": self.user.phone}, Decimal("1000")),

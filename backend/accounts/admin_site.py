@@ -43,7 +43,8 @@ class ZitchAdminAuthenticationForm(AdminAuthenticationForm):
     code = forms.CharField(
         label="Authentication code", required=False, max_length=6,
         widget=forms.PasswordInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}),
-        help_text="Enter the current code from your authenticator if you have enabled two-factor authentication.",
+        help_text="Sign in with your password first and we email you a 6-digit code; enter it here "
+                  "with your password. If you set up an authenticator app, use its code instead.",
     )
 
     def clean(self):
@@ -80,6 +81,9 @@ class ZitchAdminAuthenticationForm(AdminAuthenticationForm):
             # concurrently after validation. The shared helper locks/burns its code.
             proof = _factor_proof(user, factor)
             error = _mfa_login_error(user, cleaned.get("code") or "")
+        if error is not None and getattr(error, "mfa_pending", False):
+            # A sign-in code was emailed: ask for it, without counting a failure.
+            raise ValidationError(json.loads(error.content)["message"], code="email_code_required")
         if error is not None:
             note_login_failure("django-admin", identifier)
             note_operator_login_failure(user)
@@ -111,7 +115,11 @@ class ZitchAdminSite(AdminSite):
         proof = request.session.get(SESSION_PROOF_KEY)
         if factor is None and _mfa_required_for(request.user):
             return False
-        if factor is not None or proof is not None:
+        from admin_api.views import _email_code_enabled
+
+        # With emailed sign-in codes on, every session must come from a sign-in
+        # that passed a second factor; a session from before that is signed out.
+        if factor is not None or proof is not None or _email_code_enabled():
             expected = _factor_proof(request.user, factor)
             return bool(expected and isinstance(proof, str) and hmac.compare_digest(proof, expected))
         # Preserve existing unenrolled sessions only while the staged rollout

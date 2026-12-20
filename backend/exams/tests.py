@@ -18,6 +18,11 @@ class ExamTests(TestCase):
         self.user, self.token = make_user("08040000001", "bola@zitch.test", balance="10000")
         ExamProduct.objects.create(code="waec", name="WAEC", description="Result Checker PIN",
                                    price=Decimal("3500"), service_id="waec-registration")
+        # Most tests exercise the purchase flow on a rail that can sell exam PINs.
+        # The bank rail has no exam route; the tests at the bottom cover that.
+        self.routable = patch("exams.views.vas_routable", return_value=True)
+        self.routable.start()
+        self.addCleanup(patch.stopall)
 
     def post(self, path, payload):
         res = self.client.post(path, data=json.dumps(payload), content_type="application/json")
@@ -74,8 +79,8 @@ class ExamTests(TestCase):
             "phone": "08040000001", "transaction_pin": "1234",
             "idempotency_key": "exam-unmapped-1",
         })
-        # The retired VTU rail is gone and Wema has no exam-PIN route. The
-        # provider contract refuses the unmapped service and the debit is
+        # If the route disappears between the check and the purchase, the
+        # provider contract still refuses the unmapped service and the debit is
         # refunded by run_provider_purchase.
         self.assertEqual(res.status_code, 422)
         self.assertEqual(body.get("code"), "purchase_failed")
@@ -175,3 +180,41 @@ class ExamTests(TestCase):
         self.assertTrue(retry_body["duplicate"])
         self.assertEqual(retry_body["pins"], first_body["pins"])
         self.assertEqual(self.balance(), Decimal("6500"))
+
+    def test_bank_rail_does_not_list_exams_it_cannot_sell(self):
+        self.routable.stop()
+        _, body = self.post("/api/exams/list/", {})
+        self.assertEqual(body["exams"], [])
+        with patch("utility.vtpass.selected", return_value=True):
+            _, body = self.post("/api/exams/list/", {})
+        self.assertEqual([e["code"] for e in body["exams"]], ["waec"])
+
+    def test_bank_rail_refuses_an_exam_before_any_debit(self):
+        self.routable.stop()
+        res, body = self.post("/api/exams/buy/", {
+            "access_token": self.token, "exam": "waec", "quantity": 1,
+            "phone": "08040000001", "transaction_pin": "1234",
+            "idempotency_key": "exam-bank-rail-1",
+        })
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(body.get("code"), "product_unavailable")
+        self.assertFalse(body.get("product_available"))
+        self.assertEqual(self.balance(), Decimal("10000"))
+        self.assertFalse(Transaction.objects.filter(user=self.user, service__startswith="Exam").exists())
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.pin_failed_attempts, 0)
+
+    def test_an_earlier_purchase_still_replays_once_the_rail_cannot_sell(self):
+        payload = {
+            "access_token": self.token, "exam": "waec", "quantity": 1,
+            "phone": "08040000001", "transaction_pin": "1234",
+            "idempotency_key": "exam-bank-rail-replay-1",
+        }
+        with patch("exams.views.vtu_purchase", return_value={
+                "success": True, "status": "SUCCESS", "pins": ["PIN-KEPT"]}):
+            self.post("/api/exams/buy/", payload)
+        self.routable.stop()
+        retry, retry_body = self.post("/api/exams/buy/", payload)
+        self.assertEqual(retry.status_code, 200)
+        self.assertTrue(retry_body["duplicate"])
+        self.assertEqual(retry_body["pins"], ["PIN-KEPT"])
