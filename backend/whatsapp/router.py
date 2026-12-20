@@ -2023,6 +2023,12 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # Try a one-line paste: "0123456789 GTBank John Doe 5000".
     if _start_transfer_from_paste(user, msisdn, whole):
         return
+    # "get queen danjuma account", "search for queen dajuma": someone the
+    # customer has paid or been paid by. Read here, not left to the model, which
+    # answered "I can't search for people" (20 Dec 2026).
+    person = person_lookup_intent(user, text)
+    if person and dispatch_intent(user, msisdn, person, text):
+        return
     # "Recharge 08037217665 100naira": a product word, an amount and a number this
     # parser reads exactly. It goes BEFORE the model, which on 16 Nov 2026 glued
     # the number to the amount and asked "how much airtime for 08037217665100?".
@@ -3177,15 +3183,20 @@ def _find_txns(user, *, amount=None, days_ago=None, kind=None, recipient=None,
             pass
     if kind and _KIND_PATTERNS.get(kind):
         qs = qs.filter(service__iregex=_KIND_PATTERNS[kind])
-    if recipient:
-        # Names reach the ledger via the service label ("Transfer to ADA OKON"),
-        # so a partial, case-insensitive match is the only kind available.
-        qs = qs.filter(service__icontains=str(recipient).strip()[:40])
     if status:
         wanted = {"failed": Transaction.FAILED, "pending": Transaction.PENDING,
                   "successful": Transaction.SUCCESS, "success": Transaction.SUCCESS}.get(status)
         if wanted:
             qs = qs.filter(transaction_status=wanted)
+    if recipient:
+        # The label carries the name a transfer went to ("Transfer to ADA OKON").
+        # A miss there is then read by name, word by word: a misspelling ("queen
+        # dajuma"), the payer of money received, or the name in another order.
+        from .people import matching_transactions
+
+        name = str(recipient).strip()[:40]
+        exact = list(qs.filter(service__icontains=name).order_by("-created")[:limit])
+        return exact or matching_transactions(qs, name, limit=limit)
     return list(qs.order_by("-created")[:limit])
 
 
@@ -5056,6 +5067,10 @@ def kyc_flow_identity_otp(pa: PendingAction, code: str):
     return "ok", f"✅ Your {kind.upper()} has been verified."
 
 
+#: WhatsApp has no way for a business to pin a message; the customer can.
+PIN_TIP = "📌 _To keep this handy, press and hold this message and tap *Pin*._"
+
+
 def _do_account_details(user, msisdn: str) -> None:
     """Menu 7: profile and account status, without starting a setup session."""
     wallet = get_or_create_wallet(user)
@@ -5084,6 +5099,9 @@ def _do_account_details(user, msisdn: str) -> None:
     lines.append(f"📱 {user.phone}")
     if user.email:
         lines.append(f"📧 {user.email}" + ("" if user.email_verified else " (unconfirmed)"))
+    if account_ready:
+        # WhatsApp lets only the customer pin a message, so say how.
+        lines.append(f"\n{PIN_TIP}")
     reply(msisdn, "\n".join(lines))
     if account_ready:
         return None

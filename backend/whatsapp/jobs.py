@@ -83,6 +83,10 @@ def enqueue_inbound(*, message_id: str, msisdn: str, logged_text: str,
         # with weaker isolation. The unique message id remains the authority.
         row = WaMessageLog.objects.get(wa_message_id=message_id)
         created = False
+    if created and not message_id.startswith(FLOW_EXECUTION_PREFIX):
+        from wallet.alerts import release_window_alerts
+
+        release_window_alerts(msisdn)
     return row, created
 
 

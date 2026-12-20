@@ -1175,16 +1175,82 @@ def whatsapp_alert_failed(message_id: str, error_code=None) -> bool:
         code = None
     now = timezone.now()
     window = code in _WINDOW_CLOSED_CODES
+    billing = code in _BILLING_CODES
+    if window:
+        wait = timedelta(0)
+    elif billing:
+        # Every paid template fails the same way until someone fixes the
+        # account's payment method, so a try a minute only spends the retries.
+        # The alert goes sooner if the customer writes in and the free window
+        # opens (`release_window_alerts`).
+        wait = MAX_ALERT_BACKOFF
+    else:
+        wait = timedelta(seconds=60)
     changed = TransactionAlertDelivery.objects.filter(
         channel="whatsapp", provider_reference=str(message_id),
         state=TransactionAlertDelivery.ACCEPTED, delivery_confirmed_at__isnull=True,
     ).update(state=TransactionAlertDelivery.RETRY,
              error_code=WINDOW_CLOSED if window else f"{DELIVERY_FAILED}{code or 'unknown'}"[:64],
-             next_attempt_at=now if window else now + timedelta(seconds=60), updated=now)
+             next_attempt_at=now + wait, updated=now)
     if changed:
         log.warning("txn_alert_delivery_failed_after_acceptance code=%s window_closed=%s",
                     code, window)
+        if billing:
+            _report_template_billing(code)
     return bool(changed)
+
+
+#: Meta codes for a message refused because of the WhatsApp Business account's
+#: payment method. Free-form replies inside the 24-hour window still go; every
+#: paid template (alerts to customers who have not written in a day) does not.
+_BILLING_CODES = frozenset({131042})
+
+
+def _report_template_billing(code):
+    """Tell the operator, at most once an hour, that WhatsApp is refusing paid
+    templates over the account's payment method. Nothing in the code can fix it,
+    and until it is fixed customers outside the 24-hour window get no alerts."""
+    from django.core.cache import cache
+    from utility.alerts import alert
+
+    try:
+        if cache.add("whatsapp-template-billing", True, timeout=3600):
+            alert("WhatsApp is refusing paid messages: check the payment method of the "
+                  "WhatsApp Business account in Meta Business Settings. Transaction alerts "
+                  "to customers who have not messaged in 24 hours are not being delivered",
+                  level="error", code=code)
+    except Exception:  # noqa: BLE001 - the warning log above already records it
+        log.warning("txn_alert_billing_report_failed code=%s", code)
+
+
+def release_window_alerts(msisdn: str) -> int:
+    """The customer just wrote to us, so their 24-hour window is open again.
+
+    A WhatsApp alert held back because the window was closed, or because Meta
+    refused the paid template, can go now as a free message instead of waiting
+    out its backoff. Best-effort: it never breaks the inbound message."""
+    from django.db.models import Q
+
+    from whatsapp.models import WhatsAppLink
+    from .models import TransactionAlertDelivery
+
+    if not msisdn:
+        return 0
+    try:
+        users = list(WhatsAppLink.objects.filter(wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE)
+                     .values_list("user_id", flat=True)[:5])
+        if not users:
+            return 0
+        now = timezone.now()
+        return TransactionAlertDelivery.objects.filter(
+            Q(transaction__user_id__in=users) | Q(notice__user_id__in=users),
+            channel="whatsapp", state=TransactionAlertDelivery.RETRY,
+            next_attempt_at__gt=now,
+        ).filter(Q(error_code=WINDOW_CLOSED) | Q(error_code__startswith=DELIVERY_FAILED)
+                 ).update(next_attempt_at=now, updated=now)
+    except Exception:  # noqa: BLE001
+        log.warning("txn_alert_window_release_failed")
+        return 0
 
 
 def _report_alert_route_unavailable(reason):

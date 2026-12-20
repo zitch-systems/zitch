@@ -850,18 +850,22 @@ def _advance_beneficiary(pa: PendingAction, user, msisdn: str, text: str) -> Non
 
 
 def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
-    """"send 5k to mum" - pay a saved recipient by the name the customer gave them.
+    """"send 5k to mum", "send 3k to queen danjuma" - pay someone by name.
 
-    Returns True only when it actually opened a transfer. A miss returns False on
-    purpose, so the ordinary guided form underneath still runs: "send 5k to Ada"
-    has always ended in a transfer form, and answering it with "I don't know an
-    Ada" and nothing else would be a dead end where there used to be a working
-    payment.
+    Returns True when it opened a transfer or asked which of several people was
+    meant. A miss returns False on purpose, so the ordinary guided form
+    underneath still runs: "send 5k to Ada" has always ended in a transfer form,
+    and answering it with "I don't know an Ada" and nothing else would be a dead
+    end where there used to be a working payment.
 
-    Matching is EXACT and against the nickname only. A nickname is unique per
-    customer and is a label they chose; the bank's holder name is neither, and a
-    loose match on it could name two accounts - at which point the only safe
-    answer about where money goes is to stop and ask.
+    A saved nickname matched exactly goes first. Otherwise the name is matched,
+    word by word and allowing a small misspelling, against every account the
+    customer has paid before (`people.matching_recipients`). Only ONE matching
+    account opens a transfer; two or more are listed and the customer is asked to
+    say which, because the one safe answer about where money goes when a name
+    fits two accounts is to stop and ask. Either way the payment still goes
+    through the bank's own name check and the confirm card with PIN or
+    fingerprint, so the customer sees exactly who is being paid before it moves.
     """
     m = _SEND_TO_NAME.match(text.strip())
     if not m:
@@ -870,17 +874,129 @@ def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
     if re.search(r"\d{10,}", text):
         return False
     who = " ".join(m.group("who").split())
-    rows = list(user.beneficiaries.filter(saved=True).exclude(nickname="")
-                .filter(nickname__iexact=who)[:2])
-    if len(rows) != 1:
-        return False
     amount = parse_amount(m.group("amount"))
     if amount is None:
         return False
+    return _pay_named(user, msisdn, amount, who)
+
+
+def _pay_named(user, msisdn: str, amount, who: str) -> bool:
+    """Open a transfer to the one account `who` names; see _start_transfer_to_saved."""
+    from .people import matching_recipients
+
+    who = " ".join(str(who or "").split())[:40]
+    if not who or _NOT_A_TRANSFER.search(who):
+        return False
+    rows = list(user.beneficiaries.filter(saved=True).exclude(nickname="")
+                .filter(nickname__iexact=who)[:2])
+    if len(rows) != 1:
+        rows = matching_recipients(user, who)
+    if not rows:
+        return False
+    if len(rows) > 1:
+        reply(msisdn, _which_recipient(rows, amount))
+        return True
     row = rows[0]
     reply(msisdn, f"Paying *{row.display_name}* - {row.bank_name} {row.account_number}.")
     return _begin_bank_transfer(user, msisdn, amount, row.account_number, row.bank_name,
                                 bank_is_name=True)
+
+
+def _which_recipient(rows, amount) -> str:
+    """Ask which of several accounts that fit a name is meant. The account is
+    masked: the list is a choice between people, not a directory of numbers."""
+    lines = [f"{i}. *{r.display_name}* - {r.bank_name} ••••{r.account_number[-4:]}"
+             for i, r in enumerate(rows[:5], 1)]
+    first = rows[0]
+    example = f"send {amount:,.0f} to {first.name.title()} {first.bank_name.split()[0]}"
+    return ("I found more than one person by that name:\n\n" + "\n".join(lines)
+            + f"\n\nSay the full name and the bank, for example *{example}*.")
+
+
+#: "get queen danjuma account", "what is Ada's account number", "send me Tunde
+#: account details". A request for SOMEONE ELSE's account: "my" never matches.
+_PERSON_ACCOUNT = re.compile(
+    r"^(?:(?:can|could)\s+you\s+)?(?:please\s+)?"
+    r"(?:get|show|find|give|send\s+me|check|what(?:'s|\s+is)|whats)\s+(?:me\s+)?"
+    r"(?P<who>[a-z][a-z' .\-]{1,40}?)(?:'s|s')?\s+"
+    r"(?:account|acct|acc|bank)(?:\s+(?:number|no|details|detail|info))?\s*\??$",
+    re.I)
+#: "search for queen danjuma", "find Ada", "look up Tunde".
+_PERSON_SEARCH = re.compile(
+    r"^(?:(?:can|could)\s+you\s+)?(?:please\s+)?"
+    r"(?:search|find|look\s*up|lookup)(?:\s+for)?\s+(?P<who>[a-z][a-z' .\-]{1,40}?)"
+    r"(?:\s+(?:in|from)\s+my\s+(?:history|transactions|records))?\s*\??$",
+    re.I)
+_NOT_A_PERSON = frozenset({"my", "me", "mine", "our", "your", "the", "a", "an", "this", "that",
+                           "from", "in", "to", "into", "money", "cash", "funds"})
+
+
+def person_lookup_intent(user, text: str) -> dict | None:
+    """The find_person intent a message asks for, or None.
+
+    An explicit request for someone's account always becomes the lookup, so
+    "get queen danjuma account" is answered even when nobody matches. A bare
+    "find X" or "search for X" only does when X names someone in the customer's
+    records: "find my balance" and "search for data plans" are not about a
+    person and must reach what they are about."""
+    from .people import matching_recipients, matching_transactions, name_tokens
+    from wallet.models import Transaction
+    from wallet.services import customer_visible_transactions
+
+    clean = " ".join(str(text or "").split())
+    m = _PERSON_ACCOUNT.match(clean)
+    explicit = bool(m)
+    m = m or _PERSON_SEARCH.match(clean)
+    if not m:
+        return None
+    who = m.group("who").strip(" .'-")
+    # "send money to my gtbank account" is a transfer to themselves, not a
+    # person called "money gtbank".
+    if (any(w in _NOT_A_PERSON for w in who.lower().split()) or not name_tokens(who)
+            or _NOT_A_TRANSFER.search(who)):
+        return None
+    if not explicit:
+        qs = customer_visible_transactions(Transaction.objects.filter(user=user))
+        if not (matching_recipients(user, who) or matching_transactions(qs, who, limit=1)):
+            return None
+    return {"name": "find_person", "input": {"name": who}}
+
+
+def _do_find_person(user, msisdn: str, who: str | None) -> None:
+    """Someone the customer has dealt with: the account they paid, and the
+    payments either way. Only the customer's own records are read."""
+    from .people import matching_recipients, matching_transactions
+    from wallet.models import Transaction
+    from wallet.services import customer_visible_transactions
+
+    who = " ".join(str(who or "").split())[:40]
+    if not who:
+        return reply(msisdn, "Who are you looking for? Tell me their name, for example "
+                             "*get Ada Okon account*.")
+    accounts = matching_recipients(user, who)
+    qs = customer_visible_transactions(Transaction.objects.filter(user=user))
+    txns = matching_transactions(qs, who, limit=3)
+    if not accounts and not txns:
+        return reply(msisdn, f"🔍 I couldn't find anyone called *{who}* among the people "
+                             "you've paid or received money from.\n\nCheck the spelling, or "
+                             "send me their account number and bank.")
+    parts = []
+    if len(accounts) == 1:
+        b = accounts[0]
+        parts.append(f"👤 *{b.display_name}*" + (f" ({b.name})" if b.nickname else "")
+                     + f"\n🏛️ {b.bank_name}\n🔢 *{b.account_number}*")
+        parts.append(f"To pay them, say *send 5k to {b.display_name.title()}*.")
+    elif accounts:
+        parts.append("👥 More than one account fits that name:\n"
+                     + "\n".join(f"• *{b.display_name}* - {b.bank_name} *{b.account_number}*"
+                                 for b in accounts[:5]))
+    else:
+        parts.append(f"You've received money from *{who}*, but I only keep account numbers "
+                     "for people you've paid. Ask them for theirs.")
+    if txns:
+        parts.append("*Recent payments*\n" + "\n".join(_txn_line(t) for t in txns))
+        ConversationState.for_msisdn(msisdn).remember_txn(txns[0].reference)
+    reply(msisdn, "\n\n".join(parts))
 
 
 #: A message about airtime, data or a bill is not a bank transfer, whatever
@@ -2616,6 +2732,8 @@ _GATED_INTENTS = {
     "account_details": "account details",
     # Lists recent transactions (or the matched ones) - a history read.
     "report_problem": "report a problem",
+    # Reads the accounts this customer has paid and their payments with them.
+    "find_person": "history",
 }
 
 
@@ -2691,6 +2809,14 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
                     user, msisdn, acct, bank, bank_is_name=True,
                     question=None if amt in (None, "", 0) else
                     f"Please enter a valid amount, at least ₦{MIN_TRANSFER:,.0f} (e.g. 5000 or 5k).")
+        elif p.get("beneficiary_ref"):
+            # A name and no account: someone they have paid before.
+            from common.http import parse_amount as parse_money
+
+            amount = parse_money(amt) if amt not in (None, "", 0) else None
+            if amount is not None and amount > 0 and _pay_named(
+                    user, msisdn, amount, str(p.get("beneficiary_ref"))):
+                return True
         _start_transfer(user, msisdn)  # partial details -> guided flow
         return True
     if name == "buy_airtime":
@@ -2727,6 +2853,9 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
         return True
     if name == "account_details":
         _do_account_details(user, msisdn)
+        return True
+    if name == "find_person":
+        _do_find_person(user, msisdn, p.get("name"))
         return True
     if name == "verify_identity":
         _start_kyc(user, msisdn)
