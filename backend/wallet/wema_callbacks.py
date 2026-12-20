@@ -749,6 +749,18 @@ def _requery_cooled(txn) -> bool:
     return (timezone.now() - seen).total_seconds() < REQUERY_COOLDOWN
 
 
+_TERMINAL_CALLBACK_STATUSES = frozenset({
+    "successful", "success", "completed", "complete", "200",
+    "failed", "failure", "declined", "rejected", "reversed", "400", "401",
+})
+
+
+def _prior_callback_terminal(txn) -> bool:
+    """Whether the last callback recorded on this row already carried a final status."""
+    status = str(((txn.meta or {}).get("wema_callback") or {}).get("status") or "")
+    return status.casefold().strip() in _TERMINAL_CALLBACK_STATUSES
+
+
 def _callback_dict(value):
     if isinstance(value, dict):
         return value
@@ -828,7 +840,9 @@ def wema_transaction_callback(request):
 
     Bank transfers are verified over APIM. Explicit VAS outcomes may settle only
     from a configured bank source IP, after the decorator validates the URL token.
-    Terminal callbacks bypass the requery cooldown. Wema's confirmed direct legend
+    A final status from the bank's own address bypasses the requery cooldown: for
+    a VAS purchase it settles directly; for a payout it is asked about once (the
+    first final status after a non-final one). Wema's confirmed direct legend
     is 200=success, 400=failed, 401=authentication/API refusal; lookup failures are
     still handled separately and never decide the earlier payment.
     Settlement is idempotent, including duplicated and out-of-order callbacks.
@@ -898,7 +912,12 @@ def wema_transaction_callback(request):
                 # alert, the receipt and the app's transaction screen all read it.
                 result["token"] = token
             outcome = settle_or_refund(txn, result)
-        elif _requery_cooled(txn):
+        elif _requery_cooled(txn) and not (
+                bank_source and (terminal_success or terminal_failure)
+                and is_bank_payout(txn) and not _prior_callback_terminal(txn)):
+            # A payout's first final status ("Successful" after "Pending") from
+            # the bank's own address is still asked about once: skipping it left
+            # the payout Processing until the 5-minute sweep.
             # Recorded below, just not re-asked. Duplicated and out-of-order callbacks
             # are normal here, and the poller still sweeps anything left pending.
             outcome = "requery_cooled"
@@ -943,13 +962,17 @@ def wema_transaction_callback(request):
 
     # Bank identifiers are stamped under a namespaced key so raw provider text never
     # merges into the ledger's own meta (and never reaches a customer unfiltered).
+    prior = (txn.meta or {}).get("wema_callback") or {}
     merge_transaction_meta(txn, {"wema_callback": {
         "status": payload_status,
         "stan": str(data.get("transactionStan") or ""),
         "platform_reference": str(data.get("platformTransactionReference") or ""),
         "txn_date": str(data.get("orinalTxnTransactionDate")
                         or data.get("originalTxnTransactionDate") or ""),
-        "received": timezone.now().isoformat(),
+        # A cooled callback asked nothing, so it must not restart the window:
+        # otherwise a stream of callbacks keeps every later one cooled too.
+        "received": (prior.get("received") if outcome == "requery_cooled" and prior.get("received")
+                     else timezone.now().isoformat()),
     }})
 
     log.info("wema_txn_cb ref=%s payload_status=%s outcome=%s", ref, payload_status, outcome)

@@ -1327,6 +1327,16 @@ def _email_change_reauth(request, user, data):
 # it is fixed (review, 17 Nov 2026). Receipts, alerts and password resets go to
 # it, so a verified inbox is never swapped for another from inside the app.
 EMAIL_LOCKED_MESSAGE = "Your email is verified, so it can't be changed."
+NAME_LOCKED_MESSAGE = ("Your name is verified with your bank, so it can't be changed here. "
+                       "Contact Zitch Support to correct it.")
+
+
+def _name_is_verified(user) -> bool:
+    """Whether a verified identity or a bank account stands behind the name."""
+    from wallet.models import Wallet
+
+    return bool(user.bvn_verified or user.nin_verified
+                or Wallet.objects.filter(user_id=user.pk).exclude(account_number="").exists())
 
 
 @api
@@ -1398,6 +1408,14 @@ def update_info(request):
             if changing_email and user.email_verified:
                 # Fixed once verified (review, 17 Nov 2026).
                 return fail(EMAIL_LOCKED_MESSAGE, status=403, code="email_locked")
+            changing_name = bool((first_name and first_name != (user.first_name or ""))
+                                 or (last_name and last_name != (user.last_name or "")))
+            if changing_name and _name_is_verified(user):
+                # The name the bank checked: recipients' name checks, statements and
+                # the payer's confirmation all read it, so it is not free text once
+                # an identity or bank account stands behind it. The app always
+                # resends the current name, which still passes.
+                return fail(NAME_LOCKED_MESSAGE, status=403, code="name_locked")
             if changing_email and User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
                 return fail("That email is already in use")
             if changing_email:

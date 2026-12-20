@@ -138,6 +138,35 @@ class FitImageTests(TestCase):
         self.assertEqual(out, "")
         fake.Anthropic.assert_not_called()
 
+    def test_a_large_png_under_the_photo_cap_is_refused_before_decoding(self):
+        # Only JPEG decodes at reduced size; a 7000 x 7000 PNG costs ~380 MB.
+        bomb = self._png_declaring(7000, 7000)
+        with mock.patch("PIL.Image.Image.load") as load:
+            with self.assertRaises(llm.ImageTooLarge):
+                llm.fit_image(bomb, "image/png")
+        load.assert_not_called()
+
+    def test_a_large_jpeg_is_decoded_at_reduced_size(self):
+        import io
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (6400, 4800), (200, 10, 10)).save(buf, format="JPEG", quality=60)
+        seen = []
+        real_convert = Image.Image.convert
+
+        def spy(img, *a, **k):
+            seen.append(img.size)
+            return real_convert(img, *a, **k)
+
+        with mock.patch("PIL.Image.Image.convert", spy):
+            data, mime = llm.fit_image(buf.getvalue(), "image/jpeg")
+        self.assertEqual(mime, "image/jpeg")
+        self.assertTrue(seen)
+        self.assertLessEqual(max(seen[0]), llm._IMAGE_LONG_EDGE)
+        self.assertLessEqual(max(Image.open(io.BytesIO(data)).size), llm._IMAGE_LONG_EDGE)
+
     def test_the_largest_phone_photo_still_goes_through(self):
         self.assertGreaterEqual(llm._IMAGE_MAX_PIXELS, 8160 * 6120)   # 50 Mpx sensors
 

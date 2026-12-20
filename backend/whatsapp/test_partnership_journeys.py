@@ -219,7 +219,9 @@ class PartnershipJourneyTests(TestCase):
         with patch.object(router, "reply_buttons") as buttons:
             router._offer_tier_upgrade(self.user, MSISDN)
         self.assertIn(("tier3", "Upgrade to Tier 3"), buttons.call_args.args[2])
-        with patch("utility.wema.upgrade_tier3") as sent, \
+        with patch("wallet.address_verification.tier3_address_capability", return_value={
+                 "tier3_address_available": True, "tier3_address_unavailable_reason": ""}), \
+             patch("utility.wema.upgrade_tier3") as sent, \
              patch("whatsapp.verification_web.start_verification", return_value="https://x/v/t") as page, \
              patch("whatsapp.providers.send_cta_url", return_value={"success": True}) as cta:
             router.handle_inbound(MSISDN, "tier3")

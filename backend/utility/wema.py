@@ -4398,13 +4398,32 @@ def verify_vnin(vnin: str, name: str = "") -> dict:
 # ---------------------------------------------------------------------------
 # Diagnostics — mirrors mono diagnostics
 # ---------------------------------------------------------------------------
+# Names and free text a transfer answer echoes back: the recipient's name and
+# the customer's own note. Kept in the forensic table, never in a log line.
+_LOG_ONLY_REDACT = frozenset({
+    "narration", "remark", "remarks", "description", "destinationaccountname",
+    "beneficiaryname", "sendername", "customername", "originatorname", "name",
+    "firstname", "lastname", "fullname",
+})
+
+
+def _log_redact(value):
+    if isinstance(value, dict):
+        return {k: "[redacted]" if str(k).lower().replace("_", "").replace("-", "") in _LOG_ONLY_REDACT
+                else _log_redact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_log_redact(v) for v in value]
+    return value
+
+
 def _trim(raw, limit: int = 500):
     """Short, printable, PII-minimised provider response for diagnostics."""
     if raw is None:
         return None
     from whatsapp.models import WebhookEvent
 
-    safe = WebhookEvent.redact(raw) if isinstance(raw, (dict, list)) else str(raw)
+    safe = (WebhookEvent.redact(_log_redact(raw)) if isinstance(raw, (dict, list))
+            else str(raw))
     s = safe if isinstance(safe, str) else json.dumps(safe, default=str)
     # Defence in depth for provider fields whose names are not in the known model.
     s = re.sub(r"(?<!\d)\d{10,16}(?!\d)", "[identifier redacted]", s)

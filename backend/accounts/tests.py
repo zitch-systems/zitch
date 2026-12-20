@@ -573,7 +573,7 @@ class CredentialSecurityTests(TestCase):
     def test_a_verified_email_cannot_be_changed(self):
         """Editable until verified, fixed after (review, 17 Nov 2026), even with
         the password: receipts, alerts and password resets go to it."""
-        user, token = make_user("08030000007", "fixed@zitch.test")
+        user, token = make_user("08030000007", "fixed@zitch.test", identity_verified=False)
         user.set_password("Passw0rd123!")
         user.save(update_fields=["password"])
         self.assertTrue(User.objects.get(pk=user.pk).email_verified)
@@ -602,7 +602,8 @@ class CredentialSecurityTests(TestCase):
         self.assertEqual(body.get("message"), "Email already verified")
 
     def test_a_name_only_update_still_needs_no_reauth(self):
-        user, token = make_user("08030000006", "owner4@zitch.test")
+        # Before identity verification the name is still the customer's to fix.
+        user, token = make_user("08030000006", "owner4@zitch.test", identity_verified=False)
         res, _ = self.post("/api/update_info/", {
             "access_token": token, "first_name": "Renamed"})
         self.assertEqual(res.status_code, 200)
@@ -621,11 +622,34 @@ class CredentialSecurityTests(TestCase):
         # email isn't DB-unique; updating only the name while re-sending one's own
         # (here, a duplicated) email must not be blocked by the uniqueness guard.
         make_user("08010000001", "dup@zitch.test")
-        _, token = make_user("08020000002", "dup@zitch.test")
+        _, token = make_user("08020000002", "dup@zitch.test", identity_verified=False)
         res, _ = self.post("/api/update_info/", {
             "access_token": token, "first_name": "Renamed", "email": "dup@zitch.test",
         })
         self.assertEqual(res.status_code, 200)
+
+    def test_a_verified_name_cannot_be_changed_but_can_be_resent(self):
+        """Recipients' name checks, statements and the payer's confirmation read
+        the name the bank verified, so it is fixed once an identity stands behind it."""
+        user, token = make_user("08030000009", "named@zitch.test")
+        for field, value in (("first_name", "Renamed"), ("last_name", "Zitch Refunds")):
+            with self.subTest(field=field):
+                res, body = self.post("/api/update_info/", {"access_token": token, field: value})
+                self.assertEqual(res.status_code, 403)
+                self.assertEqual(body.get("code"), "name_locked")
+        u = User.objects.get(pk=user.pk)
+        self.assertEqual((u.first_name, u.last_name), ("Ada", "Eze"))
+        # The app always resends the current name with other edits; that passes.
+        res, _ = self.post("/api/update_info/", {"access_token": token, "first_name": "Ada",
+                                                 "last_name": "Eze"})
+        self.assertEqual(res.status_code, 200)
+
+    def test_a_bank_account_locks_the_name_too(self):
+        user, token = make_user("08030000010", "acct@zitch.test", identity_verified=False)
+        from wallet.models import Wallet
+        Wallet.objects.filter(user=user).update(account_number="0451111222")
+        res, body = self.post("/api/update_info/", {"access_token": token, "first_name": "Other"})
+        self.assertEqual((res.status_code, body.get("code")), (403, "name_locked"))
 
 
 class KycTierTests(TestCase):

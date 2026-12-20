@@ -148,7 +148,9 @@ class AddressCallbackTests(TestCase):
             address_verified=False, address_verification_pending=True, tier3_review="pending")
         # The customer wrote today, so the button message can still land.
         WaMessageLog.objects.create(msisdn="2348030001111", direction=WaMessageLog.IN, text="hi")
-        with patch("whatsapp.verification_web.start_verification", return_value="https://x/v/t"), \
+        with patch("wallet.address_verification.tier3_address_capability", return_value={
+                 "tier3_address_available": True, "tier3_address_unavailable_reason": ""}), \
+             patch("whatsapp.verification_web.start_verification", return_value="https://x/v/t"), \
              patch("whatsapp.providers.send_cta_url", return_value={"success": True}) as cta, \
              self.captureOnCommitCallbacks(execute=True):
             _r, _read, reply = self._post(wema_body(

@@ -16,10 +16,19 @@ _CALLBACK_SEGMENT = re.compile(
 )
 
 
+# The customer links whose last path segment is a one-time capability: the
+# WhatsApp approve/verify/face pages, the scan page and the short /a/ and /s/
+# links. gunicorn's access log already strips these (gunicorn.conf.py); Django's
+# own "Service Unavailable: <path>" error lines and Sentry need the same.
+_LINK_SEGMENT = re.compile(r"(/wa/(?:approve|verify|face)/|/scan/|(?:^|(?<=\s))/[as]/)[^/?#\s]+")
+_MARKERS = ("/webhooks/wema/", "/wa/", "/scan/", "/a/", "/s/")
+
+
 def scrub_text(value):
-    if not isinstance(value, str) or "/webhooks/wema/" not in value:
+    if not isinstance(value, str) or not any(m in value for m in _MARKERS):
         return value
-    return _CALLBACK_SEGMENT.sub(r"\g<1>" + _FILTERED, value)
+    value = _CALLBACK_SEGMENT.sub(r"\g<1>" + _FILTERED, value)
+    return _LINK_SEGMENT.sub(r"\g<1>" + _FILTERED, value)
 
 
 def _scrub_breadcrumbs(event):

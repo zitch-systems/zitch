@@ -264,23 +264,38 @@ def process_inbound_message(pk: int, *, raise_errors=False) -> str:
             # Here, not in the webhook: this downloads bytes from Meta and calls
             # a model, which together are the slowest thing the channel does, and
             # Meta retries a webhook it considers slow to acknowledge.
-            said, instead, scanned = media.interpret(
-                str(payload.get("media_kind") or ""), str(payload["media_id"]),
-                str(payload.get("media_caption") or ""))
-            if scanned:
-                # A payment QR is an instruction with an exact meaning, so it goes
-                # to its own handler rather than through the text router — nothing
-                # about it needs parsing out of a sentence.
-                from .router import handle_scanned_qr
+            from .models import ConversationState
+            from .router import active_link_for, ai_active
 
-                handle_scanned_qr(row.msisdn, scanned)
-            elif said:
-                # Routed as if typed — same parsing, same redaction before the
-                # intent call, same confirm card, same PIN. Media buys the
-                # customer a way to say something, never a way to skip a step.
-                handle_inbound(row.msisdn, said)
+            link = active_link_for(row.msisdn)
+            convo = ConversationState.for_msisdn(row.msisdn) if link is not None else None
+            if link is None:
+                # Nothing is downloaded or sent to a model for a number that is
+                # not linked to an account.
+                reply(row.msisdn, media.UNLINKED)
+            elif not link.user.is_active or convo.status == ConversationState.HUMAN:
+                # A suspended account gets its usual notice; a chat an agent has
+                # taken over stays silent (the console shows the media marker).
+                # Neither downloads the media or calls a model.
+                handle_inbound(row.msisdn, "")
             else:
-                reply(row.msisdn, instead)
+                said, instead, scanned = media.interpret(
+                    str(payload.get("media_kind") or ""), str(payload["media_id"]),
+                    str(payload.get("media_caption") or ""),
+                    allow_model=ai_active(link, convo))
+                if scanned:
+                    # A payment QR is an instruction with an exact meaning, so it
+                    # goes to its own handler rather than through the text router.
+                    from .router import handle_scanned_qr
+
+                    handle_scanned_qr(row.msisdn, scanned)
+                elif said:
+                    # Routed as if typed — same parsing, same redaction before the
+                    # intent call, same confirm card, same PIN. Media buys the
+                    # customer a way to say something, never a way to skip a step.
+                    handle_inbound(row.msisdn, said)
+                else:
+                    reply(row.msisdn, instead)
         elif payload.get("silent"):
             pass
         elif not payload.get("is_text"):

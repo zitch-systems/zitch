@@ -1122,6 +1122,29 @@ class WemaCallbackAbuseBoundsTests(TestCase):
         self.assertEqual(mock_status.call_count, 1)
 
     @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
+    def test_a_payouts_first_final_status_from_the_bank_is_asked_despite_the_cooldown(self, mock_status):
+        txn = self._pending_payout()
+        for status in ("Pending", "Successful", "Successful", "Pending"):
+            self.client.post(
+                f"/webhooks/wema/transaction/{TOKEN}",
+                data=json.dumps({"requestType": 3, "data": {"transactionReference": txn.reference,
+                                                            "status": status}}),
+                content_type="application/json", REMOTE_ADDR="135.236.18.76")
+        # Pending asks once; the first Successful asks again; the repeats stay cooled.
+        self.assertEqual(mock_status.call_count, 2)
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
+    def test_a_cooled_callback_does_not_restart_the_window(self, mock_status):
+        txn = self._pending_payout()
+        self._post_txn(txn.reference, status="Pending")
+        txn.refresh_from_db()
+        first = txn.meta["wema_callback"]["received"]
+        self._post_txn(txn.reference, status="Pending")
+        txn.refresh_from_db()
+        self.assertEqual(txn.meta["wema_callback"]["received"], first)
+        self.assertEqual(mock_status.call_count, 1)
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
     def test_the_callback_is_still_recorded_while_cooled(self, _s):
         # Cooling suppresses the REQUERY, never the record — a suppressed callback must
         # not become an invisible one.
