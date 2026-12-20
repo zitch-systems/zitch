@@ -78,7 +78,11 @@ class ConfirmWaitTests(SimpleTestCase):
         self.assertIsNone(result)
         # Half a second for encryption and the reply; the rest of Meta's ten
         # seconds is for the network on both legs.
-        self.assertLessEqual(stopped, exchange_budget() - 0.5 + 1e-9)
+        # exchange_budget() reads the real clock, so this second reading is a
+        # few microseconds behind the one the wait ran under; a nanosecond
+        # tolerance failed whenever the suite was busy. A millisecond does not
+        # weaken the claim, which is about half a second.
+        self.assertLessEqual(stopped, exchange_budget() - 0.5 + 1e-3)
         self.assertLessEqual(exchange_budget(), META_TIMEOUT - 1.5)
 
     def test_the_exchange_budget_covers_the_full_wait(self):

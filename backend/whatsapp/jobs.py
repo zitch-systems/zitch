@@ -99,7 +99,7 @@ def enqueue_flow_execution(pa) -> tuple[WaMessageLog, bool]:
     at all rather than relying on that.)
     """
     return enqueue_inbound(
-        message_id=f"flowexec-{pa.pk}",
+        message_id=f"{FLOW_EXECUTION_PREFIX}{pa.pk}",
         msisdn=pa.msisdn,
         # No customer text: this row is an instruction to ourselves, and the log
         # is read by operators.
@@ -122,6 +122,40 @@ def discard_inbound(*, message_id: str, msisdn: str, logged_text: str,
         },
     )
     return row
+
+
+FLOW_EXECUTION_PREFIX = "flowexec-"
+DEAD_EXECUTION_MESSAGE = (
+    "⚠️ We couldn't confirm whether your payment went through. Please check your "
+    "balance and history in the Zitch app before trying again - if money left your "
+    "wallet without arriving, it will be resolved and you'll hear from us. "
+    "Our team has been alerted.")
+
+
+def _retire_dead_flow_execution(row) -> None:
+    """Release the chat when an authorised payment's job is abandoned.
+
+    The action stays EXECUTING until its job records a result, and while it does
+    every message is answered "your payment is going through". A dead letter
+    never records one, so the customer was stuck with that answer for good.
+    The outcome is unknown (the payout may have run before the failure), so the
+    message says to check rather than promising anything; the ledger and its
+    reconciliation own the money, and operators were paged.
+
+    Never raises: it runs on the path that is already giving up.
+    """
+    try:
+        message_id = str(getattr(row, "wa_message_id", "") or "")
+        if not message_id.startswith(FLOW_EXECUTION_PREFIX):
+            return
+        from .models import PendingAction
+        from .router import EXECUTING_STATE, reply
+
+        pk = int(message_id[len(FLOW_EXECUTION_PREFIX):])
+        if PendingAction.objects.filter(pk=pk, state=EXECUTING_STATE).delete()[0]:
+            reply(row.msisdn, DEAD_EXECUTION_MESSAGE)
+    except Exception:  # noqa: BLE001
+        log.exception("wa_dead_execution_release_failed id=%s", getattr(row, "pk", None))
 
 
 def _page_dead_letter(row, reason: str) -> None:
@@ -188,6 +222,7 @@ def _claim_inbound(pk: int):
                 "processing_payload",
             ])
             _page_dead_letter(row, "max_attempts")
+            _retire_dead_flow_execution(row)
             return None, "dead_letter"
         row.processing_started_at = now
         row.processing_attempts += 1
@@ -322,6 +357,7 @@ def process_inbound_message(pk: int, *, raise_errors=False) -> str:
         log.exception("wa_inbound_job_failed id=%s attempt=%s", row.pk, row.processing_attempts)
         if terminal:
             _page_dead_letter(row, error)
+            _retire_dead_flow_execution(row)
         if raise_errors:
             raise
         return "dead_letter" if terminal else "retry"

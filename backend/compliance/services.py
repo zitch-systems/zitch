@@ -195,7 +195,7 @@ def export_user_data(user) -> dict:
     from loans.models import Loan
     from savings.models import FixedSave
     from wallet.models import CurrencyWallet, Transaction, Wallet
-    from whatsapp.models import WaMessageLog, WhatsAppLink
+    from whatsapp.models import WhatsAppLink
 
     def rows(qs, fields):
         return [{f: _jsonable(getattr(r, f, None)) for f in fields} for r in qs]
@@ -239,16 +239,34 @@ def export_user_data(user) -> dict:
                        "due_date"]),
         "whatsapp": rows(WhatsAppLink.objects.filter(user=user),
                          ["wa_msisdn", "status", "marketing_opt_in", "linked_at"]),
-        "whatsapp_messages": rows(
-            WaMessageLog.objects.filter(
-                msisdn__in=list(WhatsAppLink.objects.filter(user=user)
-                                .values_list("wa_msisdn", flat=True))).order_by("created"),
-            ["direction", "text", "created"]),
+        "whatsapp_messages": rows(_linked_messages(user), ["direction", "text", "created"]),
         "disputes": rows(Dispute.objects.filter(user=user),
                          ["reference", "reason", "status", "created", "resolution"]),
         "known_devices": rows(user.known_devices.all(),
                               ["device_id", "os", "model", "brand", "first_seen"]),
     }
+
+
+def _linked_messages(user):
+    """The chat this person had while their number was linked to them.
+
+    A number is matched only from when it was linked: before that it may have
+    been someone else's (an unlink deletes the link row, and a recycled number
+    is relinked by its new owner), and those messages are not this person's.
+    """
+    from django.db.models import Q
+    from whatsapp.models import WaMessageLog, WhatsAppLink
+
+    periods = Q()
+    any_link = False
+    for msisdn, linked_at in (WhatsAppLink.objects.filter(user=user, status=WhatsAppLink.ACTIVE)
+                              .exclude(wa_msisdn="").exclude(linked_at__isnull=True)
+                              .values_list("wa_msisdn", "linked_at")):
+        periods |= Q(msisdn=msisdn, created__gte=linked_at)
+        any_link = True
+    if not any_link:
+        return WaMessageLog.objects.none()
+    return WaMessageLog.objects.filter(periods).order_by("created")
 
 
 # Identifiers cleared by an erasure, with what each is replaced by. The financial record

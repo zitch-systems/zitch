@@ -14,6 +14,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
 from django.db import IntegrityError, transaction as db_transaction
 from django.utils import timezone
@@ -35,6 +36,30 @@ CONNECT_SESSION_TTL = timedelta(minutes=10)
 
 def _connect_state_hash(state: str) -> str:
     return hashlib.sha256(state.encode()).hexdigest()
+
+
+#: The app's own deep-link schemes (app.json / app.config.js). Mono sends the
+#: customer, with their auth code and state, to this address, so only the app
+#: may receive it. Expo's development schemes are accepted only under DEBUG.
+APP_REDIRECT_SCHEMES = ("zitch", "zitchtest")
+DEV_REDIRECT_SCHEMES = ("exp", "exps")
+
+
+def _allowed_redirect(redirect_url: str) -> bool:
+    try:
+        parts = urlsplit(redirect_url)
+    except ValueError:
+        return False
+    scheme = parts.scheme.lower()
+    allowed = tuple(getattr(settings, "BANKLINK_REDIRECT_SCHEMES", APP_REDIRECT_SCHEMES))
+    if settings.DEBUG:
+        allowed += DEV_REDIRECT_SCHEMES
+    if scheme not in allowed:
+        return False
+    # zitch://linkbank (host form) or zitch:///linkbank; exp://host/--/linkbank.
+    target = (parts.path if scheme in DEV_REDIRECT_SCHEMES
+              else f"{parts.netloc}{parts.path}").rstrip("/").rsplit("/", 1)[-1]
+    return target == "linkbank" and not parts.username and not parts.password
 
 
 def _redirect_with_state(redirect_url: str, state: str) -> str:
@@ -401,6 +426,8 @@ def connect_init(request):
     redirect_url = raw_redirect.strip()
     if not redirect_url:
         return fail("Missing redirect_url")
+    if len(redirect_url) > 512 or not _allowed_redirect(redirect_url):
+        return fail("Bank linking must return to the Zitch app")
     state = secrets.token_urlsafe(32)
     BankConnectSession.objects.filter(
         user=user, expires_at__lte=timezone.now(),

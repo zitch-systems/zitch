@@ -31,7 +31,10 @@ const Loans = () => {
   const [pinOpen, setPinOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pinError, setPinError] = useState('');
-  const [repaymentPending, setRepaymentPending] = useState(false);
+  // Which loan (reference and outstanding) a repayment is processing for. A plain
+  // flag stayed set after the loan was repaid elsewhere or replaced by a new one,
+  // and kept the new loan's Repay button disabled until the screen remounted.
+  const [pendingFor, setPendingFor] = useState('');
   const [productAvailable, setProductAvailable] = useState(false);
   const [repaymentAvailable, setRepaymentAvailable] = useState(false);
   const [unavailableMessage, setUnavailableMessage] = useState('Loans are not available right now.');
@@ -64,6 +67,8 @@ const Loans = () => {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const repaymentPending = !!active && pendingFor === `${active.reference}:${Number(active.outstanding)}`;
+
   const usedPct = limit > 0 ? Math.min(100, Math.round(((limit - available) / limit) * 100)) : 0;
 
   const repay = async (pin: string) => {
@@ -93,7 +98,7 @@ const Loans = () => {
         await clearSpendAttempt('loan-repay', fingerprint, requestKey);
         setPinOpen(false);
         setPinError('');
-        setRepaymentPending(false);
+        setPendingFor('');
         if (isRecoveredSpendResponse(res)) {
           notify(
             'Earlier repayment confirmed',
@@ -108,7 +113,7 @@ const Loans = () => {
       } else if (outcome === 'pending' || outcome === 'unknown') {
         setPinOpen(false);
         setPinError('');
-        setRepaymentPending(true);
+        setPendingFor(fingerprint);
         notify(
           'Repayment processing',
           outcome === 'pending'
@@ -128,7 +133,7 @@ const Loans = () => {
     } catch {
       if (deliveryStarted) {
         setPinOpen(false);
-        setRepaymentPending(true);
+        setPendingFor(fingerprint);
         notify('Repayment processing', 'We could not confirm this repayment. Check History before trying again.', 'info');
       } else {
         notify('Unable to start repayment', 'Could not safely prepare this request. Please try again.');

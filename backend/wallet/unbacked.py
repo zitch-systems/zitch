@@ -162,16 +162,21 @@ def write_off_amount(value) -> Decimal:
     """The amount to write off as kobo-exact naira, or WriteOffRefused."""
     from decimal import InvalidOperation
 
+    refused = WriteOffRefused("The amount must be the wallet's balance, e.g. 459.00; "
+                              "nothing changed")
     try:
         amount = Decimal(str(value).strip())
+        if not amount.is_finite() or amount <= 0:
+            raise refused
+        # Two decimal places always, so "459", "459.0" and "459.00" key the
+        # same posting. Inside the try: quantize itself raises for an amount
+        # too large to carry two places (1e30), which must be refused too.
+        exact = amount.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError) as exc:
-        raise WriteOffRefused("The amount must be the wallet's balance, e.g. 459.00; "
-                              "nothing changed") from exc
-    if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
-        raise WriteOffRefused("The amount must be the wallet's balance, e.g. 459.00; "
-                              "nothing changed")
-    # Two decimal places always, so "459", "459.0" and "459.00" key the same posting.
-    return amount.quantize(Decimal("0.01"))
+        raise refused from exc
+    if amount != exact:
+        raise refused
+    return exact
 
 
 def write_off_reference(user_id, amount: Decimal, note: str) -> str:

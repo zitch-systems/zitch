@@ -49,6 +49,13 @@ def capability_for(action: str) -> str | None:
     return _CAPABILITIES.get(action)
 
 
+def actions_for(capabilities) -> list[str]:
+    """Registered actions whose capability is one of `capabilities`."""
+    allowed = set(capabilities or ())
+    return sorted(action for action, capability in _CAPABILITIES.items()
+                  if capability and capability in allowed)
+
+
 def submit(action: str, *, payload: dict, requested_by, reason: str = ""):
     """Record a pending request. Returns the ApprovalRequest."""
     from whatsapp.models import ApprovalRequest

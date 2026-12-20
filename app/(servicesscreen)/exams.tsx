@@ -65,7 +65,14 @@ const Exams = () => {
     setCatalogueLoading(true);
     publicPost('/api/exams/list/', {}, 15000)
       .then((r) => { if (r.ok === false) throw new Error('Catalogue unavailable'); return r.json(); })
-      .then((res) => { if (current && Array.isArray(res.exams)) { setExams(res.exams); if (res.exams[0]) setSelected(res.exams[0].code); } })
+      .then((res) => {
+        if (!current || !Array.isArray(res.exams)) return;
+        const list = res.exams as { code: string }[];
+        setExams(res.exams);
+        // A reload after a price change keeps the customer's choice. Resetting to
+        // the first exam silently swapped, say, NECO for WAEC on the next review.
+        setSelected((prev) => (list.some((e) => e.code === prev) ? prev : list[0]?.code ?? ''));
+      })
       .catch(() => {})
       .finally(() => { if (current) setCatalogueLoading(false); });
     return () => { current = false; };

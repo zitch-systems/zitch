@@ -268,7 +268,12 @@ def _signup_contacts(data):
     # sign-ups: a second account that could never sign in by phone (sign-in
     # resolves to the first), and three sets of codes sent to one handset.
     from common.phones import normalize_nigerian_mobile
-    phone = normalize_nigerian_mobile(phone) or phone
+    phone = normalize_nigerian_mobile(phone)
+    if not phone:
+        # Accounts are Nigerian (BVN/NIN, a Wema account), and every sign-up
+        # sends an SMS code: an international number would let anyone run up
+        # the SMS bill on premium-rate destinations.
+        return "", "", fail("Enter a Nigerian mobile number")
     if email:
         from django.core.exceptions import ValidationError
         from django.core.validators import validate_email

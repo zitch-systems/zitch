@@ -60,6 +60,14 @@ class EmvParsingTests(SimpleTestCase):
         # nothing and calling it done.
         self.assertIsNone(parse_payment(emv(amount="0.00"))["amount"])
 
+    def test_a_malformed_amount_is_treated_as_no_amount(self):
+        """Infinity reached the transfer flow as an amount; sub-kobo would have
+        been paid short."""
+        for raw in ("Infinity", "NaN", "1e30", "-5", "12.345", "abc"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(parse_payment(emv(amount=raw))["amount"])
+        self.assertEqual(parse_payment(emv(amount="1500"))["amount"], Decimal("1500.00"))
+
     def test_a_merchant_id_that_is_not_a_nuban_is_not_payable(self):
         # It parses perfectly — we simply cannot settle it, and the caller has to
         # be able to tell that apart from a broken scan.

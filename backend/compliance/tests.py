@@ -205,6 +205,23 @@ class DataSubjectExportTests(TestCase):
         self.assertEqual(data["account"]["address"], "12 Marina, Lagos")
         self.assertTrue(data["transactions"])
 
+    def test_the_export_holds_only_messages_from_while_the_number_was_theirs(self):
+        """A recycled number carries its previous owner's chat. Only messages
+        from when this person linked it are theirs to receive."""
+        from whatsapp.models import WaMessageLog, WhatsAppLink
+
+        linked = timezone.now() - timedelta(days=1)
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn="2348088880003",
+                                    status=WhatsAppLink.ACTIVE, linked_at=linked)
+        before = WaMessageLog.objects.create(msisdn="2348088880003", direction=WaMessageLog.IN,
+                                             text="previous owner's message")
+        WaMessageLog.objects.filter(pk=before.pk).update(created=linked - timedelta(days=30))
+        WaMessageLog.objects.create(msisdn="2348088880003", direction=WaMessageLog.IN,
+                                    text="balance")
+
+        texts = [m["text"] for m in export_user_data(self.user)["whatsapp_messages"]]
+        self.assertEqual(texts, ["balance"])
+
     def test_the_export_never_contains_a_verification_hash(self):
         # The hash is not reversible but it IS a stable identifier — the same BVN always
         # produces it — so handing it out would let the holder re-identify the subject.

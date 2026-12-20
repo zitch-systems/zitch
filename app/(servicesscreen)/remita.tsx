@@ -135,6 +135,22 @@ const Remita = () => {
         setStep(null);
         setDone(true);
         reload();
+      } else if (res.code === 'rrr_amount_changed') {
+        // Refused before any debit: the biller now asks a different amount.
+        // Show it, and send the customer back to review it, instead of keeping
+        // the old amount that every retry would be refused for again.
+        await clearSpendAttempt('remita', fingerprint, requestKey);
+        if (!isCurrentSession()) return;
+        const changed = Number(res.amount);
+        if (Number.isFinite(changed) && changed > 0) {
+          setFixedAmt(String(res.amount));
+          setAmt('');
+        } else {
+          setValidatedFor('');
+          setFixedAmt('');
+        }
+        setStep(null);
+        notify('Amount changed', res.message || 'The amount for this RRR changed. Review it again before paying.');
       } else if (res.code === 'pin_incorrect' || res.code === 'pin_locked') {
         setPinError(res.message || 'Incorrect PIN'); // keep key: no debit happened
       } else {

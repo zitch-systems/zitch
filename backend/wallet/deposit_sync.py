@@ -173,6 +173,9 @@ def refresh_deposits_briefly(user, wait_seconds=None, *, max_wait_seconds=None):
 #: One shared entry, so every API and worker process sees the same list.
 WATCH_KEY = "wema:expecting-deposit"
 _WATCH_LIMIT = 200
+_WATCH_LOCK_KEY = "wema:expecting-deposit:lock"
+_WATCH_LOCK_TRIES = 10
+_WATCH_LOCK_WAIT = 0.02
 
 
 def expect_deposit(user=None, *, wallet=None, minutes=None) -> None:
@@ -193,12 +196,26 @@ def expect_deposit(user=None, *, wallet=None, minutes=None) -> None:
         minutes = _setting("WEMA_EXPECTED_DEPOSIT_MINUTES", 15) if minutes is None else float(minutes)
         if minutes <= 0:
             return
-        now = time.time()
-        watched = {pk: until for pk, until in (cache.get(WATCH_KEY) or {}).items() if until > now}
-        watched[wallet.pk] = max(now + minutes * 60, watched.get(wallet.pk, 0))
-        if len(watched) > _WATCH_LIMIT:
-            watched = dict(sorted(watched.items(), key=lambda item: item[1])[-_WATCH_LIMIT:])
-        cache.set(WATCH_KEY, watched, timeout=int(max(watched.values()) - now) + 60)
+        # The list is one shared entry, read, changed and written back. Two
+        # customers opening Add money together would otherwise each write a
+        # list without the other. A short lock serialises the update; if it
+        # cannot be had promptly the update goes ahead, as it did before.
+        locked = False
+        for _ in range(_WATCH_LOCK_TRIES):
+            if cache.add(_WATCH_LOCK_KEY, 1, timeout=5):
+                locked = True
+                break
+            time.sleep(_WATCH_LOCK_WAIT)
+        try:
+            now = time.time()
+            watched = {pk: until for pk, until in (cache.get(WATCH_KEY) or {}).items() if until > now}
+            watched[wallet.pk] = max(now + minutes * 60, watched.get(wallet.pk, 0))
+            if len(watched) > _WATCH_LIMIT:
+                watched = dict(sorted(watched.items(), key=lambda item: item[1])[-_WATCH_LIMIT:])
+            cache.set(WATCH_KEY, watched, timeout=int(max(watched.values()) - now) + 60)
+        finally:
+            if locked:
+                cache.delete(_WATCH_LOCK_KEY)
     except Exception:  # noqa: BLE001 - the minute poll and the cron still read it
         log.warning("wema_expected_deposit_watch_unavailable")
 

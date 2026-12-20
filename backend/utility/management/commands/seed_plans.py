@@ -78,18 +78,20 @@ class Command(BaseCommand):
         # Exam PIN products (WAEC / NECO / JAMB / NABTEB).
         from exams.models import ExamProduct
         # "waec" is the result checker (VTpass waec/waecdirect). The registration
-        # PIN is a different, dearer product ("waec-registration").
+        # PIN is a different, dearer product ("waec-registration"). NECO and
+        # NABTEB are not sold by any rail we use, so they start switched off
+        # until an operator maps them.
         EXAMS = [
-            ("waec", "WAEC", "Result Checker PIN", 3500, "waec"),
-            ("neco", "NECO", "Result Token", 1300, "neco-result"),
-            ("jamb", "JAMB", "UTME / DE PIN", 6200, "jamb"),
-            ("nabteb", "NABTEB", "Result Checker", 1000, "nabteb"),
+            ("waec", "WAEC", "Result Checker PIN", 3500, "waec", True),
+            ("neco", "NECO", "Result Token", 1300, "neco-result", False),
+            ("jamb", "JAMB", "UTME / DE PIN", 6200, "jamb", True),
+            ("nabteb", "NABTEB", "Result Checker", 1000, "nabteb", False),
         ]
         e = 0
-        for code, name, desc, price, service_id in EXAMS:
+        for code, name, desc, price, service_id, active in EXAMS:
             _seed(ExamProduct, {"code": code},
                   {"name": name, "description": desc},
-                  {"price": price, "service_id": service_id, "active": True})
+                  {"price": price, "service_id": service_id, "active": active})
             e += 1
         # Earlier seeds mapped the WAEC result checker to the registration PIN and
         # rewrote it on every deploy. Correct only that exact seeded value; any

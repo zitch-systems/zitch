@@ -119,3 +119,13 @@ class RetiredHoldIsNotATestBalanceTests(TestCase):
                                            apply=apply)
             self.assertIn("archive_retired_balances", str(refused.exception))
         self.assertEqual(get_or_create_wallet(user).balance, Decimal("300.00"))
+
+
+class WriteOffAmountTests(TestCase):
+    def test_an_amount_that_cannot_carry_kobo_is_refused_not_raised(self):
+        from wallet.unbacked import WriteOffRefused, write_off_amount
+
+        for value in ("1e30", "abc", "-5", "NaN", "Infinity", "459.001", ""):
+            with self.subTest(value=value), self.assertRaises(WriteOffRefused):
+                write_off_amount(value)
+        self.assertEqual(write_off_amount("459"), Decimal("459.00"))

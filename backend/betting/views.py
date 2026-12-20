@@ -30,8 +30,7 @@ def _service(platform):
     seed_plans stores the bare code ("bet9ja") in service_id, and the bank
     router recognises only the "-betting" form, so a bare id never routed and
     every funding attempt was charged and then refunded."""
-    sid = (platform.service_id or platform.code).strip()
-    return sid if sid.endswith("-betting") else f"{sid}-betting"
+    return platform.routing_service_id
 
 
 @api

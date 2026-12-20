@@ -5,6 +5,7 @@ import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
 import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
 import { loansService } from '@/lib/services/loans';
 import { Screen, Header, Btn, Sheet, PinPad, Field, money, Naira } from '@/components/design/ui';
+import { normalizeWholeNairaInput } from '@/lib/amounts';
 import { Label, ConfirmSheet } from '@/components/design/flowkit';
 import { Hero } from '@/components/design/widgets';
 import Receipt from '@/components/design/Receipt';
@@ -282,7 +283,12 @@ const GetLoan = () => {
       <Field
         label={`Or enter an amount (up to ${money(available)})`}
         value={amount ? String(amount) : ''}
-        onChangeText={(v) => { amountTouched.current = true; setAmount(Number(v.replace(/\D/g, '')) || 0); }}
+        onChangeText={(v) => {
+          const n = normalizeWholeNairaInput(v);
+          if (n === null) return;
+          amountTouched.current = true;
+          setAmount(Number(n) || 0);
+        }}
         keyboardType="number-pad"
         placeholder="e.g. 75000"
         prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontFamily: font.bold }} />}
@@ -331,7 +337,7 @@ const GetLoan = () => {
         onPay={() => { setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 
-      <Sheet open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN">
+      <Sheet open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN" protectScreen>
         <Text style={{ fontSize: 13.5, color: c.ink3, marginBottom: 18, fontFamily: font.regular }}>
           {busy ? 'Processing…' : `Authorize loan of ${money(amount)}`}
         </Text>

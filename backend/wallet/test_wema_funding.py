@@ -791,6 +791,27 @@ class WemaReversalGuardTests(TestCase):
         self.assertEqual(Transaction.objects.get(
             reference="WEMA-CR-ALAT-REV-77").transaction_status, Transaction.FAILED)
 
+    def test_delivered_payout_is_not_undone_by_a_narration_match(self):
+        # The customer sends money INTO their own account from another bank and
+        # quotes a delivered payout's reference in the narration. That must not
+        # turn the delivered payout FAILED (releasing it from the daily caps and
+        # the AML scan) or hand the deposit back as a refund: it is held for an
+        # operator, who can still confirm a genuine return.
+        Transaction.objects.filter(pk=self.payout.pk).update(
+            transaction_status=Transaction.SUCCESS, meta={"bank": "GTBank"})
+        with patch("utility.alerts.alert") as alerted:
+            self.assertIsNone(apply_wema_credit(
+                self.wallet, _tx("OWN-TOPUP-1", 1000,
+                                 narration=f"{self.PAYOUT_REF}"),
+                [self.PAYOUT_REF]))
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.transaction_status, Transaction.SUCCESS)
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("4000.00"))
+        case = ReversalEvidence.objects.get(payout=self.payout)
+        self.assertEqual(case.reason, "narration_reference_on_delivered_payout")
+        self.assertTrue(case.is_active)
+        alerted.assert_called_once()
+
     def test_reversal_matched_in_any_field(self):
         # Some rails echo the reference in referenceId rather than narration.
         row = _tx(self.PAYOUT_REF, 1000, narration="TRF REVERSAL")

@@ -925,9 +925,14 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
         reconcile_meta.pop(BANK_AUTH_WINDOW_KEY, None)
         rail = "wema" if vas_type == "remita" else vas_provider()
         reconcile_meta.update(vas_type=vas_type, vas_rail=rail)
-        if rail == "wema":
-            reconcile_meta.update(bank_auth_window_stamp())
-        else:
+        # A live VTpass order collects its money with a Wema transfer that the
+        # bank must authorise through the same callback, under the same age
+        # limit, so it records the same window. Without it the reconcile cron,
+        # which has no callback settings, could never release an order whose
+        # collection never reached the bank: the customer's money stayed held
+        # until an operator retried it by hand.
+        reconcile_meta.update(bank_auth_window_stamp())
+        if rail != "wema":
             from utility import vtpass
 
             reconcile_meta["vtpass_mode"] = vtpass.mode()

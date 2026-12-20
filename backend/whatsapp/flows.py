@@ -16,7 +16,9 @@ import hmac
 import contextvars
 import logging
 import re
+import threading
 import time
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.utils import timezone
@@ -462,6 +464,40 @@ STILL_PROCESSING = ("Still processing. Tap Done to check again, or close this fo
 #: How often Done re-reads the ledger while it waits.
 _DONE_POLL = 0.25
 
+#: Request threads that may sit in a settlement wait at once. The web dyno has
+#: one gunicorn worker with eight threads, which also serve /healthz and every
+#: other request; eight customers on a Pending screen each holding one for up
+#: to eight seconds took the whole pool. A request that finds no free slot
+#: reads the ledger once and answers at once - the payment is unaffected, only
+#: the closing screen's heading may say Pending where a wait would have said Done.
+SETTLE_WAIT_SLOTS = 3
+_settle_slots = threading.BoundedSemaphore(SETTLE_WAIT_SLOTS)
+_settle_held = threading.local()
+
+
+@contextmanager
+def settle_wait_slot():
+    """Yield whether this thread may wait for a settlement; never blocks.
+
+    Re-entrant: a wait inside another wait on the same thread uses its slot.
+    """
+    if getattr(_settle_held, "depth", 0):
+        _settle_held.depth += 1
+        try:
+            yield True
+        finally:
+            _settle_held.depth -= 1
+        return
+    acquired = _settle_slots.acquire(blocking=False)
+    if acquired:
+        _settle_held.depth = 1
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            _settle_held.depth = 0
+            _settle_slots.release()
+
 
 def _still_processing(screen) -> bool:
     return (isinstance(screen, dict)
@@ -487,17 +523,18 @@ def _done_recheck(token: str):
     left = flow_time_left()
     if left is not None:
         budget = min(budget, left - 0.5)
-    deadline = time.monotonic() + budget
-    while True:
-        screen = _refresh_pending_result(token)
-        if screen is None:
-            screen = _refresh_recorded_result(token, closing=True)
-        if not _still_processing(screen):
-            return screen
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return screen
-        time.sleep(min(_DONE_POLL, remaining))
+    with settle_wait_slot() as may_wait:
+        deadline = time.monotonic() + (budget if may_wait else 0)
+        while True:
+            screen = _refresh_pending_result(token)
+            if screen is None:
+                screen = _refresh_recorded_result(token, closing=True)
+            if not _still_processing(screen):
+                return screen
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return screen
+            time.sleep(min(_DONE_POLL, remaining))
 
 
 def _refresh_recorded_result(token: str, *, closing=False):

@@ -8,6 +8,7 @@ import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutc
 import { cardsService, type VirtualCard } from '@/lib/services/cards';
 import ZIcon from '@/components/design/ZIcon';
 import { Screen, Btn, Field, Sheet, PinPad, TxnRow, money, Naira, type Txn } from '@/components/design/ui';
+import { normalizeWholeNairaInput } from '@/lib/amounts';
 import { SectionLabel } from '@/components/design/widgets';
 import { whenLabel } from '@/lib/format';
 import { QuickAmounts } from '@/components/design/flowkit';
@@ -488,7 +489,7 @@ const CardsLive = () => {
       {/* Fund: amount sheet -> PIN */}
       <Sheet open={fundOpen} onClose={() => setFundOpen(false)} title="Fund card">
         <QuickAmounts amounts={FUND_AMOUNTS} value={fundAmt} onPick={setFundAmt} />
-        <Field label="Amount in Naira (minimum ₦100)" value={fundAmt} onChangeText={(v) => setFundAmt(v.replace(/\D/g, ''))} keyboardType="number-pad" placeholder="Enter amount" prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontWeight: '800' }} />} />
+        <Field label="Amount in Naira (minimum ₦100)" value={fundAmt} onChangeText={(v) => { const n = normalizeWholeNairaInput(v); if (n !== null) setFundAmt(n); }} keyboardType="number-pad" placeholder="Enter amount" prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontWeight: '800' }} />} />
         <View style={{ height: 16 }} />
         <Btn label={Number.isFinite(Number(fundAmt)) && Number(fundAmt) > 0 ? `Fund ${money(Number(fundAmt))}` : 'Fund card'} disabled={!Number.isFinite(Number(fundAmt)) || Number(fundAmt) < 100} onPress={() => { setFundOpen(false); setPinError(''); setTimeout(() => setFundPin(true), 320); }} />
       </Sheet>
