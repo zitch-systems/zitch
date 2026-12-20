@@ -152,6 +152,15 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
 
 
 _PAYMENT_LINE = re.compile(r"^\s*\**\s*PAYMENT\s*:?\**\s*:?\s*(.*)$", re.I | re.M)
+#: One line per account when the picture shows more than one (see IMAGE_PROMPT).
+_ACCOUNT_LINE = re.compile(
+    r"^[ \t]*(?:[-*]|\d+[.)])?[ \t]*\**[ \t]*ACCOUNT[ \t]*\**[ \t]*:\**[ \t]*(.*)$", re.I | re.M)
+#: How a picture with several accounts is routed: the request, then the
+#: accounts it showed, for the chat to pick from once the customer names one
+#: (router_tail.listed_accounts). Plain words, so a model reading it as part of
+#: the customer's message still reads it right.
+LISTED_ACCOUNTS = re.compile(r"\[accounts in the picture: ([^\]]*)\]", re.I)
+LISTED_LEAD = "to one of the accounts in the picture"
 _KEYS = ("type", "account", "bank", "phone", "network", "plan", "meter", "disco",
          "meter_type", "smartcard", "provider", "amount", "name")
 _FIELD = re.compile(
@@ -191,8 +200,13 @@ def payment_request(described: str) -> tuple:
     confirm card and the PIN. A line with too little to act on leaves the
     description to be read as before.
     """
+    listed = _listed_accounts(described or "")
+    if listed:
+        described = _ACCOUNT_LINE.sub("", described).strip()
     match = _PAYMENT_LINE.search(described or "")
     if not match:
+        if len(listed) > 1:
+            return _several(listed, ""), described
         return "", described
     rest = (described[:match.start()] + described[match.end():]).strip()
     fields = {}
@@ -224,6 +238,48 @@ def payment_request(described: str) -> tuple:
     if kind == "cable" and card:
         return joined("pay", fields.get("provider", "") or "cable TV",
                       fields.get("plan", ""), "smartcard", card), rest
-    if len(account) == 10 and kind in ("", "transfer", "other"):
-        return joined("send", amount, "to", account, fields.get("bank", "")), rest
+    if kind in ("", "transfer", "other"):
+        # A picture with two accounts on it (a "pay into either" list) used to
+        # come back as its first one, and the chat sent to that one even after
+        # the customer named the other bank (Cardtonic, 19 Dec 2026). Every
+        # account it shows is kept, and the customer picks.
+        if len(listed) > 1:
+            return _several(listed, amount), rest
+        if len(account) != 10 and len(listed) == 1:
+            account, bank = listed[0][0], listed[0][1]
+        else:
+            bank = fields.get("bank", "")
+        if len(account) == 10:
+            return joined("send", amount, "to", account, bank), rest
     return "", rest or described
+
+
+def _listed_accounts(described: str) -> list:
+    """[(account, bank, name)] from the reader's ACCOUNT lines, each account once."""
+    found, seen = [], set()
+    for line in _ACCOUNT_LINE.findall(described):
+        fields = {}
+        for key, value in _FIELD.findall(line):
+            value = value.strip().strip("*`'\".,;").strip()
+            if value.lower() not in _EMPTY:
+                fields[key.lower()] = value
+        account = _digits(fields.get("account", ""))
+        if len(account) != 10 or account in seen:
+            continue
+        seen.add(account)
+        found.append((account, _plain(fields.get("bank", "")), _plain(fields.get("name", ""))))
+    return found
+
+
+def _plain(value: str) -> str:
+    """A bank or account name safe inside the listed-accounts brackets."""
+    return " ".join(re.sub(r"[\[\];()]", " ", value or "").split())[:60]
+
+
+def _several(listed: list, amount: str) -> str:
+    """The request for a picture that shows several accounts."""
+    shown = "; ".join(
+        " ".join(p for p in (account, bank, f"({name})" if name else "") if p)
+        for account, bank, name in listed[:6])
+    lead = " ".join(p for p in ("send", amount, LISTED_LEAD) if p)
+    return f"{lead} [accounts in the picture: {shown}]"

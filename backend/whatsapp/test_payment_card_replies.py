@@ -246,3 +246,109 @@ class ArmAfterFundsGoneTests(TestCase):
             armed = router._arm_confirm(pa, self.user)
         self.assertFalse(armed)
         self.assertFalse(PendingAction.objects.exists())
+
+
+CARDTONIC = (
+    "PAYMENT: type=transfer account=several bank=none amount=none name=none\n"
+    "ACCOUNT: account=6620240247 bank=PalmPay name=CARDTONIC(ADETAYO OGUNTIMEHIN)\n"
+    "ACCOUNT: account=7258846202 bank=Nombank MFB name=Adetayo Oguntimehin\n"
+    "A screenshot of a page listing two accounts to pay into.")
+
+
+class SeveralAccountsInOnePictureTests(SimpleTestCase):
+    """A picture listing two accounts (19 Dec 2026): the reader kept only the
+    first, PalmPay, and the chat sent there although the customer had asked for
+    the Nombank one."""
+
+    def test_every_account_is_kept(self):
+        said, rest = media.payment_request(CARDTONIC)
+        self.assertIn("6620240247 PalmPay", said)
+        self.assertIn("7258846202 Nombank MFB", said)
+        self.assertTrue(said.startswith("send to one of the accounts in the picture"))
+        self.assertNotIn("ACCOUNT:", rest)
+        self.assertEqual(rest, "A screenshot of a page listing two accounts to pay into.")
+
+    def test_the_amount_is_kept(self):
+        said, _ = media.payment_request(CARDTONIC.replace("amount=none", "amount=5,000"))
+        self.assertTrue(said.startswith("send 5000 to one of the accounts in the picture"))
+
+    def test_one_account_line_is_that_account(self):
+        said, _ = media.payment_request(
+            "PAYMENT: account=several bank=none\n"
+            "ACCOUNT: account=7258846202 bank=Nombank MFB name=none\nA page.")
+        self.assertEqual(said, "send to 7258846202 Nombank MFB")
+
+    def test_a_sentence_starting_with_account_is_not_an_account_line(self):
+        said, rest = media.payment_request(
+            "PAYMENT: account=9727326728 bank=Opay amount=2800 name=none\n"
+            "Account details for a checkout.")
+        self.assertEqual(said, "send 2800 to 9727326728 Opay")
+        self.assertEqual(rest, "Account details for a checkout.")
+
+
+class PickingFromThePictureTests(TestCase):
+
+    def setUp(self):
+        from transfers.models import Bank
+
+        self.user = _make_user()
+        for code, name, bank_code in (("palmpay", "PalmPay", "100033"),
+                                      ("nombank", "NOMBANK MFB", "090194"),
+                                      ("gtb", "Guaranty Trust Bank", "058")):
+            Bank.objects.create(code=code, name=name, bank_code=bank_code, active=True,
+                                color="#000")
+        self.listed, _ = media.payment_request(CARDTONIC)
+
+    def test_naming_the_bank_picks_its_account(self):
+        picked, listed = router.listed_accounts(f"{self.listed} Send 5k to the nombank mfb")
+        self.assertEqual(len(listed), 2)
+        self.assertIn("7258846202", picked)
+        self.assertNotIn("6620240247", picked)
+        self.assertNotIn("[", picked)
+
+    def test_the_number_in_the_list_or_the_account_number_picks_it(self):
+        for answer in ("2", "7258846202"):
+            with self.subTest(answer=answer):
+                picked, _ = router.listed_accounts(f"{self.listed} {answer}")
+                self.assertIn("7258846202", picked)
+                self.assertNotIn("6620240247", picked)
+
+    def test_no_bank_or_both_banks_is_not_a_pick(self):
+        for answer in ("", "send 5k", "palmpay or nombank"):
+            with self.subTest(answer=answer):
+                picked, listed = router.listed_accounts(f"{self.listed} {answer}".strip())
+                self.assertEqual(picked, None)
+                self.assertEqual(len(listed), 2)
+
+    def test_a_message_without_a_list_is_unchanged(self):
+        self.assertEqual(router.listed_accounts("send 5k to 0123456789 gtb"),
+                         ("send 5k to 0123456789 gtb", []))
+
+    def _chat(self, *messages):
+        before = len(_out())
+        with patch.object(router, "payout_resolve_account",
+                          return_value={"success": True, "name": "ADETAYO OGUNTIMEHIN"}) as enquiry, \
+                patch("whatsapp.ai.llm_available", return_value=False):
+            for text in messages:
+                router.handle_inbound(MSISDN, text)
+        return "\n".join(_out()[before:]), enquiry
+
+    def test_the_picture_asks_which_and_the_bank_named_after_it_is_used(self):
+        asked, enquiry = self._chat(self.listed)
+        self.assertIn("The picture shows 2 accounts", asked)
+        self.assertIn("1. PalmPay 6620240247", asked)
+        self.assertIn("2. Nombank MFB 7258846202", asked)
+        enquiry.assert_not_called()
+
+        answered, enquiry = self._chat("Send 5k to the nombank mfb")
+        self.assertNotIn("Which bank is 6620240247", answered)
+        enquiry.assert_called_once_with("7258846202", "090194")
+
+    def test_a_caption_naming_the_bank_goes_straight_to_that_account(self):
+        _, enquiry = self._chat(f"Send 5k to the nombank mfb\n{self.listed}")
+        enquiry.assert_called_once_with("7258846202", "090194")
+
+    def test_the_account_number_answers_the_question(self):
+        self._chat(self.listed)
+        answered, _ = self._chat("7258846202")
+        self.assertIn("How much would you like to send to NOMBANK MFB 7258846202?", answered)
