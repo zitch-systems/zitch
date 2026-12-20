@@ -226,7 +226,7 @@ class _VtuBase(_MoneyBase):
         super().setUp()
         self.user.phone = OWN
         self.user.save(update_fields=["phone"])
-        DataPlan.objects.create(network="1", plan_code="mtn-1gb", name="1GB",
+        DataPlan.objects.create(wema_code="T", network="1", plan_code="mtn-1gb", name="1GB",
                                 validity="30 days", price=Decimal("500"), active=True)
 
     def open(self, text="3"):

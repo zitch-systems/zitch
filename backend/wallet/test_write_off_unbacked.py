@@ -99,6 +99,28 @@ class WriteOffUnbackedTests(TestCase):
             self._apply("459.00", "x", "--apply")
 
 
+class RetiredHoldIsNotATestBalanceTests(TestCase):
+    def test_a_balance_with_an_unarchived_retired_hold_is_refused(self):
+        import hashlib
+
+        from wallet.models import UnsettledFunding
+        from wallet.unbacked import WriteOffRefused, write_off_unbacked_balance
+
+        user, _ = make_user("08071240078", "retired-hold@zitch.test")
+        row = credit(user, Decimal("300.00"), "Wallet funding", reference="OLD-PROVIDER-CR-2")
+        Wallet.objects.filter(user=user).update(account_number="")
+        UnsettledFunding.objects.create(
+            user=user, amount="300.00", destination_digest=hashlib.sha256(b"9081230000").hexdigest(),
+            operator_reference="original-record",
+            evidence={"credits": [{"transaction_id": row.pk, "amount": "300.00"}]})
+        for apply in (False, True):
+            with self.subTest(apply=apply), self.assertRaises(WriteOffRefused) as refused:
+                write_off_unbacked_balance(user.pk, "300.00", "test account, approved by ops",
+                                           apply=apply)
+            self.assertIn("archive_retired_balances", str(refused.exception))
+        self.assertEqual(get_or_create_wallet(user).balance, Decimal("300.00"))
+
+
 class WriteOffAmountTests(TestCase):
     def test_an_amount_that_cannot_carry_kobo_is_refused_not_raised(self):
         from wallet.unbacked import WriteOffRefused, write_off_amount

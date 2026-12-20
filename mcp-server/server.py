@@ -319,18 +319,27 @@ def fund_wallet() -> dict:
 
 
 # --------------------------- money tools (PIN-gated) ---------------------------
-def send_to_bank(account_number: str, bank: str, amount: str,
+def send_to_bank(account_number: str, bank: str, recipient_name: str, amount: str,
                  transaction_pin: str, request_id: str, note: str = "") -> dict:
     """Send money to an external bank account. Requires the user's transaction PIN.
 
-    `bank` is the bank slug code (from list_banks). `amount` is in naira. Always
-    confirm the resolved recipient name (resolve_bank_account) with the user
-    before sending. `request_id` identifies this one intended transfer: generate
-    it once and reuse the exact value for every retry. Never reuse it for a new
+    `bank` is the bank slug code (from list_banks). `amount` is in naira.
+    `recipient_name` is the exact account name resolve_bank_account returned for
+    this account number and bank, and that the user confirmed. The server checks
+    it against the bank's own name check and refuses the transfer
+    (account_mismatch) before any money moves if the account belongs to someone
+    else. `request_id` identifies this one intended transfer: generate it once
+    and reuse the exact value for every retry. Never reuse it for a new
     transfer. The server verifies the PIN, tier/daily limits and idempotency.
     """
+    if not isinstance(recipient_name, str) or not recipient_name.strip():
+        raise ValueError(
+            "recipient_name is required: resolve the account with resolve_bank_account, "
+            "confirm the name with the user, then pass that exact name."
+        )
     return _call("/api/transfers/send/", {
         "account_number": account_number, "bank": bank, "amount": amount,
+        "name": recipient_name.strip(),
         "transaction_pin": transaction_pin, "note": note,
         "idempotency_key": _idempotency_key("bank", request_id),
     }, money=True)

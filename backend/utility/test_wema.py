@@ -2033,3 +2033,13 @@ class WemaResendOtpTests(SimpleTestCase):
                    return_value=_resp({"message": "Resource not found"}, 404)) as post:
             wema.resend_wallet_otp("08000000000", "track-1", bvn=False)
         post.assert_called_once()
+
+
+class TrimRedactsNamesTests(SimpleTestCase):
+    def test_echoed_recipient_name_and_note_stay_out_of_log_text(self):
+        out = wema._trim({"status": "Pending", "narration": "Transfer to Ada Okon",
+                          "destinationAccountName": "Ada Okon",
+                          "data": {"beneficiary_name": "Ada Okon", "reference": "ZT-1"}})
+        self.assertNotIn("Ada", out)
+        self.assertIn("Pending", out)
+        self.assertIn("ZT-1", out)

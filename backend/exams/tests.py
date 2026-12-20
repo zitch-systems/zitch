@@ -218,3 +218,25 @@ class ExamTests(TestCase):
         self.assertEqual(retry.status_code, 200)
         self.assertTrue(retry_body["duplicate"])
         self.assertEqual(retry_body["pins"], ["PIN-KEPT"])
+
+
+class VerifyExamRateLimitTests(TestCase):
+    """The JAMB Profile ID lookup returns a candidate's name, so it must not be an
+    unlimited enumeration oracle (as validate_meter and verify_betting are not)."""
+
+    def test_lookup_is_rate_limited(self):
+        from django.core.cache import cache
+        from django.test import override_settings
+
+        cache.clear()
+        _, token = make_user("08040000009", "rl@zitch.test", balance="0")
+        ExamProduct.objects.create(code="jamb", name="JAMB", description="UTME",
+                                   price=Decimal("6200"), service_id="jamb")
+        client = Client()
+        body = {"access_token": token, "exam": "jamb", "profile_id": "1234567890"}
+        with override_settings(RATELIMIT_ENABLE=True), \
+                patch("exams.views.vtu_verify_customer", return_value={"success": True, "customer_name": "X"}):
+            codes = [client.post("/api/exams/verify/", data=json.dumps(body),
+                                 content_type="application/json").status_code for _ in range(21)]
+        self.assertEqual(codes[:20], [200] * 20)
+        self.assertEqual(codes[20], 429)

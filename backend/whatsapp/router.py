@@ -1281,10 +1281,12 @@ def _arm_confirm(pa: PendingAction, user) -> bool:
         return False
     if flows_live() and _send_pin_flow(pa, user):
         return True
-    # The card can go out and the funds then be found short: the action was
-    # cleared and the customer told. Falling through to the fallbacks below
-    # would answer "armed" for a payment that no longer exists.
     if pa.pk is not None and not PendingAction.objects.filter(pk=pa.pk).exists():
+        # The card went out but the balance no longer covers the payment:
+        # _send_pin_flow already said so ("You were not charged") and removed
+        # the action. Saving it again here would revive a payment the customer
+        # was just told was dropped, and the fallbacks below would answer
+        # "armed" for a payment that no longer exists.
         return False
     if _pin_in_chat_allowed():
         _touch(pa, state="pin", payload=pa.payload)
@@ -3131,6 +3133,10 @@ def _status_of(t) -> str:
     return "pending"
 
 
+#: The furthest back a "days ago" in a history or report question reaches.
+_MAX_DAYS_AGO = 3650
+
+
 def _find_txns(user, *, amount=None, days_ago=None, kind=None, recipient=None,
                status=None, reference=None, limit=6) -> list:
     """The customer's own description of a transaction -> the matching ledger rows.
@@ -3161,11 +3167,13 @@ def _find_txns(user, *, amount=None, days_ago=None, kind=None, recipient=None,
             pass
     if days_ago is not None:
         try:
-            day = timezone.localdate() - timedelta(days=max(0, int(days_ago)))
+            # Bounded: a "days ago" beyond any account's history is noise, and an
+            # unbounded one (999999) overflows the date and dead-letters the message.
+            day = timezone.localdate() - timedelta(days=min(max(0, int(days_ago)), _MAX_DAYS_AGO))
             start = timezone.make_aware(_datetime.combine(day - timedelta(days=_DAY_FUZZ), _time.min))
             end = timezone.make_aware(_datetime.combine(day + timedelta(days=_DAY_FUZZ), _time.max))
             qs = qs.filter(created__gte=start, created__lte=end)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     if kind and _KIND_PATTERNS.get(kind):
         qs = qs.filter(service__iregex=_KIND_PATTERNS[kind])
@@ -6439,6 +6447,8 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if intent == "proceed":
             if _send_pin_flow(pa, user):
                 return None
+            if not PendingAction.objects.filter(pk=pa.pk).exists():
+                return None  # funds no longer cover it; already explained and cleared
             return reply(msisdn, _UNLOCK_WAITING if unlock else _confirm_prompt(pa))
         if intent == "cancel":
             _clear_actions(msisdn)

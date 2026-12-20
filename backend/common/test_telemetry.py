@@ -76,3 +76,18 @@ class ScrubTests(SimpleTestCase):
     def test_a_malformed_event_is_returned_not_dropped(self):
         event = {"request": "odd", "breadcrumbs": 7}
         self.assertIs(scrub_event(event), event)
+
+
+class LinkTokenScrubTests(SimpleTestCase):
+    def test_one_time_link_tokens_are_scrubbed_from_log_text(self):
+        for line in ("Service Unavailable: /wa/verify/eyJwIjo1ODgs:1xe",
+                     "Not Found: /wa/face/abc.def", "Forbidden: /wa/approve/tok123",
+                     "Gone: /scan/qrtoken", "Not Found: /a/Code123", "Not Found: /s/Short1"):
+            with self.subTest(line=line):
+                out = scrub_text(line)
+                self.assertIn("[Filtered]", out)
+                self.assertNotIn(line.rsplit("/", 1)[1], out)
+
+    def test_other_paths_are_left_alone(self):
+        for line in ("GET /api/wallet/balance/", "Not Found: /static/a/b.css", "x/a/y"):
+            self.assertEqual(scrub_text(line), line)

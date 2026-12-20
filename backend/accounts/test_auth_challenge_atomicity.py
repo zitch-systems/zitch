@@ -254,9 +254,11 @@ class ProfileWriteAtomicityTests(TestCase):
             bvn_verified=True, bvn_hash="proof-bvn", nin_verified=True,
             nin_hash="proof-nin", face_verified=True, address_verified=True, tier=3,
         )
-        self.assertEqual(self.update(stale, first_name="Renamed").status_code, 200)
+        # The identity that landed after authentication now locks the name, and
+        # the refusal writes nothing over the proof.
+        self.assertEqual(self.update(stale, first_name="Renamed").status_code, 403)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.first_name, "Renamed")
+        self.assertNotEqual(self.user.first_name, "Renamed")
         self.assertTrue(self.user.bvn_verified)
         self.assertTrue(self.user.nin_verified)
         self.assertTrue(self.user.face_verified)

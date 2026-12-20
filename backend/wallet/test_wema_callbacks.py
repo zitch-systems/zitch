@@ -14,8 +14,8 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from utility import wema
-from wallet.models import BankHistoryCheckpoint, Transaction, Wallet
-from wallet.services import debit, get_or_create_wallet
+from wallet.models import BankHistoryCheckpoint, ReversalEvidence, Transaction, Wallet
+from wallet.services import debit, get_or_create_wallet, settle_or_refund
 from wallet.tests import make_user
 
 TOKEN = "s3cr3t-callback-token"
@@ -1122,6 +1122,29 @@ class WemaCallbackAbuseBoundsTests(TestCase):
         self.assertEqual(mock_status.call_count, 1)
 
     @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
+    def test_a_payouts_first_final_status_from_the_bank_is_asked_despite_the_cooldown(self, mock_status):
+        txn = self._pending_payout()
+        for status in ("Pending", "Successful", "Successful", "Pending"):
+            self.client.post(
+                f"/webhooks/wema/transaction/{TOKEN}",
+                data=json.dumps({"requestType": 3, "data": {"transactionReference": txn.reference,
+                                                            "status": status}}),
+                content_type="application/json", REMOTE_ADDR="135.236.18.76")
+        # Pending asks once; the first Successful asks again; the repeats stay cooled.
+        self.assertEqual(mock_status.call_count, 2)
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
+    def test_a_cooled_callback_does_not_restart_the_window(self, mock_status):
+        txn = self._pending_payout()
+        self._post_txn(txn.reference, status="Pending")
+        txn.refresh_from_db()
+        first = txn.meta["wema_callback"]["received"]
+        self._post_txn(txn.reference, status="Pending")
+        txn.refresh_from_db()
+        self.assertEqual(txn.meta["wema_callback"]["received"], first)
+        self.assertEqual(mock_status.call_count, 1)
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
     def test_the_callback_is_still_recorded_while_cooled(self, _s):
         # Cooling suppresses the REQUERY, never the record — a suppressed callback must
         # not become an invisible one.
@@ -1159,3 +1182,60 @@ class WemaCallbackAbuseBoundsTests(TestCase):
                          data=json.dumps({"transactionReference": "ZTRF-not-ours"}),
                          content_type="application/json")
         mock_alert.assert_called()
+
+
+@override_settings(WEMA=WEMA_CB, PAYMENT_PROVIDER="wema")
+class PayoutDeliveredAfterRefundTests(TestCase):
+    """A payout refunded on the bank's refusal, then reported delivered by the
+    bank's own address: the customer and the recipient both hold the money. It
+    used to be logged as "already_Failed" and nothing else."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user, _ = make_user("08033330777", "late@zitch.app")
+        wallet = get_or_create_wallet(self.user)
+        wallet.balance = Decimal("50000")
+        wallet.account_number = "0453333777"
+        wallet.save(update_fields=["balance", "account_number"])
+        BankHistoryCheckpoint.objects.create(wallet=wallet, account_number=wallet.account_number,
+                                             opening_review_required=False)
+        self.txn = debit(self.user, Decimal("1000"), "Transfer to X",
+                         meta={"bank": "Wema Bank", "account": "0155500011", "reconcile": True})
+        settle_or_refund(self.txn, {"success": False, "pending": False, "message": "refused"})
+        self.txn.refresh_from_db()
+        assert self.txn.transaction_status == Transaction.FAILED
+
+    def _post(self, status="Successful", ip="135.236.18.76"):
+        return self.client.post(
+            f"/webhooks/wema/transaction/{TOKEN}",
+            data=json.dumps({"requestType": 3, "data": {"transactionReference": self.txn.reference,
+                                                        "status": status}}),
+            content_type="application/json", REMOTE_ADDR=ip)
+
+    def balance(self):
+        return Wallet.objects.get(user=self.user).balance
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": True, "pending": False})
+    def test_confirmed_delivery_opens_a_review_and_moves_no_money(self, mock_status):
+        before = self.balance()
+        self._post()
+        self._post()
+        self.txn.refresh_from_db()
+        self.assertEqual(self.txn.transaction_status, Transaction.FAILED)
+        self.assertEqual(self.balance(), before)
+        self.assertTrue(ReversalEvidence.objects.filter(
+            payout=self.txn, reason="provider_success_after_refund").exists())
+        self.assertEqual(mock_status.call_count, 1)  # held: the repeat does not ask again
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": False, "pending": True})
+    def test_unconfirmed_claim_opens_nothing_and_is_not_re_asked_at_once(self, mock_status):
+        self._post()
+        self._post()
+        self.assertFalse(ReversalEvidence.objects.filter(payout=self.txn).exists())
+        self.assertEqual(mock_status.call_count, 1)
+
+    @patch("utility.wema.confirm_transfer_status", return_value={"success": True, "pending": False})
+    def test_an_untrusted_source_is_not_asked_about(self, mock_status):
+        self._post(ip="8.8.8.8")
+        mock_status.assert_not_called()
+        self.assertFalse(ReversalEvidence.objects.filter(payout=self.txn).exists())

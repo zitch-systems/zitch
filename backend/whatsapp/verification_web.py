@@ -836,9 +836,18 @@ def send_address_page_result(user, msisdn, body: str) -> dict:
     """`send_address_page`, returning Meta's answer for the message that went
     out (the button, or the plain fallback text), so the notification outbox
     can tell a refused send from a delivered one."""
+    from wallet.address_verification import tier3_address_capability
+
     from .providers import send_cta_url
     from .router import reply
 
+    capability = tier3_address_capability()
+    if capability.get("tier3_address_available") is False:
+        # The page answers 503 while address verification is unavailable, so
+        # a button would only lead the customer through a PIN to a dead end.
+        sent = reply(msisdn, body.split("\n\n")[0] + "\n\n"
+                     + capability["tier3_address_unavailable_reason"])
+        return {**sent, "address_page": False} if isinstance(sent, dict) else {"success": False}
     try:
         url = start_verification(user, msisdn, 3)
     except Exception:  # noqa: BLE001 - account not eligible or origin misconfigured

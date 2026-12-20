@@ -252,7 +252,7 @@ class MoneyToolTests(unittest.TestCase):
     def test_bank_retry_forwards_the_same_key(self):
         with patch.object(server, "_call", return_value={"success": True}) as call:
             for _ in range(2):
-                server.send_to_bank("0123456789", "bank-code", "5000", "1234", self.request_id)
+                server.send_to_bank("0123456789", "bank-code", "Ada Okon", "5000", "1234", self.request_id)
 
         first_body = call.call_args_list[0].args[1]
         second_body = call.call_args_list[1].args[1]
@@ -261,6 +261,20 @@ class MoneyToolTests(unittest.TestCase):
             first_body["idempotency_key"],
             server._idempotency_key("bank", self.request_id),
         )
+
+    def test_bank_send_forwards_the_confirmed_name_for_the_server_name_check(self):
+        with patch.object(server, "_call", return_value={"success": True}) as call:
+            server.send_to_bank("0123456789", "bank-code", " Ada Okon ", "5000", "1234",
+                                self.request_id)
+        self.assertEqual(call.call_args.args[1]["name"], "Ada Okon")
+
+    def test_bank_send_refuses_without_a_confirmed_name(self):
+        for name in ("", "   "):
+            with self.subTest(name=name), patch.object(server, "_call") as call:
+                with self.assertRaises(ValueError):
+                    server.send_to_bank("0123456789", "bank-code", name, "5000", "1234",
+                                        self.request_id)
+                call.assert_not_called()
 
     def test_every_money_tool_forwards_a_derived_key(self):
         cases = (

@@ -28,7 +28,11 @@ class DataPlan(models.Model):
 
         plans = cls.objects.filter(active=True, **filters)
         prefix = {"plan_code__startswith": vtpass.PLAN_PREFIX}
-        return plans.filter(**prefix) if vtpass.selected() else plans.exclude(**prefix)
+        if vtpass.selected():
+            return plans.filter(**prefix)
+        # A plan with no bank package code has no route on the bank rail: listing
+        # it meant a debit and a refund for every purchase (as CablePlan below).
+        return plans.exclude(**prefix).exclude(wema_code="")
 
     def __str__(self):
         return f"{self.get_network_display()} {self.name} ({self.validity})"

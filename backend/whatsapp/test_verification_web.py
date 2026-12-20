@@ -1169,3 +1169,26 @@ class VerificationWebTests(TestCase):
             with self.subTest(base=base), override_settings(ZITCH_LINKS={"API_BASE": base}):
                 with self.assertRaises(ImproperlyConfigured):
                     start_verification(self.user, MSISDN, 3)
+
+
+class AddressPageWhileUnavailableTests(TestCase):
+    """While Tier 3 address verification is unavailable (the production default),
+    no "Enter address" button is sent: it would open a PIN page and then a 503."""
+
+    def test_no_button_and_the_reason_instead(self):
+        from . import verification_web
+
+        user = User.objects.create(username="t3-unavailable", phone="08011113333", tier=2)
+        with patch.object(verification_web, "start_verification") as start, \
+                patch("whatsapp.providers.send_cta_url") as button, \
+                patch("whatsapp.router.reply", return_value={"success": True}) as reply:
+            sent = verification_web.send_address_page_result(
+                user, MSISDN, verification_web.TIER3_REFUSED_TEXT)
+            delivered = verification_web.send_address_page(
+                user, MSISDN, verification_web.TIER3_REFUSED_TEXT)
+        start.assert_not_called()
+        button.assert_not_called()
+        self.assertIs(sent["address_page"], False)
+        self.assertTrue(sent["success"])
+        self.assertFalse(delivered)
+        self.assertIn("temporarily unavailable", reply.call_args.args[1])

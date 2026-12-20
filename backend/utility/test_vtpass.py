@@ -151,7 +151,9 @@ class VTpassTests(TestCase):
 
     def test_catalogue_keeps_bank_plans_separate(self):
         DataPlan.objects.create(network="1", plan_type="1", plan_code="wema-mtn",
-                                name="Old plan", validity="30 days", price=1200)
+                                name="Old plan", validity="30 days", price=1200, wema_code="7")
+        DataPlan.objects.create(network="1", plan_type="1", plan_code="wema-uncoded",
+                                name="No bank code", validity="30 days", price=900)
         CablePlan.objects.create(provider="2", cable_plan_code="wema-dstv",
                                  name="Old bouquet", price=4000, wema_code="42")
         sync_service("mtn-data", "1", [{"variation_code": "mtn-one", "name": "1 GB",

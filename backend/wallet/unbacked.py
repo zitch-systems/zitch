@@ -233,6 +233,13 @@ def write_off_unbacked_balance(user_id, amount, note, *, apply=False, actor=None
             raise WriteOffRefused("That wallet has a bank account or no balance, so it is not "
                                   "an unbacked balance; reconcile it against its bank statement "
                                   "instead. Nothing changed")
+        if UnsettledFunding.objects.filter(user_id=user_id, archive__isnull=True).exists():
+            # Real customer money from a retired provider, not a test balance.
+            # Writing it off here would leave its hold unresolved, and
+            # archive_retired_balances then refuses every customer's balance.
+            raise WriteOffRefused("This balance holds deposits to a retired provider, which are "
+                                  "customer money: resolve it with archive_retired_balances, then "
+                                  "write_off_retired_funding. Nothing changed")
         if wallet.balance != amount:
             raise WriteOffRefused(f"The balance is now {wallet.balance:.2f}, not {amount:.2f}; "
                                   "review it again. Nothing changed")

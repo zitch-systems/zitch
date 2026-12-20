@@ -48,13 +48,23 @@ CANNOT_READ = {
 }
 NO_AUDIO_SUPPORT = ("🎤 I can't listen to voice notes on this line yet — "
                     "please type your request and I'll take it from there.")
+UNLINKED = ("I can read photos and voice notes once your Zitch account is linked here. "
+            "Please type your message.")
+# Said when a model could read the media but this customer's consent (or the
+# operator's switch) does not allow sending it to one.
+MODEL_OFF = {
+    "audio": ("🎤 Voice notes are only read while smart replies are on. "
+              "Please type your request, or reply *ai on* to turn smart replies on."),
+    "image": ("🖼️ Photos are only read while smart replies are on. "
+              "Please type the details, or reply *ai on* to turn smart replies on."),
+}
 
 
 def can_interpret(kind: str) -> bool:
     return kind in AUDIO_TYPES + IMAGE_TYPES
 
 
-def interpret(kind: str, media_id: str, caption: str = "") -> tuple:
+def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool = True) -> tuple:
     """One inbound media message -> (text_to_route, message_instead, scanned_qr).
 
     Exactly one of the three is ever set. `scanned_qr` is a parsed payment intent
@@ -66,6 +76,10 @@ def interpret(kind: str, media_id: str, caption: str = "") -> tuple:
     A caption rides along with a photo because it is usually the half that says
     what to DO with it — "send 5k to this account" under a screenshot. Without
     it the description alone is a statement of fact with no request in it.
+
+    `allow_model` is False when the customer's smart-replies consent, the AI
+    kill switch or a human handover rules out a third-party model: then only
+    the local QR reader runs and nothing is sent to a provider.
     """
     from . import llm
     from .providers import download_media
@@ -74,6 +88,11 @@ def interpret(kind: str, media_id: str, caption: str = "") -> tuple:
         # Said before the download, not after: there is no point pulling a
         # megabyte of audio down to a deployment that has nothing to hear it.
         return "", NO_AUDIO_SUPPORT, None
+    if kind in AUDIO_TYPES and not allow_model:
+        # A voice note can only be read by a third-party speech model, and
+        # this customer has not allowed their messages to reach one (or the
+        # operator's switch is off, or an agent has the chat). Never download it.
+        return "", MODEL_OFF["audio"], None
     # An IMAGE is worth downloading even with no model configured, because a QR
     # code is read arithmetically rather than described. Gating that behind the
     # LLM would have made the scanner unavailable on exactly the deploys most
@@ -99,6 +118,10 @@ def interpret(kind: str, media_id: str, caption: str = "") -> tuple:
                 return "", "", intent
         if not llm.configured():
             return "", CANNOT_READ["image"], None
+        if not allow_model:
+            # The QR read above is local arithmetic; describing the photo
+            # would send it to a third-party model without consent.
+            return "", MODEL_OFF["image"], None
 
     if kind in AUDIO_TYPES:
         # Stripped here rather than trusted from the provider call: a silent

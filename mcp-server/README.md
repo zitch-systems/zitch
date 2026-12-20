@@ -20,7 +20,7 @@ name/fraud checks. There is no second path to money.
 - `fund_wallet()` — return the wallet's dedicated funding account and bank-transfer instructions
 
 **Money (disabled with `--read-only`; transfers require the transaction PIN):**
-- `send_to_bank(account_number, bank, amount, transaction_pin, request_id, note?)`
+- `send_to_bank(account_number, bank, recipient_name, amount, transaction_pin, request_id, note?)` — `recipient_name` is the name `resolve_bank_account` returned and the user confirmed; the server refuses the transfer if the bank says the account belongs to someone else
 - `send_to_zitch_user(identifier, amount, transaction_pin, request_id, note?)`
 - `fund_from_linked_bank(linked_id, amount, request_id)` — Mono DirectPay; returns a pay URL
 

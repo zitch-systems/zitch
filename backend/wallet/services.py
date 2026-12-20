@@ -1861,6 +1861,26 @@ def _reversal_reference(tx: dict, references) -> str | None:
     return None
 
 
+# Fields of a history row whose text the SENDER chooses (or the bank copies from
+# the sender), as opposed to identifiers the bank assigns.
+_SENDER_TEXT_KEYS = frozenset({
+    "narration", "narrative", "remark", "remarks", "description", "memo", "note",
+    "notes", "title", "details", "paymentdetails", "purpose", "sender", "sendername",
+})
+
+
+def _without_sender_text(value, _depth=0):
+    """A copy of a history row with the sender-written text fields removed."""
+    if _depth > 6:
+        return None
+    if isinstance(value, dict):
+        return {k: _without_sender_text(v, _depth + 1) for k, v in value.items()
+                if str(k).replace("_", "").casefold() not in _SENDER_TEXT_KEYS}
+    if isinstance(value, list):
+        return [_without_sender_text(v, _depth + 1) for v in value[:64]]
+    return value
+
+
 # Provider history rows are small JSON objects.  When a row misses the bounded
 # recent-reference set above, extract at most this many reference-shaped tokens
 # from its VALUES (never its field names) and resolve them through the globally
@@ -2803,7 +2823,8 @@ def _hold_provider_success_after_refund_locked(payout: Transaction) -> ReversalE
 @db_transaction.atomic
 def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
                             received_amount: Decimal,
-                            payout_reference: str) -> dict:
+                            payout_reference: str,
+                            narration_only: bool = False) -> dict:
     """Apply one reference-bound bank-history reversal under durable locks.
 
     A FAILED inbound evidence row claims ``WEMA-CR-<provider ref>`` without
@@ -2893,6 +2914,12 @@ def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
 
     mismatch = received_amount != payout.amount
     active_hold = _active_reversal_quarantine(payout)
+    # The reference was found only in text the SENDER wrote (narration, remarks).
+    # Anyone the customer paid can quote a payout reference (it is on every
+    # receipt) while sending the same amount back by hand. For a payout already
+    # delivered, applying that as the bank's reversal marked the transfer failed
+    # and refunded a fee the bank kept. Hold it for an operator instead.
+    sender_text_only = narration_only and payout.transaction_status == Transaction.SUCCESS
     evidence_meta = {
         "channel": "reserved_account",
         INTERNAL_EVIDENCE_META_KEY: True,
@@ -2921,19 +2948,11 @@ def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
     )
 
     already_fully_reversed = bool((payout.meta or {}).get("wema_reversal"))
-    # A payout the bank already reported as delivered is never undone from a
-    # statement row alone. The match is a substring over every field, narration
-    # included, and the customer controls the narration of a transfer INTO their
-    # own account: quoting a delivered payout's reference there would otherwise
-    # mark that payout FAILED, release it from the daily caps and the AML scan,
-    # and hand the matching deposit back as a "refund". A genuine return of a
-    # delivered payout goes to an operator, who can confirm it as a full reversal.
-    reported_delivered = payout.transaction_status == Transaction.SUCCESS
     reason = ("payout_already_reversed" if already_fully_reversed else
               "partial_amount" if mismatch else
               "existing_quarantine" if active_hold else
+              "narration_reference_on_delivered_payout" if sender_text_only else
               "payout_already_reversed" if payout.transaction_status == Transaction.FAILED else
-              "payout_reported_delivered" if reported_delivered else
               "exact_return")
     case, changed = _upsert_reversal_evidence(
         user=payout.user,
@@ -2945,7 +2964,7 @@ def _apply_matched_reversal(wallet: Wallet, *, inbound_reference: str,
         ledger_transaction=evidence_row,
     )
 
-    if (mismatch or active_hold or reported_delivered
+    if (mismatch or active_hold or sender_text_only
             or payout.transaction_status == Transaction.FAILED):
         marker = _sync_reversal_quarantine_summary(payout, case)
         return {"outcome": "quarantined", "reason": case.reason,
@@ -3146,9 +3165,13 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
         # full N1,000 AND loses the deposit, leaving the bank and the ledger apart
         # by the difference with nothing to reconcile from. Anything but an exact
         # match is quarantined the same way an unmatched reversal is, below.
+        structured = _without_sender_text(tx)
+        in_bank_fields = bool(_reversal_reference(structured, [matched])
+                              or _historical_reversal_reference(wallet.user, structured))
         result = _apply_matched_reversal(
             wallet, inbound_reference=norm["reference"],
-            received_amount=norm["amount_naira"], payout_reference=matched)
+            received_amount=norm["amount_naira"], payout_reference=matched,
+            narration_only=not in_bank_fields)
         if (result.get("outcome") == "missing"
                 or (result.get("outcome") == "quarantined"
                     and result.get("quarantine_changed"))):

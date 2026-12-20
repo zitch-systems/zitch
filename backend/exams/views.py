@@ -8,6 +8,7 @@ from common.http import (
     provider_purchase_response, require_user, spend_key, verify_transaction_pin,
 )
 from common.phones import normalize_nigerian_mobile
+from common.ratelimit import ratelimit
 from utility import vtpass
 from utility.providers import vas_routable, vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
@@ -24,7 +25,7 @@ def list_exams(request):
     # Only what the active rail can sell: on the bank rail an exam PIN has no
     # route, and listing it led to a charge and a refund for every attempt. The
     # app shows "No exam products are available right now" for an empty list.
-    exams = [e for e in ExamProduct.objects.filter(active=True) if vas_routable(_service(e), {})]
+    exams = [e for e in ExamProduct.objects.filter(active=True) if exam_routable(e)]
     return ok(exams=[
         {"code": e.code, "name": e.name, "description": e.description, "price": str(e.price),
          "needs_profile_id": _is_jamb(e), "max_quantity": _max_quantity(e)}
@@ -34,6 +35,17 @@ def list_exams(request):
 
 def _service(product):
     return product.service_id or f"{product.code}-pin"
+
+
+def exam_routable(product):
+    """Whether the active rail can sell this exam product at all. Ask before any
+    money moves. On the bank rail an exam PIN has no route; on VTpass only the
+    products in vtpass.EXAMS can be bought (NECO and NABTEB cannot), and
+    vas_routable counts every VTpass product as routable."""
+    service = _service(product)
+    if vtpass.selected():
+        return vtpass.supported(service)
+    return vas_routable(service, {})
 
 
 def _is_jamb(product):
@@ -53,6 +65,7 @@ def _profile_id(value):
 
 
 @api
+@ratelimit("verify_exam", limit=20, window=300)
 @require_user
 def verify_exam(request):
     """POST /api/exams/verify/ {access_token, exam, profile_id} -> {customer_name}
@@ -115,7 +128,7 @@ def buy_exam(request):
         return replay
     if not product.active:
         return fail("Exam product not found", status=404)
-    if not vas_routable(_service(product), {}):
+    if not exam_routable(product):
         return fail(EXAM_UNAVAILABLE, status=503, code="product_unavailable",
                     product_available=False, unavailable_message=EXAM_UNAVAILABLE)
     price_error = check_confirmed_price(data, amount)

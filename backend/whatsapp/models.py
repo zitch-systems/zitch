@@ -124,7 +124,9 @@ class WaMessageLog(models.Model):
     flagged = models.BooleanField(default=False)
     # True for a message an operator typed in the console, so the inbox can show
     # it as the agent's and not the bot's.
-    sent_by_agent = models.BooleanField(default=False)
+    # db_default too: the release still serving during a deploy inserts rows
+    # without this column (predeploy.sh migrates before the switch).
+    sent_by_agent = models.BooleanField(default=False, db_default=False)
     # Durable inbound processing state. A row is no longer synonymous with
     # "processed": if the worker/request dies after claiming it, Meta's retry may
     # reclaim the message after the short lease instead of silently dropping it.

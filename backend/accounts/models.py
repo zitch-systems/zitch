@@ -775,7 +775,9 @@ class RefreshToken(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
     # The hash of the token this one was rotated into. It is what lets a retry
     # after a lost reply be told apart from a theft (see _retry_after_lost_reply).
-    replaced_by = models.CharField(max_length=64, blank=True, default="")
+    # db_default: the release still serving during a deploy creates tokens
+    # without this column (predeploy.sh migrates before the switch).
+    replaced_by = models.CharField(max_length=64, blank=True, default="", db_default="")
 
     class Meta:
         indexes = [models.Index(fields=["user", "family"])]
