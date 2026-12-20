@@ -132,8 +132,12 @@ class WemaNotificationWatchTests(TestCase):
         self.user, _token = make_user("08071250002", "notify@zitch.test")
         self.credit = credit
 
-    def deposit(self, reference="WEMA-CR-1"):
+    def deposit(self, reference="WEMA-CR-1", minutes_ago=30):
+        from wallet.models import Transaction
+
         self.credit(self.user, "100", "Deposit", reference=reference)
+        Transaction.objects.filter(reference=reference).update(
+            created=timezone.now() - timedelta(minutes=minutes_ago))
 
     def notice(self, minutes_ago=1, outcome="accepted", action="reconciled:1"):
         from whatsapp.models import WebhookEvent
@@ -185,6 +189,15 @@ class WemaNotificationWatchTests(TestCase):
         last = alert.call_args.kwargs["last_notification"]
         self.assertIn("(accepted)", last)
         self.assertNotIn("rejected_method", last)
+
+    def test_a_deposit_polled_moments_ago_waits_for_its_notification(self):
+        # 19 December 2026: polling credited a deposit, this check alerted
+        # seconds later, and Wema's credit notification arrived 24 s after it.
+        self.deposit(minutes_ago=1)
+        self.notice(minutes_ago=60 * 4, action="ignored:not_credit_or_missing_account")
+        with mock.patch("utility.alerts.alert") as alert:
+            self.assertTrue(watchdog.check_wema_notifications())
+        alert.assert_not_called()
 
     def test_no_deposits_means_nothing_to_judge(self):
         with mock.patch("utility.alerts.alert") as alert:
