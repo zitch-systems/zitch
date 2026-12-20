@@ -126,6 +126,16 @@ class CapMessageTests(TestCase):
             _limit_reply("2348031110073", self.user, "Limit exceeded.")
         reply.assert_called_once_with("2348031110073", "Limit exceeded.")
 
+    def test_address_passed_but_bank_tier_lags_is_not_called_an_address_check(self):
+        User.objects.filter(pk=self.user.pk).update(
+            address_verification_pending=True, tier3_review="bank_ok",
+            tier3_review_at=timezone.now())
+        self.user.refresh_from_db()
+        msg = bank_spend_error(self.user, Decimal("100001"))
+        self.assertIn("address is verified", msg)
+        self.assertIn("awaiting bank confirmation", msg)
+        self.assertNotIn("checking your address", msg)
+
 
 class ChatTapTests(TestCase):
     MSISDN = "2348031110074"
@@ -167,3 +177,37 @@ class ChatTapTests(TestCase):
             sent, reply, _page = self.tap((True, "ready", ""))
         sent.assert_called_once()
         self.assertIn("Tier 3 verification complete", reply.call_args.args[1])
+
+    def test_tap_refreshes_bank_status_and_applies_the_new_tier(self):
+        from django.core.cache import cache
+        from whatsapp.router import _send_tier3_from_chat
+
+        cache.clear()
+        wallet = Wallet.objects.get(user=self.user)
+        User.objects.filter(pk=self.user.pk).update(
+            address_verification_pending=True, tier3_review="bank_ok",
+            tier3_review_at=timezone.now(),
+            address_verification_account_number=wallet.account_number,
+            phone_verified=True, bvn_verified=True, face_verified=True)
+        self.user.refresh_from_db()
+        with patch("utility.wema.get_kyc_status", return_value={"success": True, "tier": "Tier 3"}), \
+             patch("whatsapp.router.reply") as reply:
+            _send_tier3_from_chat(self.user, self.MSISDN)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.tier, 3)
+        self.assertIn("Tier 3 verification complete", reply.call_args.args[1])
+
+    def test_tap_explains_bank_tier_is_still_pending(self):
+        from django.core.cache import cache
+        from whatsapp.router import _send_tier3_from_chat
+
+        cache.clear()
+        User.objects.filter(pk=self.user.pk).update(
+            address_verification_pending=True, tier3_review="bank_ok",
+            tier3_review_at=timezone.now())
+        self.user.refresh_from_db()
+        with patch("utility.wema.get_kyc_status", return_value={"success": True, "tier": "Tier 2"}), \
+             patch("whatsapp.router.reply") as reply:
+            _send_tier3_from_chat(self.user, self.MSISDN)
+        self.assertIn("address is verified", reply.call_args.args[1])
+        self.assertIn("not yet confirmed", reply.call_args.args[1])

@@ -4250,6 +4250,11 @@ def bank_cap_hint(user, bank_tier: int) -> str:
         return "Your bank is still moving your account to Tier 2; the limit rises when it's done."
     state3 = tier3_claim_state(user)
     if state3 == "processing":
+        from wallet.wema_callbacks import TIER3_BANK_OK
+
+        if user.tier3_review == TIER3_BANK_OK:
+            return ("Your bank reports your address is verified; the Tier 3 account "
+                    "upgrade is awaiting bank confirmation.")
         return "Your bank is checking your address for Tier 3; the limit goes up once it's done."
     if state3 == "ready":
         return "Your bank has verified your address: upgrade to Tier 3 to lift it."
