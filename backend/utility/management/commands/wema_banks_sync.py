@@ -10,6 +10,8 @@ spot from the app.
 
 Read-only by default: it prints ours vs theirs and exits 1 when anything differs,
 so it can gate a deploy. `--apply` writes the rail's code onto the matching rows.
+`--apply --retire` also takes banks the rail cannot pay at all out of the picker
+(never a popular one).
 
 The same comparison is available without a shell: read-only in the `bank_codes`
 block of `POST /wema-diagnose`, and appliable from the Bank list in Django admin
@@ -18,7 +20,7 @@ transfers.services.compare_bank_codes so all three agree.
 """
 from django.core.management.base import BaseCommand
 
-from transfers.services import apply_bank_codes, compare_bank_codes
+from transfers.services import apply_bank_codes, compare_bank_codes, retire_banks
 from utility import wema
 
 
@@ -30,7 +32,11 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true",
                             help="Write the rail's bank_code onto unambiguously matched rows.")
         parser.add_argument("--all", action="store_true",
-                            help="Also list banks whose codes already agree.")
+                            help="Also list banks whose codes already agree, and those the "
+                                 "rail carries under another name.")
+        parser.add_argument("--retire", action="store_true",
+                            help="With --apply: deactivate banks whose code is not on the rail "
+                                 "in any form (never a popular bank).")
 
     def handle(self, *args, **options):
         res = wema.get_banks()
@@ -59,6 +65,10 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"{len(cmp['agree'])} bank code(s) already agree:"))
             for row in cmp["agree"]:
                 self.stdout.write(f"  ok    {row['name']:<28} {row['ours']}")
+        if options["all"]:
+            for row in cmp["renamed"]:
+                self.stdout.write(f"  name  {row['name']:<28} {row['ours']}  "
+                                  f"(the rail calls it {row['rail_name']})")
         for row in cmp["differ"]:
             self.stdout.write(self.style.WARNING(
                 f"  DIFF  {row['name']:<28} ours={row['ours'] or '(blank)'} "
@@ -70,7 +80,7 @@ class Command(BaseCommand):
         for row in cmp["unmatched"]:
             self.stdout.write(self.style.WARNING(
                 f"  MISS  {row['name']:<28} ours={row['ours'] or '(blank)'} "
-                f"— no bank of that name on the rail; transfers to it will fail"))
+                f"— neither the name nor the code is on the rail; transfers to it will fail"))
             # A shortlist beats the rail's full leftover list: that is ~1000 rows
             # live, almost all microfinance banks we don't carry.
             for s in row.get("suggestions") or []:
@@ -82,7 +92,8 @@ class Command(BaseCommand):
                 f"transfers.services._ALIAS_GROUPS.")
 
         differing = len(cmp["differ"])
-        agreeing = len(cmp["agree"])
+        agreeing = len(cmp["agree"]) + len(cmp["renamed"])
+        unmatched = len(cmp["unmatched"])
         if options["apply"] and differing:
             self.stdout.write(self.style.SUCCESS(
                 f"Updated {apply_bank_codes(cmp['differ'])} bank code(s)."))
@@ -90,14 +101,25 @@ class Command(BaseCommand):
             # made the summary report 35 fewer banks than we carry (19 Dec 2026).
             agreeing += differing
             differing = 0
+        if options["retire"] and not options["apply"]:
+            self.stdout.write(self.style.WARNING(
+                "--retire only takes effect with --apply; nothing was deactivated."))
+        elif options["retire"] and unmatched:
+            retired = retire_banks(cmp["unmatched"])
+            for name in retired:
+                self.stdout.write(f"  RETIRED {name}")
+            self.stdout.write(self.style.SUCCESS(
+                f"Took {len(retired)} bank(s) the rail cannot pay out of the picker."))
+            unmatched -= len(retired)
 
         extra = cmp["remote_count"] - agreeing - differing
         self.stdout.write(
-            f"\n{agreeing + differing + len(cmp['ambiguous']) + len(cmp['unmatched'])} "
-            f"active bank(s) here, {cmp['remote_count']} on the rail — {agreeing} agree, "
-            f"{differing} differ, {len(cmp['ambiguous'])} ambiguous, {len(cmp['unmatched'])} unmatched"
+            f"\n{agreeing + differing + len(cmp['ambiguous']) + unmatched} "
+            f"active bank(s) here, {cmp['remote_count']} on the rail — {agreeing} agree "
+            f"({len(cmp['renamed'])} under another name), {differing} differ, "
+            f"{len(cmp['ambiguous'])} ambiguous, {unmatched} not on the rail"
             + (f", {extra} rail bank(s) not in our picker" if extra > 0 else ""))
-        problems = differing + len(cmp["ambiguous"]) + len(cmp["unmatched"])
+        problems = differing + len(cmp["ambiguous"]) + unmatched
         if problems:
             # --apply only fixes a DIFF; telling someone who just ran it to run
             # it again sent them round in a circle.
@@ -105,8 +127,8 @@ class Command(BaseCommand):
                 "Recipient resolution uses these codes, so a wrong one reads to the user as "
                 "'account enquiry failed'. "
                 + ("Re-run with --apply to take the rail's codes." if differing else
-                   "AMBIG and MISS rows are not changed by --apply: set their code by hand "
-                   "(Django admin -> Banks) or add the spelling to _ALIAS_GROUPS.")))
+                   "AMBIG rows need their code set by hand (Django admin -> Banks); "
+                   "--apply --retire takes MISS rows out of the picker.")))
         return self._exit(1 if problems else 0)
 
     def _exit(self, code: int):

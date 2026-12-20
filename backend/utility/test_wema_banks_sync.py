@@ -362,7 +362,83 @@ class SummaryAfterApplyTests(TestCase):
         out, code = _run([{"bank_name": "GTBank", "bank_code": "000013"},
                           {"bank_name": "Kuda Bank", "bank_code": "50211"}], "--apply")
         self.assertIn("3 active bank(s) here", out)
-        self.assertIn("2 agree, 0 differ", out)
+        self.assertIn("2 agree (0 under another name), 0 differ", out)
         self.assertNotIn("Re-run with --apply", out)
-        self.assertIn("AMBIG and MISS rows are not changed by --apply", out)
+        self.assertIn("--apply --retire takes MISS rows out of the picker", out)
         self.assertEqual(code, 1)
+
+
+class CodesTheRailCarriesTests(TestCase):
+    """The first full review (19 Dec 2026): a code the rail carries is payable
+    whatever the two lists call the bank."""
+
+    def setUp(self):
+        Bank.objects.all().delete()
+
+    def _bank(self, code, name, bank_code, popular=False):
+        return Bank.objects.create(code=code, name=name, bank_code=bank_code, popular=popular)
+
+    def test_ours_among_the_rails_two_forms_agrees(self):
+        self._bank("tt", "5TT MFB", "090832")
+        out, code = _run([{"bank_name": "5TT MFB", "bank_code": "090832"},
+                          {"bank_name": "5TT MFB", "bank_code": "90832"}])
+        self.assertNotIn("AMBIG", out)
+        self.assertEqual(code, 0)
+
+    def test_fcmb_on_its_old_sort_code_stays_ambiguous(self):
+        self._bank("fcmb", "FCMB", "214")
+        out, code = _run([{"bank_name": "FCMB", "bank_code": "000003"},
+                          {"bank_name": "FCMB", "bank_code": "090409"}])
+        self.assertIn("AMBIG", out)
+        self.assertEqual(code, 1)
+
+    def test_a_code_on_the_rail_under_another_name_is_payable(self):
+        self._bank("grant", "Grant Microfinance Bank", "090335")
+        out, code = _run([{"bank_name": "GRANTS MICROFINANCE BANK", "bank_code": "090335"}], "--all")
+        self.assertNotIn("MISS", out)
+        self.assertIn("the rail calls it GRANTS MICROFINANCE BANK", out)
+        self.assertEqual(code, 0)
+
+    def test_the_same_number_without_its_leading_zero_is_taken(self):
+        self._bank("jl", "JubileeLife", "90003")
+        _, code = _run([{"bank_name": "JUBILEE-LIFE MORTGAGE BANK", "bank_code": "090003"}], "--apply")
+        self.assertEqual(Bank.objects.get(code="jl").bank_code, "090003")
+        self.assertEqual(code, 0)
+
+    def test_retire_needs_apply_and_never_takes_a_popular_bank(self):
+        self._bank("heritage", "Heritage", "030")
+        self._bank("gtb", "GTBank", "058", popular=True)
+        rail = [{"bank_name": "ZENITH BANK", "bank_code": "057"}]
+        out, _ = _run(rail, "--retire")
+        self.assertIn("nothing was deactivated", out)
+        self.assertTrue(Bank.objects.get(code="heritage").active)
+
+        out, _ = _run(rail, "--apply", "--retire")
+        self.assertIn("RETIRED Heritage", out)
+        self.assertFalse(Bank.objects.get(code="heritage").active)
+        self.assertTrue(Bank.objects.get(code="gtb").active)
+
+
+class FcmbAndDuplicatesMigrationTests(TestCase):
+
+    def test_fcmb_takes_the_rails_code_and_duplicates_leave_the_picker(self):
+        import importlib
+
+        from django.apps import apps
+
+        Bank.objects.all().delete()
+        Bank.objects.create(code="fcmb", name="FCMB", bank_code="214", popular=True)
+        Bank.objects.create(code="opay", name="OPay", bank_code="100004", popular=True)
+        Bank.objects.create(code="n9-a", name="Paycom(opay)", bank_code="100004")
+        Bank.objects.create(code="n9-b", name="Amucha Microfinance Bank", bank_code="090645")
+        Bank.objects.create(code="n9-c", name="NOMBANK MFB", bank_code="090645")
+        step = importlib.import_module("transfers.migrations.0009_fcmb_code_and_duplicate_banks")
+        step.forwards(apps, None)
+        self.assertEqual(Bank.objects.get(code="fcmb").bank_code, "000003")
+        self.assertFalse(Bank.objects.get(code="n9-a").active)
+        self.assertFalse(Bank.objects.get(code="n9-b").active)
+        self.assertTrue(Bank.objects.get(code="opay").active)
+        self.assertTrue(Bank.objects.get(code="n9-c").active)
+        step.backwards(apps, None)
+        self.assertEqual(Bank.objects.get(code="fcmb").bank_code, "214")
+        self.assertTrue(Bank.objects.get(code="n9-a").active)

@@ -146,23 +146,55 @@ def compare_bank_codes(remote: list[dict]) -> dict:
             if key:
                 indexes[i].setdefault(key, []).append(row)
 
+    # The code is what a transfer sends, so a code the rail carries is payable
+    # whatever either side calls the bank. The first live run (19 Dec 2026)
+    # reported ~50 banks as "transfers will fail" that only spelt their name
+    # differently ("Grant" / "GRANTS"), and 25 as ambiguous that the rail simply
+    # lists twice, as 090832 and 90832, with ours already one of the two.
+    by_code = {}
+    by_number: dict[str, set] = {}
+    for row in rows:
+        by_code.setdefault(row["bank_code"], row)
+        number = row["bank_code"].lstrip("0")
+        if number:
+            by_number.setdefault(number, set()).add(row["bank_code"])
+
     labels = ("exact", "squashed", "alias")
-    out = {"agree": [], "differ": [], "ambiguous": [], "unmatched": [],
+    out = {"agree": [], "differ": [], "ambiguous": [], "unmatched": [], "renamed": [],
            "rail_unmatched": [], "remote_count": len(rows)}
     claimed = set()
     for bank in Bank.objects.filter(active=True).order_by("name"):
-        row = {"name": bank.name, "ours": bank.bank_code, "code": bank.code}
+        row = {"name": bank.name, "ours": bank.bank_code, "code": bank.code,
+               "popular": bank.popular}
+        ours = bank.bank_code or ""
         hits, via = [], ""
         for i, key in enumerate(bank_name_keys(bank.name)):
             if key and indexes[i].get(key):
                 hits, via = indexes[i][key], labels[i]
                 break
         if not hits:
+            if ours in by_code:
+                # Payable as it is; the name is only spelt differently. Listed so a
+                # human can see the two names side by side, never changed.
+                claimed.add(id(by_code[ours]))
+                out["renamed"].append({**row, "rail_name": by_code[ours].get("bank_name", "")})
+                continue
+            forms = by_number.get(ours.lstrip("0")) if ours.strip("0") else None
+            if forms and len(forms) == 1:
+                # The same number with or without its leading zero ("90003" for
+                # "090003"): the rail's spelling of our own code.
+                code = next(iter(forms))
+                claimed.add(id(by_code[code]))
+                out["differ"].append({**row, "rail": code, "via": "code",
+                                      "rail_name": by_code[code].get("bank_name", "")})
+                continue
             out["unmatched"].append(row)
             continue
         claimed.update(id(h) for h in hits)
         codes = {h["bank_code"] for h in hits}
-        if len(codes) > 1:
+        if len(codes) > 1 and ours in codes:
+            out["agree"].append(row)        # ours is one of the rail's own forms
+        elif len(codes) > 1:
             out["ambiguous"].append({**row, "rail": sorted(codes), "via": via})
         elif hits[0]["bank_code"] == bank.bank_code:
             out["agree"].append(row)
@@ -186,6 +218,23 @@ def compare_bank_codes(remote: list[dict]) -> dict:
     out["rail_unmatched"] = leftovers
     out["ok"] = not (out["differ"] or out["ambiguous"] or out["unmatched"])
     return out
+
+
+def retire_banks(unmatched: list[dict]) -> list[str]:
+    """Take banks the rail cannot pay out of the picker. Returns their names.
+
+    Only `unmatched` rows from compare_bank_codes(): no name on the rail and no
+    form of the code either, so every transfer to them fails name enquiry. A
+    popular bank is never retired on this evidence alone - a rail outage that
+    returned half a list must not take GTBank out of the app.
+    """
+    retired = []
+    for row in unmatched or []:
+        if row.get("popular"):
+            continue
+        if Bank.objects.filter(code=row["code"], active=True, popular=False).update(active=False):
+            retired.append(row["name"])
+    return retired
 
 
 def apply_bank_codes(differ: list[dict]) -> int:
