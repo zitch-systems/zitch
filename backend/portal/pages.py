@@ -3,15 +3,17 @@ operator portal SPA. All three are the design-handoff references served from
 templates/static (no build step) — the portal swaps the handoff's mock data
 layer for the live /api/ops/ endpoints."""
 from django.shortcuts import render
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_safe
 
 
-@require_GET
+# GET and HEAD: uptime monitors (and curl -I) check a page with HEAD, and a 405
+# there reads as "down" though the page is fine.
+@require_safe
 def landing(request):
     return render(request, "portal/landing.html")
 
 
-@require_GET
+@require_safe
 def prototype(request):
     return render(request, "portal/prototype.html")
 
@@ -45,7 +47,7 @@ ADMIN_PORTAL_CSP = "; ".join((
 ))
 
 
-@require_GET
+@require_safe
 def admin_portal(request):
     response = render(request, "portal/admin.html",
                       {"demo": request.GET.get("mode") == DEMO_MODE})

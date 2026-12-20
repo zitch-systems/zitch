@@ -89,7 +89,7 @@ class Command(BaseCommand):
         for code, name, color in BETTING:
             BettingPlatform.objects.update_or_create(
                 code=code,
-                defaults={"name": name, "color": color, "service_id": code, "active": True},
+                defaults={"name": name, "color": color, "service_id": f"{code}-betting", "active": True},
             )
             b += 1
 

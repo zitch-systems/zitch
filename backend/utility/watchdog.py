@@ -30,6 +30,11 @@ OUTBOX_STUCK_AFTER = 300           # seconds
 #: Deposits credited in this window with no Wema notification in it means the
 #: bank's notifications are not reaching us.
 NOTIFICATION_WINDOW = timedelta(hours=6)
+#: A deposit polling credited this recently may still have its notification on
+#: the way. On 19 December 2026 the statement poll credited a deposit, this
+#: check ran seconds later and alerted, and Wema's credit notification arrived
+#: 24 seconds after the alert. Only deposits older than this are judged.
+NOTIFICATION_GRACE = timedelta(minutes=15)
 
 
 def beat_worker() -> None:
@@ -134,7 +139,8 @@ def check_wema_notifications(now=None) -> bool:
     since = now - NOTIFICATION_WINDOW
     try:
         deposits = Transaction.objects.filter(reference__startswith="WEMA-CR-",
-                                              created__gte=since).count()
+                                              created__gte=since,
+                                              created__lt=now - NOTIFICATION_GRACE).count()
         if not deposits:
             return True
         notices = WebhookEvent.objects.filter(source="wema.notify")

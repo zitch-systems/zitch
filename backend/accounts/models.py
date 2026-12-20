@@ -1113,6 +1113,44 @@ class PushDevice(models.Model):
         return f"u_{self.user_id} {self.platform} {self.token[:24]}…"
 
 
+class OperatorLoginCode(models.Model):
+    """A one-time code emailed to an operator at sign-in: the console's second factor.
+
+    The password alone no longer opens the operator console, the admin API or
+    the Django admin. After a correct password, a 6-digit code goes to the email
+    address on the operator's account, and sign-in finishes only with that code.
+    An operator who has set up an authenticator app uses that instead.
+
+    Like OTP, only a keyed hash of the code is stored. A code lasts ten minutes,
+    allows five wrong tries, works once, and a newer code replaces older ones.
+    """
+
+    EXPIRY_MINUTES = 10
+    MAX_ATTEMPTS = 5
+    RESEND_AFTER_SECONDS = 60      # a repeat sign-in within this reuses the code just sent
+    MAX_PER_HOUR = 10              # codes sent to one operator per hour
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="operator_login_codes")
+    code_hash = models.CharField(max_length=64)
+    created = models.DateTimeField(auto_now_add=True, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "-created"], name="opcode_user_created")]
+
+    @property
+    def is_expired(self) -> bool:
+        return timezone.now() - self.created > timedelta(minutes=self.EXPIRY_MINUTES)
+
+    def matches(self, raw: str) -> bool:
+        return hmac.compare_digest(self.code_hash, OTP.hash_code(raw))
+
+    def __str__(self):
+        return f"login code for user {self.user_id}"
+
+
 class OperatorTotp(models.Model):
     """A staff member's TOTP second factor.
 

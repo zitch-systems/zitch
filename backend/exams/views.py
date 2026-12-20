@@ -9,17 +9,22 @@ from common.http import (
 )
 from common.phones import normalize_nigerian_mobile
 from utility import vtpass
-from utility.providers import vtu_purchase, vtu_verify_customer
+from utility.providers import vas_routable, vtu_purchase, vtu_verify_customer
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
 from .models import ExamProduct
 from .receipts import purchased_pins
 
+EXAM_UNAVAILABLE = "Exam PINs are not available right now. Your wallet has not been debited."
+
 
 @api
 def list_exams(request):
     """POST /api/exams/list/ -> {exams: [{code, name, description, price}]}"""
-    exams = ExamProduct.objects.filter(active=True)
+    # Only what the active rail can sell: on the bank rail an exam PIN has no
+    # route, and listing it led to a charge and a refund for every attempt. The
+    # app shows "No exam products are available right now" for an empty list.
+    exams = [e for e in ExamProduct.objects.filter(active=True) if vas_routable(_service(e), {})]
     return ok(exams=[
         {"code": e.code, "name": e.name, "description": e.description, "price": str(e.price),
          "needs_profile_id": _is_jamb(e), "max_quantity": _max_quantity(e)}
@@ -110,6 +115,9 @@ def buy_exam(request):
         return replay
     if not product.active:
         return fail("Exam product not found", status=404)
+    if not vas_routable(_service(product), {}):
+        return fail(EXAM_UNAVAILABLE, status=503, code="product_unavailable",
+                    product_available=False, unavailable_message=EXAM_UNAVAILABLE)
     price_error = check_confirmed_price(data, amount)
     if price_error is not None:
         return price_error

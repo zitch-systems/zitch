@@ -83,7 +83,9 @@ class PurchaseTests(TestCase):
                 "success": True, "pending": False, "status": "SUCCESS", "pins": ["PIN 999"]})
             return {"success": False, "pending": True, "status": "PENDING"}
 
-        with patch("exams.views.vtu_purchase", side_effect=provider):
+        # A rail that sells exam PINs; the bank rail refuses them before any debit.
+        with patch("exams.views.vas_routable", return_value=True), \
+                patch("exams.views.vtu_purchase", side_effect=provider):
             response = self.post("/api/exams/buy/", exam="waec", quantity=1, phone="08010000001")
         body = response.json()
         if body.get("pending"):
