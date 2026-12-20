@@ -2016,6 +2016,13 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     """
     whole = f"{earlier['text']} {text}" if earlier else text
     low = text.lower()
+    # A picture that showed several accounts: the one the customer named, or
+    # ask which. Never the first one by default.
+    picked, listed = listed_accounts(whole)
+    if listed and not picked:
+        return _ask_which_listed(user, msisdn, whole, listed,
+                                 rounds=int((earlier or {}).get("rounds") or 0))
+    whole = picked
     # "send 5k to mum" - a saved recipient by the name the customer gave them.
     # A miss falls through on purpose; the guided form below still answers it.
     if _start_transfer_to_saved(user, msisdn, whole):
@@ -2131,7 +2138,13 @@ def _answers_the_question(text: str, earlier_text: str, question: str) -> bool:
         return False
     digits = re.findall(r"\d{10,11}", re.sub(r"[ -]", "", low))
     if digits and re.search(r"\d{10,11}", re.sub(r"[ -]", "", earlier_text or "")):
-        return False
+        # Picking one of the accounts a picture showed, by its number, answers
+        # "which one?"; any other second number is a request of its own.
+        from .media import LISTED_ACCOUNTS
+
+        shown = LISTED_ACCOUNTS.search(earlier_text or "")
+        if not (shown and all(d in shown.group(1) for d in digits)):
+            return False
     # A bare 4-6 digit number only answers a question about an amount. Anything
     # else it most often is, is a PIN, and that warning matters more.
     if re.fullmatch(r"\d{4,6}", low) and not re.search(
