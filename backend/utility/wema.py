@@ -97,7 +97,8 @@ _ACCESS_PRODUCTS = {"credit", "debit", "airtime", "bills", "remita"}
 _BOTH_CHANNEL_HEADERS = {"bills"}
 
 
-# ALAT's published wallet tier limits (Getting Started guide, 2026-07-27). The BANK
+# Configured partnership tier limits. The Tier 2 daily spend figure was updated
+# to NGN 1,000,000 on 20 Dec 2026 following the partner's confirmation. The BANK
 # enforces these on the NUBAN itself, on its own tier ladder — Tier 1 = BVN or NIN,
 # Tier 2 = BVN and NIN, Tier 3 = both plus address verification — which is NOT our KYC
 # ladder. A transfer our tier permits can therefore still be refused at the gateway, so
@@ -106,7 +107,7 @@ _BOTH_CHANNEL_HEADERS = {"bills"}
 BANK_TIER_LIMITS = {
     1: {"single_inflow": Decimal("50000"), "daily_spend": Decimal("30000"),
         "max_balance": Decimal("300000")},
-    2: {"single_inflow": Decimal("100000"), "daily_spend": Decimal("100000"),
+    2: {"single_inflow": Decimal("100000"), "daily_spend": Decimal("1000000"),
         "max_balance": Decimal("500000")},
     3: {"single_inflow": None, "daily_spend": None, "max_balance": None},
 }

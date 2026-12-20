@@ -365,10 +365,9 @@ class User(AbstractUser):
         """The daily transfer limit a customer at `tier` really has, for display.
 
         A customer with a partner-bank account is also held to the bank's own
-        daily spend cap for that tier (wallet.services.bank_spend_error), which
-        is lower than ours at Tier 1 and Tier 2. 20 Dec 2026: the WhatsApp card
-        showed only our N1,000,000 for Tier 2 while transfers stopped at the
-        bank's N100,000.
+        daily spend cap for that tier (wallet.services.bank_spend_error). The
+        effective limit is the lower of the two; the Tier 2 bank-side value was
+        updated to N1,000,000 after the partner confirmed it on 20 Dec 2026.
         """
         from utility.wema import bank_tier_limit
 
