@@ -37,3 +37,13 @@ class NarrowSidebarTests(TestCase):
                  / "admin.js").read_text()
         self.assertIn("side-edge", built)
         self.assertIn("onMouseLeave", built)
+
+
+class HeadRequestTests(TestCase):
+    def test_uptime_monitors_can_check_the_console_with_head(self):
+        # Monitors send HEAD; the page used to answer 405 to it.
+        for path in ("/portal/",):
+            res = Client().head(path)
+            self.assertEqual(res.status_code, 200, path)
+            self.assertIn("Content-Security-Policy", res)
+            self.assertEqual(res.content, b"")

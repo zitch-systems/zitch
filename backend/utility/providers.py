@@ -366,6 +366,21 @@ def _wema_vas_route(service_id: str, payload: dict):
     return None
 
 
+def vas_routable(service_id: str, payload: dict) -> bool:
+    """Whether vtu_purchase has a rail for this purchase at all.
+
+    Ask BEFORE any money moves. When this is False, vtu_purchase refuses the
+    purchase only after the wallet has been debited, so the customer sees a charge
+    and then a refund for something that could never be bought (on the bank rail,
+    exam PINs have no route at all and a betting platform needs a WemaBiller row).
+    The VTpass rail makes its own per-product decision, so it counts as routable."""
+    from . import vtpass
+
+    if vtpass.selected():
+        return True
+    return _wema_vas_route(service_id, payload) is not None
+
+
 def bill_charge(service_id: str, payload: dict):
     """The partner bank's charge on this bill, as a Decimal (0 for anything that
     is not a bill, or a bill whose mapping is missing).
