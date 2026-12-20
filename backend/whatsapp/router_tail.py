@@ -137,6 +137,78 @@ def _bank_resolution(text: str, acct: str, *, whole_answer: bool = False):
                                  whole_answer=whole_answer)
 
 
+def listed_accounts(text: str):
+    """The accounts a picture showed, carried in a message (media._several).
+
+    (message, [(account, bank, name)]): the message with the chosen account in
+    place of the list once the customer has said which one - by its number, its
+    place in the list, or its bank - else "" with the list to ask from. A
+    message without a list comes back as it is, with [].
+    """
+    from .media import LISTED_ACCOUNTS, LISTED_LEAD
+
+    found = LISTED_ACCOUNTS.search(text or "")
+    if not found:
+        return text, []
+    listed = []
+    for part in found.group(1).split(";"):
+        m = re.match(r"\s*(\d{10})\s*([^()]*?)\s*(?:\(([^)]*)\))?\s*$", part)
+        if m:
+            listed.append((m[1], m[2].strip(), (m[3] or "").strip()))
+    if not listed:
+        return re.sub(r"\s+", " ", LISTED_ACCOUNTS.sub(" ", text)).strip(), []
+    said = text[:found.start()] + " " + text[found.end():]
+    said = " ".join(re.sub(re.escape(LISTED_LEAD), " ", said, flags=re.I).split())
+    after = text[found.end():].strip().rstrip(".")
+
+    def chosen(picks):
+        if len(picks) != 1:
+            return None
+        account, bank, _name = picks[0]
+        return " ".join(p for p in (said, account, bank) if p)
+
+    if re.fullmatch(r"\d", after) and 1 <= int(after) <= len(listed):
+        return chosen([listed[int(after) - 1]]), listed
+    digits = set(re.findall(r"\d{10}", re.sub(r"[ -]", "", said)))
+    by_number = [row for row in listed if row[0] in digits]
+    if by_number:
+        return chosen(by_number), listed
+    # Every bank the words name, not only the strongest: "palmpay or nombank"
+    # names two, and is not a choice.
+    banks = list(Bank.objects.filter(active=True))
+    index = bank_resolver.BankIndex(banks)
+    named = {pk for m in bank_resolver.find_mentions(said, index)
+             for pk, (_bank, strength) in m.banks.items() if strength == bank_resolver.STRONG}
+    words = set(bank_resolver.tokens(said)) - bank_resolver._STOPWORDS
+
+    def meant(bank_name):
+        if not bank_name:
+            return False
+        res = bank_resolver.resolve(bank_name, banks, whole_answer=True)
+        pks = {res.bank.pk} if res.bank is not None else {b.pk for b in res.choices}
+        # A bank we do not carry under that name still has a distinctive word
+        # ("nombank") the customer may have typed.
+        return bool(pks & named) or bool(
+            set(bank_resolver._core(bank_resolver.tokens(bank_name))) & words)
+
+    return chosen([row for row in listed if meant(row[1])]), listed
+
+
+def _ask_which_listed(user, msisdn: str, text: str, listed: list, *, rounds: int = 0) -> None:
+    """Ask which of the accounts a picture showed to send to."""
+    lines = "\n".join(
+        f"{i}. {bank or 'Bank not shown'} {account}" + (f" ({name})" if name else "")
+        for i, (account, bank, name) in enumerate(listed, start=1))
+    question = (f"The picture shows {len(listed)} accounts:\n{lines}\n"
+                "Which one should I send to? Reply with its number or its bank.")
+    if rounds >= _MAX_FOLLOW_UPS:
+        return reply(msisdn, "I still can't tell which account you mean. Send the account "
+                             "number and bank, e.g. 0123456789 GTBank 5000.\n\n" + menu_text())
+    _new_flow(user, msisdn, "clarify", "answer",
+              {"text": text[-1500:], "question": question[:1000], "rounds": rounds + 1})
+    return reply(msisdn, f"{question}\n\nReply \"menu\" for options, or \"cancel\".")
+
+
 def _narrow_by_account(matches: list, text: str, acct: str) -> list:
     """Of the banks an answer names, the ones this account number can be at.
 
