@@ -8,6 +8,25 @@ from django.core.management.base import BaseCommand
 
 from utility.models import CablePlan, DataPlan
 
+
+def _seed(model, lookup, shown, starting):
+    """Create the row from the seed, or refresh only how it is shown.
+
+    This command runs on EVERY deploy (predeploy.sh). `shown` (names, colours,
+    descriptions) stays authoritative here. `starting` (price, active, the
+    provider's service id) is applied only when the row is new: operators change
+    those in Django admin when a provider reprices or a product breaks, and a
+    deploy must not quietly undo that.
+    """
+    row, created = model.objects.get_or_create(**lookup, defaults={**shown, **starting})
+    if not created:
+        changed = [k for k, v in shown.items() if getattr(row, k) != v]
+        for k in changed:
+            setattr(row, k, shown[k])
+        if changed:
+            row.save(update_fields=changed)
+    return row, created
+
 DATA = {
     # network: plan_type: [(name, validity, code, price)]
     "1": {  # MTN
@@ -43,11 +62,9 @@ class Command(BaseCommand):
         for net, types in DATA.items():
             for ptype, plans in types.items():
                 for name, validity, code, price in plans:
-                    _, created = DataPlan.objects.update_or_create(
-                        plan_code=code,
-                        defaults={"network": net, "plan_type": ptype, "name": name,
-                                  "validity": validity, "price": price, "active": True},
-                    )
+                    _seed(DataPlan, {"plan_code": code},
+                          {"name": name, "validity": validity},
+                          {"network": net, "plan_type": ptype, "price": price, "active": True})
                     d += 1
         for prov, plans in CABLE.items():
             for name, validity, code, price in plans:
@@ -60,20 +77,24 @@ class Command(BaseCommand):
 
         # Exam PIN products (WAEC / NECO / JAMB / NABTEB).
         from exams.models import ExamProduct
+        # "waec" is the result checker (VTpass waec/waecdirect). The registration
+        # PIN is a different, dearer product ("waec-registration").
         EXAMS = [
-            ("waec", "WAEC", "Result Checker PIN", 3500, "waec-registration"),
+            ("waec", "WAEC", "Result Checker PIN", 3500, "waec"),
             ("neco", "NECO", "Result Token", 1300, "neco-result"),
             ("jamb", "JAMB", "UTME / DE PIN", 6200, "jamb"),
             ("nabteb", "NABTEB", "Result Checker", 1000, "nabteb"),
         ]
         e = 0
         for code, name, desc, price, service_id in EXAMS:
-            ExamProduct.objects.update_or_create(
-                code=code,
-                defaults={"name": name, "description": desc, "price": price,
-                          "service_id": service_id, "active": True},
-            )
+            _seed(ExamProduct, {"code": code},
+                  {"name": name, "description": desc},
+                  {"price": price, "service_id": service_id, "active": True})
             e += 1
+        # Earlier seeds mapped the WAEC result checker to the registration PIN and
+        # rewrote it on every deploy. Correct only that exact seeded value; any
+        # other service id was set by an operator and is left alone.
+        ExamProduct.objects.filter(code="waec", service_id="waec-registration").update(service_id="waec")
 
         # Betting platforms.
         from betting.models import BettingPlatform
@@ -87,10 +108,9 @@ class Command(BaseCommand):
         ]
         b = 0
         for code, name, color in BETTING:
-            BettingPlatform.objects.update_or_create(
-                code=code,
-                defaults={"name": name, "color": color, "service_id": f"{code}-betting", "active": True},
-            )
+            _seed(BettingPlatform, {"code": code},
+                  {"name": name, "color": color},
+                  {"service_id": f"{code}-betting", "active": True})
             b += 1
 
         # Payout banks — the full NIP list users expect in the picker (commercial

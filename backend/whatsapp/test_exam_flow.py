@@ -13,6 +13,9 @@ from whatsapp.test_flows import MSISDN, _make_user
 @override_settings(TESTING=True)
 class WhatsAppExamPinTests(TestCase):
     def setUp(self):
+        # These cover the guided flow itself, so the rail is taken as able to
+        # sell the product; ExamRoutingTests below covers the rail check.
+        self.enterContext(patch("exams.views.exam_routable", return_value=True))
         self.user = _make_user(balance="10000")
         self.product = ExamProduct.objects.create(
             code="waec", name="WAEC", description="Result Checker PIN",
@@ -141,3 +144,37 @@ class WhatsAppExamPinTests(TestCase):
         body = purchase.call_args.args[1]
         self.assertEqual(body["billersCode"], "1234567890")
         self.assertEqual(body["profile_id"], "1234567890")
+
+
+@override_settings(TESTING=True)
+class ExamRoutingTests(TestCase):
+    """An exam the active rail cannot sell must not be offered: buying it meant
+    a debit and then a refund."""
+
+    def setUp(self):
+        self.user = _make_user(balance="10000")
+        ExamProduct.objects.create(code="waec", name="WAEC", description="Result Checker PIN",
+                                   price=Decimal("3500"), service_id="waec", active=True)
+        ExamProduct.objects.create(code="neco", name="NECO", description="Result Token",
+                                   price=Decimal("1300"), service_id="neco-result", active=True)
+
+    @patch("utility.vtpass.selected", return_value=False)
+    @patch.object(router, "reply")
+    def test_bank_rail_offers_no_exam_and_debits_nothing(self, reply, _selected):
+        router._start_exam(self.user, MSISDN)
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN).exists())
+        self.assertIn("not been debited", reply.call_args[0][1])
+
+    @patch("utility.vtpass.selected", return_value=True)
+    @patch.object(router, "_blocked_from_spending", return_value=False)
+    @patch.object(router, "reply")
+    def test_vtpass_offers_only_what_it_can_sell(self, reply, _blocked, _selected):
+        router._start_exam(self.user, MSISDN)
+        pa = PendingAction.objects.get(msisdn=MSISDN)
+        self.assertEqual(pa.payload["product_choices"], ["waec"])
+
+    @patch("utility.vtpass.selected", return_value=True)
+    def test_app_list_hides_neco_on_vtpass(self, _selected):
+        from exams import views
+        listed = [p.code for p in ExamProduct.objects.filter(active=True) if views.exam_routable(p)]
+        self.assertEqual(listed, ["waec"])

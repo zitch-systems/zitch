@@ -1348,7 +1348,8 @@ def _catalogue_error(pa, amount):
     elif pa.action_type == "exam":
         product = ExamProduct.objects.filter(code=p["exam_code"], active=True).first()
         qty = int(p["quantity"])
-        if (not product or exam_rules._service(product) != p.get("service_id")
+        if (not product or not exam_rules.exam_routable(product)
+                or exam_rules._service(product) != p.get("service_id")
                 or product.name != p["exam_name"] or product.description != p["description"]
                 or not 1 <= qty <= exam_rules._max_quantity(product)
                 or (exam_rules._is_jamb(product) and not exam_rules._profile_id(p.get("profile_id")))):
@@ -2136,9 +2137,12 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
 def _start_exam(user, msisdn: str) -> None:
     if _blocked_from_spending(user, msisdn, biller=True):
         return None
-    products = list(ExamProduct.objects.filter(active=True).order_by("name")[:8])
+    # Only what the active rail can sell, as the app's list does: an exam the
+    # rail has no route for would be debited and then refunded.
+    products = [p for p in ExamProduct.objects.filter(active=True).order_by("name")
+                if exam_rules.exam_routable(p)][:8]
     if not products:
-        return reply(msisdn, "Exam PINs are unavailable right now. Please try again later.")
+        return reply(msisdn, exam_rules.EXAM_UNAVAILABLE)
     pa = _new_flow(user, msisdn, "exam", "product", {
         "pin_attempts": 0,
         "product_choices": [product.code for product in products],

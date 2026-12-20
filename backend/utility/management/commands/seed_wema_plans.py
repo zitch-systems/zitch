@@ -82,6 +82,16 @@ def _charge(value):
         return None
     return charge if charge.is_finite() and 0 <= charge < 100_000 else None
 
+def _unique_data_match(plan, rows):
+    """The one catalogue row this plan can safely be sold as, or None."""
+    priced = [r for r in rows if _code(r) and _price(r) == plan.price]
+    if len(priced) <= 1:
+        return priced[0] if priced else None
+    want = _norm(plan.name)
+    named = [r for r in priced if want and want in _norm(_name(r))]
+    return named[0] if len(named) == 1 else None
+
+
 class Command(BaseCommand):
     help = "Map Wema catalogue package IDs onto data/cable plans and electricity meter variants."
 
@@ -107,26 +117,42 @@ class Command(BaseCommand):
     def _sync_data(self, dry):
         # wema.get_data_plans() flattens ALAT's result[].dataPackages[] into
         # {code, name, amount, network} rows (code = the dataPackage id); passing a
-        # network filters client-side. Match a DataPlan within its network by exact
-        # price, then a normalised name.
-        matched = 0
+        # network filters client-side.
+        #
+        # A plan is mapped only to ONE package whose price agrees with ours (the
+        # customer pays our price, the bank charges its own). Catalogues routinely
+        # carry several bundles at one price (a 1-day 1GB and a 7-day 500MB, both
+        # N500), and taking the first of them delivered a different bundle from the
+        # one the customer paid for. So several price matches are narrowed by name,
+        # and anything still ambiguous, or with no price match at all, is left
+        # unmapped: a blank code keeps the plan off sale (DataPlan.available)
+        # instead of mis-delivering it. A code that no longer matches is cleared.
+        matched = cleared = 0
         by_net: dict[str, list] = {}
         for net_key in ("1", "2", "3", "4"):
             res = wema.get_data_plans(_NET.get(net_key, ""))
             if res.get("success"):
                 by_net[net_key] = res.get("plans", []) or []
         for plan in DataPlan.objects.all():
-            rows = by_net.get(plan.network, [])
-            hit = next((r for r in rows if _price(r) == plan.price), None) \
-                or next((r for r in rows if _norm(_name(r)) == _norm(plan.name)), None)
+            if plan.network not in by_net:
+                continue  # this network's catalogue did not load: change nothing
+            hit = _unique_data_match(plan, by_net[plan.network])
             code = _code(hit) if hit else ""
-            if code and plan.wema_code != code:
+            if plan.wema_code == code:
+                continue
+            if code:
                 matched += 1
                 self.stdout.write(f"  data  {plan.get_network_display():8} {plan.name:12} -> {code}")
-                if not dry:
-                    plan.wema_code = code
-                    plan.save(update_fields=["wema_code"])
-        self.stdout.write(self.style.SUCCESS(f"data: {matched} plan(s) mapped{' (dry-run)' if dry else ''}"))
+            else:
+                cleared += 1
+                self.stdout.write(self.style.WARNING(
+                    f"  data  {plan.get_network_display():8} {plan.name:12} -> no single matching package; "
+                    f"off sale until mapped by hand"))
+            if not dry:
+                plan.wema_code = code
+                plan.save(update_fields=["wema_code"])
+        self.stdout.write(self.style.SUCCESS(
+            f"data: {matched} plan(s) mapped, {cleared} unmapped{' (dry-run)' if dry else ''}"))
 
     def _sync_cable(self, dry):
         from django.db import transaction

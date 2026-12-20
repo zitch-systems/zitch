@@ -953,6 +953,38 @@ def wema_transaction_callback(request):
                 "reference": ref, "message": payload_status,
             })
             outcome = "delivered_after_refund"
+        elif (txn.transaction_status == Transaction.FAILED and bank_source
+                and is_bank_payout(txn)
+                and payload_status.casefold().strip() in {
+                    "successful", "success", "completed", "complete", "200"}):
+            # A payout refunded on the bank's earlier refusal (or a failed status)
+            # that the bank now reports delivered. Left as "already_Failed", the
+            # recipient kept the money and so did the customer, with nothing for
+            # an operator to see. The body alone is not trusted: ask the bank once,
+            # and only a confirmed delivery opens the provider-success-after-refund
+            # review (settle_or_refund holds it for two operators; no money moves).
+            late = (txn.meta or {}).get("wema_late_success") or {}
+            asked = parse_datetime(str(late.get("at") or "")) if late else None
+            if late.get("outcome") == "quarantined":
+                outcome = "delivered_after_refund_held"
+            elif asked is not None and (timezone.now() - asked).total_seconds() < REQUERY_COOLDOWN:
+                # Asked recently and the bank did not confirm: a duplicate
+                # callback does not ask again inside the cooldown.
+                outcome = "already_Failed_unconfirmed"
+            else:
+                transfer_meta = (txn.meta or {}).get("wema_transfer") or {}
+                result = wema_provider.confirm_transfer_status(
+                    txn.reference,
+                    platform_reference=str(transfer_meta.get("platform_reference") or ""))
+                checked = settle_or_refund(txn, result) if result.get("success") else "not_confirmed"
+                merge_transaction_meta(txn, {"wema_late_success": {
+                    "outcome": checked, "at": timezone.now().isoformat()}})
+                if checked == "quarantined":
+                    outcome = "delivered_after_refund_held"
+                    alert("Bank delivered a transfer that was already refunded", level="error",
+                          reference=txn.reference)
+                else:
+                    outcome = "already_Failed_unconfirmed"
         if (token and txn.transaction_status == Transaction.SUCCESS
                 and not str((txn.meta or {}).get("token") or "").strip()):
             # Paid already (a synchronous answer, or an earlier callback without

@@ -1836,8 +1836,11 @@ class ReversalLookbackTests(TestCase):
         wallet.save(update_fields=["balance", "updated"])
         self.assertNotIn(payout.reference, self_payout_references(self.user))
 
-        row = _tx("ALAT-LATE-RETURN", 100,
-                  narration=f"NIP ADVICE {payout.reference}")
+        # The reference sits in a bank-assigned field. Quoted only in the
+        # narration of a delivered payout, it is held for review instead
+        # (NarrationQuotedReferenceTests).
+        row = _tx("ALAT-LATE-RETURN", 100, narration="NIP ADVICE")
+        row["originalTransactionReference"] = payout.reference
         self.assertIsNone(apply_wema_credit(wallet, row, self_refs=[]))
         payout.refresh_from_db()
         self.assertEqual(payout.transaction_status, Transaction.FAILED)
@@ -1856,8 +1859,8 @@ class ReversalLookbackTests(TestCase):
         wallet.balance = Decimal("900")
         wallet.save(update_fields=["balance", "updated"])
 
-        row = _tx("ALAT-LATE-PREFIX", 100,
-                  narration=f"REV-{payout.reference}-BOUNCED")
+        row = _tx("ALAT-LATE-PREFIX", 100, narration="BOUNCED")
+        row["originalTransactionReference"] = f"REV-{payout.reference}-BOUNCED"
         self.assertIsNone(apply_wema_credit(wallet, row, self_refs=[]))
 
         payout.refresh_from_db()
@@ -1870,3 +1873,51 @@ class ReversalLookbackTests(TestCase):
 
         self._payout("ZTCHANCIENT2", 400)
         self.assertIn("ZTCHANCIENT2", self_payout_references(self.user))
+
+
+class NarrationQuotedReferenceTests(TestCase):
+    """Payout references are printed on every receipt. Someone the customer paid
+    can send the same amount back by hand and quote the reference in the
+    narration. For a payout already delivered, that must not be applied as the
+    bank's reversal: it marked the transfer failed and refunded a fee the bank
+    kept. It is held for an operator instead."""
+
+    PAYOUT_REF = "ZTCHDEADBEEF0077"
+
+    def setUp(self):
+        self.user, _ = make_user("08030000577", "narr@zitch.app", balance="4000")
+        self.wallet = Wallet.objects.get(user=self.user)
+        self.wallet.account_number = "0155500077"
+        self.wallet.account_reference = wema_account_reference(self.user)
+        self.wallet.save(update_fields=["account_number", "account_reference"])
+        self.payout = Transaction.objects.create(
+            user=self.user, service="Transfer to ADA", amount=Decimal("1000"),
+            direction=Transaction.OUT, transaction_status=Transaction.SUCCESS,
+            reference=self.PAYOUT_REF, meta={"bank": "GTBank"})
+
+    def test_narration_only_match_on_a_delivered_payout_is_held(self):
+        row = _tx("ALAT-MANUAL-1", 1000, narration=f"refund {self.PAYOUT_REF}")
+        with patch("utility.alerts.alert"):
+            self.assertIsNone(apply_wema_credit(self.wallet, row, [self.PAYOUT_REF]))
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.transaction_status, Transaction.SUCCESS)
+        marker = self.payout.meta["wema_reversal_quarantine"]
+        self.assertTrue(marker["active"])
+        self.assertEqual(marker["reason"], "narration_reference_on_delivered_payout")
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("4000"))
+
+    def test_reference_in_a_bank_field_still_reverses_a_delivered_payout(self):
+        row = _tx(f"REV-{self.PAYOUT_REF}", 1000, narration="Transfer reversal")
+        self.assertIsNone(apply_wema_credit(self.wallet, row, [self.PAYOUT_REF]))
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.transaction_status, Transaction.FAILED)
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("5000"))
+
+    def test_narration_match_on_a_pending_payout_still_reverses(self):
+        self.payout.transaction_status = Transaction.PENDING
+        self.payout.save(update_fields=["transaction_status"])
+        row = _tx("ALAT-REV-88", 1000, narration=f"REV/{self.PAYOUT_REF}/bounced")
+        self.assertIsNone(apply_wema_credit(self.wallet, row, [self.PAYOUT_REF]))
+        self.payout.refresh_from_db()
+        self.assertEqual(self.payout.transaction_status, Transaction.FAILED)
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("5000"))
