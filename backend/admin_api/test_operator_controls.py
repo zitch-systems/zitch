@@ -7,6 +7,7 @@ caps, velocity, the ledger — treats that balance as legitimate, because it is.
 """
 import base64
 import json
+import re
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -153,6 +154,17 @@ class MfaEnrolmentTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertFalse(OperatorTotp.objects.filter(user=self.op).exists())
 
+    @override_settings(OPS_REQUIRE_MFA=True)
+    def test_a_required_role_may_drop_its_authenticator_for_the_emailed_code(self):
+        secret = self._post("mfa/enroll").json()["secret"]
+        self._post("mfa/confirm", {"code": code_for(secret, current_step())})
+        res = self._post("mfa/disable", {"code": code_for(secret, current_step() + 1)})
+        self.assertEqual(res.status_code, 200, res.content)
+        body = self._post("mfa/status").json()
+        self.assertFalse(body["enrolled"])
+        self.assertTrue(body["required"])
+        self.assertTrue(body["email_code"])
+
     def test_the_secret_is_never_re_displayed(self):
         secret = self._post("mfa/enroll").json()["secret"]
         self._post("mfa/confirm", {"code": code_for(secret, current_step())})
@@ -216,14 +228,47 @@ class MfaLoginTests(TestCase):
         res = self._login("/api/admin/login", {"username": "bola", "password": "Ops-passw0rd!"})
         self.assertEqual(res.status_code, 200)
 
-    @override_settings(OPS_REQUIRE_MFA=True)
-    def test_require_mfa_blocks_an_unenrolled_money_role_with_an_actionable_message(self):
+    @override_settings(OPS_REQUIRE_MFA=True, OPS_LOGIN_EMAIL_CODE=False)
+    def test_require_mfa_emails_a_code_to_a_money_role_without_an_authenticator(self):
+        # The emailed code counts as the required factor, even with emailed codes
+        # switched off for everyone else, so turning the flag on locks nobody out.
+        with patch("utility.providers.send_email",
+                   return_value={"success": True, "raw": {"id": "email-1"}}) as send:
+            res = self._login("/api/admin/login",
+                              {"username": "bola", "password": "Ops-passw0rd!"})
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.json()["code"], "email_code_required")
+        self.assertNotIn("token", res.json())
+        self.assertEqual(send.call_args.args[0], "bola@zitch.ng")
+        code = re.search(r"\b(\d{6})\b", send.call_args.args[1]).group(1)
+
+        res = self._login("/api/ops/login/", {"identifier": "bola",
+                                              "password": "Ops-passw0rd!", "code": code})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertTrue(res.json()["token"])
+
+    @override_settings(OPS_REQUIRE_MFA=True, OPS_LOGIN_EMAIL_CODE=False)
+    def test_require_mfa_refuses_a_money_role_with_no_email_and_no_authenticator(self):
+        User.objects.filter(username="bola").update(email="")
         res = self._login("/api/admin/login", {"username": "bola", "password": "Ops-passw0rd!"})
         self.assertEqual(res.status_code, 403)
-        self.assertEqual(res.json()["code"], "mfa_enrolment_required")
-        self.assertIn("enrol", res.json()["message"])
+        self.assertEqual(res.json()["code"], "email_code_unavailable")
+        self.assertNotIn("token", res.json())
 
-    @override_settings(OPS_REQUIRE_MFA=True)
+    @override_settings(OPS_REQUIRE_MFA=True, OPS_LOGIN_EMAIL_CODE=False)
+    def test_require_mfa_still_asks_an_enrolled_operator_for_the_authenticator(self):
+        secret = self._enrol()
+        with patch("utility.providers.send_email") as send:
+            res = self._login("/api/admin/login",
+                              {"username": "bola", "password": "Ops-passw0rd!"})
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.json()["code"], "mfa_required")
+        send.assert_not_called()
+        res = self._login("/api/admin/login", {"username": "bola", "password": "Ops-passw0rd!",
+                                               "code": code_for(secret, current_step())})
+        self.assertEqual(res.status_code, 200)
+
+    @override_settings(OPS_REQUIRE_MFA=True, OPS_LOGIN_EMAIL_CODE=False)
     def test_require_mfa_does_not_block_a_read_only_operator(self):
         # A read-only account can move nothing; forcing enrolment on it buys nothing and
         # gives people a reason to resent the control.

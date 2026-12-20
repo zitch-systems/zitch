@@ -2306,10 +2306,11 @@ def mfa_status(request):
     from accounts.models import OperatorTotp
 
     row = OperatorTotp.objects.filter(user=request.staff).first()
-    email_code = _email_code_enabled() and not (row and row.confirmed)
+    required = _mfa_required_for(request.staff)
+    email_code = (_email_code_enabled() or required) and not (row and row.confirmed)
     return ok(enrolled=bool(row and row.confirmed),
               pending=bool(row and not row.confirmed),
-              required=_mfa_required_for(request.staff),
+              required=required,
               email_code=email_code,
               email_to=_masked_email(request.staff.email) if email_code else "")
 
@@ -2388,9 +2389,8 @@ def mfa_disable(request):
     from accounts.models import OperatorTotp
     from accounts.totp import verify
 
-    if _mfa_required_for(request.staff):
-        return fail("Two-factor authentication is required for your role.",
-                    status=403, code="mfa_required")
+    # Allowed even where OPS_REQUIRE_MFA covers the role: without the app, sign-in
+    # falls back to the emailed code, so the account still has a second factor.
     row = OperatorTotp.objects.filter(user=request.staff, confirmed=True).first()
     if row is None:
         return ok(success=True, message="Two-factor authentication was not enabled.")
@@ -2404,13 +2404,13 @@ def mfa_disable(request):
 
 
 def _mfa_required_for(user) -> bool:
-    """Whether this operator MUST have a second factor.
+    """Whether this operator MUST pass a second factor at every sign-in.
 
-    `OPS_REQUIRE_MFA` is off by default on purpose: switching it on before operators
-    have enrolled would lock every one of them out of the portal at once, including
-    whoever would have to fix it. With it on, only money- or settings-capable roles are
-    required — a read-only account cannot move anything, and forcing enrolment on it
-    buys nothing while giving people a reason to resent the control.
+    With `OPS_REQUIRE_MFA` on, money- or settings-capable roles always need one:
+    their authenticator code if they have set one up, otherwise a code emailed to
+    the address on their account, even when `OPS_LOGIN_EMAIL_CODE` is switched off.
+    So turning it on never locks out an operator who has not set up an
+    authenticator. A read-only account can move nothing, so it is not covered.
     """
     from django.conf import settings
 
@@ -2545,24 +2545,20 @@ def _email_code_error(user, code):
 def _mfa_login_error(user, code):
     """None when the operator may sign in; a failure response otherwise.
 
-    Two distinct outcomes, and conflating them is how an MFA rollout locks people out:
-
-    * A CONFIRMED factor is always demanded. `mfa_required` tells the client to prompt
-      for a code rather than showing "wrong password" for a correct one.
-    * `OPS_REQUIRE_MFA` additionally refuses a money-capable operator who has NOT
-      enrolled — but with a message that says to enrol, not that the credentials were
-      wrong.
+    * An operator with a CONFIRMED authenticator always needs its code.
+      `mfa_required` tells the client to prompt for it rather than showing
+      "wrong password" for a correct one.
+    * Anyone else gets a code emailed to them when `OPS_LOGIN_EMAIL_CODE` is on,
+      or when `OPS_REQUIRE_MFA` covers their role. The emailed code is a second
+      factor in its own right, so requiring one never locks out an operator who
+      has not set up an authenticator.
     """
     from accounts.models import OperatorTotp
     from accounts.totp import verify
 
     row = OperatorTotp.objects.select_for_update().filter(user=user, confirmed=True).first()
     if row is None:
-        if _mfa_required_for(user):
-            return fail("Two-factor authentication is required for your role. Ask a super "
-                        "admin to reset your access so you can enrol.",
-                        status=403, code="mfa_enrolment_required")
-        if _email_code_enabled():
+        if _email_code_enabled() or _mfa_required_for(user):
             return _email_code_error(user, code)
         return None
     if not code:

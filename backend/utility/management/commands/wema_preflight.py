@@ -481,19 +481,16 @@ class Command(BaseCommand):
                  "(customer not charged). Ask Wema for the enum")))
 
         self.stdout.write("")
-        # Operator-portal insider controls. SOFT, deliberately: OPS_REQUIRE_MFA is
-        # off by default because switching it on before operators have enrolled locks
-        # every one of them out at once, including whoever would fix it (see
-        # admin_api.views._mfa_required_for). Hard-gating that would make go-live
-        # depend on an action that can only safely follow enrolment. They are still
+        # Operator-portal insider controls. SOFT, deliberately: they are settings an
+        # operator chooses, not configuration a deploy can get wrong. They are still
         # reported, because at go-live the portal can move real customer money and
         # neither control is on by default — and --strict turns these into failures.
         require_mfa = bool(getattr(settings, "OPS_REQUIRE_MFA", False))
         checks.append((
             False, "Operator MFA", PASS if require_mfa else WARN,
             "required for money-capable roles" if require_mfa
-            else ("OPS_REQUIRE_MFA is off — a stolen operator password alone reaches "
-                  "manual credits and settings; enrol operators, then turn it on")))
+            else ("OPS_REQUIRE_MFA is off — switching off OPS_LOGIN_EMAIL_CODE would let "
+                  "a stolen operator password alone reach manual credits and settings")))
         # The same fallback the securityInfo check refuses at go-live, applied to
         # operator TOTP seeds — and with a worse failure. Unset, every enrolled
         # operator's MFA secret is encrypted under DJANGO_SECRET_KEY, so that key

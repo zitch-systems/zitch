@@ -59,13 +59,15 @@ bypass an enrolled factor, including on `/admin/diagnostics/`.
 ### `OPS_REQUIRE_MFA`
 
 Default `false`. With it on, operators in **money- or settings-capable roles**
-(`super_admin`, `finance`) cannot sign in without an enrolled factor; `support` and
-`read_only` are unaffected, because a read-only account can move nothing and forcing
-enrolment on it buys nothing.
+(`super_admin`, `finance`) cannot sign in without passing a second factor: their
+authenticator code if they set one up, otherwise a 6-digit code emailed to the address
+on their account. The emailed code applies to these roles even if
+`OPS_LOGIN_EMAIL_CODE` is switched off. `support` and `read_only` follow
+`OPS_LOGIN_EMAIL_CODE` alone, because a read-only account can move nothing.
 
-It is off by default because switching it on before anyone has enrolled locks out every
-operator at once, **including whoever would have to fix it**. The order is: enrol, then
-flip the flag.
+Because the emailed code counts, turning the flag on does not lock out an operator who
+has not set up an authenticator. An operator in these roles with no email address on
+their account cannot sign in until a super admin adds one.
 
 An operator who has enrolled is always challenged regardless of the flag.
 

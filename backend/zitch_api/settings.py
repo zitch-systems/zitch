@@ -616,11 +616,11 @@ RISK_NEW_DEVICE_FACE_THRESHOLD = Decimal(
 # switch, suspended on the same day.
 NEW_DEVICE_SIGNIN_FACE_CHECK = os.environ.get(
     "NEW_DEVICE_SIGNIN_FACE_CHECK", "0").strip().lower() in ("1", "true", "yes", "on")
-# Operator second factor (TOTP). OFF by default: switching it on before operators have
-# enrolled locks every one of them out of the portal at once, including whoever would
-# have to fix it. With it on, only money-/settings-capable roles are required — see
-# admin_api.views._mfa_required_for. An operator who HAS enrolled is always challenged
-# regardless of this flag.
+# Operator second factor, required. With it on, money-/settings-capable roles must pass
+# one at every sign-in: their authenticator code, or else a code emailed to them (even
+# with OPS_LOGIN_EMAIL_CODE off), so it locks out nobody who has not set up an
+# authenticator. See admin_api.views._mfa_required_for. An operator who HAS set up an
+# authenticator is always asked for it regardless of this flag.
 OPS_REQUIRE_MFA = env_bool("OPS_REQUIRE_MFA", False)
 # Operator sign-in code by email (accounts.OperatorLoginCode): after a correct
 # password, the operator console, the admin API and the Django admin email a

@@ -1,5 +1,6 @@
 """The Django admin and diagnostics must not bypass an enrolled operator factor."""
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import patch
@@ -140,10 +141,18 @@ class DjangoAdminMfaTests(TestCase):
         self.assertEqual(self.client.session["_auth_user_id"], str(other.pk))
         self.assertEqual(self.client.get("/admin/").status_code, 200)
 
-    @override_settings(OPS_REQUIRE_MFA=True)
-    def test_required_but_unenrolled_money_operator_is_denied(self):
-        self.assertContains(self.login(), "Two-factor authentication is required for your role")
+    @override_settings(OPS_REQUIRE_MFA=True, OPS_LOGIN_EMAIL_CODE=False)
+    def test_required_but_unenrolled_money_operator_signs_in_with_the_emailed_code(self):
+        with patch("utility.providers.send_email",
+                   return_value={"success": True, "raw": {"id": "email-1"}}) as send:
+            self.assertContains(self.login(), "We emailed a 6-digit sign-in code")
         self.assert_no_session()
+        code = re.search(r"\b(\d{6})\b", send.call_args.args[1]).group(1)
+        self.assertEqual(self.login(code).status_code, 302)
+        self.assertEqual(self.client.get("/admin/").status_code, 200)
+
+    @override_settings(OPS_REQUIRE_MFA=True, OPS_LOGIN_EMAIL_CODE=False)
+    def test_required_role_session_without_a_second_factor_is_signed_out(self):
         self.client.force_login(self.user)
         self.assertEqual(self.client.get("/admin/").status_code, 302)
 

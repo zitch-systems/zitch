@@ -113,13 +113,14 @@ class ZitchAdminSite(AdminSite):
 
         factor = OperatorTotp.objects.filter(user=request.user, confirmed=True).first()
         proof = request.session.get(SESSION_PROOF_KEY)
-        if factor is None and _mfa_required_for(request.user):
-            return False
         from admin_api.views import _email_code_enabled
 
-        # With emailed sign-in codes on, every session must come from a sign-in
-        # that passed a second factor; a session from before that is signed out.
-        if factor is not None or proof is not None or _email_code_enabled():
+        # With emailed sign-in codes on, or a second factor required for this
+        # role, every session must come from a sign-in that passed one (the
+        # authenticator or the emailed code); a session from before that is
+        # signed out.
+        if (factor is not None or proof is not None or _email_code_enabled()
+                or _mfa_required_for(request.user)):
             expected = _factor_proof(request.user, factor)
             return bool(expected and isinstance(proof, str) and hmac.compare_digest(proof, expected))
         # Preserve existing unenrolled sessions only while the staged rollout
