@@ -1211,9 +1211,11 @@ class FullJourneyE2ETests(TestCase):
         self.assertFalse(user_obj.address_verified)
         self.assertEqual(user_obj.tier, 2)
         self.assertEqual(wallet.bank_tier, 2)
+        # Tier 2 allows up to ₦1m daily, while the separate ₦200k per-transfer
+        # ceiling still rejects a larger individual payment.
         self.assertEqual(self.post("/api/transfer/send/", access_token=tok, identifier=R,
-                                   amount="150000", transaction_pin="246810",
-                                   idempotency_key="journey-p2p-bank-tier-blocked")[0], 403)
+                                   amount="200001", transaction_pin="246810",
+                                   idempotency_key="journey-p2p-tier-transaction-blocked")[0], 403)
         # An independent account-tier read may update the bank's spending cap;
         # its uncorrelated address status must never grant our local Tier 3.
         from wallet.services import sync_bank_tier
