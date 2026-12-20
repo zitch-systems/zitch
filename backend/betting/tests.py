@@ -197,3 +197,31 @@ class BettingTests(TestCase):
         self.assertEqual(retry.status_code, 200)
         self.assertTrue(retry_body["duplicate"])
         self.assertEqual(retry_body["reference"], first_body["reference"])
+
+    def test_a_platform_the_bank_cannot_fund_is_hidden_and_refused_before_any_debit(self):
+        from wallet.models import Transaction
+
+        BettingPlatform.objects.create(code="sportybet", name="SportyBet", color="#E41827",
+                                       service_id="sportybet-betting")
+        _, listing = self.post("/api/betting/list/", {})
+        self.assertEqual([p["code"] for p in listing["platforms"]], ["bet9ja"])
+        res, body = self.post("/api/betting/fund/", {
+            "access_token": self.token, "platform": "sportybet", "user_id": "ZB12345",
+            "amount": "2000", "transaction_pin": "1234",
+        })
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(body.get("code"), "product_unavailable")
+        self.assertEqual(self.balance(), Decimal("10000"))
+        self.assertFalse(Transaction.objects.filter(user=self.user, service__startswith="Betting").exists())
+
+    def test_a_seeded_bare_service_id_still_reaches_the_bank(self):
+        # seed_plans used to store the bare code; the bank needs "<code>-betting".
+        BettingPlatform.objects.filter(code="bet9ja").update(service_id="bet9ja")
+        _, listing = self.post("/api/betting/list/", {})
+        self.assertEqual([p["code"] for p in listing["platforms"]], ["bet9ja"])
+        res, body = self.post("/api/betting/fund/", {
+            "access_token": self.token, "platform": "bet9ja", "user_id": "ZB12345",
+            "amount": "2000", "transaction_pin": "1234",
+        })
+        self.assertEqual(res.status_code, 200, body)
+        self.assertEqual(self.balance(), Decimal("8000"))

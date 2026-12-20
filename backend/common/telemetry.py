@@ -5,21 +5,34 @@ The bank's server-to-server callbacks authenticate with a token in the URL path
 request URL on every event, so an exception inside a callback would copy that
 token into the error tracker, where everyone with access can read it. These
 hooks replace the path segment before an event leaves the process.
+
+The customer's one-time WhatsApp links carry their credential the same way
+(/wa/approve|verify|face/<token>, /scan/<token>, and the short /a/<code> and
+/s/<code> links). gunicorn.conf.py already drops it from the access log, but
+Django's own "Service Unavailable: <path>" line went through here untouched, so
+a verify page answering 503 printed the customer's live link in the log stream.
 """
 import re
 
 _FILTERED = "[Filtered]"
-# Every callback whose last path segment is a credential (or, for the face
-# callback, a live session state that should not be browsable either).
+# Every path whose last segment is a credential (or, for the face callback, a
+# live session state that should not be browsable either). Keep in step with
+# _CREDENTIAL_PATH in gunicorn.conf.py; common/test_telemetry.py checks both.
 _CALLBACK_SEGMENT = re.compile(
-    r"(/webhooks/wema/(?:account|authorize|transaction|notification|address|face)/)[^/?#\s]+"
+    r"(/webhooks/wema/(?:account|authorize|transaction|notification|address|face)/"
+    r"|/wa/(?:approve|verify|face)/|/scan/)[^/?#\s]+"
 )
+# /a/ and /s/ are too short to match anywhere in a path ("/api/s/keep" is a real
+# route), so they count only where a path starts: the start of the text, after
+# whitespace (a log line), or straight after the host of a full URL.
+_SHORT_LINK = re.compile(r"((?:^|(?<=\s)|https?://[^/\s]+)/[as]/)[^/?#\s]+")
 
 
 def scrub_text(value):
-    if not isinstance(value, str) or "/webhooks/wema/" not in value:
+    if not isinstance(value, str) or "/" not in value:
         return value
-    return _CALLBACK_SEGMENT.sub(r"\g<1>" + _FILTERED, value)
+    value = _CALLBACK_SEGMENT.sub(r"\g<1>" + _FILTERED, value)
+    return _SHORT_LINK.sub(r"\g<1>" + _FILTERED, value)
 
 
 def _scrub_breadcrumbs(event):

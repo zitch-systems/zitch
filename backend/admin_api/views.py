@@ -37,6 +37,10 @@ PERMS_MATRIX = [
 ]
 
 # Known runtime settings + human descriptions (merged with live SystemSetting rows).
+# Only settings some code reads. Four more (wa_pin_max_attempts,
+# fx_quote_ttl_seconds, cny_settlement_enabled, broadcast_marketing_optin_only)
+# were listed and writable, but nothing consumed them, so a change was audited
+# and had no effect.
 SETTING_DEFS = [
     # "false" because that is what the runtime actually reads: every consumer calls
     # SystemSetting.get_bool("ai_enabled_global", False). Advertising "true" here
@@ -46,22 +50,15 @@ SETTING_DEFS = [
     ("ai_enabled_global", "false", "Master switch for the WhatsApp AI intent layer. Off ⇒ channel is fully menu-driven."),
     ("wa_reauth_idle_minutes", "15", "Minutes of silence before WhatsApp re-confirms identity (biometric in the app, or PIN) before revealing balance or account details. 0 disables."),
     ("fx_margin_bps", "0", "Margin (basis points) added over the provider rate on every conversion quote."),
-    ("fx_quote_ttl_seconds", "60", "How long a conversion quote stays valid. Expired quotes are never settled."),
-    ("wa_pin_max_attempts", "1", "Wrong-PIN attempts before a WhatsApp flow is cancelled."),
-    ("cny_settlement_enabled", "false", "CNY corridor — quote/display only until a settlement partner is live."),
-    ("broadcast_marketing_optin_only", "true", "Marketing templates only reach users with marketing_opt_in = true."),
 ]
 
 # Type + range constraints per setting key. A runtime setting drives money math
-# (fx_margin_bps) and security behaviour (wa_pin_max_attempts, the AI kill
+# (fx_margin_bps) and security behaviour (the re-auth window, the AI kill
 # switch), so an operator can't write a value the consumers can't parse — a
-# non-numeric fx_margin_bps would raise mid-quote, and an absurd
-# wa_pin_max_attempts would neuter the WhatsApp PIN throttle.
-_BOOL_SETTINGS = {"ai_enabled_global", "cny_settlement_enabled", "broadcast_marketing_optin_only"}
+# non-numeric fx_margin_bps would raise mid-quote.
+_BOOL_SETTINGS = {"ai_enabled_global"}
 _INT_SETTINGS = {
     "fx_margin_bps": (0, 1000),          # ≤10% margin
-    "fx_quote_ttl_seconds": (5, 3600),   # 5s – 1h quote validity
-    "wa_pin_max_attempts": (1, 10),      # keep the throttle meaningful
     "wa_reauth_idle_minutes": (0, 1440),  # 0 = off, up to a day
 }
 
@@ -325,20 +322,19 @@ _WEBHOOK_SOURCES = {"whatsapp": "Meta WA", "mono": "Mono"}
 
 
 def _webhook_rows(limit=40) -> list:
-    """Inbound-callback history from the audit trail (webhook.* entries are
-    only written after signature verification, hence sig=verified)."""
-    from whatsapp.models import AuditLog
+    """Inbound-callback history from WebhookEvent, the table every callback is
+    recorded in, refused ones included. Nothing writes "webhook.*" audit rows,
+    so reading those gave an empty list with a hard-coded "verified" label."""
+    from whatsapp.models import WebhookEvent
 
     rows = []
-    for a in AuditLog.objects.filter(action__startswith="webhook.")[:limit]:
-        src_key = a.action.split(".", 1)[1] if "." in a.action else a.action
-        note = ""
-        if isinstance(a.after, dict) and a.after:
-            note = " · ".join(f"{k}: {v}" for k, v in list(a.after.items())[:3])
+    for w in WebhookEvent.objects.order_by("-created")[:limit]:
+        src_key = w.source.split(".", 1)[0]
         rows.append({
-            "src": _WEBHOOK_SOURCES.get(src_key, src_key.replace("_", " ").title()),
-            "event": a.action, "ref": a.target, "sig": "verified",
-            "code": 200, "time": _ms(a.created), "note": note,
+            "src": _WEBHOOK_SOURCES.get(src_key, w.source.replace("_", " ").replace(".", " · ").title()),
+            "event": w.action or w.outcome, "ref": w.reference,
+            "sig": "verified" if w.verified else w.outcome,
+            "code": w.http_status, "time": _ms(w.created), "note": w.source,
         })
     return rows
 
@@ -436,6 +432,8 @@ def login(request):
     # endpoint would confirm which identifiers are real operator accounts.
     mfa_error = _mfa_login_error(user, text_field(data, "code") or text_field(data, "mfa_code"))
     if mfa_error is not None:
+        if getattr(mfa_error, "mfa_pending", False):
+            return mfa_error  # a sign-in code was emailed; not a failed attempt
         note_login_failure("admin", ident)
         note_operator_login_failure(user)
         record_audit("admin.login_mfa_failed", target=mask_pii(ident), actor_type="system")
@@ -947,10 +945,18 @@ def loan_remind(request):
     link = WhatsAppLink.objects.filter(user=loan.user, status=WhatsAppLink.ACTIVE).first()
     if link is None:
         return fail("Borrower has no linked WhatsApp", status=409)
-    wa_send(link.wa_msisdn,
-            f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
-            f"({loan.reference}) has ₦{loan.outstanding:,.2f} outstanding, due {timezone.localtime(loan.due_date):%b %d}. "
-            "Open the app to repay.")
+    if loan.status != Loan.ACTIVE:
+        return fail("This loan is already repaid.", status=409)
+    result = wa_send(link.wa_msisdn,
+                     f"Hi {loan.user.first_name or 'there'}, a reminder from Zitch: your loan "
+                     f"({loan.reference}) has ₦{loan.outstanding:,.2f} outstanding, due {timezone.localtime(loan.due_date):%b %d}. "
+                     "Open the app to repay.")
+    # A refused send (outside WhatsApp's 24-hour window) comes back as a result,
+    # not an exception: report it rather than claiming the reminder went.
+    if not (isinstance(result, dict) and result.get("success")):
+        message = (result or {}).get("message") if isinstance(result, dict) else ""
+        return fail(message or "WhatsApp did not deliver the reminder. The borrower may not have "
+                    "messaged Zitch in the last 24 hours.", status=502, code="reminder_not_sent")
     audit(request, "loan.reminder", target=ref)
     return ok(success=True, ref=ref)
 
@@ -1014,7 +1020,7 @@ def wa_reply(request):
     text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")
-    result = wa_send(msisdn, text)
+    result = wa_send(msisdn, text, agent=True)
     if not result.get("success"):
         return fail(result.get("message", "WhatsApp delivery failed"), status=502)
     audit(request, "conversation.agent_reply", target=msisdn, after={"chars": len(text)})
@@ -2273,7 +2279,10 @@ def approvals_decide(request):
                          note=note)
     except ApprovalError as exc:
         return fail(str(exc), status=409, code="approval_conflict")
-    return ok(success=True, id=decided.pk, status=decided.status, result=decided.result)
+    # Same filter as the list: the stored result can carry more than a screen
+    # should show.
+    return ok(success=True, id=decided.pk, status=decided.status,
+              result=_approval_result_for_portal(decided.result))
 
 
 # --------------------------------------------------------------------------- #
@@ -2285,9 +2294,12 @@ def mfa_status(request):
     from accounts.models import OperatorTotp
 
     row = OperatorTotp.objects.filter(user=request.staff).first()
+    email_code = _email_code_enabled() and not (row and row.confirmed)
     return ok(enrolled=bool(row and row.confirmed),
               pending=bool(row and not row.confirmed),
-              required=_mfa_required_for(request.staff))
+              required=_mfa_required_for(request.staff),
+              email_code=email_code,
+              email_to=_masked_email(request.staff.email) if email_code else "")
 
 
 @ratelimit("ops_mfa_enroll", limit=10, window=300)
@@ -2397,6 +2409,126 @@ def _mfa_required_for(user) -> bool:
     return staff_role(user) in ("super_admin", "finance")
 
 
+def _email_code_enabled() -> bool:
+    """Whether operator sign-in needs a code emailed to the operator (settings)."""
+    from django.conf import settings
+
+    return bool(getattr(settings, "OPS_LOGIN_EMAIL_CODE", False))
+
+
+def _masked_email(address: str) -> str:
+    local, _, domain = (address or "").partition("@")
+    return f"{local[:1]}•••@{domain}" if local and domain else "your email"
+
+
+def _login_code_email(code: str) -> tuple[str, str, str]:
+    """Subject, text and HTML for an operator sign-in code."""
+    from django.utils.html import escape
+
+    subject = f"{code} is your Zitch console sign-in code"
+    text = (f"Your Zitch console sign-in code is {code}.\n\n"
+            "It works once and expires in 10 minutes.\n\n"
+            "If you did not just sign in to the Zitch operator console, someone has your "
+            "password: change it now and tell a super admin.")
+    html = (
+        '<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;'
+        'padding:24px;color:#02344A">'
+        '<p style="font-size:13px;letter-spacing:.12em;font-weight:700;margin:0 0 16px">ZITCH ADMIN</p>'
+        '<p style="margin:0 0 8px">Your console sign-in code is</p>'
+        f'<p style="font-size:32px;font-weight:700;letter-spacing:.3em;margin:0 0 16px">{escape(code)}</p>'
+        '<p style="margin:0 0 16px;color:#4A6670">It works once and expires in 10 minutes.</p>'
+        '<p style="margin:0;color:#4A6670;font-size:13px">If you did not just sign in to the Zitch '
+        'operator console, someone has your password: change it now and tell a super admin.</p>'
+        '</div>')
+    return subject, text, html
+
+
+def _email_code_error(user, code):
+    """The emailed sign-in code: None once a correct code is given, else a reply.
+
+    Runs only after a correct password on a staff account (all three sign-in
+    forms check those first), so nobody without the password can make Zitch
+    email an operator. Without a code it emails one and answers 401
+    ``email_code_required`` (with ``mfa_pending`` set on the response, so the
+    caller does not count it as a failed sign-in). A repeat within a minute
+    reuses the code already sent. Wrong codes count against the code (five
+    allowed) and against the account, like a wrong password.
+    """
+    import secrets as _secrets
+    from datetime import timedelta as _td
+
+    from django.conf import settings
+
+    from accounts.models import OTP, OperatorLoginCode
+    from utility.providers import send_email
+    from whatsapp.ops import record_audit
+
+    address = (user.email or "").strip()
+    if "@" not in address:
+        return fail("Sign-in codes go to the email address on your account, and yours has "
+                    "none. Ask a super admin to add one.", status=403,
+                    code="email_code_unavailable")
+    masked = _masked_email(address)
+    now = timezone.now()
+    latest = (OperatorLoginCode.objects.select_for_update()
+              .filter(user=user, used=False).order_by("-created", "-pk").first())
+    live = (latest is not None and not latest.is_expired
+            and latest.attempts < OperatorLoginCode.MAX_ATTEMPTS)
+    code = (code or "").strip()
+    if code:
+        if not live:
+            return fail("That code has expired. Sign in again to get a new one.", status=401,
+                        code="email_code_expired")
+        if not latest.matches(code):
+            latest.attempts += 1
+            latest.save(update_fields=["attempts"])
+            if latest.attempts >= OperatorLoginCode.MAX_ATTEMPTS:
+                return fail("That code is not right, and it has now been cancelled. Sign in "
+                            "again to get a new one.", status=401, code="email_code_expired")
+            return fail(f"That code is not right. Check the latest email sent to {masked}.",
+                        status=401, code="email_code_invalid", sent_to=masked)
+        latest.used = True
+        latest.save(update_fields=["used"])
+        return None
+
+    def sent():
+        response = fail(f"We emailed a 6-digit sign-in code to {masked}. Enter it to finish "
+                        "signing in.", status=401, code="email_code_required", sent_to=masked)
+        response.mfa_pending = True
+        return response
+
+    if live and (now - latest.created).total_seconds() < OperatorLoginCode.RESEND_AFTER_SECONDS:
+        return sent()
+    recent = OperatorLoginCode.objects.filter(user=user, created__gte=now - _td(hours=1)).count()
+    if recent >= OperatorLoginCode.MAX_PER_HOUR:
+        return fail("Too many sign-in codes have been sent to this account. Try again in an "
+                    "hour.", status=429, code="email_code_limit")
+    raw = f"{_secrets.randbelow(10 ** 6):06d}"
+    subject, text, html = _login_code_email(raw)
+    try:
+        result = send_email(address, subject, text, html=html, timeout=10)
+    except Exception:  # noqa: BLE001 — provider text never reaches the reply
+        log.exception("ops_login_code_email_failed user=%s", user.pk)
+        result = {"success": False}
+    if result.get("mock"):
+        if not settings.DEBUG:
+            log.error("ops_login_code_email_unconfigured user=%s", user.pk)
+            return fail("Sign-in codes cannot be emailed right now because email is not set "
+                        "up. Ask an engineer to check it.", status=503,
+                        code="email_code_unavailable")
+        # Local development without an email key: the code goes to the console log.
+        log.warning("ops_login_code_dev user=%s code=%s (DEBUG only; email not configured)",
+                    user.pk, raw)
+    elif not result.get("success"):
+        log.warning("ops_login_code_email_failed user=%s", user.pk)
+        return fail("We could not email your sign-in code. Try again in a minute.", status=503,
+                    code="email_code_unavailable")
+    OperatorLoginCode.objects.filter(user=user, used=False).update(used=True)
+    OperatorLoginCode.objects.create(user=user, code_hash=OTP.hash_code(raw))
+    record_audit("ops.login_code_sent", actor=user, target=user.username)
+    return sent()
+
+
 @transaction.atomic
 def _mfa_login_error(user, code):
     """None when the operator may sign in; a failure response otherwise.
@@ -2418,6 +2550,8 @@ def _mfa_login_error(user, code):
             return fail("Two-factor authentication is required for your role. Ask a super "
                         "admin to reset your access so you can enrol.",
                         status=403, code="mfa_enrolment_required")
+        if _email_code_enabled():
+            return _email_code_error(user, code)
         return None
     if not code:
         return fail("Enter the code from your authenticator app.", status=401,

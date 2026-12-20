@@ -42,6 +42,7 @@ window.ZAPI = (function () {
     if (!res.ok) {
       const error = new Error(data.message || ('Request failed (' + res.status + ')'));
       error.code = data.code;
+      error.status = res.status;
       throw error;
     }
     return data;
@@ -130,7 +131,10 @@ window.ZAPI = (function () {
     aiConfig: async () => {
       // Settings-capability only, and it may legitimately 403 for a support
       // operator viewing the AI page — that must not blank the whole view.
-      try { D.AI_CFG = await call('ai-config'); } catch (e) { D.AI_CFG = { denied: true, message: e.message }; }
+      // Only a 403 means "not your role"; anything else is a failed load and is
+      // shown as one rather than as a permissions message.
+      try { D.AI_CFG = await call('ai-config'); }
+      catch (e) { D.AI_CFG = e.status === 403 ? { denied: true, message: e.message } : { failed: true, message: e.message }; }
     },
     djangoAdmin: async () => {
       try { D.DJANGO_ADMIN = await call('django-admin'); }
@@ -164,7 +168,7 @@ window.ZAPI = (function () {
     reconEvidence: (customer, days) => call('recon/evidence', { customer, days }),
     fxMargin: (bps) => call('fx-margin', { bps }),
     fxCorridor: (currency, enabled) => call('fx-corridor', { currency, enabled }),
-    cardAction: (card_id) => call('card-action', { card_id }),
+    cardAction: (card_id, status) => call('card-action', { card_id, status }),
     loanRemind: (reference) => call('loan-remind', { reference }),
     runMaturities: () => call('run-maturities'),
     runRecon: () => call('run-recon'),

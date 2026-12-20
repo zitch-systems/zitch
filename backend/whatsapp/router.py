@@ -400,7 +400,7 @@ def capture_replies(fn, *args) -> list:
     return sink
 
 
-def reply(msisdn: str, text: str) -> dict:
+def reply(msisdn: str, text: str, *, agent: bool = False) -> dict:
     """Send a message and record it (the OUT audit row; never contains a PIN).
 
     A failed Graph call does not raise - reply() always returns normally, so the
@@ -413,7 +413,7 @@ def reply(msisdn: str, text: str) -> dict:
         sink.append(text)
         return {"success": True, "captured": True}
     result = send_text(msisdn, text)
-    _log_out(msisdn, text, result)
+    _log_out(msisdn, text, result, agent=agent)
     return result
 
 
@@ -438,7 +438,7 @@ def reply_template(msisdn: str, template_name: str, params: list | None = None,
     return result
 
 
-def _log_out(msisdn: str, text: str, result: dict | None) -> None:
+def _log_out(msisdn: str, text: str, result: dict | None, *, agent: bool = False) -> None:
     """The OUT audit row, recording whether Meta ACCEPTED the send.
 
     Shared by every sender, because the ones that fall back had the same gap
@@ -454,7 +454,8 @@ def _log_out(msisdn: str, text: str, result: dict | None) -> None:
     ok = bool((result or {}).get("success"))
     error = "" if ok else str((result or {}).get("error_code") or "send_failed")[:64]
     WaMessageLog.objects.create(msisdn=msisdn, direction=WaMessageLog.OUT,
-                                text=redact_outbound_log(text), processing_error=error)
+                                text=redact_outbound_log(text), processing_error=error,
+                                sent_by_agent=agent)
 
 
 # Paths whose last segment is a capability: approve a payment (/a, /wa/approve),

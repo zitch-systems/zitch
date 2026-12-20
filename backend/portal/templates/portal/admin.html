@@ -193,12 +193,36 @@
 a.side-link{text-decoration:none;}
 .side-link:focus-visible,.btn:focus-visible,.icon-btn:focus-visible,.chip:focus-visible,.convo:focus-visible{outline:2px solid var(--teal);outline-offset:2px;}
 .icon-btn:disabled{opacity:.45;cursor:default;}
-.nav-toggle,.side-scrim{display:none;}
+.nav-toggle,.side-scrim,.side-edge{display:none;}
+/* Narrow window, icon rail (721–1080px): the rail opens to full width while the
+   mouse is over it, laid over the page rather than pushing it (the negative
+   margin keeps its place in the layout at 64px). A short delay stops a pass of
+   the cursor on its way somewhere else from flashing it open. Keyboard focus
+   opens it too. */
+@media (min-width:721px) and (max-width:1080px){
+  .side{z-index:40;transition:width .16s ease,margin .16s ease,box-shadow .16s ease;}
+  .side .side-link{white-space:nowrap;overflow:hidden;}
+  .side:hover,.side:has(:focus-visible){width:236px;margin-right:-172px;box-shadow:10px 0 28px rgba(2,52,74,.28);transition-delay:.12s;}
+  .side:hover .side-brand span,.side:hover .side-link,
+  .side:has(:focus-visible) .side-brand span,.side:has(:focus-visible) .side-link{font-size:inherit;gap:11px;}
+  .side:hover .side-link svg,.side:has(:focus-visible) .side-link svg{margin:0;}
+  .side:hover .side-pill,.side:has(:focus-visible) .side-pill{display:inline-block;}
+}
+/* Narrower still (720px and under) the menu is a drawer. With a mouse, touching
+   the left edge of the window slides it in, and leaving it slides it back. */
+@media (max-width:720px) and (hover:hover) and (pointer:fine){
+  .side-edge{display:block;position:fixed;left:0;top:var(--modebar-h);bottom:0;width:12px;z-index:80;}
+}
 .updated{white-space:nowrap;}
 .env-pill.busy .dot{animation:zpulse 1s ease-in-out infinite;}
 @keyframes zpulse{50%{opacity:.25;}}
 @keyframes zspin{to{transform:rotate(360deg);}}
-.view-loading{display:flex;align-items:center;gap:10px;color:var(--t3);padding:40px 4px;font-size:14px;}
+.view-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--t3);padding:72px 4px;font-size:14px;min-height:40vh;}
+.zloader{flex-shrink:0;}
+.view-loading.boot{min-height:calc(100vh - var(--modebar-h));padding:0;}
+.boot-coil{animation:zboot 1.4s ease-in-out infinite;}
+@keyframes zboot{50%{transform:scale(.88) rotate(-8deg);opacity:.7;}}
+@media (prefers-reduced-motion:reduce){.boot-coil{animation:none;}}
 .spinner{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--teal);animation:zspin .8s linear infinite;}
 .searchbox.busy{border-color:var(--teal);}
 .searchbox input::-webkit-search-cancel-button{cursor:pointer;}
@@ -293,9 +317,11 @@ body.is-demo::after{content:'';position:fixed;inset:0;border:3px solid #F5B32B;
     <a class="mode-opt{% if demo %} is-on{% endif %}" href="/portal/?mode=demo"{% if demo %} aria-current="true"{% endif %}>Demo</a>
   </span>
 </div>
-<div id="root"></div>
+{# Shown until the console script draws the page; React replaces it. #}
+<div id="root"><div class="view-loading boot" role="status"><img class="boot-coil" src="{% static 'portal/assets/brand/zitch-coil-128.png' %}" alt="" width="56" height="56"><span>Loading the console…</span></div></div>
 <script src="{% static 'portal/vendor/react-18.3.1.production.min.js' %}"></script>
 <script src="{% static 'portal/vendor/react-dom-18.3.1.production.min.js' %}"></script>
+<script src="{% static 'portal/vendor/zitch-loader.v1.js' %}"></script>
 {% if demo %}
 {% comment %}
 Design-handoff bundle: renders entirely from its own fixture data.js, with no

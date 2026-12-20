@@ -418,10 +418,27 @@ class AdminApiTests(TestCase):
                             reference="LN-TZ", due_date=due)
         WhatsAppLink.objects.create(user=self.customer, wa_msisdn="2348011112223",
                                     status=WhatsAppLink.ACTIVE)
-        with patch("whatsapp.router.reply") as send:
+        with patch("whatsapp.router.reply", return_value={"success": True}) as send:
             res, _ = self.post("loans/remind", self.finance_token, {"ref": "LN-TZ"})
         self.assertEqual(res.status_code, 200)
         self.assertIn("due Jan 15", send.call_args.args[1])
+
+    def test_loan_remind_reports_a_send_whatsapp_refused(self):
+        from unittest.mock import patch
+        Loan.objects.create(user=self.customer, principal=Decimal("50000"),
+                            interest=Decimal("2250"), tenure_days=30,
+                            reference="LN-W", due_date=timezone.now() + timedelta(days=3))
+        WhatsAppLink.objects.create(user=self.customer, wa_msisdn="2348011112224",
+                                    status=WhatsAppLink.ACTIVE)
+        with patch("whatsapp.router.reply",
+                   return_value={"success": False, "message": "Outside the 24-hour window"}):
+            res, body = self.post("loans/remind", self.finance_token, {"ref": "LN-W"})
+        self.assertEqual(res.status_code, 502)
+        self.assertEqual(body.get("code"), "reminder_not_sent")
+        self.assertFalse(AuditLog.objects.filter(action="loan.reminder", target="LN-W").exists())
+        Loan.objects.filter(reference="LN-W").update(status=Loan.REPAID)
+        res, _ = self.post("loans/remind", self.finance_token, {"ref": "LN-W"})
+        self.assertEqual(res.status_code, 409)
 
     def test_run_maturities_and_recon(self):
         res, body = self.post("ops/maturities", self.finance_token)
@@ -585,14 +602,18 @@ class AdminApiFeatureTests(TestCase):
         self.assertEqual(res.status_code, 404)
 
     def test_bootstrap_webhooks_and_recons_live(self):
-        from whatsapp.models import AuditLog
-        from whatsapp.ops import record_audit
+        from whatsapp.models import WebhookEvent
 
-        record_audit("webhook.mono", actor_type="system", target="MONO|X1",
-                     after={"event": "mono.events"})
+        WebhookEvent.objects.create(source="mono", reference="MONO|X1", verified=True,
+                                    action="mono.events")
+        WebhookEvent.objects.create(source="wema.transaction", reference="W-2", verified=False,
+                                    outcome=WebhookEvent.REJECTED_TOKEN, http_status=401)
         self.post("ops/recon", self.finance_token, {})
         res, body = self.get("bootstrap", self.readonly_token)
-        self.assertTrue(any(w["ref"] == "MONO|X1" and w["src"] == "Mono" for w in body["webhooks"]))
+        self.assertTrue(any(w["ref"] == "MONO|X1" and w["src"] == "Mono" and w["sig"] == "verified"
+                            for w in body["webhooks"]))
+        refused = next(w for w in body["webhooks"] if w["ref"] == "W-2")
+        self.assertEqual((refused["sig"], refused["code"]), ("rejected_token", 401))
         # The console labels a recon row by its cron, and _RECON_RUNS points every
         # surviving VAS action at zitch-reconcile-wema. zitch-reconcile-vtu ran a
         # command that no longer exists.

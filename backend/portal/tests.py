@@ -306,13 +306,13 @@ class MutationTests(PortalTestCase):
         # "frozen" in the portal while live at the issuer is a fraud gap).
         with patch("utility.providers.card_set_status",
                    return_value={"success": False, "message": "issuer down"}) as m:
-            res = self.post("card-action", {"card_id": card.id}, token=self.admin)
+            res = self.post("card-action", {"card_id": card.id, "status": "frozen"}, token=self.admin)
         self.assertEqual(res.status_code, 502)
         card.refresh_from_db()
         self.assertEqual(card.status, VirtualCard.ACTIVE)
         # Issuer accepts -> frozen, issuer called with active=False.
         with patch("utility.providers.card_set_status", return_value={"success": True}) as m:
-            res = self.post("card-action", {"card_id": card.id}, token=self.admin)
+            res = self.post("card-action", {"card_id": card.id, "status": "frozen"}, token=self.admin)
         self.assertEqual(res.status_code, 200)
         # ...at the backend that issued this card, with its masked PAN, exactly
         # as the customer's own freeze sends it.
@@ -322,6 +322,83 @@ class MutationTests(PortalTestCase):
                                   masked_pan=card.masked)
         card.refresh_from_db()
         self.assertEqual(card.status, VirtualCard.FROZEN)
+
+    def test_card_action_sets_the_state_asked_for_and_never_flips_blind(self):
+        from unittest.mock import patch
+
+        from cards.models import VirtualCard
+
+        card = VirtualCard.objects.create(user=self.user, card_token="ct_2", last4="8765",
+                                          status=VirtualCard.FROZEN)
+        # The page still showed it active and the operator clicked "Freeze":
+        # the card is already frozen, so nothing is sent to the issuer.
+        with patch("utility.providers.card_set_status", return_value={"success": True}) as m:
+            res = self.post("card-action", {"card_id": card.id, "status": "frozen"}, token=self.admin)
+            missing = self.post("card-action", {"card_id": card.id}, token=self.admin)
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json().get("code"), "card_already_in_state")
+        self.assertEqual(missing.status_code, 400)
+        m.assert_not_called()
+        card.refresh_from_db()
+        self.assertEqual(card.status, VirtualCard.FROZEN)
+
+    def test_loan_reminder_is_only_reported_sent_when_whatsapp_took_it(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from loans.models import Loan
+        from whatsapp.models import WhatsAppLink
+
+        Loan.objects.create(user=self.user, principal=Decimal("10000"), interest=Decimal("500"),
+                            tenure_days=30, reference="LN-P1",
+                            due_date=timezone.now() + timedelta(days=2))
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn="2348010000099", status=WhatsAppLink.ACTIVE)
+        with patch("portal.views.wa_reply", return_value={"success": False, "message": "window closed"}):
+            res = self.post("loan-remind", {"reference": "LN-P1"}, token=self.admin)
+        self.assertEqual(res.status_code, 502)
+        self.assertFalse(AuditLog.objects.filter(action="loan.reminder").exists())
+        with patch("portal.views.wa_reply", return_value={"success": True}):
+            res = self.post("loan-remind", {"reference": "LN-P1"}, token=self.admin)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(AuditLog.objects.filter(action="loan.reminder").exists())
+
+    def test_recon_lists_real_webhook_records_with_their_outcome(self):
+        from whatsapp.models import WebhookEvent
+
+        WebhookEvent.objects.create(source="wema.transaction", reference="T-1", verified=True,
+                                    action="credited", payload={"bvn": "[redacted]"})
+        WebhookEvent.objects.create(source="wema.transaction", reference="T-2", verified=False,
+                                    outcome=WebhookEvent.REJECTED_SIGNATURE, http_status=401)
+        hooks = self.post("recon", token=self.admin).json()["webhooks"]
+        by_ref = {h["reference"]: h for h in hooks}
+        self.assertTrue(by_ref["T-1"]["verified"])
+        self.assertEqual(by_ref["T-2"]["outcome"], "rejected_signature")
+        self.assertNotIn("payload", by_ref["T-1"])
+
+    def test_audit_search_by_operator_email_finds_their_actions(self):
+        from whatsapp.ops import record_audit
+
+        op = make_staff("auditee", superuser=True)
+        op.email = "auditee@zitch.test"
+        op.save(update_fields=["email"])
+        record_audit("card.freeze_toggle", actor=op, target="card:1")
+        rows = self.post("audit", {"q": "auditee@zitch"}, token=self.admin).json()["rows"]
+        self.assertTrue(any(r["action"] == "card.freeze_toggle" for r in rows))
+
+    def test_django_admin_links_are_withheld_when_the_admin_is_not_mounted(self):
+        with override_settings(DJANGO_ADMIN_ENABLED=False):
+            body = self.post("django-admin", token=self.admin).json()
+        self.assertFalse(body["available"])
+        self.assertNotIn("sections", body)
+
+    def test_thread_tells_operator_replies_from_bot_replies(self):
+        from whatsapp import router
+
+        with patch("whatsapp.router.send_text", return_value={"success": True}):
+            router.reply("2348010000077", "Menu: 1 balance, 2 transfer")
+            router.reply("2348010000077", "Hi, this is Ada from Zitch support.", agent=True)
+        msgs = self.post("thread", {"msisdn": "2348010000077"}, token=self.admin).json()["msgs"]
+        self.assertEqual([m["agent"] for m in msgs], [False, True])
 
     def test_thread_returns_latest_messages(self):
         from whatsapp.models import WaMessageLog
