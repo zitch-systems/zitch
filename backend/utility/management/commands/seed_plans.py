@@ -43,7 +43,9 @@ class Command(BaseCommand):
         for net, types in DATA.items():
             for ptype, plans in types.items():
                 for name, validity, code, price in plans:
-                    _, created = DataPlan.objects.update_or_create(
+                    # Create-only: this runs on every deploy, so an operator's
+                    # price correction or deactivation must survive the next one.
+                    DataPlan.objects.get_or_create(
                         plan_code=code,
                         defaults={"network": net, "plan_type": ptype, "name": name,
                                   "validity": validity, "price": price, "active": True},
@@ -60,18 +62,21 @@ class Command(BaseCommand):
 
         # Exam PIN products (WAEC / NECO / JAMB / NABTEB).
         from exams.models import ExamProduct
+        # A WAEC result checker is VTpass "waec" (waecdirect); "waec-registration"
+        # sells a registration PIN. NECO and NABTEB are not sold by any rail we
+        # use, so they start switched off until an operator maps them.
         EXAMS = [
-            ("waec", "WAEC", "Result Checker PIN", 3500, "waec-registration"),
-            ("neco", "NECO", "Result Token", 1300, "neco-result"),
-            ("jamb", "JAMB", "UTME / DE PIN", 6200, "jamb"),
-            ("nabteb", "NABTEB", "Result Checker", 1000, "nabteb"),
+            ("waec", "WAEC", "Result Checker PIN", 3500, "waec", True),
+            ("neco", "NECO", "Result Token", 1300, "neco-result", False),
+            ("jamb", "JAMB", "UTME / DE PIN", 6200, "jamb", True),
+            ("nabteb", "NABTEB", "Result Checker", 1000, "nabteb", False),
         ]
         e = 0
-        for code, name, desc, price, service_id in EXAMS:
-            ExamProduct.objects.update_or_create(
+        for code, name, desc, price, service_id, active in EXAMS:
+            ExamProduct.objects.get_or_create(
                 code=code,
                 defaults={"name": name, "description": desc, "price": price,
-                          "service_id": service_id, "active": True},
+                          "service_id": service_id, "active": active},
             )
             e += 1
 
@@ -87,9 +92,11 @@ class Command(BaseCommand):
         ]
         b = 0
         for code, name, color in BETTING:
-            BettingPlatform.objects.update_or_create(
+            # Create-only, with the id the bill router can resolve.
+            BettingPlatform.objects.get_or_create(
                 code=code,
-                defaults={"name": name, "color": color, "service_id": code, "active": True},
+                defaults={"name": name, "color": color,
+                          "service_id": f"{code}-betting", "active": True},
             )
             b += 1
 

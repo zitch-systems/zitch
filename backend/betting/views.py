@@ -34,7 +34,7 @@ def list_platforms(request):
     platforms = BettingPlatform.objects.filter(active=True)
     return ok(platforms=[
         {"code": p.code, "name": p.name, "color": p.color,
-         "bank_fee": str(bill_charge(p.service_id or f"{p.code}-betting", {"amount": "100"}))}
+         "bank_fee": str(bill_charge(p.routing_service_id, {"amount": "100"}))}
         for p in platforms
     ])
 
@@ -56,7 +56,7 @@ def verify_betting(request):
     user_id = (request.data.get("user_id") or "").strip() if isinstance(request.data.get("user_id"), str) else ""
     if len(user_id) < 4 or len(user_id) > 40:
         return fail("Enter a valid betting user ID")
-    res = vtu_verify_customer(platform.service_id or f"{platform.code}-betting", user_id)
+    res = vtu_verify_customer(platform.routing_service_id, user_id)
     if res.get("success"):
         name = str(res.get("customer_name") or "").strip()
         return ok(success=True, account_name=name, name=name)
@@ -98,7 +98,7 @@ def fund_betting(request):
     if not platform.active:
         return fail("Betting platform not found", status=404)
 
-    service_id = platform.service_id or f"{platform.code}-betting"
+    service_id = platform.routing_service_id
     bill = {"billersCode": user_id, "amount": str(amount)}
     charge = bill_charge(service_id, bill)
     total = amount + charge

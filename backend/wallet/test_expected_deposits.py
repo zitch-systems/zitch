@@ -100,6 +100,28 @@ class ExpectedDepositTests(TestCase):
             deposit_sync.expect_deposit(user)
         self.assertEqual(self.poll(max_reads=2)[1], 2)
 
+    def test_an_update_waits_for_one_already_in_progress(self):
+        """The list is one shared entry. An update made while another holds the
+        lock waits for it, so neither customer's watch is written over."""
+        other, _token = make_user("08071230040", "other40@zitch.test")
+        wallet = Wallet.objects.get(user=other)
+        wallet.account_number = "0451230040"
+        wallet.save(update_fields=["account_number"])
+        cache.add(deposit_sync._WATCH_LOCK_KEY, 1, timeout=5)
+        sleeps = []
+
+        def release(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                # The other update lands while this one waits, then unlocks.
+                cache.set(deposit_sync.WATCH_KEY, {wallet.pk: time.time() + 600}, timeout=600)
+                cache.delete(deposit_sync._WATCH_LOCK_KEY)
+
+        with patch("wallet.deposit_sync.time.sleep", side_effect=release):
+            deposit_sync.expect_deposit(self.user)
+        self.assertEqual(set(watched()), {self.wallet.pk, wallet.pk})
+        self.assertIsNone(cache.get(deposit_sync._WATCH_LOCK_KEY))
+
     def test_a_customer_without_an_account_number_is_not_watched(self):
         user, _token = make_user("08071230099", "noacct@zitch.test")
         deposit_sync.expect_deposit(user)

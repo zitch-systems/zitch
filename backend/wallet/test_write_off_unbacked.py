@@ -97,3 +97,13 @@ class WriteOffUnbackedTests(TestCase):
                                    transaction_status=Transaction.PENDING)
         with self.assertRaises(CommandError):
             self._apply("459.00", "x", "--apply")
+
+
+class WriteOffAmountTests(TestCase):
+    def test_an_amount_that_cannot_carry_kobo_is_refused_not_raised(self):
+        from wallet.unbacked import WriteOffRefused, write_off_amount
+
+        for value in ("1e30", "abc", "-5", "NaN", "Infinity", "459.001", ""):
+            with self.subTest(value=value), self.assertRaises(WriteOffRefused):
+                write_off_amount(value)
+        self.assertEqual(write_off_amount("459"), Decimal("459.00"))

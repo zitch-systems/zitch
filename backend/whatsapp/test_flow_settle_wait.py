@@ -338,3 +338,52 @@ class FlowDeadlineTests(TestCase):
 
     def test_no_deadline_outside_a_flow_exchange(self):
         self.assertIsNone(flows.flow_time_left())
+
+
+class SettleWaitSlotTests(TestCase):
+    """Every wait holds a request thread, and the web dyno has eight. When the
+    allowed number are already waiting, another reads once and answers."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.user = _make_user()
+
+    def test_slots_are_capped_and_never_block(self):
+        import threading
+
+        outcomes = []
+        barrier = threading.Barrier(flows.SETTLE_WAIT_SLOTS + 1)
+
+        def one():
+            with flows.settle_wait_slot() as ok:
+                outcomes.append(ok)
+                barrier.wait()
+                barrier.wait()
+
+        threads = [threading.Thread(target=one) for _ in range(flows.SETTLE_WAIT_SLOTS)]
+        for t in threads:
+            t.start()
+        barrier.wait()
+        with flows.settle_wait_slot() as extra:
+            self.assertFalse(extra)
+        barrier.wait()
+        for t in threads:
+            t.join()
+        self.assertEqual(outcomes, [True] * flows.SETTLE_WAIT_SLOTS)
+        with flows.settle_wait_slot() as again:
+            self.assertTrue(again)
+            with flows.settle_wait_slot() as nested:
+                self.assertTrue(nested)
+
+    @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=5)
+    def test_without_a_slot_a_pending_row_answers_at_once(self):
+        import time
+
+        pa = _action(self.user)
+        _ledger(self.user, pa.id, Transaction.PENDING)
+        with patch("whatsapp.flows._settle_slots") as slots:
+            slots.acquire.return_value = False
+            started = time.monotonic()
+            self.assertIsNone(router._await_settlement(pa.id, self.user))
+        self.assertLess(time.monotonic() - started, 1)

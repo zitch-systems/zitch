@@ -11,5 +11,14 @@ class BettingPlatform(models.Model):
     service_id = models.CharField(max_length=40, blank=True, default="")
     active = models.BooleanField(default=True)
 
+    @property
+    def routing_service_id(self) -> str:
+        """The service id the bill router can route: always ``<code>-betting``
+        unless an operator mapped a different ``…-betting`` id. Older seeds wrote
+        the bare platform code (``bet9ja``), which the router cannot resolve, so
+        every funding was debited, refused by the bank and refunded."""
+        sid = (self.service_id or "").strip()
+        return sid if sid.endswith("-betting") else f"{self.code}-betting"
+
     def __str__(self):
         return self.name

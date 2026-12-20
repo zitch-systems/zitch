@@ -2,6 +2,7 @@
 import re
 import secrets
 import string
+from datetime import timedelta
 from hashlib import sha256
 
 from django.conf import settings
@@ -51,6 +52,11 @@ def _locked(reference):
 def _save(txn, state):
     txn.meta = {**txn.meta, STATE: state}
     txn.save(update_fields=["meta"])
+
+
+#: How long an order may sit before its collection starts before the reconcile
+#: cron treats it as interrupted.
+UNSTARTED_GRACE = timedelta(seconds=60)
 
 
 @transaction.atomic
@@ -259,6 +265,12 @@ def reconcile(reference):
     state = txn.meta.get(STATE) or {}
     stage = state.get("stage")
     if stage is None:
+        # The request that reserved this order moves it to "collecting" a moment
+        # after the debit commits. The cron reaches rows ten seconds old, so a
+        # slow request could otherwise have its order failed under it. Only an
+        # order still unstarted after a minute was interrupted.
+        if txn.created > timezone.now() - UNSTARTED_GRACE:
+            return vtpass.pending()
         failure = vtpass.rejected("This payment was interrupted before the Wema debit.")
         if _transition(reference, None, "finished", result=failure) is not None:
             return failure

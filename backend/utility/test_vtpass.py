@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from utility import providers, vtpass, vtpass_checkout
 from utility.management.commands.sync_vtpass_catalogue import sync_service
@@ -288,6 +289,29 @@ class VTpassCheckoutTests(TestCase):
         self.assertEqual(Wallet.objects.get(user=self.user).balance, 20000)
         refund.assert_called_once()
         lookup.assert_called_once()
+
+    @patch("utility.vtpass_checkout.live_funding_ready", return_value=True)
+    @patch("wallet.services.biller_source_for_transaction", return_value="0120000002")
+    @patch("utility.vtpass_checkout.wema.transfer", return_value={"pending": True})
+    def test_a_fresh_unstarted_order_is_left_to_its_request(self, transfer, source, ready):
+        """The cron reaches rows ten seconds old. An order whose request has not
+        yet started collecting is not failed under it; one still unstarted
+        after a minute was interrupted."""
+        self.assertTrue(vtpass_checkout.reconcile(self.txn.reference)["pending"])
+        self.assertTrue(vtpass_checkout.start(self.txn, self.body)["pending"])
+        transfer.assert_called_once()
+
+        later = timezone.now() + vtpass_checkout.UNSTARTED_GRACE + timedelta(seconds=5)
+        other = Transaction.objects.create(
+            user=self.user, amount=Decimal("500"), service="Airtime — MTN",
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference="ZTCHVTPASS124", currency="NGN",
+            meta={"vas_rail": "vtpass", "vtpass_mode": "live", "reconcile": True},
+        )
+        with patch("django.utils.timezone.now", return_value=later):
+            result = vtpass_checkout.reconcile(other.reference)
+        self.assertFalse(result["success"])
+        self.assertFalse(result.get("pending"))
 
 
 @override_settings(VAS_PROVIDER="vtpass", VTPASS={

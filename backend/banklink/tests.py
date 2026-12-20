@@ -268,6 +268,22 @@ class BanklinkEndpointTests(TestCase):
         self.assertIn("state=", body["mono_url"])
         self.assertEqual(BankConnectSession.objects.filter(user=self.user).count(), 1)
 
+    def test_connect_init_returns_only_to_the_app(self):
+        """Mono sends the auth code and state to this address, so it must be
+        the app's own deep link, never a website."""
+        for url in ("https://evil.example/linkbank", "zitch://evil", "javascript:alert(1)",
+                    "exp://192.168.0.2:8081/--/linkbank", "zitch://user:pw@linkbank"):
+            with self.subTest(url=url):
+                r = self._post("/api/banklink/connect-init/", {"redirect_url": url})
+                self.assertFalse(r.json().get("success"))
+        for url in ("zitch://linkbank", "zitchtest://linkbank", "zitch:///linkbank"):
+            with self.subTest(url=url):
+                self.assertTrue(self._post("/api/banklink/connect-init/",
+                                           {"redirect_url": url}).json()["success"])
+        with self.settings(DEBUG=True):
+            self.assertTrue(self._post("/api/banklink/connect-init/",
+                                       {"redirect_url": "exp://192.168.0.2:8081/--/linkbank"}).json()["success"])
+
     def test_connect_init_requires_redirect(self):
         self.assertFalse(self._post("/api/banklink/connect-init/", {}).json().get("success"))
 

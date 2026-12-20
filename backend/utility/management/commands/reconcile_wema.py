@@ -518,7 +518,8 @@ class Command(BaseCommand):
             try:
                 res = reconcile_account_history(
                     wallet, today=today, overlap_days=options["lookback_days"],
-                    on_shape=log_history_shape, on_window=log_history_window)
+                    on_shape=log_history_shape, on_window=log_history_window,
+                    deadline=started + budget)
             except Exception:
                 # Preserve retry coverage and continue other wallets/settlement
                 # phases. The durable report and nonzero exit still expose this.

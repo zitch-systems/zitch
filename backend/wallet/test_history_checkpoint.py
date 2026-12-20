@@ -546,3 +546,49 @@ class NewAccountOnAnOldWalletTests(TestCase):
                 reconcile_account_history(wallet, today=today)
         self.assertEqual(Transaction.objects.filter(reference="WEMA-CR-FIRST-DEPOSIT").count(), 1)
         self.assertEqual(BankHistoryCheckpoint.objects.get(wallet=wallet).covered_through, today)
+
+
+@override_settings(
+    PAYMENT_PROVIDER="wema",
+    WEMA_HISTORY_WINDOW_DAYS=7,
+    WEMA_HISTORY_MAX_WINDOWS=8,
+)
+class HistoryDeadlineTests(TestCase):
+    """The cron's time budget reaches inside one wallet's statement reads."""
+
+    def setUp(self):
+        self.user, _ = make_user("08071110099", "history-deadline@zitch.test")
+        self.wallet = Wallet.objects.get(user=self.user)
+        self.wallet.account_number = "0123456799"
+        self.wallet.save(update_fields=["account_number"])
+        self.today = date(2026, 10, 1)
+        Wallet.objects.filter(pk=self.wallet.pk).update(created=datetime.combine(
+            self.today - timedelta(days=40), datetime.min.time(), tzinfo=UTC))
+        self.wallet.refresh_from_db()
+        BankHistoryCheckpoint.objects.create(
+            wallet=self.wallet, account_number=self.wallet.account_number,
+            opening_review_required=False)
+
+    def _run(self, deadline):
+        with patch("utility.wema.get_transactions",
+                   return_value={"success": True, "transactions": []}) as history, \
+             patch("wallet.reconciliation.reconcile_recent_credits",
+                   return_value=(0, "")) as recent:
+            result = reconcile_account_history(
+                self.wallet, today=self.today, deadline=deadline)
+        return result, history.call_count, recent.call_count
+
+    def test_without_a_deadline_the_whole_backlog_window_set_is_read(self):
+        result, reads, recent = self._run(None)
+        self.assertEqual(reads, 6)
+        self.assertEqual(recent, 1)
+        self.assertFalse(result["backlog"])
+
+    def test_a_passed_deadline_stops_after_one_read_and_keeps_the_backlog(self):
+        from time import monotonic
+
+        result, reads, recent = self._run(monotonic() - 1)
+        self.assertEqual(reads, 1)
+        self.assertEqual(recent, 0)
+        self.assertTrue(result["backlog"])
+        self.assertEqual(result["error_code"], "")

@@ -197,3 +197,52 @@ class EveryKindOfPaymentScreenshotTests(SimpleTestCase):
                 said, rest = media.payment_request(line)
                 self.assertEqual(said, "")
                 self.assertNotIn("PAYMENT", rest)
+
+
+class TouchDoesNotResurrectTests(TestCase):
+    """A flow cancelled or finished by another request is deleted. Saving the
+    stale copy this request still holds must not insert it again."""
+
+    def setUp(self):
+        self.user = _make_user()
+
+    def test_a_deleted_flow_stays_deleted(self):
+        pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="transfer", state="amount",
+            payload={}, expires_at=timezone.now() + timedelta(minutes=5))
+        PendingAction.objects.filter(pk=pa.pk).delete()
+        router._touch(pa, state=FLOW_PIN_STATE)
+        self.assertFalse(PendingAction.objects.exists())
+
+    def test_a_live_flow_is_updated(self):
+        pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="transfer", state="amount",
+            payload={}, expires_at=timezone.now() + timedelta(minutes=5))
+        router._touch(pa, state="account")
+        self.assertEqual(PendingAction.objects.get(pk=pa.pk).state, "account")
+
+
+class ArmAfterFundsGoneTests(TestCase):
+    """The PIN card went out, then the re-check found the money gone: the
+    action is cleared and the customer told. Arming must stop there."""
+
+    def setUp(self):
+        self.user = _make_user()
+
+    def test_a_cleared_payment_is_not_reported_armed(self):
+        pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="transfer", state="confirm",
+            payload={"amount": "2800"}, expires_at=timezone.now() + timedelta(minutes=5))
+
+        def sent_then_short(action, user):
+            PendingAction.objects.filter(pk=action.pk).delete()
+            return False
+
+        with patch("whatsapp.router.flows_live", return_value=True), \
+             patch("whatsapp.router._send_pin_flow", side_effect=sent_then_short), \
+             patch("whatsapp.router._has_live_funds", return_value=True), \
+             patch("whatsapp.router._pin_in_chat_allowed", return_value=False), \
+             patch("whatsapp.router._approve_url", return_value="https://zitch.example/a"):
+            armed = router._arm_confirm(pa, self.user)
+        self.assertFalse(armed)
+        self.assertFalse(PendingAction.objects.exists())

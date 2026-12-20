@@ -5,6 +5,7 @@ import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
 import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
 import { savingsService } from '@/lib/services/savings';
 import { Screen, Header, Field, Btn, Sheet, PinPad, money, Naira, NText } from '@/components/design/ui';
+import { normalizeWholeNairaInput } from '@/lib/amounts';
 import { Label, QuickAmounts, ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
 import { notify } from '@/components/design/Notify';
 import { Hero } from '@/components/design/widgets';
@@ -262,7 +263,7 @@ const FixedSave = () => {
       <QuickAmounts amounts={AMOUNTS} value={amt} onPick={setAmt} />
       <Field
         value={amt}
-        onChangeText={(v) => setAmt(v.replace(/\D/g, ''))}
+        onChangeText={(v) => { const n = normalizeWholeNairaInput(v); if (n !== null) setAmt(n); }}
         keyboardType="number-pad"
         placeholder={`Enter amount (min ${money(minAmt)})`}
         prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontWeight: '800' }} />}
@@ -309,7 +310,7 @@ const FixedSave = () => {
         onPay={() => { setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 
-      <Sheet open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN">
+      <Sheet open={step === 'pin'} onClose={() => !busy && setStep(null)} title="Enter your PIN" protectScreen>
         <Text style={{ fontSize: 13.5, color: c.ink3, marginBottom: 18, fontFamily: font.regular }}>
           {busy ? 'Locking…' : `Lock ${money(amount)} for ${days} days`}
         </Text>

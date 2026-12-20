@@ -1820,6 +1820,18 @@ def funding_resolution(request):
     active_review = isinstance(review, dict) and review.get("active") is True
     if (intent.credited or intent.status == FundingIntent.PAID) and not active_review:
         return fail("Active funding review not found", status=404)
+    # Validate everything the request carries before the hold below: a request
+    # refused here must leave the top-up exactly as it was.
+    confirmed_amount = ""
+    if disposition in {"confirm_paid", "confirm_existing_credit"}:
+        try:
+            amount = Decimal(str(request.data.get("confirmed_amount")))
+        except (InvalidOperation, TypeError, ValueError):
+            return fail("Confirmed amount must exactly match the funding request")
+        if not amount.is_finite() or amount != intent.amount:
+            return fail("Confirmed amount must exactly match the funding request")
+        confirmed_amount = str(amount)
+
     if not active_review:
         # Ambiguous provider POSTs can remain pending without ever receiving a
         # webhook.  Let a finance maker explicitly place that exact intent on a
@@ -1832,16 +1844,13 @@ def funding_resolution(request):
                       "evidence_reference": evidence_reference},
         )
         intent.refresh_from_db()
-
-    confirmed_amount = ""
-    if disposition in {"confirm_paid", "confirm_existing_credit"}:
-        try:
-            amount = Decimal(str(request.data.get("confirmed_amount")))
-        except (InvalidOperation, TypeError, ValueError):
-            return fail("Confirmed amount must exactly match the funding request")
-        if not amount.is_finite() or amount != intent.amount:
-            return fail("Confirmed amount must exactly match the funding request")
-        confirmed_amount = str(amount)
+        # The hold stops this top-up crediting on its own, so who placed it is
+        # recorded even if no approval request follows.
+        audit(
+            request, "wallet.funding_review_held", target=reference,
+            after={"reason": "operator_resolution_requested",
+                   "evidence_reference": evidence_reference},
+        )
 
     payload = {
         "reference": reference,
@@ -2225,10 +2234,13 @@ def approvals_list(request):
     raw_status = request.data.get("status") or ApprovalRequest.PENDING
     status = (raw_status.strip() if isinstance(raw_status, str)
               else ApprovalRequest.PENDING)
-    rows = list(ApprovalRequest.objects.filter(status=status)[:PAGE_APPROVALS])
-    rows = [r for r in rows
-            if (_approvals.capability_for(r.action)
-                and _approvals.capability_for(r.action) in CAN.get(request.role, set()))]
+    # Filter by what this role may see before taking the page: filtering after
+    # let a backlog of other teams' requests fill the page and hide this
+    # role's own queue entirely.
+    visible = _approvals.actions_for(CAN.get(request.role, set()))
+    rows = list(ApprovalRequest.objects.filter(status=status, action__in=visible)
+                .select_related("requested_by", "decided_by")
+                .order_by("created", "pk")[:PAGE_APPROVALS])
     return ok(rows=[{
         "id": r.pk, "action": r.action,
         "payload": _approval_payload_for_portal(r.action, r.payload),
