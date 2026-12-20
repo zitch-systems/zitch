@@ -656,6 +656,11 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
         )
     except PayoutError as exc:
         who = pa.payload["name"].upper()
+        if (exc.kind in ("provider", "limit_exceeded")
+                and (exc.message == DAILY_LIMIT_MESSAGE or is_account_type_limit_message(exc.message))):
+            _clear_actions(msisdn)
+            reply(msisdn, DAILY_LIMIT_MESSAGE)
+            return Outcome(DAILY_LIMIT_MESSAGE, OUTCOME_FAILED)
         if exc.kind == "insufficient":
             _clear_actions(msisdn)
             fee = Decimal(str(pa.payload.get("fee") or "0"))

@@ -76,6 +76,19 @@ class DuplicateMoneyOutcomeTests(TestCase):
         self.assertEqual(outcome.status, router.OUTCOME_FAILED)
         reply.assert_called_once_with(MSISDN, "Limit exceeded.")
 
+    def test_immediate_limit_refusals_are_concise(self):
+        for kind, message in (("provider", "Transfer limit for this account Type exceeded."),
+                              ("limit_exceeded", "Limit exceeded.")):
+            with self.subTest(kind=kind):
+                pa = self._transfer_action()
+                with patch.object(router, "payout_resolve_account",
+                                  return_value={"success": True, "name": "JOHN DOE"}), \
+                     patch.object(router, "execute_payout", side_effect=PayoutError(kind, message)), \
+                     patch.object(router, "reply") as reply:
+                    outcome = router._exec_transfer(pa, self.user, MSISDN)
+                self.assertEqual(outcome.status, router.OUTCOME_FAILED)
+                reply.assert_called_once_with(MSISDN, "Limit exceeded.")
+
     def test_transfer_duplicate_reports_each_durable_state_without_repaying(self):
         cases = (
             (Transaction.SUCCESS, router.OUTCOME_SUCCESS, "already completed", True),

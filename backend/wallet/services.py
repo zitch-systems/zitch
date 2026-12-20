@@ -672,6 +672,11 @@ PROVIDER_REFUSED_MESSAGE = (
 )
 
 
+def is_account_type_limit_message(message) -> bool:
+    return (str(message or "").strip().rstrip(".").casefold()
+            == "transfer limit for this account type exceeded")
+
+
 def customer_safe_failure(result: dict, *, service: str = "", reference: str = "",
                           fallback: str = "please try again") -> str:
     """The reason a purchase failed, in terms that are TRUE FOR THE CUSTOMER.
@@ -695,7 +700,7 @@ def customer_safe_failure(result: dict, *, service: str = "", reference: str = "
     replacing those with something vague would trade one bad failure for another.
     """
     message = str((result or {}).get("message") or "").strip()
-    if message.rstrip(".").casefold() == "transfer limit for this account type exceeded":
+    if is_account_type_limit_message(message):
         return DAILY_LIMIT_MESSAGE
     if message and _PROVIDER_FLOAT_RE.search(message):
         rail = service or (result or {}).get("vas_rail") or "?"

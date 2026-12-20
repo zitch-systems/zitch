@@ -435,6 +435,10 @@ def bank_transfer(request):
             message = "Transfer could not be completed. Please try again."
         prior = existing_for_key(user, key)
         if exc.kind == "provider":
+            from wallet.services import DAILY_LIMIT_MESSAGE, is_account_type_limit_message
+
+            if is_account_type_limit_message(message):
+                message = DAILY_LIMIT_MESSAGE
             return fail(
                 message,
                 status=422,
