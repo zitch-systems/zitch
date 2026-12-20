@@ -315,7 +315,11 @@ TOOLS = [
                                      "description": "Major unit. Null when the message "
                                                     "gives none; never guess one."},
                           "currency": {"type": "string", "default": "NGN"},
-                          "beneficiary_ref": {"type": ["string", "null"]},
+                          "beneficiary_ref": {"type": ["string", "null"],
+                                              "description": "The name of the person to pay "
+                                                             "when the message gives a name "
+                                                             "and no account number, e.g. "
+                                                             "\"queen danjuma\", \"mum\"."},
                           "account_number": {"type": ["string", "null"]},
                           "bank_name": {"type": ["string", "null"],
                                         "description": "The bank the message names, e.g. "
@@ -392,7 +396,8 @@ TOOLS = [
                                    "enum": ["transfer", "airtime", "data", "bill", "funding", None],
                                    "description": "Type of transaction, if stated or obvious."},
                           "recipient": {"type": ["string", "null"],
-                                        "description": "Who it was sent to, if named."},
+                                        "description": "The other person's name, if given: "
+                                                       "who it was sent to or who sent it."},
                           "status": {"type": ["string", "null"],
                                      "enum": ["failed", "pending", "successful", None],
                                      "description": "Set only when they asked for a specific "
@@ -415,6 +420,15 @@ TOOLS = [
                      "what they give someone who is paying THEM. \"what's my account "
                      "number\", \"send me my details\", \"my account\"."),
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "find_person",
+     "description": ("Look up someone the customer has paid or received money from, by "
+                     "name: the bank account they paid and the payments with them. \"get "
+                     "queen danjuma account\", \"what is Ada's account number\", \"search "
+                     "for Tunde\". Not for the customer's own account (account_details)."),
+     "input_schema": {"type": "object",
+                      "properties": {"name": {"type": "string",
+                                              "description": "The person's name as typed."}},
+                      "required": ["name"]}},
     {"name": "verify_identity",
      "description": ("Start or continue identity verification (BVN/NIN/selfie), and the "
                      "tier limits it unlocks. \"verify my account\", \"how do I upgrade\", "

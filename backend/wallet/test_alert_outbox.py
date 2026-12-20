@@ -536,3 +536,78 @@ class TransactionAlertOutboxTests(TestCase):
         self.assertNotIn('<img src=x', html)
         self.assertNotIn('<a href="https://attacker.test">', html)
         self.assertIn("&lt;img", html)
+
+
+class TemplateBillingRefusalTests(TransactionAlertOutboxTests.__bases__[0]):
+    """20 Dec 2026: Meta refused the paid alert template with 131042 (the WhatsApp
+    Business account's payment method). The alert was re-sent every minute and
+    nobody was told why; the customer heard only once they wrote in."""
+
+    setUp = TransactionAlertOutboxTests.setUp
+    movement = TransactionAlertOutboxTests.movement
+
+    def accepted_row(self):
+        from wallet.alerts import _dispatch_alert
+
+        row = self.movement().alert_deliveries.get(channel="whatsapp")
+        self.assertTrue(_dispatch_alert(row.pk))
+        return row
+
+    def test_a_billing_refusal_waits_and_tells_the_operator_once(self):
+        from django.core.cache import cache
+        from wallet.alerts import MAX_ALERT_BACKOFF, whatsapp_alert_failed
+
+        cache.clear()
+        row = self.accepted_row()
+        with patch("utility.alerts.alert") as ops:
+            self.assertTrue(whatsapp_alert_failed("wa-1", 131042))
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.error_code), (Delivery.RETRY, "delivery_failed_131042"))
+        self.assertGreater(row.next_attempt_at, timezone.now() + MAX_ALERT_BACKOFF - timedelta(seconds=5))
+        ops.assert_called_once()
+        self.assertIn("payment method", ops.call_args.args[0])
+        # A second refusal in the same hour does not page again.
+        Delivery.objects.filter(pk=row.pk).update(state=Delivery.ACCEPTED)
+        with patch("utility.alerts.alert") as ops:
+            whatsapp_alert_failed("wa-1", 131042)
+        ops.assert_not_called()
+
+    def test_other_refusals_keep_the_one_minute_retry(self):
+        from wallet.alerts import whatsapp_alert_failed
+
+        row = self.accepted_row()
+        with patch("utility.alerts.alert") as ops:
+            whatsapp_alert_failed("wa-1", 131026)
+        row.refresh_from_db()
+        self.assertLess(row.next_attempt_at, timezone.now() + timedelta(seconds=65))
+        ops.assert_not_called()
+
+    def test_a_message_from_the_customer_releases_the_held_alert(self):
+        from wallet.alerts import release_window_alerts, whatsapp_alert_failed
+
+        row = self.accepted_row()
+        with patch("utility.alerts.alert"):
+            whatsapp_alert_failed("wa-1", 131042)
+        self.assertEqual(release_window_alerts(self.link.wa_msisdn), 1)
+        row.refresh_from_db()
+        self.assertLessEqual(row.next_attempt_at, timezone.now())
+
+    def test_an_inbound_message_triggers_the_release(self):
+        from whatsapp.jobs import enqueue_inbound
+
+        with patch("wallet.alerts.release_window_alerts") as release:
+            enqueue_inbound(message_id="wamid.IN-1", msisdn=self.link.wa_msisdn,
+                            logged_text="hi", payload={})
+            enqueue_inbound(message_id="wamid.IN-1", msisdn=self.link.wa_msisdn,
+                            logged_text="hi", payload={})
+        release.assert_called_once_with(self.link.wa_msisdn)
+
+    def test_release_leaves_other_customers_alone(self):
+        from wallet.alerts import release_window_alerts, whatsapp_alert_failed
+
+        row = self.accepted_row()
+        with patch("utility.alerts.alert"):
+            whatsapp_alert_failed("wa-1", 131042)
+        self.assertEqual(release_window_alerts("2348099999999"), 0)
+        row.refresh_from_db()
+        self.assertGreater(row.next_attempt_at, timezone.now())

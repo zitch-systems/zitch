@@ -5725,11 +5725,10 @@ class MenuParityTests(TestCase):
 class SavedPeopleTests(TestCase):
     """Keeping a recipient in the chat, naming them, and paying them by name.
 
-    The rule the whole feature rests on: a name only ever moves money when it
-    resolves to exactly one account the customer themselves labelled. Everything
-    else — no match, two matches, a name we invented from the bank's records —
-    goes back to the ordinary transfer form, where an account number is checked
-    before anything is sent.
+    The rule the whole feature rests on: a name only opens a transfer when it
+    resolves to exactly one account the customer has paid, by their own label or
+    the holder name. No match goes back to the ordinary transfer form; two
+    matches are listed and nothing is opened. The confirm card always follows.
     """
 
     def setUp(self):
@@ -5884,12 +5883,13 @@ class SavedPeopleTests(TestCase):
         joined = " ".join(self.replies())
         self.assertNotIn("0999999999", joined)
 
-    def test_an_unsaved_recent_is_not_payable_by_name(self):
-        # `name` is the bank's holder name, which the customer never chose and
-        # which nothing keeps unique.
+    def test_a_recent_is_payable_by_its_holder_name(self):
+        # Asked for on 20 Dec 2026: "send 3k to queen danjuma" pays the one
+        # account the customer paid under that name. The bank's name check and
+        # the confirm card still come before any money moves.
         self.make_row(name="MUM SOMEBODY")
         self.inbound("send 1000 to mum somebody", "r1")
-        self.assertNotIn("0123456789", " ".join(self.replies()))
+        self.assertIn("0123456789", " ".join(self.replies()))
 
     def test_the_address_book_lists_saved_people_only(self):
         self.make_row(saved=True, nickname="Mum")
