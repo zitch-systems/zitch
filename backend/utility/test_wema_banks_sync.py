@@ -310,3 +310,59 @@ class BankAdminSyncTests(TestCase):
         self._run({"success": False, "message": "gateway down"})
         self.assertEqual(Bank.objects.get(code="gtb").bank_code, "058")
         self.assertIn("Could not reach the payout rail", " ".join(self.messages))
+
+
+class FlutterwaveMfbTests(TestCase):
+    """OROKAM MFB is Flutterwave MFB (090567 on the rail, 19 Dec 2026)."""
+
+    def test_the_renamed_row_agrees_with_the_rail(self):
+        Bank.objects.create(code="orokam", name="Flutterwave MFB (Orokam)", bank_code="OLD")
+        _run([{"bank_name": "FLUTTERWAVE MFB", "bank_code": "090567"}], "--apply")
+        self.assertEqual(Bank.objects.get(code="orokam").bank_code, "090567")
+
+    def test_the_migration_renames_orokam_and_retires_the_payments_company(self):
+        import importlib
+
+        from django.apps import apps
+
+        Bank.objects.create(code="orokam", name="OROKAM MFB", bank_code="090567")
+        Bank.objects.create(code="flw", name="Flutterwave Technology Solutions Limited",
+                            bank_code="110002")
+        Bank.objects.create(code="gtb", name="GTBank", bank_code="058")
+        step = importlib.import_module("transfers.migrations.0008_flutterwave_mfb_name")
+        step.forwards(apps, None)
+        self.assertEqual(Bank.objects.get(code="orokam").name, "Flutterwave MFB (Orokam)")
+        self.assertFalse(Bank.objects.get(code="flw").active)
+        self.assertTrue(Bank.objects.get(code="gtb").active)
+        step.backwards(apps, None)
+        self.assertEqual(Bank.objects.get(code="orokam").name, "OROKAM MFB")
+        self.assertTrue(Bank.objects.get(code="flw").active)
+
+    def test_typing_flutterwave_finds_the_bank(self):
+        from transfers import bank_resolver
+
+        Bank.objects.create(code="orokam", name="Flutterwave MFB (Orokam)", bank_code="090567")
+        Bank.objects.create(code="gtb", name="GTBank", bank_code="058")
+        banks = list(Bank.objects.all())
+        for said in ("send 10k to 9241084734 flutterwave mfb", "9241084734 flutterwave 10000",
+                     "send 10k to 9241084734 orokam"):
+            with self.subTest(said=said):
+                res = bank_resolver.resolve(said, banks, account="9241084734")
+                self.assertEqual(getattr(res.bank, "code", None), "orokam")
+
+
+class SummaryAfterApplyTests(TestCase):
+
+    def setUp(self):
+        Bank.objects.create(code="gtb", name="GTBank", bank_code="058")
+        Bank.objects.create(code="kuda", name="Kuda", bank_code="50211")
+        Bank.objects.create(code="nowhere", name="Nowhere MFB", bank_code="1")
+
+    def test_updated_banks_count_as_agreeing_and_apply_is_not_suggested_again(self):
+        out, code = _run([{"bank_name": "GTBank", "bank_code": "000013"},
+                          {"bank_name": "Kuda Bank", "bank_code": "50211"}], "--apply")
+        self.assertIn("3 active bank(s) here", out)
+        self.assertIn("2 agree, 0 differ", out)
+        self.assertNotIn("Re-run with --apply", out)
+        self.assertIn("AMBIG and MISS rows are not changed by --apply", out)
+        self.assertEqual(code, 1)

@@ -61,6 +61,9 @@ _ALIAS_GROUPS = (
     # "MINT-FINEX MFB" (090281). Confirmed against the rail's own leftover list —
     # it carries no other Mint.
     ("mint", ("mint", "finex mint", "mintfinex", "mintyn")),
+    # Flutterwave bought Orokam MFB: the rail lists 090567 as "FLUTTERWAVE MFB",
+    # and our row keeps the old name beside the new (transfers 0008).
+    ("flutterwave", ("flutterwave", "orokam", "flutterwave orokam")),
 )
 _ALIASES = {key: canon for canon, keys in _ALIAS_GROUPS for key in keys}
 
