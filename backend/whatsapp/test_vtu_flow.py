@@ -81,7 +81,7 @@ class TheLadderIsOneSessionTests(TestCase):
         self.assertEqual(Decimal(pa.payload["amount"]), Decimal("500"))
 
     def test_data_takes_the_plan_page_instead_of_an_amount(self):
-        DataPlan.objects.create(network="1", plan_code="mtn-1gb", name="1GB",
+        DataPlan.objects.create(wema_code="T", network="1", plan_code="mtn-1gb", name="1GB",
                                 validity="30 days", price=Decimal("500"), active=True)
         pa = _vtu_action(self.user)
         _submit(pa, {"kind": "data"})
@@ -116,9 +116,9 @@ class TheLadderIsOneSessionTests(TestCase):
     def test_a_plan_from_another_network_is_refused(self):
         """Routing is by (network, plan_code); a mismatched pair is not something
         the provider can recover from."""
-        DataPlan.objects.create(network="2", plan_code="glo-1gb", name="1GB",
+        DataPlan.objects.create(wema_code="T", network="2", plan_code="glo-1gb", name="1GB",
                                 validity="30 days", price=Decimal("500"), active=True)
-        DataPlan.objects.create(network="1", plan_code="mtn-1gb", name="1GB",
+        DataPlan.objects.create(wema_code="T", network="1", plan_code="mtn-1gb", name="1GB",
                                 validity="30 days", price=Decimal("500"), active=True)
         pa = _vtu_action(self.user, vtu_kind="data", vtu_step="details", net="1")
         resp = _submit(pa, {"plan": "glo-1gb", "phone": "08031234567"})

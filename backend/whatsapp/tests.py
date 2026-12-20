@@ -749,7 +749,7 @@ class VtuTests(TestCase):
         # Purchases reserve an owned bank funding source before fulfillment.
         give_account(self.user)
         WhatsAppLink.objects.create(user=self.user, wa_msisdn=MSISDN, status=WhatsAppLink.ACTIVE)
-        DataPlan.objects.create(network="1", plan_type="3", name="1GB", validity="30 days",
+        DataPlan.objects.create(wema_code="T", network="1", plan_type="3", name="1GB", validity="30 days",
                                 plan_code="mtn-1gb", price=Decimal("500"), active=True)
         CablePlan.objects.create(provider="2", name="DStv Compact", cable_plan_code="dstv-compact",
                                  price=Decimal("9000"), active=True)
@@ -3857,11 +3857,11 @@ class AiDataShorthandTests(TestCase):
         WhatsAppLink.objects.create(
             user=self.user, wa_msisdn=MSISDN, status=WhatsAppLink.ACTIVE
         )
-        DataPlan.objects.create(
+        DataPlan.objects.create(wema_code="T", 
             network="2", plan_type="1", name="5GB", validity="30 days",
             plan_code="glo-5gb", price=Decimal("5000"), active=True,
         )
-        DataPlan.objects.create(
+        DataPlan.objects.create(wema_code="T", 
             network="3", plan_type="1", name="5GB", validity="30 days",
             plan_code="airtel-5gb", price=Decimal("5000"), active=True,
         )
@@ -3880,7 +3880,7 @@ class AiDataShorthandTests(TestCase):
         an ambiguous one still re-prompts rather than guessing."""
         from whatsapp import router
 
-        DataPlan.objects.create(network="2", plan_type="1", name="1.5GB", validity="30 days",
+        DataPlan.objects.create(wema_code="T", network="2", plan_type="1", name="1.5GB", validity="30 days",
                                 plan_code="glo-1.5gb", price=Decimal("1000"), active=True)
         for reply_text, expected in (("Go with the cheapest", "glo-1.5gb"),
                                      ("the 1k one", "glo-1.5gb"),
