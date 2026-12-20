@@ -462,6 +462,18 @@ class BankTransferTests(TestCase):
         # A failed payout must not save the beneficiary.
         self.assertEqual(Beneficiary.objects.filter(user=self.user).count(), 0)
 
+    def test_bank_limit_refusal_is_concise_and_refunded(self):
+        with patch("transfers.services.payout_send", return_value={
+                "success": False, "message": "Transfer limit for this account Type exceeded."}):
+            res, body = self.post("/api/transfers/send/", {
+                "access_token": self.token, "account_number": "0123456789", "bank": "gtb",
+                "name": "John Doe", "amount": "10000", "transaction_pin": "1234",
+            })
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(body["message"], "Limit exceeded.")
+        self.assertTrue(body["refunded"])
+        self.assertEqual(self.balance(), Decimal("50000"))
+
     def test_ambiguous_send_timeout_holds_debit_never_refunds(self):
         """CRITICAL: a network timeout on the non-idempotent disburse POST is
         AMBIGUOUS — Wema may already have paid the recipient. The debit MUST be
