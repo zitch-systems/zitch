@@ -23,6 +23,7 @@ from common.http import (api, fail, mask_pii, ok, require_user, resolve_token, t
 from common.ratelimit import (
     clear_login_failures,
     client_ip,
+    count_in_window,
     login_locked,
     note_login_failure,
     note_operator_login_failure,
@@ -134,14 +135,7 @@ def _signup_sms_budget_ok() -> bool:
     limit = int(getattr(settings, "SIGNUP_SMS_HOURLY_LIMIT", 300) or 0)
     if limit <= 0:
         return True
-    key = f"signup_sms_budget:{timezone.now():%Y%m%d%H}"
-    cache.add(key, 0, 3700)
-    try:
-        sent = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, 3700)
-        sent = 1
-    return sent <= limit
+    return count_in_window(f"signup_sms_budget:{timezone.now():%Y%m%d%H}", 3700) <= limit
 
 
 REMINDER_COOLDOWN_SECONDS = 600
@@ -154,14 +148,7 @@ def _reminder_allowed(phone: str) -> bool:
     digest = hashlib.sha256(phone.encode()).hexdigest()[:32]
     if not cache.add(f"signup_reminder:recent:{digest}", 1, REMINDER_COOLDOWN_SECONDS):
         return False
-    day_key = f"signup_reminder:day:{digest}"
-    cache.add(day_key, 0, 24 * 3600)
-    try:
-        sent = cache.incr(day_key)
-    except ValueError:
-        cache.set(day_key, 1, 24 * 3600)
-        sent = 1
-    return sent <= REMINDER_DAILY_LIMIT
+    return count_in_window(f"signup_reminder:day:{digest}", 24 * 3600) <= REMINDER_DAILY_LIMIT
 
 
 def _otp_on_cooldown(phone: str, purpose: str = OTP.SIGNUP) -> bool:

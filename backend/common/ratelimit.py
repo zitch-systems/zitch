@@ -127,6 +127,29 @@ def client_ip(request) -> str:
         return "unknown"
 
 
+def count_in_window(key: str, window: int) -> int:
+    """Add one to a fixed-window counter in the cache and return the new count.
+
+    The window ends `window` seconds after its first count. Django's Redis cache
+    answers incr() with EXISTS and then INCR; when the window ends between the
+    two, INCR creates the counter again with NO expiry, and add() never gives it
+    one because the key is there. That bucket then filled and answered 429 for
+    good: to everyone behind a mobile carrier's shared address, or to one staff
+    account. The first count of a window always comes back as 1, so that is where
+    the expiry is set again.
+    """
+    cache.add(key, 0, window)  # seed only if absent (sets the TTL)
+    try:
+        count = cache.incr(key)
+    except ValueError:
+        # Window expired between add and incr; start a fresh one.
+        cache.set(key, 1, window)
+        return 1
+    if count == 1:
+        cache.touch(key, window)
+    return count
+
+
 def ratelimit(scope: str, limit: int, window: int):
     """Allow at most `limit` requests per `window` seconds per IP for `scope`.
 
@@ -139,14 +162,7 @@ def ratelimit(scope: str, limit: int, window: int):
         def wrapper(request, *args, **kwargs):
             if getattr(settings, "RATELIMIT_ENABLE", True):
                 key = f"rl:{scope}:{opaque_cache_identifier(scope, client_ip(request))}"
-                cache.add(key, 0, window)  # seed only if absent (sets the TTL)
-                try:
-                    count = cache.incr(key)
-                except ValueError:
-                    # Window expired between add and incr; start a fresh one.
-                    cache.set(key, 1, window)
-                    count = 1
-                if count > limit:
+                if count_in_window(key, window) > limit:
                     # This rejection happens before the wrapped handler executes,
                     # so money clients can safely distinguish it from an unknown
                     # provider/gateway 429 and discard an unused attempt key.
@@ -192,13 +208,7 @@ def note_login_failure(scope: str, identifier: str, window: int | None = None) -
         return 0
     if window is None:
         window = getattr(settings, "ADMIN_LOGIN_LOCKOUT_SECONDS", 900)
-    key = _lockout_key(scope, identifier)
-    cache.add(key, 0, window)
-    try:
-        return cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, window)
-        return 1
+    return count_in_window(_lockout_key(scope, identifier), window)
 
 
 def clear_login_failures(scope: str, identifier: str) -> None:
