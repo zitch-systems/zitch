@@ -14,7 +14,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from portal.diagnostics import diagnostics_view
-from portal.pages import admin_portal, landing, prototype
+from portal.pages import admin_portal, landing, prototype, security_txt
 from whatsapp.views import approve_handoff as whatsapp_approve_handoff
 from whatsapp.views import approve_short as whatsapp_approve_short
 from whatsapp.views import flow_endpoint as whatsapp_flow_endpoint
@@ -459,9 +459,8 @@ def robots_txt(_request):
 
     The public, indexable site is the marketing landing at https://zitch.ng
     (Cloudflare Pages). This host only serves the JSON API, Django admin and the
-    operator/console portals — none of which should be crawled or surface in
-    search results, and indexing this host's own "/" page would duplicate the
-    marketing site. So disallow everything here; SEO lives on zitch.ng.
+    operator portal — none of which should be crawled or surface in search
+    results. So disallow everything here; SEO lives on zitch.ng.
     """
     return HttpResponse("User-agent: *\nDisallow: /\n", content_type="text/plain")
 
@@ -791,10 +790,9 @@ def wema_callbacks_diagnose(request):
 
 
 urlpatterns = [
-    # Canonical web surfaces: the marketing landing + operator portal (portal app).
-    # The health probe keeps its JSON shape at /healthz; /readyz also round-trips
-    # the DB. The parallel console/admin_api build coexists under /console/* and
-    # /api/admin/ (mounted below) so both portals run side by side.
+    # The operator portal, and redirects from the old copies of the public site
+    # (zitch.ng). The health probe keeps its JSON shape at /healthz; /readyz also
+    # round-trips the DB.
     path("", landing),
     path("prototype/", prototype),
     path("portal/", admin_portal),
@@ -809,6 +807,7 @@ urlpatterns = [
                            ("preflight", preflight_diagnose))
       for p in (path(frag, view), path(frag + "/", view))],
     path("robots.txt", robots_txt),
+    path(".well-known/security.txt", security_txt),
     path("favicon.ico", favicon_ico),
     # The diagnostics as a PAGE. Every *-diagnose endpoint needs an Authorization
     # header, which means curl, which means a terminal — so on a deploy whose operator
@@ -863,9 +862,7 @@ urlpatterns = [
     path("api/banklink/", include("banklink.urls")),
     path("api/convert/", include("convert.urls")),
     path("api/disputes/", include("compliance.urls")),
-    # Parallel "console" build (kept alongside main's portal): landing "/console/",
-    # app prototype "/console/app/", operator portal "/console/portal/" — distinct
-    # paths so it never shadows the canonical surfaces above.
+    # Old bookmarks: /console/, /console/app/ and /console/portal/ redirect.
     path("console/", include("console.urls")),
 ]
 

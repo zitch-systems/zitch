@@ -900,6 +900,19 @@ text-align:center}.card{padding:40px 28px;max-width:340px}p{color:#3C4F4C;font-s
 and start again.</p></div></body></html>"""
 
 
+def _approve_page(body: str, status: int = 200):
+    """One of the two approval pages, allowed to run only the script and style in it."""
+    nonce = secrets.token_urlsafe(24)
+    for tag in ("script", "style"):
+        body = body.replace(f"<{tag}>", f'<{tag} nonce="{nonce}">')
+    response = HttpResponse(body, content_type="text/html; charset=utf-8", status=status)
+    response["Cache-Control"] = "no-store"
+    response["Content-Security-Policy"] = (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    return response
+
+
 @ratelimit("whatsapp_approve_short", limit=30, window=300)
 def approve_short(request, code: str):
     """GET /a/<code> - the short approve link (zitch.ng/a/<code> forwards here).
@@ -920,10 +933,7 @@ def approve_short(request, code: str):
     pa = PendingAction.objects.filter(approve_code=safe).first() if safe else None
     handle = sign_approve_token(pa) if pa else ""
     if not handle or resolve_approve_token(handle) is None:
-        response = HttpResponse(_EXPIRED_APPROVE_PAGE, content_type="text/html; charset=utf-8",
-                                status=404)
-        response["Cache-Control"] = "no-store"
-        return response
+        return _approve_page(_EXPIRED_APPROVE_PAGE, status=404)
     return approve_handoff(request, handle)
 
 
@@ -978,6 +988,4 @@ def approve_handoff(request, token: str):
   window.setTimeout(function () {{ window.location.href={json.dumps(app_url)}; }}, 650);
 </script>
 </body></html>"""
-    response = HttpResponse(body, content_type="text/html; charset=utf-8")
-    response["Cache-Control"] = "no-store"
-    return response
+    return _approve_page(body)

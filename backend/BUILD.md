@@ -222,10 +222,13 @@ from chat. Built deterministic-first so money never depends on the AI being up.
     staff user in none of them is `read_only`. Caps are returned at login and
     mirrored in the portal UI, but the server check is the gate.
 
-## Web surfaces (landing + operator portal)
-- **Landing page** at `/` and the **interactive prototype** at `/prototype/` —
-  the design-handoff references served as templates + static (responsive,
-  theme-aware). The health probe moved to `/healthz` (render.yaml points there).
+## Web surfaces (operator portal)
+- **The public site is not served here.** It is zitch.ng (`landing/`, on Cloudflare
+  Pages). `/`, `/prototype/`, `/console/` and `/console/app/` used to show old copies
+  of it and redirect there now. The health probe is `/healthz` (render.yaml points there).
+- **Every response has a content policy** (`common/middleware.py`): nothing is allowed
+  unless the view sets its own `Content-Security-Policy`. A new page with a script or a
+  style needs a nonce, like `whatsapp/scan_views.py`.
 - **Operator portal** at `/portal/`: the admin design wired to live data via 25
   staff endpoints under `/api/ops/` (login, overview KPIs, users + freeze/PIN
   unlock, KYC queue + approve/reject, transactions + requery, FX margin +

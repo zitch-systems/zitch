@@ -667,39 +667,10 @@ class MoneyReviewPortalTests(PortalTestCase):
 
 
 class WebPagesTests(TestCase):
-    def test_landing_prototype_portal_render(self):
-        c = Client()
-        for path, marker in (("/", b"Zitch"), ("/prototype/", b"root"), ("/portal/", b"root")):
-            res = c.get(path)
-            self.assertEqual(res.status_code, 200, path)
-            self.assertIn(marker, res.content)
-
-    def test_public_pages_never_link_to_the_operator_portal(self):
-        """The money-control surface is staff-only and must not be advertised to
-        the public. A footer link to it used to sit on both landing pages; this
-        pins it out of every page a visitor can reach without credentials."""
-        c = Client()
-        for path in ("/", "/console/", "/prototype/"):
-            res = c.get(path)
-            if res.status_code != 200:
-                continue
-            body = res.content.lower()
-            self.assertNotIn(b"admin portal", body, path)
-            self.assertNotIn(b'href="/portal/', body, path)
-            self.assertNotIn(b'href="/console/portal/', body, path)
-            self.assertNotIn(b'href="/admin/', body, path)
-
-    def test_public_pages_print_no_template_comment_and_no_dead_footer_link(self):
-        """A {# #} comment over several lines is not a comment to Django: the note
-        about the staff portal was printed in the public footer, and pushed the
-        page wider than a phone."""
-        c = Client()
-        for path in ("/", "/console/"):
-            body = c.get(path).content.decode()
-            self.assertNotIn("{#", body, path)
-            self.assertNotIn("operator portal", body.lower(), path)
-            footer = body[body.index("<footer"):]
-            self.assertNotIn('href="#"', footer, path)
+    def test_the_portal_renders(self):
+        res = Client().get("/portal/")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(b"root", res.content)
 
     # The demo class names also appear in the stylesheet, which ships in both
     # modes — so these assert on the rendered elements, never the bare string.
@@ -764,13 +735,6 @@ class WebPagesTests(TestCase):
         res = Client().get("/console/portal/")
         self.assertEqual(res.status_code, 302)
         self.assertEqual(res["Location"], "/portal/")
-
-    def test_console_landing_and_app_are_untouched(self):
-        """Only the duplicate portal was consolidated; the other two console
-        surfaces are still served verbatim."""
-        c = Client()
-        for path in ("/console/", "/console/app/"):
-            self.assertEqual(c.get(path).status_code, 200, path)
 
     def test_health_moved_to_healthz(self):
         res = Client().get("/healthz")

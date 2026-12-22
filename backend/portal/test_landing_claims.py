@@ -61,14 +61,6 @@ class LandingClaimsTests(TestCase):
             self.assertNotIn('id="fx"', body, f"{label}: currencies section is back")
             self.assertNotIn('href="#fx"', body, f"{label}: link to a removed section")
 
-    def test_the_pages_still_render(self):
-        # The edits removed a whole <section>; make sure neither surface 500s and both
-        # still describe the product.
-        for url in ("/", "/console/"):
-            res = self.client.get(url)
-            self.assertEqual(res.status_code, 200, url)
-            self.assertIn("Zitch", res.content.decode("utf-8"))
-
     def test_the_store_listing_matches(self):
         # The Play/App Store description is a public claim on the same footing as the
         # website, and it made the same one.

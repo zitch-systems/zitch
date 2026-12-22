@@ -1,9 +1,11 @@
 from django.urls import path
 
+from portal.pages import landing, prototype
+
 from . import views
 
 urlpatterns = [
-    path("", views.landing),
-    path("app/", views.app_prototype),
+    path("", landing),
+    path("app/", prototype),
     path("portal/", views.portal),
 ]
