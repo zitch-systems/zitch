@@ -13,6 +13,8 @@ import re
 
 from django.conf import settings
 
+from common.text import mask_emails
+
 log = logging.getLogger("whatsapp")
 
 SUPPORTED_LANGUAGES = (
@@ -504,7 +506,6 @@ def llm_available() -> bool:
 # account number, and a contiguous-run-only pattern misses both — which meant
 # the identifier reached the provider and the support log in clear.
 _LONG_IDENTIFIER = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
-_EMAIL = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 # A payment card typed the way people type them: 13-19 digits in groups joined
 # by spaces or dashes. Confirmed by Luhn before removal, so an 11-digit meter
 # number or a 10-digit NUBAN is never mistaken for one.
@@ -628,7 +629,7 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
         return "[card removed]" if 13 <= len(digits) <= 19 and _luhn_ok(digits) else m.group(0)
 
     safe = _CARD_SHAPE.sub(_card, safe)
-    safe = _EMAIL.sub("[email removed]", safe)
+    safe = mask_emails(safe, lambda *_: "[email removed]")
 
     mapping: dict = {}
 

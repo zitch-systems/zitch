@@ -20,7 +20,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
-from common.text import storable
+from common.text import mask_emails, storable
 
 from . import media
 from .ai import _SHORT_CODE, BARE_CODE
@@ -442,7 +442,6 @@ def _apply_status(st: dict) -> None:
 _PIN_RE = BARE_CODE
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
-_LOG_EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 _LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
 _LOG_SHORT_CODE_RE = _SHORT_CODE
 
@@ -473,7 +472,7 @@ def _redact_chat_log(text: str) -> str:
         return m.group(0)
 
     safe = _CARD_SHAPE.sub(_card, safe)
-    safe = _LOG_EMAIL_RE.sub("[email redacted]", safe)
+    safe = mask_emails(safe, lambda *_: "[email redacted]")
     def _ident(m):
         digits = re.sub(r"\D", "", m.group(0))
         return f"[identifier …{digits[-4:]}]"

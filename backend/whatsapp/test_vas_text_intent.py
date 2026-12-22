@@ -9,11 +9,15 @@ own worked example printed one line above the customer's attempt.
 The reported transcript is exactly that: "Recharge me 55 naira airtime", then
 "55naira airtime for me", both answered with the menu.
 """
+import time
 from decimal import Decimal
+from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
+from whatsapp import router
 from whatsapp.router import vas_text_intent
+from whatsapp.views import _redact_chat_log
 
 
 class ParsesWhatCustomersActuallyTypeTests(SimpleTestCase):
@@ -72,6 +76,33 @@ class ParsesWhatCustomersActuallyTypeTests(SimpleTestCase):
         """"1gb data for 500" prices at 500, never at 1."""
         _, amount = self._amount("1gb data for 500")
         self.assertEqual(amount, Decimal("500"))
+
+    def test_a_number_is_read_whole_or_not_at_all(self):
+        """"50,000airtime" opened a \u20a650 top-up: digits were given back until what was
+        left ended at the comma. The data plans and a payment's hints were read the same way."""
+        self.assertIsNone(vas_text_intent("recharge 50,000airtime"))
+        self.assertEqual(self._amount("mtn airtime 10,000naira")[1], Decimal("10000"))
+        self.assertEqual(self._amount("airtime 5k nairas")[1], Decimal("5000"))
+        self.assertEqual(router.lookup_hints("i sent 10,000naira yesterday"), {
+            "days_ago": 1, "amount": 10000.0, "kind": "transfer"})
+        self.assertEqual(router.lookup_hints("i sent 10,000, my phone is off")["amount"], 10000.0)
+        plans = [SimpleNamespace(name=name, price=price) for name, price in
+                 (("1GB daily", 10), ("20GB monthly", 10000), ("2.5GB weekly", 1000))]
+        for text, chosen in (("the 10,000naira one", 1), ("10,000", 1), ("1k own", 2), ("the 2.5 gb", 2),
+                             ("10,000km", None)):
+            with self.subTest(text=text):
+                self.assertIs(router._pick_described(text, plans), None if chosen is None else plans[chosen])
+
+    def test_a_long_run_of_digits_or_spaces_is_read_quickly(self):
+        """The first held the whole service for a second. The last, a list of accounts read
+        off a picture, took 52 seconds at 600 tabs and 16 times that at twice as many."""
+        for text in ("0" * 4095 + "_", "0" * 4095 + "x", "5" + " " * 4094 + "!", "0,," * 1365, "a." * 2048,
+                     "[accounts in the picture: 0123456789" + "\t" * 4000 + "(]"):
+            for read in (router.lookup_hints, router.parse_amount, router.listed_accounts, _redact_chat_log,
+                         lambda text: router._pick_described(text, [SimpleNamespace(name="1GB", price=500)])):
+                started = time.process_time()
+                read(text)
+                self.assertLess(time.process_time() - started, 0.25, (read, text[:40]))
 
 
 class RefusesWhatItShouldNotGuessAtTests(SimpleTestCase):

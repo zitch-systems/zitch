@@ -2038,7 +2038,7 @@ def statement_request(request):
     # address (an accountant, a landlord's agent), so an explicit `email` wins —
     # but it is only ever a destination, never a change to the account.
     email = str(request.data.get("email") or user.email or "").strip()
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", email):
+    if len(email) > 254 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", email):
         return fail("Add a valid email address to send the statement to", status=400)
 
     # Inclusive of the end DAY, not the end instant: "to 14 Aug" that silently

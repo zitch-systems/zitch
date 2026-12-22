@@ -168,7 +168,7 @@ def listed_accounts(text: str, reply_text: str = ""):
         return text, []
     listed = []
     for part in found.group(1).split(";"):
-        m = re.match(r"\s*(\d{10})\s*([^()]*?)\s*(?:\(([^)]*)\))?\s*$", part)
+        m = re.match(r"(\d{10})([^()]*+)(?:\(([^)]*+)\))?+$", part.strip())
         if m:
             listed.append((m[1], m[2].strip(), (m[3] or "").strip()))
     if not listed:
@@ -2788,6 +2788,12 @@ _CHEAPEST_WORDS = re.compile(
     r"small(est)? one|budget)\b")
 _BIGGEST_WORDS = re.compile(
     r"\b(biggest|largest|highest|most expensive|maximum|max|largest one)\b")
+#: An amount as customers write it: "5k", "5,000", "₦55", "55 naira", and "55naira" with no
+#: space. Never a part of one: "10,000naira" was read as 10, "50,000airtime" as 50. It reads
+#: whole messages, so it takes a run of digits once: 4,096 zeros held the service for a second.
+_AMOUNT_TYPED = re.compile(
+    r"(?<!\d)(?<!\d,)(\d++(?:,++\d++)*+(?:\.\d++)?+)"
+    r"(?:\s*+(k|m)(?:\s*+(?:naira|ngn))?\b|(?:naira|ngn)?\b)", re.I)
 
 
 def _pick_described(text: str, items: list):
@@ -2816,12 +2822,12 @@ def _pick_described(text: str, items: list):
         lasting = data_bundles.days(low)
         if lasting and not any(data_bundles.days(i.validity) & lasting for i in items):
             return None  # right size, but not for as long as they asked: offer, don't choose
-        amounts = {parse_amount(n.replace(" ", "")) for n in
-                   re.findall(r"\d[\d,]*(?:\.\d+)?\s*[km]?\b", data_bundles.without_sizes(low))}
+        amounts = {parse_amount(n + thousands) for n, thousands in
+                   _AMOUNT_TYPED.findall(data_bundles.without_sizes(low))}
         found = items if len(items) == 1 else [i for i in items if price(i) in amounts]
         return found[0] if len(found) == 1 else None
-    token = re.search(r"(?:₦|ngn|n)?\s*(\d[\d,]*(?:\.\d+)?\s*[km]?)\b", low)
-    amount = parse_amount(token[1].replace(" ", "")) if token else None
+    typed = _AMOUNT_TYPED.search(low)
+    amount = parse_amount(typed[1] + (typed[2] or "")) if typed else None
     if amount:
         found = [i for i in items if price(i) == amount]
         if len(found) == 1:
@@ -2868,10 +2874,6 @@ def _network_id(network) -> str | None:
     return NET_BY_NAME.get(str(network).strip().lower()) if network else None
 
 
-#: "5k", "5,000", "₦5000", "2 million" - the amount as customers actually write
-#: it. Used only to FILL IN what the model left blank, never to override it.
-_AMOUNT_HINT = re.compile(
-    r"(?:₦|ngn\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m)?\b", re.I)
 #: "2 days ago", "3days ago", "2 dayssgo" (the typo in the report), "yesterday",
 #: "today". Tolerant of the missing space and the doubled letter, because this
 #: exists precisely for the messages a tidier parser would miss.
@@ -2909,7 +2911,7 @@ def lookup_hints(text: str) -> dict:
     # The amount must not swallow the "2" out of "2 days ago", nor a phone
     # number: only a figure with a currency mark, a k/m suffix, or a thousands
     # separator reads as money in these sentences.
-    for raw, suffix in _AMOUNT_HINT.findall(low):
+    for raw, suffix in _AMOUNT_TYPED.findall(low):
         digits = raw.replace(",", "")
         if not digits:
             continue
@@ -2942,12 +2944,6 @@ _VAS_PHONE_RE = re.compile(r"(?:\+?234|0)\d{10}\b")
 _VAS_SPACED_PHONE_RE = re.compile(r"(?<![\d+])(?:\+?234|0)(?:[ \t-]?\d){10}(?!\d)")
 #: A data SIZE, not a price ("1gb", "500 mb") — removed before the amount too.
 _VAS_SIZE_RE = re.compile(r"\b\d[\d.,]*\s*(?:gb|mb)\b", re.I)
-#: "₦55", "N55", "55 naira", "55naira" (no space — as it was actually typed), "2k",
-#: "1,500", "500". The currency word is part of the match rather than left to the
-#: trailing boundary, which a digit running straight into a letter cannot satisfy.
-_VAS_AMOUNT_RE = re.compile(
-    r"(?:₦|\bngn\b|\bn(?=\d))?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|m)?(?:\s*(?:naira|ngn))?\b",
-    re.I)
 _VAS_DATA_RE = re.compile(r"\b(?:data|bundle)\b|\d\s*(?:gb|mb)\b", re.I)
 #: Airtime as it is typed, misspellings included: "airtym", "airtme", "air time",
 #: "rechage", "recharg", "top up". Each still needs an amount beside it.
@@ -3014,7 +3010,7 @@ def bill_text_intent(text: str):
         return None
     meter = meters[0]
     amount = None
-    for digits, suffix in _VAS_AMOUNT_RE.findall(_METER_RE.sub(" ", raw)):
+    for digits, suffix in _AMOUNT_TYPED.findall(_METER_RE.sub(" ", raw)):
         try:
             value = Decimal(digits.replace(",", ""))
         except InvalidOperation:
@@ -3066,7 +3062,7 @@ def vas_text_intent(text: str):
     hunting = _VAS_SIZE_RE.sub(" ", _VAS_PHONE_RE.sub(" ", raw))
 
     amount = None
-    for digits, suffix in _VAS_AMOUNT_RE.findall(hunting):
+    for digits, suffix in _AMOUNT_TYPED.findall(hunting):
         try:
             value = Decimal(digits.replace(",", ""))
         except InvalidOperation:

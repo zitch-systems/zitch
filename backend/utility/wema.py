@@ -61,6 +61,7 @@ import requests
 from django.conf import settings
 
 from common.http_pool import pooled_session
+from common.text import mask_emails
 
 from .providers import mock_disabled_in_prod
 
@@ -4433,8 +4434,7 @@ def _trim(raw, limit: int = 500):
     s = safe if isinstance(safe, str) else json.dumps(safe, default=str)
     # Defence in depth for provider fields whose names are not in the known model.
     s = re.sub(r"(?<!\d)\d{10,16}(?!\d)", "[identifier redacted]", s)
-    s = re.sub(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b",
-               "[email redacted]", s)
+    s = mask_emails(s, lambda *_: "[email redacted]")
     return s[:limit]
 
 

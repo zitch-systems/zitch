@@ -27,6 +27,8 @@ class AmountParsingTests(TestCase):
 
     def test_currency_and_punctuation_together(self):
         self.assertEqual(router.parse_amount("₦2,000."), Decimal("2000"))
+        self.assertEqual(router.parse_amount("5k ."), Decimal("5000"))
+        self.assertEqual(router.parse_amount("N4,000 naira"), Decimal("4000"))
 
     def test_words_and_bare_punctuation_are_still_refused(self):
         for t in ("cravings", ".", "", "Moniepoint"):

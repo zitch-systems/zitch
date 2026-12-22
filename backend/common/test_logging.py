@@ -27,6 +27,7 @@ class LogRedactionTests(SimpleTestCase):
             self.assertNotIn("ada", redact_log_text(text), text)
         self.assertEqual(redact_log_text("from ada@example.com to bola@example.ng"),
                          "from a***@example.com to b***@example.ng")
+        self.assertEqual(redact_log_text("ada@example.com-bola@example.ng"), "a***@example.com-***@example.ng")
 
     def test_a_long_field_does_not_hold_the_service(self):
         # Every line the server logs comes through here. Each of these took half a
