@@ -13,12 +13,12 @@ const BizPayment = () => {
   const { c } = useTheme();
   return (
     <Screen>
-      <Header title="Receive Payment" onBack={() => router.back()} right={<HeaderLink label="History" onPress={() => router.push('/history')} />} />
+      <Header title="Receive payment" onBack={() => router.back()} right={<HeaderLink label="History" onPress={() => router.push('/history')} />} />
       <Card style={{ alignItems: 'center', paddingVertical: 28 }}>
         <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: 'rgba(15,162,149,.12)', alignItems: 'center', justifyContent: 'center' }}>
           <ZIcon name="shield" size={28} color={c.brand} />
         </View>
-        <Text style={{ fontSize: 17, fontFamily: font.bold, color: c.ink1, marginTop: 14 }}>Secure payment links are coming soon</Text>
+        <Text style={{ fontSize: 17, fontFamily: font.bold, color: c.ink1, marginTop: 14, textAlign: 'center' }}>Secure payment links are coming soon</Text>
         <Text style={{ fontSize: 13, color: c.ink3, marginTop: 8, textAlign: 'center', lineHeight: 20, fontFamily: font.regular }}>
           Payment links are not available yet. To receive a bank transfer, use the active funding account shown in Add money.
         </Text>

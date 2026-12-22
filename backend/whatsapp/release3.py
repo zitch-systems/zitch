@@ -100,6 +100,17 @@ def vtu_form_screen(pa, error: str = "", screen: str = "", kind=None, phone=None
                      "error": _warn(error)}}
 
 
+def _networks_with_data() -> list:
+    """The network ids that have at least one data plan we can really sell, in
+    the order the form lists them."""
+    from utility.models import DataPlan
+
+    from .router import NETWORK_NAMES
+
+    selling = set(DataPlan.available().values_list("network", flat=True))
+    return [net for net in NETWORK_NAMES if net in selling]
+
+
 def vtu_plan_screen(pa, error: str = "") -> dict:
     """"Choose a plan" - the NETWORK's plans, fetched at render time, because a
     plan from another network's list is not something the provider can recover.
@@ -197,6 +208,15 @@ def _submit_form(pa, data: dict) -> dict:
     _touch(pa, action_type=kind, payload=pa.payload)
 
     if kind == "data":
+        on_sale = _networks_with_data()
+        if net not in on_sale:
+            # Still on the page, so the customer can change one answer. Ending
+            # the form here made them start again to pick another network.
+            log.warning("wa_vtu_form_no_plans pa=%s net=%s", pa.pk, net)
+            others = " or ".join(NETWORK_NAMES[n] for n in on_sale)
+            return again(f"No {NETWORK_NAMES[net]} data plans right now. "
+                         + (f"Try {others}, or pick airtime." if others
+                            else "Pick airtime, or try data again later."))
         screen = vtu_plan_screen(pa)
         if screen["screen"] != F.VTU_PLAN:
             _clear_actions(pa.msisdn)
@@ -234,14 +254,16 @@ def start_vtu_form(user, msisdn: str, kind: str = "airtime") -> bool:
     blocked from paying and has been told). False sends the caller down its
     unchanged path - including when the send itself fails.
     """
-    from .router import (_blocked_from_spending, _clear_actions, _new_flow, flows_live, reply,
-                         send_flow, sign_flow_token)
+    from .router import (_blocked_from_spending, _clear_actions, _data_is_off, _new_flow,
+                         flows_live, reply, send_flow, sign_flow_token)
 
     if not (F.vtu_one_screen_live() and flows_live()):
         return False
     if _blocked_from_spending(user, msisdn, biller=True):
         return True
     kind = kind if kind in ("airtime", "data") else "airtime"
+    if kind == "data" and _data_is_off(msisdn):
+        return True
     pa = _new_flow(user, msisdn, kind, F.FLOW_VTU_STATE, _vtu_payload(user, kind, F.VTU_FORM))
     first = vtu_form_screen(pa)
     res = send_flow(msisdn, sign_flow_token(pa), header="", body=VTU_CARD,

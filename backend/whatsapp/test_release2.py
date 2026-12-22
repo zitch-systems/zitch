@@ -843,7 +843,7 @@ class ConfirmLayoutTests(TestCase):
                 ("electricity", {"amount": "3000", "disco": "1", "meter": "0123"},
                  "Biller: Ikeja Electric"),
                 ("cable", {"price": "9000", "prov": "2", "plan_name": "Compact", "iuc": "1"},
-                 "Package: DSTV Compact"),
+                 "Package: DStv Compact"),
                 ("exam", {"amount": "3500", "exam_name": "WAEC", "description": "PIN",
                           "quantity": 1, "phone": "0803"}, "Exam: WAEC PIN ×1")):
             with self.subTest(action_type=action_type):

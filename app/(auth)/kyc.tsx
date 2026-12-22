@@ -735,7 +735,7 @@ const Kyc = () => {
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ fontSize: 15, fontFamily: font.bold, color: c.ink1 }}>{title}</Text>
-          <Text numberOfLines={1} style={{ fontSize: 12.5, color: done ? c.lime : c.ink3, marginTop: 1, fontFamily: font.regular }}>{done ? (doneSub || 'Verified') : sub}</Text>
+          <Text numberOfLines={2} style={{ fontSize: 12.5, color: done ? c.lime : c.ink3, marginTop: 1, fontFamily: font.regular }}>{done ? (doneSub || 'Verified') : sub}</Text>
         </View>
         {done ? (
           <ZIcon name="check" size={20} color={c.lime} stroke={2.6} />
@@ -812,10 +812,10 @@ const Kyc = () => {
         const done: { key: string; icon: string; color: string; title: string; sub: string }[] = [];
         const todo: React.ReactNode[] = [];
 
-        if (status.email_verified) done.push({ key: 'email', icon: 'remita', color: C_NIN, title: 'Email address', sub: status.email || 'Verified' });
+        if (status.email_verified) done.push({ key: 'email', icon: 'mail', color: C_NIN, title: 'Email address', sub: status.email || 'Verified' });
         else todo.push(
           // The email from sign-up (17 Nov 2026): verify it here, and change it first if it is wrong.
-          <MethodCard key="email" id="email" icon="remita" color={C_NIN} title="Email address"
+          <MethodCard key="email" id="email" icon="mail" color={C_NIN} title="Email address"
             sub={status.email ? `${status.email} · Tap to verify` : 'Add your email and verify it'} />);
 
         if (needsUpgrade && !hasTier1Identity) {
@@ -868,7 +868,7 @@ const Kyc = () => {
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.medium }}>Current tier</Text>
-                  <Text numberOfLines={1} style={{ fontSize: 20, fontFamily: font.extrabold, color: c.ink1, marginTop: 1 }}>{tierName}</Text>
+                  <Text numberOfLines={2} style={{ fontSize: 18, fontFamily: font.extrabold, color: c.ink1, marginTop: 1 }}>{tierName}</Text>
                 </View>
                 <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: c.surface3 }}>
                   <Text style={{ fontSize: 12, fontFamily: font.bold, color: c.ink2 }}>{Math.min(tier, 3)} of 3</Text>
@@ -926,14 +926,14 @@ const Kyc = () => {
         <View>
           {/* Once the code is sent, say where it went and that it goes in the box
               below (17 Nov 2026: "where will the code be inputed"). */}
-          <Hero icon="remita" color={C_NIN} title="Verify your email" sub={emailSent
+          <Hero icon="mail" color={C_NIN} title="Verify your email" sub={emailSent
             ? `Enter the 6-digit code we sent to ${(email || status?.email || 'your email').trim()}.`
             : 'This is the email you signed up with. Change it here if it’s wrong. Once it’s verified it can’t be changed. We’ll send a 6-digit code to your inbox.'} />
           <View style={{ marginTop: 22 }}>
             {!emailSent ? (
               <>
                 <Field editable={!busy} label="Email address" autoCorrect={false} autoComplete="email" placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none"
-                  value={email || status?.email || ''} onChangeText={setEmail} prefix={<ZIcon name="remita" size={18} color={c.ink3} />} />
+                  value={email || status?.email || ''} onChangeText={setEmail} prefix={<ZIcon name="mail" size={18} color={c.ink3} />} />
                 {emailProofRequired && (
                   <>
                     <Field editable={!busy} label={emailProofIsPin ? 'Transaction PIN' : 'Current password'}

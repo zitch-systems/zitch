@@ -1,0 +1,22 @@
+{% load static %}{# The app's look for the pages a WhatsApp link opens: same font, colours and shapes as signup_web.html. #}
+    @font-face { font-family: "Manrope"; font-weight: 400; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-400.woff2' %}") format("woff2"); }
+    @font-face { font-family: "Manrope"; font-weight: 600; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-600.woff2' %}") format("woff2"); }
+    @font-face { font-family: "Manrope"; font-weight: 700; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-700.woff2' %}") format("woff2"); }
+    @font-face { font-family: "Manrope"; font-weight: 800; font-display: swap; src: url("{% static 'whatsapp/signup/manrope-800.woff2' %}") format("woff2"); }
+    :root { --surface: #fff; --surface3: #EAF3F1; --line: #D5E4E0; --ink1: #0B1412; --ink2: #3C4F4C; --ink3: #526863;
+      --brand: #066E66; --brand-tint: rgba(6,110,102,.18); --red: #C62828; }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; background: #EFF7F5 linear-gradient(180deg, #DDF3EF, #EFF7F5 45%, #F5FAF9) fixed; color: var(--ink1); font: 500 15px/1.5 "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    main { max-width: 520px; margin: 24px auto; padding: 24px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; }
+    .brand { font-weight: 800; letter-spacing: -.03em; font-size: 22px; line-height: 1.2; color: var(--brand); text-align: left; }
+    .note { color: var(--ink3); font-size: 13.5px; }
+    button, .btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; border: 0; border-radius: 999px; padding: 12px 20px; background: var(--brand); color: #fff; font: inherit; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, .btn:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+    input { display: block; width: 100%; min-height: 48px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; background: #fff; color: var(--ink1); font: inherit; font-size: 16px; }
+    input:focus { outline: 0; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-tint); }
+    input[aria-invalid="true"] { border-color: var(--red); }
+    .message { background: #FFF5DE; border-radius: 14px; padding: 12px 14px; text-align: left; }
+    .message.ok { background: #E3F4EE; font-weight: 600; }
+    @media (max-width: 560px) { main { margin: 0; border: 0; border-radius: 0; background: none; } }

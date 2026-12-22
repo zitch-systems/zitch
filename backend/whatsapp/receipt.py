@@ -979,10 +979,10 @@ def _draw_receipt(title: str, rows: list, ref: str, *, status: str = "Successful
 
 
 _STATUS_BADGE = {
-    "success": ("✓ Successful", (226, 244, 240), _BRAND_DEEP),
-    "pending": ("⏳ Pending", (255, 244, 219), (156, 108, 5)),
-    "under_review": ("⏳ Under review", (255, 244, 219), (156, 108, 5)),
-    "failed": ("✕ Failed", (252, 228, 226), (168, 45, 38)),
+    "success": ("Successful", (226, 244, 240), _BRAND_DEEP),
+    "pending": ("Pending", (255, 244, 219), (156, 108, 5)),
+    "under_review": ("Under review", (255, 244, 219), (156, 108, 5)),
+    "failed": ("Failed", (252, 228, 226), (168, 45, 38)),
 }
 
 
@@ -1012,21 +1012,17 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
     "transaction history". `address` is only ever supplied when the customer
     asked for it.
     """
-    reg = _font("DejaVuSans.ttf", 22)
-    bold = _font("DejaVuSans-Bold.ttf", 24)
-    wordmark = _font("DejaVuSans-Bold.ttf", 44)
-    small = _font("DejaVuSans.ttf", 19)
-    tiny = _font("DejaVuSans.ttf", 17)
-    mark_font = _font("DejaVuSans-Bold.ttf", 34)
-
-    naira_ok = _has_glyph(reg, _NAIRA)
-
-    def money_safe(v: str) -> str:
-        return v if naira_ok else v.replace(_NAIRA, "NGN ")
+    # The receipt's own typeface, so the two documents match. Its naira sign is
+    # drawn by _draw_text, as on the receipt.
+    bold = _font(_BOLD, 23)
+    wordmark = _font(_HEAVY, 44)
+    small = _font(_MEDIUM, 19)
+    tiny = _font(_MEDIUM, 16.5)
+    mark_font = _font(_BOLD, 34)
 
     # The callers pass the FULLWIDTH +/- (U+FF0B/U+FF0D) because that is what
-    # lines up in a WhatsApp chat bubble — but DejaVu has no glyph for either,
-    # so on the rendered sheet every amount was prefixed with a tofu box.
+    # lines up in a WhatsApp chat bubble, but the bundled fonts have no glyph
+    # for either, so every amount was prefixed with an empty box.
     def sign_safe(v: str) -> str:
         return v.replace("＋", "+").replace("－", "-")
 
@@ -1051,11 +1047,10 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
     for page_no, page_rows in enumerate(pages, start=1):
         img = _statement_page(
             page_rows, total=len(all_rows), page_no=page_no, page_count=len(pages),
-            fonts=(reg, bold, wordmark, small, tiny, mark_font),
+            fonts=(bold, wordmark, small, tiny, mark_font),
             dims=(W, pad, band_h, title_h, row_h, foot_h, id_h), id_lines=id_lines,
-            balance=money_safe(balance), generated=generated, heading=heading,
-            amount_text=lambda row: (f"{sign_safe(row.get('sign', ''))}"
-                                     f"{money_safe(row.get('amount', ''))}"))
+            balance=balance, generated=generated, heading=heading,
+            amount_text=lambda row: f"{sign_safe(row.get('sign', ''))}{row.get('amount', '')}")
         # Pages are appended to the file one at a time, so only one is ever in
         # memory.
         img.save(buf, format="PDF", resolution=100.0 * SCALE, append=page_no > 1)
@@ -1067,9 +1062,18 @@ def render_statement_pdf(rows: list, *, balance: str, generated: str,
 STATEMENT_PAGE_ROWS = 20
 
 
+def _clipped(text: str, font, width: float) -> str:
+    """`text` cut to `width` with an ellipsis, for a value that has one line."""
+    if _text_width(text, font) <= width:
+        return text
+    while text and _text_width(text + "…", font) > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
 def _statement_page(rows, *, total, page_no, page_count, fonts, dims, id_lines,
                     balance, generated, heading, amount_text) -> Image.Image:
-    reg, bold, wordmark, small, tiny, mark_font = fonts
+    bold, wordmark, small, tiny, mark_font = fonts
     W, pad, band_h, title_h, row_h, foot_h, id_h = dims
     H = band_h + title_h + id_h + row_h * max(1, len(rows)) + foot_h
 
@@ -1083,33 +1087,33 @@ def _statement_page(rows, *, total, page_no, page_count, fonts, dims, id_lines,
     if mark:
         img.paste(mark, (x, (band_h - mark.height) // 2 - _px(8)), mark)
         x += mark.width + _px(20)
-    d.text((x, band_h // 2 - _px(38)), "zitch", font=wordmark, fill=(255, 255, 255))
-    d.text((x + _px(2), band_h // 2 + _px(6)),
-           "ACCOUNT STATEMENT" if id_lines else "TRANSACTION HISTORY", font=tiny,
-           fill=(226, 246, 243))
-    site = "zitch.ng"
-    d.text((W - pad - d.textlength(site, font=small), band_h // 2 - _px(12)),
-           site, font=small, fill=(226, 246, 243))
+
+    def right(edge, baseline, text, font, fill):
+        _draw_text(d, edge - _text_width(text, font), baseline, text, font, fill)
+
+    pale = (226, 246, 243)
+    _draw_text(d, x, band_h // 2 + _px(2), "zitch", wordmark, (255, 255, 255))
+    _draw_text(d, x + _px(2), band_h // 2 + _px(30),
+               "Account statement" if id_lines else "Transaction history", tiny, pale)
+    right(W - pad, band_h // 2 + _px(2), "zitch.ng", small, pale)
 
     # --- title / balance -------------------------------------------------
     y = band_h
-    d.text((pad, y + _px(20)),
-           heading or f"Last {total} transaction{'s' if total != 1 else ''}",
-           font=bold, fill=_INK)
-    bal_line = f"Balance {balance}"
-    d.text((W - pad - d.textlength(bal_line, font=small), y + _px(26)), bal_line,
-           font=small, fill=_MUTED)
+    _draw_text(d, pad, y + _px(54),
+               heading or f"Last {total} transaction{'s' if total != 1 else ''}", bold, _INK)
+    right(W - pad, y + _px(54), f"Balance {balance}", small, _MUTED)
     d.line([0, y + title_h, W, y + title_h], fill=_LINE, width=max(1, _px(1)))
     y += title_h
 
     # --- who / when ---------------------------------------------------------
     if id_lines:
         d.rectangle([0, y, W, y + id_h], fill=_WASH)
-        ly = y + _px(22)
+        line = y + _px(39)
         for k, v in id_lines:
-            d.text((pad, ly), k, font=tiny, fill=_MUTED)
-            d.text((pad + _px(210), ly - _px(2)), str(v), font=small, fill=_INK)
-            ly += _px(38)
+            _draw_text(d, pad, line, k, tiny, _MUTED)
+            _draw_text(d, pad + _px(210), line,
+                       _clipped(str(v), small, W - 2 * pad - _px(210)), small, _INK)
+            line += _px(38)
         d.line([0, y + id_h, W, y + id_h], fill=_LINE, width=max(1, _px(1)))
         y += id_h
 
@@ -1124,28 +1128,31 @@ def _statement_page(rows, *, total, page_no, page_count, fonts, dims, id_lines,
     for row in rows:
         amount_str = amount_text(row)
         colour = _BRAND_DEEP if row.get("sign") == "＋" else _INK
-        d.text((pad, y + _px(14)), row.get("label", ""), font=bold, fill=_INK)
-        d.text((pad, y + _px(46)), row.get("date", ""), font=tiny, fill=_MUTED)
-        d.text((W - pad - d.textlength(amount_str, font=bold), y + _px(12)), amount_str,
-               font=bold, fill=colour)
+        amount_w = _text_width(amount_str, bold)
+        right(W - pad, y + _px(35), amount_str, bold, colour)
+        # A long name used to run over the amount beside it.
+        _draw_text(d, pad, y + _px(35),
+                   _clipped(row.get("label", ""), bold, W - 2 * pad - amount_w - _px(24)),
+                   bold, _INK)
+        # An unknown status must never read as a payment that went through.
         badge_text, badge_bg, badge_fg = _STATUS_BADGE.get(
-            row.get("status", "success"), _STATUS_BADGE["success"])
-        bw = d.textlength(badge_text, font=tiny)
+            row.get("status") or "success", _STATUS_BADGE["pending"])
+        bw = _text_width(badge_text, tiny)
         by = y + _px(44)
-        d.rounded_rectangle([W - pad - bw - _px(24), by, W - pad, by + _px(32)],
-                            radius=_px(16), fill=badge_bg)
-        d.text((W - pad - bw - _px(12), by + _px(6)), badge_text, font=tiny, fill=badge_fg)
+        d.rounded_rectangle([W - pad - bw - _px(24), by, W - pad, by + _px(30)],
+                            radius=_px(15), fill=badge_bg)
+        right(W - pad - _px(12), by + _px(21), badge_text, tiny, badge_fg)
+        under = " · ".join(x for x in (row.get("date", ""), row.get("reference", "")) if x)
+        _draw_text(d, pad, y + _px(65),
+                   _clipped(under, tiny, W - 2 * pad - bw - _px(48)), tiny, _MUTED)
         y += row_h
         d.line([pad, y, W - pad, y], fill=_LINE, width=max(1, _px(1)))
 
     # --- footer ------------------------------------------------------------
     fy = H - foot_h
     d.rectangle([0, fy, W, H], fill=_WASH)
-    d.text((pad, fy + _px(26)), f"Generated  {generated}", font=small, fill=_INK)
-    note = "Generated by Zitch · zitch.ng"
-    d.text((W - pad - d.textlength(note, font=small), fy + _px(26)), note,
-           font=small, fill=_BRAND_DEEP)
+    _draw_text(d, pad, fy + _px(45), f"Generated {generated}", small, _INK)
+    right(W - pad, fy + _px(45), "Generated by Zitch · zitch.ng", small, _BRAND_DEEP)
     if page_count > 1:
-        d.text((pad, fy + _px(58)), f"Page {page_no} of {page_count}", font=tiny,
-               fill=_MUTED)
+        _draw_text(d, pad, fy + _px(75), f"Page {page_no} of {page_count}", tiny, _MUTED)
     return img

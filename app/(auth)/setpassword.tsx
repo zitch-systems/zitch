@@ -17,8 +17,9 @@ const Rule = ({ ok, text }: { ok: boolean; text: string }) => {
   const { c } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
-      <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: ok ? c.lime : c.surface3, alignItems: 'center', justifyContent: 'center' }}>
-        <ZIcon name="check" size={11} color={ok ? '#fff' : c.ink3} stroke={3} />
+      <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: ok ? c.lime : 'transparent', borderWidth: ok ? 0 : 1.5, borderColor: c.ink3, alignItems: 'center', justifyContent: 'center' }}>
+        {/* An empty ring until it is met: a grey tick looked already done. */}
+        {ok ? <ZIcon name="check" size={11} color="#fff" stroke={3} /> : null}
       </View>
       <Text style={{ fontSize: 13, color: ok ? c.ink1 : c.ink3, fontFamily: font.regular }}>{text}</Text>
     </View>
@@ -85,7 +86,7 @@ const SetPassword = () => {
   return (
     <Screen>
       {changing && <Header onBack={() => router.back()} />}
-      <View style={{ alignItems: 'center', marginTop: 14, marginBottom: 8 }}>
+      <View style={{ marginTop: changing ? 6 : 14, marginBottom: 8 }}>
         <ZMark size={44} />
       </View>
       <Text style={{ fontSize: 22, fontFamily: font.extrabold, color: c.ink1 }}>{changing ? 'Change password' : 'Set up password'}</Text>

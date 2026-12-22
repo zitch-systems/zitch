@@ -38,7 +38,7 @@ function Icon({ name, size = 18, sw = 1.8, style }) {
 }
 
 const STATUS_COLORS = {
-  success: { bg: '#E6F6EE', fg: '#0B7A43' }, active: { bg: '#E6F6EE', fg: '#0B7A43' },
+  success: { bg: '#E6F6EE', fg: '#0B7A43' }, successful: { bg: '#E6F6EE', fg: '#0B7A43' }, active: { bg: '#E6F6EE', fg: '#0B7A43' },
   operational: { bg: '#E6F6EE', fg: '#0B7A43' }, done: { bg: '#E6F6EE', fg: '#0B7A43' },
   delivered: { bg: '#E6F6EE', fg: '#0B7A43' },
   pending: { bg: '#FFF4E0', fg: '#9A5B00' }, under_review: { bg: '#FFF4E0', fg: '#9A5B00' }, degraded: { bg: '#FFF4E0', fg: '#9A5B00' },

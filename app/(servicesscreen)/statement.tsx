@@ -137,15 +137,15 @@ const Statement = () => {
 
   return (
     <Screen>
-      <Header title="Download Statement" onBack={() => router.back()} />
+      <Header title="Download statement" onBack={() => router.back()} />
 
       <Card style={{ marginBottom: 14 }}>
-        <Text style={{ fontSize: 15.5, fontFamily: font.bold, color: c.ink1, marginBottom: 14 }}>Time Frame</Text>
+        <Text style={{ fontSize: 15.5, fontFamily: font.bold, color: c.ink1, marginBottom: 14 }}>Period</Text>
         <PillTabs options={FRAMES} value={frame} onChange={setFrame} scroll={false} check />
         <Dashed line={c.line} />
         <View style={{ flexDirection: 'row', gap: 14 }}>
           <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 13, fontFamily: font.semibold, color: c.ink2, marginBottom: 8 }}>Start Date</Text>
+            <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginBottom: 10 }}>Start date</Text>
             <Pressable
               onPress={() => openDate('from')}
               disabled={frame !== 'custom'}
@@ -158,7 +158,7 @@ const Statement = () => {
             </Pressable>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 13, fontFamily: font.semibold, color: c.ink2, marginBottom: 8 }}>End Date</Text>
+            <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginBottom: 10 }}>End date</Text>
             <Pressable
               onPress={() => openDate('to')}
               disabled={frame !== 'custom'}
@@ -199,9 +199,9 @@ const Statement = () => {
       </Card>
 
       <Card style={{ marginBottom: 14 }}>
-        <Text style={{ fontSize: 15.5, fontFamily: font.bold, color: c.ink1 }}>File Type</Text>
+        <Text style={{ fontSize: 15.5, fontFamily: font.bold, color: c.ink1 }}>File type</Text>
         <Text style={{ fontSize: 13, fontFamily: font.regular, color: c.ink3, marginTop: 4, marginBottom: 14 }}>
-          Select the format in which you would like to receive your account statement
+          Choose the format for your statement.
         </Text>
         <SelectRow
           value={FILE_TYPES.find((f) => f.v === fileType)?.label}

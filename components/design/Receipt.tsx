@@ -21,6 +21,7 @@ import {
   receiptHtml,
   receiptLayout,
   receiptStamp,
+  maskAccount,
   senderRows,
   statusTone,
 } from '@/lib/receipt';
@@ -271,14 +272,16 @@ export const ReceiptTicket = React.forwardRef<View, {
 ReceiptTicket.displayName = 'ReceiptTicket';
 
 /** Save, Share and Copy ref, under every receipt. */
-export const ReceiptActionRow = ({ onSave, onShare, onCopy, busy }: {
+export const ReceiptActionRow = ({ onSave, onShare, onCopy, busy, copyLabel = 'Copy ref' }: {
   onSave: () => void; onShare: () => void; onCopy: () => void; busy: boolean;
+  /** Without a reference the button copies the receipt's text, so it says "Copy". */
+  copyLabel?: string;
 }) => {
   const { c } = useTheme();
   const actions: [string, string, () => void][] = [
     ['download', 'Save', onSave],
     ['share', 'Share', onShare],
-    ['copy', 'Copy ref', onCopy],
+    ['copy', copyLabel, onCopy],
   ];
   return (
     <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
@@ -310,6 +313,7 @@ const Receipt = ({
   status = 'Successful',
   onDone,
   footer,
+  received,
 }: {
   title: string;
   message: string;
@@ -323,6 +327,8 @@ const Receipt = ({
    *  Kept out of the exported document on purpose: a receipt is forwarded as
    *  proof of payment, and a button the reader cannot press is noise on it. */
   footer?: React.ReactNode;
+  /** Money that came IN (a loan): the wallet is named as the recipient. */
+  received?: boolean;
 }) => {
   const card = useRef<View>(null);
   const [action, setAction] = useState<ExportAction | null>(null);
@@ -332,8 +338,8 @@ const Receipt = ({
   // screen, JPEG, PDF — reports.
   const [stamp] = useState(receiptStamp);
 
-  // The wallet is the sender on every receipt this component renders — these
-  // screens all spend from it. senderRows drops whatever the wallet hasn't
+  // The wallet is the sender on every receipt this component renders but a loan's
+  // (`received`): the other screens all spend from it. senderRows drops whatever the wallet hasn't
   // loaded yet rather than printing a blank row onto a document people treat as
   // proof. accountName is the bank's legal name for the NUBAN; firstName is a
   // greeting and only stands in when the fuller name isn't there.
@@ -344,6 +350,10 @@ const Receipt = ({
     name: accountName || firstName,
     account: accountNumber,
     bank: accountNumber ? (bankName || 'Zitch account') : undefined,
+  }).map(([k, v]): ReceiptRow => {
+    if (!received) return [k, v];
+    if (k === 'Sender account') return ['Account', maskAccount(v)];
+    return [k === 'Sender bank' ? 'Bank' : 'Recipient', v];
   });
 
   // Date and time always; the reference only when the server actually gave us one
@@ -368,7 +378,8 @@ const Receipt = ({
   };
 
   return (
-    <View style={{ flex: 1, paddingHorizontal: 16 }}>
+    // No side padding of its own: Screen already sets the page margin.
+    <View style={{ flex: 1 }}>
       {/* Scrollable: every receipt carries the parties, the time and the
           reference, and a receipt whose last line is cut off on a small phone is
           the one line someone needed. */}
@@ -387,7 +398,7 @@ const Receipt = ({
       {/* Receipt actions stay pinned above the dashboard button. The details can
           scroll independently, but Save/Share must be visible the moment the
           success page opens, including on short phones. */}
-      <ReceiptActionRow onSave={() => setAction('save')} onShare={() => setAction('share')} onCopy={onCopyRef} busy={busy} />
+      <ReceiptActionRow onSave={() => setAction('save')} onShare={() => setAction('share')} onCopy={onCopyRef} busy={busy} copyLabel={reference ? 'Copy ref' : 'Copy'} />
 
       <ReceiptExport
         action={action}
@@ -404,10 +415,10 @@ const Receipt = ({
         })}
       />
 
-      {footer}
+      {footer ? <View style={{ marginTop: 10 }}>{footer}</View> : null}
 
       <View style={{ paddingBottom: 16, paddingTop: 10 }}>
-        <Btn label="Back to Dashboard" onPress={onDone} />
+        <Btn label="Back to home" onPress={onDone} />
       </View>
 
       {/* Paid with the typed PIN: offer the fingerprint for next time (at most once in five days). */}

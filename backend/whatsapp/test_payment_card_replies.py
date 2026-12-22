@@ -278,6 +278,35 @@ class SeveralAccountsInOnePictureTests(SimpleTestCase):
             "ACCOUNT: account=7258846202 bank=Nombank MFB name=none\nA page.")
         self.assertEqual(said, "send to 7258846202 Nombank MFB")
 
+    def test_one_number_at_two_banks_is_two_accounts(self):
+        said, _ = media.payment_request(
+            "PAYMENT: account=several amount=5000\n"
+            "ACCOUNT: account=8012345678 bank=OPay name=none\n"
+            "ACCOUNT: account=8012345678 bank=PalmPay name=none\nA page.")
+        self.assertIn("8012345678 OPay; 8012345678 PalmPay", said)
+
+    def test_a_wallet_number_shown_as_a_phone_number_is_kept(self):
+        said, _ = media.payment_request(
+            "PAYMENT: account=several amount=5000\n"
+            "ACCOUNT: account=08012345678 bank=OPay name=none\n"
+            "ACCOUNT: account=0123456789 bank=GTBank name=none\nA page.")
+        self.assertIn("8012345678 OPay; 0123456789 GTBank", said)
+
+    def test_an_account_that_cannot_be_read_is_still_a_choice(self):
+        said, _ = media.payment_request(
+            "PAYMENT: account=several amount=5000\n"
+            "ACCOUNT: account=01234567 bank=Access Bank name=none\n"
+            "ACCOUNT: account=0123456789 bank=GTBank name=none\nA page.")
+        self.assertIn("one of the accounts in the picture", said)
+        self.assertNotIn("send 5000 to 0123456789", said)
+
+    def test_the_same_account_twice_is_one(self):
+        said, _ = media.payment_request(
+            "PAYMENT: account=several amount=5000\n"
+            "ACCOUNT: account=8012345678 bank=OPay name=none\n"
+            "ACCOUNT: account=8012345678 bank=none name=none\nA page.")
+        self.assertEqual(said, "send 5000 to 8012345678 OPay")
+
     def test_a_sentence_starting_with_account_is_not_an_account_line(self):
         said, rest = media.payment_request(
             "PAYMENT: account=9727326728 bank=Opay amount=2800 name=none\n"
@@ -312,6 +341,37 @@ class PickingFromThePictureTests(TestCase):
                 picked, _ = router.listed_accounts(f"{self.listed} {answer}")
                 self.assertIn("7258846202", picked)
                 self.assertNotIn("6620240247", picked)
+
+    def test_the_place_in_the_list_is_never_read_as_the_amount(self):
+        for amount, start in (("none", "send "), ("5,000", "send 5000 ")):
+            listed, _ = media.payment_request(CARDTONIC.replace("amount=none", f"amount={amount}", 1))
+            for answer in ("2", "the second one", "number 2", "last one"):
+                picked, _rows = router.listed_accounts(f"{listed} {answer}", answer)
+                self.assertEqual(picked, f"{start}7258846202 Nombank MFB", answer)
+            # After an answer that named no account, the next one still counts.
+            picked, _rows = router.listed_accounts(f"{listed} the blue one 2", "2")
+            self.assertEqual(picked, f"{start}the blue one 7258846202 Nombank MFB")
+
+    def test_first_alone_is_asked_about_when_first_bank_is_further_down(self):
+        from transfers.models import Bank
+
+        Bank.objects.create(code="firstbank", name="First Bank", bank_code="011", active=True)
+        listed, _ = media.payment_request(
+            "PAYMENT: account=several amount=5000\n"
+            "ACCOUNT: account=8012345678 bank=OPay name=none\n"
+            "ACCOUNT: account=3012345678 bank=First Bank name=none\nA page.")
+        for answer, account in (("first", None), ("the first one", "8012345678 OPay"),
+                                ("1", "8012345678 OPay"), ("first bank", "3012345678 First Bank")):
+            picked, _rows = router.listed_accounts(f"{listed} {answer}", answer)
+            if account is None:
+                self.assertFalse(picked, answer)
+            else:
+                self.assertTrue(picked.endswith(account), (answer, picked))
+
+    def test_an_account_number_beside_an_amount_is_read_whole(self):
+        listed, _ = media.payment_request(CARDTONIC.replace("amount=none", "amount=5,000", 1))
+        picked, _rows = router.listed_accounts(f"{listed} 7258846202", "7258846202")
+        self.assertEqual(picked, "send 5000 7258846202 Nombank MFB")
 
     def test_no_bank_or_both_banks_is_not_a_pick(self):
         for answer in ("", "send 5k", "palmpay or nombank"):

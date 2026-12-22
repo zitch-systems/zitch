@@ -51,7 +51,7 @@ export const LinkedBanksSummary = () => {
   const reconnect = linked.filter(needsReconnect).length;
 
   return (
-    <Pressable onPress={() => router.push('/wallet')} style={{ marginHorizontal: 16, marginTop: -4 }}>
+    <Pressable onPress={() => router.push('/wallet')} style={{ marginHorizontal: 20, marginTop: -4 }}>
       <Card pad={16}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
           <ZIcon name="bank" size={18} color={c.brand} />

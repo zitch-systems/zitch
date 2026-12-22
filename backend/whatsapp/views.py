@@ -900,10 +900,10 @@ def approve_execute(request):
 _EXPIRED_APPROVE_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Zitch</title><style>body{margin:0;font-family:-apple-system,'Helvetica Neue',Roboto,sans-serif;
-background:#0b1416;color:#e7eef0;display:flex;min-height:100vh;align-items:center;justify-content:center;
-text-align:center}.card{padding:40px 28px;max-width:340px}p{color:#93a5aa;font-size:15px;line-height:1.55}
-.mark{font-size:34px;font-weight:800;color:#0FA295}</style></head><body><div class="card">
-<div class="mark">zitch</div><p>This approval link has expired or was already used. Go back to WhatsApp
+background:#EFF7F5;color:#0B1412;display:flex;min-height:100vh;align-items:center;justify-content:center;
+text-align:center}.card{padding:40px 28px;max-width:340px}p{color:#3C4F4C;font-size:15px;line-height:1.55}
+.mark{font-size:32px;font-weight:800;color:#066E66;letter-spacing:-.5px}</style></head><body><div class="card">
+<div class="mark">Zitch</div><p>This approval link has expired or was already used. Go back to WhatsApp
 and start again.</p></div></body></html>"""
 
 
@@ -964,16 +964,16 @@ def approve_handoff(request, token: str):
 <title>Open Zitch</title>
 <style>
   body{{margin:0;font-family:-apple-system,'Helvetica Neue',Roboto,sans-serif;
-       background:#0b1416;color:#e7eef0;display:flex;min-height:100vh;
+       background:#EFF7F5;color:#0B1412;display:flex;min-height:100vh;
        align-items:center;justify-content:center;text-align:center}}
   .card{{padding:40px 28px;max-width:340px}}
-  .mark{{font-size:34px;font-weight:800;color:#0FA295;letter-spacing:-.5px}}
-  p{{color:#93a5aa;font-size:15px;line-height:1.55}}
-  a.btn{{display:inline-block;margin-top:14px;background:#0FA295;color:#fff;
-       text-decoration:none;font-weight:700;padding:14px 26px;border-radius:14px}}
-  a.store{{display:block;margin-top:18px;color:#0FA295;font-size:14px}}
+  .mark{{font-size:32px;font-weight:800;color:#066E66;letter-spacing:-.5px}}
+  p{{color:#3C4F4C;font-size:15px;line-height:1.55}}
+  a.btn{{display:inline-block;margin-top:14px;background:#066E66;color:#fff;
+       text-decoration:none;font-weight:700;padding:14px 26px;border-radius:999px}}
+  a.store{{display:block;margin-top:18px;color:#066E66;font-size:14px}}
 </style></head><body><div class="card">
-<div class="mark">zitch</div>
+<div class="mark">Zitch</div>
 <p>Opening the Zitch app to approve your payment…</p>
 <a class="btn" href="{app_url}">Open the app</a>
 <a class="store" href="{store}">Don't have the app? Get Zitch</a>

@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { notify } from '@/components/design/Notify';
 import { Screen, Header, Card, Btn, NText } from '@/components/design/ui';
 import ZIcon from '@/components/design/ZIcon';
-import { useTheme, font, radius, iconTint } from '@/lib/theme';
+import { useTheme, font, iconTint } from '@/lib/theme';
 import { groupAccountNumber } from '@/lib/format';
 import { useWallet } from '@/lib/wallet';
 
@@ -98,35 +98,6 @@ const DashedRule = () => {
   );
 };
 
-// Secondary action: brand text on a brand tint. Pairs with <Btn> at the same
-// height so the two sit as one row of equals.
-const TintBtn = ({ label, icon, onPress, disabled }: { label: string; icon: string; onPress: () => void; disabled?: boolean }) => {
-  const { c, theme } = useTheme();
-  return (
-    <Pressable
-      onPress={disabled ? undefined : onPress}
-      disabled={!!disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      style={({ pressed }) => ({
-        flex: 1,
-        height: 48,
-        borderRadius: radius.pill,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        backgroundColor: iconTint(c.brand, theme === 'dark'),
-        opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
-      })}
-    >
-      <ZIcon name={icon} size={18} color={c.brand} stroke={2.2} />
-      <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.brand }}>{label}</Text>
-    </Pressable>
-  );
-};
-
 // One line of the details card: icon tile + (small grey label / large value).
 const DetailRow = ({ icon, label, value, big }: { icon: string; label: string; value: string; big?: boolean }) => {
   const { c, theme } = useTheme();
@@ -214,7 +185,7 @@ const BankTransfer = () => {
   if (!ready) {
     return (
       <Screen>
-        <Header title="Bank Transfer" onBack={() => router.back()} />
+        <Header title="Bank transfer" onBack={() => router.back()} />
         <Card pad={16}>
           <Text style={{ fontSize: 15, fontFamily: font.bold, color: c.ink1 }}>Your funding account is not available yet</Text>
           <Text style={{ fontSize: 12, color: c.ink2, fontFamily: font.regular, lineHeight: 19, marginTop: 12 }}>
@@ -236,20 +207,23 @@ const BankTransfer = () => {
 
   return (
     <Screen>
-      <Header title="Bank Transfer" onBack={() => router.back()} />
+      <Header title="Bank transfer" onBack={() => router.back()} />
 
       {/* ---- Account details ---- */}
       <Card pad={16}>
-        <DetailRow icon="bank" label="Zitch Account Number" value={ready ? groupAccount(acctNo) : 'Not set up yet'} big />
+        <DetailRow icon="bank" label="Zitch account number" value={ready ? groupAccount(acctNo) : 'Not set up yet'} big />
         <DashedRule />
         <DetailRow icon="wallet" label="Bank" value={bankName || '—'} />
         <DashedRule />
         <DetailRow icon="user" label="Name" value={accountName || '—'} />
 
-        <View style={{ flexDirection: 'row', gap: 12, marginTop: 18 }}>
-          <TintBtn label="Copy number" icon="copy" onPress={copyAccount} disabled={!ready} />
+        {/* The same button twice, so both keep one height on a narrow phone. */}
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
           <View style={{ flex: 1 }}>
-            <Btn label="Share details" icon="share" size="md" onPress={shareDetails} disabled={!ready} />
+            <Btn label="Copy number" icon="copy" size="md" variant="ghost" onPress={copyAccount} disabled={!ready} style={{ paddingHorizontal: 8 }} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Btn label="Share details" icon="share" size="md" onPress={shareDetails} disabled={!ready} style={{ paddingHorizontal: 8 }} />
           </View>
         </View>
       </Card>

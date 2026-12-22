@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Loading } from '@/components/design/Loading';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { convertService } from '@/lib/services/bills';
-import { Screen, Card, NText } from '@/components/design/ui';
+import { Screen, Header, Card, NText } from '@/components/design/ui';
 import { Label, QuickAmounts, AmountField } from '@/components/design/flowkit';
 import ZIcon from '@/components/design/ZIcon';
 import { useTheme, font } from '@/lib/theme';
@@ -89,12 +89,12 @@ const Convert = () => {
 
   return (
     <Screen pad={false} tab>
-      <Text style={{ paddingHorizontal: 20, paddingTop: 6, fontSize: 26, fontFamily: font.extrabold, color: c.ink1 }}>Convert</Text>
-      <Text style={{ paddingHorizontal: 20, marginTop: 2, fontSize: 13.5, color: c.ink3, fontFamily: font.regular }}>
-        Estimate foreign currency values from Naira. No money is exchanged.
-      </Text>
+      {/* Opened from the home grid, so it has a way back like every page there. */}
+      <View style={{ paddingHorizontal: 20 }}>
+        <Header title="Convert" sub="Estimate foreign currency values from Naira. No money is exchanged." onBack={() => router.back()} />
+      </View>
 
-      <View style={{ paddingHorizontal: 20, paddingTop: 18 }}>
+      <View style={{ paddingHorizontal: 20 }}>
         <Label>Amount in Naira</Label>
         <QuickAmounts amounts={NGN_PRESETS} value={amt} onPick={setAmt} />
         <AmountField label="Or enter amount" value={amt} onChangeText={setAmt} placeholder="0" />
@@ -102,7 +102,7 @@ const Convert = () => {
 
         {/* converted values */}
         <View style={{ marginTop: 20 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Label>Converted</Label>
             <Pressable
               onPress={loadRates}

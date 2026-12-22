@@ -188,14 +188,14 @@ const AccountDetails = () => {
         <Field editable={!isUpdating} autoComplete="family-name" label="Last name" value={form.lastName} onChangeText={(e) => setForm({ ...form, lastName: e })} placeholder={current.lastName || 'Last name'} prefix={<ZIcon name="user" size={18} color={c.ink3} />} />
         {emailVerified ? (
           <View>
-            <Field label="Verified email" value={current.email} editable={false} prefix={<ZIcon name="remita" size={18} color={c.ink3} />} />
+            <Field label="Verified email" value={current.email} editable={false} prefix={<ZIcon name="mail" size={18} color={c.ink3} />} />
             <Text style={{ fontSize: 12, color: c.ink3, fontFamily: font.regular, lineHeight: 18, marginTop: 7 }}>
               Your email is verified, so it can’t be changed.
             </Text>
           </View>
         ) : (
           <View>
-            <Field label="Email" value={form.email} onChangeText={(e) => setForm({ ...form, email: e })} editable={!isUpdating} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder={current.email || 'you@email.com'} prefix={<ZIcon name="remita" size={18} color={c.ink3} />} />
+            <Field label="Email" value={form.email} onChangeText={(e) => setForm({ ...form, email: e })} editable={!isUpdating} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder={current.email || 'you@email.com'} prefix={<ZIcon name="mail" size={18} color={c.ink3} />} />
             <Text style={{ fontSize: 12, color: c.ink3, fontFamily: font.regular, lineHeight: 18, marginTop: 7 }}>
               Not verified yet. You can change it until you verify it.
             </Text>

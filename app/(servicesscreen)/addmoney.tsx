@@ -383,9 +383,10 @@ const AddMoney = () => {
           </View>
 
           {/* other ways to fund */}
+          <View style={{ height: 18 }} />
           <Label>Other ways to add money</Label>
           {[
-            { icon: 'bank', title: 'Cash Deposit', sub: 'Coming soon — agent cash deposits are not available yet.' },
+            { icon: 'bank', title: 'Cash deposit', sub: 'Coming soon — agent cash deposits are not available yet.' },
             { icon: 'qr', title: 'Show my QR code', sub: 'Coming soon — use your funding account to receive money.' },
           ].map((m) => (
             <View key={m.title} accessible accessibilityLabel={`${m.title}. ${m.sub}`}>

@@ -145,15 +145,18 @@ def _bank_resolution(text: str, acct: str, *, whole_answer: bool = False):
                                  whole_answer=whole_answer)
 
 
-def listed_accounts(text: str):
+def listed_accounts(text: str, reply_text: str = ""):
     """The accounts a picture showed, carried in a message (media._several).
 
     (message, [(account, bank, name)]): the message with the chosen account in
     place of the list once the customer has said which one - by its number, its
     place in the list, or its bank - else "" with the list to ask from. A
-    message without a list comes back as it is, with [].
+    message without a list comes back as it is, with []. `reply_text` is the
+    customer's latest answer, which `text` ends with: a place in the list is read
+    from it alone, so "2" still counts after an answer that named no account.
     """
     from .media import LISTED_ACCOUNTS, LISTED_LEAD
+    from .people import list_position
 
     found = LISTED_ACCOUNTS.search(text or "")
     if not found:
@@ -165,22 +168,43 @@ def listed_accounts(text: str):
             listed.append((m[1], m[2].strip(), (m[3] or "").strip()))
     if not listed:
         return re.sub(r"\s+", " ", LISTED_ACCOUNTS.sub(" ", text)).strip(), []
-    said = text[:found.start()] + " " + text[found.end():]
-    said = " ".join(re.sub(re.escape(LISTED_LEAD), " ", said, flags=re.I).split())
-    after = text[found.end():].strip().rstrip(".")
 
-    def chosen(picks):
+    def without_lead(words):
+        return " ".join(re.sub(re.escape(LISTED_LEAD), " ", words, flags=re.I).split())
+
+    before = without_lead(text[:found.start()])
+    after = text[found.end():].strip()
+    said = f"{before} {after}".strip()
+
+    def chosen(picks, words):
         if len(picks) != 1:
             return None
         account, bank, _name = picks[0]
-        return " ".join(p for p in (said, account, bank) if p)
+        return " ".join(p for p in (words, account, bank) if p)
 
-    if re.fullmatch(r"\d", after) and 1 <= int(after) <= len(listed):
-        return chosen([listed[int(after) - 1]]), listed
-    digits = set(re.findall(r"\d{10}", re.sub(r"[ -]", "", said)))
-    by_number = [row for row in listed if row[0] in digits]
+    # "2" answers "which one?" and nothing else: kept in the message, it was read
+    # as the amount.
+    latest = " ".join((reply_text or after).split())
+    place = list_position(latest, len(listed))
+    if place is not None:
+        # On its own "first" is also how people say First Bank. When one is
+        # further down the list, ask again rather than choose.
+        if latest.lower() == "first" and any(
+                {"first", "fbn", "fcmb"} & set(bank_resolver.tokens(bank))
+                for _account, bank, _name in listed[1:]):
+            return None, listed
+        earlier = after[:-len(latest)] if after.endswith(latest) else ""
+        return chosen([listed[place]], f"{before} {earlier}".strip()), listed
+    # A number is matched as it was typed: joined up, "5000 0123456789" is one
+    # long number that holds a different ten digits.
+    typed = {re.sub(r"\D", "", n): n
+             for n in re.findall(r"(?<!\d)\d(?:[ -]?\d){9}(?!\d)", said)}
+    by_number = [row for row in listed if row[0] in typed]
     if by_number:
-        return chosen(by_number), listed
+        words = said
+        for row in by_number:
+            words = words.replace(typed[row[0]], " ")
+        return chosen(by_number, " ".join(words.split())), listed
     # Every bank the words name, not only the strongest: "palmpay or nombank"
     # names two, and is not a choice.
     banks = list(Bank.objects.filter(active=True))
@@ -199,7 +223,7 @@ def listed_accounts(text: str):
         return bool(pks & named) or bool(
             set(bank_resolver._core(bank_resolver.tokens(bank_name))) & words)
 
-    return chosen([row for row in listed if meant(row[1])]), listed
+    return chosen([row for row in listed if meant(row[1])], said), listed
 
 
 def _ask_which_listed(user, msisdn: str, text: str, listed: list, *, rounds: int = 0) -> None:
@@ -207,8 +231,12 @@ def _ask_which_listed(user, msisdn: str, text: str, listed: list, *, rounds: int
     lines = "\n".join(
         f"{i}. {bank or 'Bank not shown'} {account}" + (f" ({name})" if name else "")
         for i, (account, bank, name) in enumerate(listed, start=1))
-    question = (f"The picture shows {len(listed)} accounts:\n{lines}\n"
-                "Which one should I send to? Reply with its number or its bank.")
+    if len(listed) == 1:
+        question = (f"I could read only one of the accounts in the picture:\n{lines}\n"
+                    "Reply 1 to send to it, or send the account number and bank you want.")
+    else:
+        question = (f"The picture shows {len(listed)} accounts:\n{lines}\n"
+                    "Which one should I send to? Reply with its number or its bank.")
     if rounds >= _MAX_FOLLOW_UPS:
         return reply(msisdn, "I still can't tell which account you mean. Send the account "
                              "number and bank, e.g. 0123456789 GTBank 5000.\n\n" + menu_text())
@@ -1052,6 +1080,21 @@ def _pay_named(user, msisdn: str, amount, who: str, bank: str = "") -> bool:
     return True
 
 
+def _bank_name_today(row) -> str:
+    """The name a saved recipient's bank is listed under now.
+
+    Rows keep the name they were saved with. A bank since renamed or listed twice
+    ("Amucha Microfinance Bank", now Nombank MFB) is found by its code, then by
+    the institution its name says, instead of asking the customer which bank."""
+    active = Bank.objects.filter(active=True)
+    if active.filter(name__iexact=row.bank_name).exists():
+        return row.bank_name
+    same = list(active.filter(bank_code=row.bank_code)[:2]) if row.bank_code else []
+    if not same:
+        same = [b for b in active if bank_resolver.same_name(b.name, row.bank_name)]
+    return same[0].name if len(same) == 1 else row.bank_name
+
+
 def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     """The transfer to one known account. The bank still names the account holder
     and the customer still confirms with PIN or fingerprint.
@@ -1059,14 +1102,15 @@ def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     The confirm card shows the holder's name, so it is the only message sent,
     unless the customer calls them something else: the card says "JOHN DOE", and
     only this line ties that to "mum"."""
+    bank = _bank_name_today(row)
     if amount is None:
         return _ask_transfer_amount(
-            user, msisdn, row.account_number, row.bank_name, bank_is_name=True,
+            user, msisdn, row.account_number, bank, bank_is_name=True,
             question=f"How much would you like to send to *{row.display_name}* "
-                     f"({row.bank_name})? (e.g. 5000 or 5k)")
+                     f"({bank})? (e.g. 5000 or 5k)")
     if row.nickname:
-        reply(msisdn, f"Paying *{row.display_name}* - {row.bank_name} {row.account_number}.")
-    return _begin_bank_transfer(user, msisdn, amount, row.account_number, row.bank_name,
+        reply(msisdn, f"Paying *{row.display_name}* - {bank} {row.account_number}.")
+    return _begin_bank_transfer(user, msisdn, amount, row.account_number, bank,
                                 bank_is_name=True)
 
 
@@ -1652,8 +1696,7 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
                 paid += "\n\nToken not available yet. Check History or contact support with the reference. Do not pay again."
             return (f"*{title}*\n{amount} · {disco}", paid)
         if at == "cable":
-            prov = CABLE_NAMES.get(p.get("prov", ""), "")
-            what = f"{_money(Decimal(p['price']))} · {prov} {p.get('plan_name', '')}".strip()
+            what = f"{_money(Decimal(p['price']))} · {cable_package(p.get('prov', ''), p.get('plan_name', ''))}"
             return (f"*{title}*\n{what}",
                     f"✅ *Subscription paid*\n\n{what} · Smartcard {p.get('iuc', '')}")
     except (KeyError, InvalidOperation):
@@ -1987,6 +2030,21 @@ def _exec_airtime(pa: PendingAction, user, msisdn: str) -> str:
 
 
 # ---- data ----
+def _data_is_off(msisdn: str) -> bool:
+    """Say so, before any question, when no network has a plan we can sell.
+
+    The plans can all be off at once (none mapped to the bank's packages, or the
+    provider paused). Asking for a network and a number first only led to "no
+    plans" at the end, once per network the customer tried."""
+    if DataPlan.available().exists():
+        return False
+    log.warning("wa_data_not_on_sale")
+    _clear_actions(msisdn)
+    reply(msisdn, "Data bundles aren't available right now. Please try again later.\n\n"
+                  "You can still buy airtime: reply *airtime*.")
+    return True
+
+
 def _start_data(user, msisdn: str, phone=None, network=None) -> None:
     """Start data purchase with every safe detail already available.
 
@@ -1997,6 +2055,8 @@ def _start_data(user, msisdn: str, phone=None, network=None) -> None:
     Unknown prefixes continue to the network picker.
     """
     if _blocked_from_spending(user, msisdn, biller=True):
+        return None
+    if _data_is_off(msisdn):
         return None
     own_or_given = _phone_from(str(phone), user) if phone else _own_phone(user)
     payload = {"pin_attempts": 0, **({"phone": own_or_given} if own_or_given else {})}
@@ -2442,7 +2502,7 @@ def _advance_cable(pa: PendingAction, user, msisdn: str, text: str) -> None:
         cust = cust or "-"
         return _send_confirm(
             pa, msisdn,
-            f"📺 *Confirm cable*\n{prov_name} • {pa.payload['plan_name']}\n"
+            f"📺 *Confirm cable*\n{cable_package(pa.payload['prov'], pa.payload['plan_name'])}\n"
             f"Card {iuc} • {cust} • {_money(price)}",
             logo=provider_logo(prov_name))
     if st == "pin":
@@ -2458,7 +2518,7 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
     prov_name = CABLE_NAMES[pa.payload["prov"]]
     iuc, plan_code, price = pa.payload["iuc"], pa.payload["plan_code"], Decimal(pa.payload["price"])
     return _run_vtu(
-        pa, user, msisdn, _bill_total(pa, price), f"Cable - {prov_name} {pa.payload['plan_name']}",
+        pa, user, msisdn, _bill_total(pa, price), f"Cable - {cable_package(pa.payload['prov'], pa.payload['plan_name'])}",
         lambda ref: vtu_purchase(prov, {"billersCode": iuc, "variation_code": plan_code,
                                          **_bill_contact(user, msisdn)}, reference=ref),
         lambda txn, res: ("Cable receipt", [

@@ -46,10 +46,10 @@ const confirmedLoanFrom = (value: unknown): ConfirmedLoan | null => {
   return result;
 };
 
-const Row2 = ({ k, v, strong }: { k: string; v: string; strong?: boolean }) => {
+const Row2 = ({ k, v, strong, first }: { k: string; v: string; strong?: boolean; first?: boolean }) => {
   const { c } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 11, borderTopWidth: 1, borderTopColor: c.line }}>
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 11, borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
       <Text style={{ fontSize: 14, color: c.ink3, fontFamily: font.regular }}>{k}</Text>
       <Text style={{ fontSize: strong ? 16 : 14, fontFamily: strong ? font.extrabold : font.semibold, color: c.ink1, fontVariant: ['tabular-nums'] }}>{v}</Text>
     </View>
@@ -190,6 +190,7 @@ const GetLoan = () => {
               ? [['Loan amount', money(confirmedLoan.principal)], ['Interest', money(confirmedLoan.interest)], ['Tenure', `${confirmedLoan.days} days`], ['Total repayment', money(confirmedLoan.repayment), true]]
               : [['Confirmed terms', 'View Loans']]}
           reference={txnRef}
+          received
           status={pending ? 'Processing' : 'Successful'}
           onDone={() => router.replace('/loan')}
         />
@@ -200,7 +201,7 @@ const GetLoan = () => {
   if (loadingStatus) {
     return (
       <Screen scroll={false}>
-        <Header title="Get Loan" onBack={() => router.back()} />
+        <Header title="Get a loan" onBack={() => router.back()} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: c.ink3, fontFamily: font.regular }}>Checking loan availability…</Text>
         </View>
@@ -211,7 +212,7 @@ const GetLoan = () => {
   if (statusError) {
     return (
       <Screen>
-        <Header title="Get Loan" onBack={() => router.back()} />
+        <Header title="Get a loan" onBack={() => router.back()} />
         <View style={{ paddingVertical: 36 }}>
           <Text accessibilityRole="alert" style={{ fontFamily: font.bold, color: c.ink1, fontSize: 18 }}>Unable to check loan status</Text>
           <Text style={{ color: c.ink3, fontFamily: font.regular, lineHeight: 20, marginTop: 8, marginBottom: 20 }}>{statusError}</Text>
@@ -225,7 +226,7 @@ const GetLoan = () => {
   if (!productAvailable || hasActiveLoan) {
     return (
       <Screen>
-        <Header title="Get Loan" onBack={() => router.back()} />
+        <Header title="Get a loan" onBack={() => router.back()} />
         <View style={{ alignItems: 'center', paddingHorizontal: 18, paddingTop: 46 }}>
           <View style={{ width: 72, height: 72, borderRadius: 24, backgroundColor: c.surface3, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontSize: 28 }}>₦</Text>
@@ -244,7 +245,7 @@ const GetLoan = () => {
 
   return (
     <Screen>
-      <Header title="Get Loan" sub="Instant, no paperwork" onBack={() => router.back()} />
+      <Header title="Get a loan" sub="Instant, no paperwork" onBack={() => router.back()} />
 
       <Hero style={{ marginBottom: 18 }}>
         <Text style={{ fontSize: 13, color: 'rgba(255,255,255,.85)', fontFamily: font.regular }}>You&apos;re eligible for up to</Text>
@@ -282,6 +283,7 @@ const GetLoan = () => {
           the same 10000–available range. Swap to <Slider/> once the dep is added. */}
       <Field
         label={`Or enter an amount (up to ${money(available)})`}
+        grouped
         value={amount ? String(amount) : ''}
         onChangeText={(v) => {
           const n = normalizeWholeNairaInput(v);
@@ -290,7 +292,7 @@ const GetLoan = () => {
           setAmount(Number(n) || 0);
         }}
         keyboardType="number-pad"
-        placeholder="e.g. 75000"
+        placeholder="e.g. 75,000"
         prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontFamily: font.bold }} />}
       />
       {amount > 0 && amount < 10000 ? (
@@ -311,7 +313,7 @@ const GetLoan = () => {
       </View>
 
       <View style={{ borderRadius: 16, backgroundColor: c.surface, borderWidth: 1.5, borderColor: c.line, paddingHorizontal: 16, paddingBottom: 4, marginBottom: 18 }}>
-        <Row2 k="Estimated interest" v={money(interest)} />
+        <Row2 first k="Estimated interest" v={money(interest)} />
         <Row2 k="Tenure" v={`${tenure} days`} />
         <Row2 k="Estimated repayment" v={money(repay)} strong />
       </View>
@@ -329,7 +331,8 @@ const GetLoan = () => {
         title="Confirm loan"
         total={amount}
         balance={available}
-        rows={[['Amount', money(amount)], ['Estimated interest', money(interest)], ['Tenure', `${tenure} days`], ['Estimated repayment', money(repay)]]}
+        rows={[['Estimated interest', money(interest)], ['Tenure', `${tenure} days`], ['Estimated repayment', money(repay)]]}
+        totalLabel="You receive"
         // A loan is received, not paid (18 Nov 2026): the button and the wallet card say so.
         cta={`Get ${money(amount)}`}
         methodTitle="Sent to"

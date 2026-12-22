@@ -146,7 +146,7 @@ const Register = () => {
             autoComplete="email"
             textContentType="emailAddress"
             placeholder="you@email.com"
-            prefix={<ZIcon name="remita" size={18} color={c.ink3} />}
+            prefix={<ZIcon name="mail" size={18} color={c.ink3} />}
           />
           {form.email.length > 0 && !emailOk && (
             <Text style={{ fontSize: 12, color: c.red, marginTop: 6, marginLeft: 2, fontFamily: font.regular }}>Enter a valid email address</Text>

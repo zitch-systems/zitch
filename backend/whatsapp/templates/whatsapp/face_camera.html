@@ -8,35 +8,29 @@
   <title>Tier 2 face check · Zitch</title>
   <link rel="stylesheet" href="{{ liveness_style }}" nonce="{{ nonce }}">
   <style nonce="{{ nonce }}">
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #f4f6f2; color: #142621; font: 16px/1.5 system-ui, sans-serif; }
-    main { max-width: 520px; margin: 24px auto; padding: 24px 20px 18px; background: #fff; border-radius: 20px; text-align: center; }
-    .brand { font-weight: 800; letter-spacing: -.04em; font-size: 24px; color: #14583d; text-align: left; }
-    h1 { font-size: 22px; line-height: 1.25; margin: 14px 0 6px; }
+    {% include "whatsapp/_brand_style.html" %}
+    main { text-align: center; }
+    h1 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; margin: 16px 0 6px; text-align: left; }
     p { margin: 6px 0; }
-    .note { color: #52665c; font-size: 14px; }
-    button, .pick, .back { display: block; width: 100%; min-height: 50px; border: 0; border-radius: 12px; padding: 14px; margin-top: 14px; background: #14583d; color: #fff; font: inherit; font-weight: 700; cursor: pointer; text-decoration: none; }
-    button.ghost, .pick.ghost { background: #eef3ef; color: #14583d; }
-    button.link { min-height: 0; padding: 6px; background: none; color: #14583d; font-weight: 600; text-decoration: underline; }
-    button:disabled { opacity: .6; }
-    button:focus, .pick:focus-within, .back:focus { outline: 3px solid #acdfaa; outline-offset: 2px; }
+    #lead { text-align: left; }
+    button, .pick, .back { margin-top: 14px; }
+    .pick, .back { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; border-radius: 999px; padding: 12px 20px; background: var(--brand); color: #fff; font-weight: 700; cursor: pointer; text-decoration: none; }
+    button.ghost, .pick.ghost { background: var(--surface3); color: var(--brand); }
+    button.link { min-height: 44px; padding: 6px; background: none; color: var(--brand); font-weight: 600; text-decoration: underline; }
+    .pick:focus-within, .back:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
     .pick { position: relative; }
-    .pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-    .message { background: #fff5de; border-radius: 10px; padding: 12px; margin-top: 14px; text-align: left; }
-    .message.ok { background: #e6f5e8; font-weight: 600; }
-    .tips { text-align: left; color: #52665c; font-size: 14px; padding-left: 18px; margin: 10px 0 0; }
+    .pick input { position: absolute; width: 1px; height: 1px; min-height: 0; opacity: 0; }
+    .message { margin-top: 14px; }
+    .tips { text-align: left; color: var(--ink3); font-size: 13.5px; padding-left: 18px; margin: 14px 0 0; }
     .ids { text-align: left; margin-top: 14px; }
-    .ids label { display: block; font-size: 14px; font-weight: 600; margin-top: 10px; }
-    .ids input { display: block; width: 100%; min-height: 46px; margin-top: 4px; padding: 10px 12px; border: 1px solid #c9d4cd; border-radius: 10px; font: inherit; letter-spacing: .08em; }
-    .ids input:focus { outline: 3px solid #acdfaa; outline-offset: 1px; border-color: #14583d; }
-    .ids input[aria-invalid="true"] { border-color: #b4531f; }
-    .ids small { color: #52665c; font-size: 12px; }
-    @media (max-width: 560px) { main { margin: 0; min-height: 100dvh; border-radius: 0; } }
+    .ids label { display: block; font-size: 13.5px; font-weight: 600; margin: 12px 0 6px; }
+    .ids input { letter-spacing: .08em; }
+    .ids small { display: block; margin-top: 5px; color: var(--ink3); font-size: 12.5px; }
   </style>
 </head>
 <body>
 <main>
-  <div class="brand">zitch</div>
+  <div class="brand">Zitch</div>
   <h1 id="title">Tier 2 · Face check</h1>
   <p class="note" id="lead">Enter your BVN and NIN. Then the camera opens: look straight, then slowly turn your head to one side. Remove glasses or a face covering.</p>
 

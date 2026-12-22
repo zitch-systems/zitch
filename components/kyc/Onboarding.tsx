@@ -170,7 +170,7 @@ export const AddressFields = ({ value, onChange, editable = true, onSubmit }: {
             keyboardType="number-pad" returnKeyType="next" editable={editable} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Field label="Street address" value={value.street} onChangeText={(v) => set({ street: v.slice(0, 120) })} placeholder="Street name and area"
+          <Field label="Street address" value={value.street} onChangeText={(v) => set({ street: v.slice(0, 120) })} placeholder="Street and area"
             autoComplete="street-address" textContentType="streetAddressLine1" editable={editable} />
         </View>
       </View>

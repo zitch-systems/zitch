@@ -124,7 +124,7 @@ const AccountLimits = () => {
   if (loadError) {
     return (
       <Screen>
-        <Header title="Account Limits" onBack={() => router.back()} />
+        <Header title="Account limits" onBack={() => router.back()} />
         <Card>
           <Text style={{ color: c.ink1, fontFamily: font.bold, fontSize: 17 }}>Couldn&apos;t load account details</Text>
           <Text style={{ color: c.ink2, fontFamily: font.regular, lineHeight: 21, marginVertical: 16 }}>{loadError}</Text>
@@ -137,7 +137,7 @@ const AccountLimits = () => {
   if (loading || !status) {
     return (
       <Screen>
-        <Header title="Account Limits" onBack={() => router.back()} />
+        <Header title="Account limits" onBack={() => router.back()} />
         <Loading label="Checking your limits…" />
       </Screen>
     );
@@ -145,7 +145,7 @@ const AccountLimits = () => {
 
   return (
     <Screen>
-      <Header title="Account Limits" onBack={() => router.back()} />
+      <Header title="Account limits" onBack={() => router.back()} />
 
       {/* --- account + tier --- */}
       <LinearGradient
@@ -154,13 +154,14 @@ const AccountLimits = () => {
         end={{ x: 1, y: 1 }}
         style={{ borderRadius: 24, padding: 20, marginBottom: 14, overflow: 'hidden' }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ fontSize: 12.5, fontFamily: font.regular, color: theme === 'dark' ? '#E6D6AC' : '#7A6428' }}>
               Account Info
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, fontSize: 26, fontFamily: font.extrabold, color: theme === 'dark' ? '#FFF6DF' : '#2B2205', letterSpacing: -0.4 }}>
+              {/* 21: all ten digits fit beside the medal on a 360px phone. */}
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, fontSize: 21, fontFamily: font.extrabold, color: theme === 'dark' ? '#FFF6DF' : '#2B2205', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }}>
                 {grouped(displayedNumber) || '—'}
               </Text>
               {!!displayedNumber && (
@@ -176,19 +177,23 @@ const AccountLimits = () => {
               )}
             </View>
             {!!displayedName && (
-              <View style={{ alignSelf: 'flex-start', marginTop: 12, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,.45)' }}>
+              <View style={{ alignSelf: 'flex-start', maxWidth: '100%', marginTop: 12, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(255,255,255,.45)' }}>
                 <Text numberOfLines={1} style={{ fontSize: 12, fontFamily: font.semibold, color: theme === 'dark' ? '#FFF6DF' : '#4A3B12' }}>
                   {displayedName.toUpperCase()}
                 </Text>
               </View>
             )}
           </View>
-          {/* Medal: the tier number in the middle of a ribboned disc. */}
-          <View style={{ alignItems: 'center', justifyContent: 'center', width: 78, height: 78 }}>
-            <ZIcon name="medal" size={74} color={theme === 'dark' ? 'rgba(255,246,223,.55)' : 'rgba(255,255,255,.75)'} stroke={1.6} />
-            <View style={{ position: 'absolute', alignItems: 'center', paddingTop: 12 }}>
-              <Text style={{ fontSize: 22, fontFamily: font.extrabold, color: theme === 'dark' ? '#FFF6DF' : '#5C4A18', lineHeight: 24 }}>{tier}</Text>
-              <Text style={{ fontSize: 9.5, fontFamily: font.bold, color: theme === 'dark' ? '#E6D6AC' : '#7A6428', letterSpacing: 0.4 }}>TIER</Text>
+          {/* Medal: two ribbons and a solid disc, so nothing is drawn behind the tier number. */}
+          <View accessible accessibilityLabel={`Tier ${tier}`} style={{ alignItems: 'center', width: 66 }}>
+            <View style={{ flexDirection: 'row', gap: 12, marginBottom: -9 }}>
+              {['18deg', '-18deg'].map((turn) => (
+                <View key={turn} style={{ width: 11, height: 24, borderRadius: 3, backgroundColor: theme === 'dark' ? 'rgba(255,246,223,.45)' : 'rgba(255,255,255,.7)', transform: [{ rotate: turn }] }} />
+              ))}
+            </View>
+            <View style={{ width: 60, height: 60, borderRadius: 30, borderWidth: 4, borderColor: theme === 'dark' ? '#B79C5E' : '#fff', backgroundColor: theme === 'dark' ? '#4A3A17' : '#F8E9C2', alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 10, fontFamily: font.bold, color: theme === 'dark' ? '#E6D6AC' : '#7A6428', letterSpacing: 0.6, lineHeight: 12 }}>TIER</Text>
+              <Text style={{ fontSize: 22, fontFamily: font.extrabold, color: theme === 'dark' ? '#FFF6DF' : '#5C4A18', lineHeight: 25 }}>{tier}</Text>
             </View>
           </View>
         </View>

@@ -38,7 +38,7 @@ const Analysis = () => {
   const key = requestedMonth === 'undated' || /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth) ? requestedMonth : thisMonth;
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
-  const { rows, spent, received, top } = useMemo(() => {
+  const { rows, spent, received } = useMemo(() => {
     // Only explicitly successful transactions are aggregated. Pending/unknown
     // rows have not proved settlement and would inflate spending or receipts.
     const kept = txns.filter(
@@ -56,7 +56,6 @@ const Analysis = () => {
       rows: list,
       spent: out.reduce((s, t) => s + Math.abs(t.amount), 0),
       received: kept.filter((t) => t.dir === 'in').reduce((s, t) => s + Math.abs(t.amount), 0),
-      top: list[0]?.total ?? 0,
     };
   }, [txns, key]);
 
@@ -102,10 +101,9 @@ const Analysis = () => {
                     <Text style={{ fontSize: 11.5, fontFamily: font.regular, color: c.ink3, marginTop: 1 }}>{share}%</Text>
                   </View>
                 </View>
-                {/* Scaled against the LARGEST category, not the total — at ten
-                    categories every bar against the total is a sliver, and the
-                    comparison the chart exists to make becomes unreadable. */}
-                <Progress value={r.total} max={top} tone={accent} />
+                {/* Scaled to the total, like the % beside it: scaled to the largest
+                    category, "59%" sat over a full bar. */}
+                <Progress value={r.total} max={spent} tone={accent} />
               </View>
             );
           })

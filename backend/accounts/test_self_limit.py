@@ -167,6 +167,29 @@ class SetTransactionLimitEndpointTests(TestCase):
         self.assertEqual(body["tier_transaction_limit"], "200000")
         self.assertEqual(body["self_txn_limit"], "25000.00")
 
+    def test_the_limits_are_the_ones_the_bank_lets_through(self):
+        """This page and Account limits must give one answer (22 Dec 2026)"""
+        from wallet.models import Wallet
+
+        # Really Tier 2: the status page works the tier out again as it loads.
+        for flag in ("phone_verified", "bvn_verified", "nin_verified", "face_verified"):
+            setattr(self.user, flag, True)
+        self.user.save()
+        for bank_tier, daily in ((2, "100000"), (1, "30000"), (0, "30000")):
+            Wallet.objects.update_or_create(
+                user=self.user, defaults={"account_number": "0155500091", "bank_tier": bank_tier})
+            limits = self._post("/api/limits/").json()
+            status = self._post("/api/kyc/status/").json()
+            self.assertEqual(limits["daily_transfer_limit"], daily)
+            self.assertEqual(status["daily_transfer_limit"], daily)
+            # one transfer is never shown above the day's total
+            self.assertEqual(limits["transaction_limit"], daily)
+            self.assertEqual(limits["tier_transaction_limit"], daily)
+        rungs = {t["tier"]: t for t in status["tier_ladder"]}
+        self.assertEqual((rungs[1]["per_transfer"], rungs[1]["daily_transfer"]), ("30000", "30000"))
+        self.assertEqual((rungs[2]["per_transfer"], rungs[2]["daily_transfer"]), ("100000", "100000"))
+        self.assertEqual((rungs[3]["per_transfer"], rungs[3]["daily_transfer"]), ("5000000", "5000000"))
+
     def test_an_unset_self_limit_reads_as_null_not_zero(self):
         r = self._post("/api/limits/")
         self.assertIsNone(r.json()["self_txn_limit"])

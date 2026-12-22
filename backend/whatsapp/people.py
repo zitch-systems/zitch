@@ -126,18 +126,31 @@ class _Banks:
             self._index = BankIndex(Bank.objects.filter(active=True))
         return self._index
 
-    def named(self, phrase: str) -> dict:
-        """{pk: bank} for a phrase that is, in full, the name of a bank."""
-        from transfers.bank_resolver import STRONG, find_mentions, strongest, tokens
+    def named(self, phrase: str, *, is_bank: bool = False) -> dict:
+        """{pk: bank} for a phrase that is, in full, the name of a bank.
+
+        Words that only say "a bank" may be left over ("Kuda Microfinance Bank",
+        "First Bank Nigeria"), as long as the bank found is that kind of bank:
+        Access Microfinance Bank is not Access Bank. `is_bank` says the phrase is
+        known to be a bank's name, so its one distinctive word is enough
+        ("Aella")."""
+        from transfers.bank_resolver import (
+            GENERIC, STRONG, WEAK, find_mentions, same_institution, strongest, tokens)
 
         words = tokens(phrase)
         if not words:
             return {}
         mentions = find_mentions(phrase, self.index, whole_answer=True)
-        if sum(m.end - m.start for m in mentions) != len(words):
+        read = {i for m in mentions for i in range(m.start, m.end)}
+        left = [w for i, w in enumerate(words) if i not in read]
+        if any(w not in GENERIC for w in left):
             return {}
         strength, banks, _phrase = strongest(mentions)
-        return banks if strength >= STRONG else {}
+        if strength < (WEAK if is_bank else STRONG):
+            return {}
+        if left:
+            banks = {pk: b for pk, b in banks.items() if same_institution(phrase, b)}
+        return banks
 
     def of(self, row) -> tuple[set, str]:
         """The bank a saved row is at: ({pk}, bank code). Rows keep the bank's
@@ -187,6 +200,28 @@ def _own_names(user) -> set:
     return {w for n in names for w in name_tokens(n) if len(w) > 1}
 
 
+_ORDINALS = ("first", "second", "third", "fourth", "fifth")
+_POSITION = re.compile(
+    r"^(?:the\s+)?(?:(?:number|no|option)\.?\s*)?"
+    r"(?:(?P<digits>\d{1,2})(?:st|nd|rd|th)?|(?P<word>first|second|third|fourth|fifth|last))"
+    r"(?P<one>\s+(?:one|account|option))?(?:\s+(?:please|pls|abeg))?[.!]?$", re.I)
+
+
+def list_position(answer: str, count: int):
+    """The place in a numbered list an answer names, from 0: "2", "number 2", "the
+    first one", "last". None when it names none, or one past the end."""
+    m = _POSITION.match(" ".join(str(answer or "").split()))
+    if not m:
+        return None
+    if m["digits"]:
+        place = int(m["digits"]) - 1
+    elif m["word"].lower() == "last":
+        place = count - 1
+    else:
+        place = _ORDINALS.index(m["word"].lower())
+    return place if 0 <= place < count else None
+
+
 def _is_own(row, own: set) -> bool:
     """Whether a paid account is in the customer's own name: at least two of
     their names, so sharing a first name or a surname is not enough."""
@@ -208,13 +243,17 @@ def find_recipients(user, query, bank_name: str = "") -> Found:
     if not rows and not own_words:
         return Found()
     banks = _Banks()
-    wanted = banks.named(bank_name) if bank_name else {}
-    if own_words:
-        if person:
-            named = banks.named(person)
-            if not named:
-                return Found()              # "my landlord": not an account of theirs
+    bank_name = bank_name if name_tokens(bank_name) else ""      # "bank", "my bank"
+    wanted = banks.named(bank_name, is_bank=True) if bank_name else {}
+    if own_words and person:
+        named = banks.named(person)
+        if named:
             wanted = named
+        elif re.match(r"my\b", text, re.I):
+            own_words = None                # "my mum": a person, not their own account
+        else:
+            return Found()
+    if own_words:
         own = _own_names(user)
         matched = [r for r in rows if _is_own(r, own)]
     else:
@@ -237,9 +276,20 @@ def find_recipients(user, query, bank_name: str = "") -> Found:
         from transfers.bank_resolver import rank
 
         label = rank(wanted.values())[0].name
+    elif bank_name:
+        label = " ".join(bank_name.split())[:40]
     if not matched:
         return Found(bank=label, own=bool(own_words))
-    there = [r for r in matched if _at_bank(r, wanted, banks)] if wanted else matched
+    if wanted:
+        there = [r for r in matched if _at_bank(r, wanted, banks)]
+    elif bank_name:
+        # A bank was named and we cannot tell which. Paying the account we do
+        # know, at another bank, would ignore half of the instruction.
+        from transfers.bank_resolver import same_name
+
+        there = [r for r in matched if same_name(r.bank_name, bank_name)]
+    else:
+        there = matched
     return Found(rows=_one_per_account(there or matched, banks), bank=label,
                  other_banks=not there, own=bool(own_words))
 
@@ -248,8 +298,18 @@ def narrow_recipients(rows: list, answer: str) -> list:
     """The rows an answer to "which one?" leaves: a number on the list, the last
     digits of an account, a bank ("opay"), a name, or both."""
     low = " ".join(str(answer or "").split())
+    place = list_position(low, len(rows))
+    if place is not None:
+        if low.lower() == "first" and place == 0:
+            # On its own "first" is also how people say First Bank. When one is
+            # further down the list, it is not ours to choose.
+            banks = _Banks()
+            first_bank = banks.named("first bank")
+            also = [r for r in rows[1:] if first_bank and _at_bank(r, first_bank, banks)]
+            return [rows[0], *also]
+        return [rows[place]]
     if re.fullmatch(r"\d{1,2}", low):
-        return [rows[int(low) - 1]] if 1 <= int(low) <= len(rows) else []
+        return []
     digits = re.sub(r"\D", "", low)
     if len(digits) >= 4 and re.fullmatch(r"[\d\s-]+", low):
         return [r for r in rows if r.account_number.endswith(digits)]

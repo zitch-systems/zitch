@@ -40,6 +40,17 @@ class ReseedKeepsOperatorChangesTests(TestCase):
         _seed()
         self.assertFalse(BettingPlatform.objects.get(code="bet9ja").active)
 
+    def test_a_retired_bank_stays_retired(self):
+        from transfers.models import Bank
+
+        _seed()
+        code = Bank.objects.filter(popular=False).first().code
+        Bank.objects.filter(code=code).update(active=False, name="Old")
+        _seed()
+        bank = Bank.objects.get(code=code)
+        self.assertFalse(bank.active)
+        self.assertNotEqual(bank.name, "Old")
+
     def test_names_still_follow_the_seed(self):
         _seed()
         ExamProduct.objects.filter(code="jamb").update(name="Old")

@@ -689,6 +689,18 @@ class WebPagesTests(TestCase):
             self.assertNotIn(b'href="/console/portal/', body, path)
             self.assertNotIn(b'href="/admin/', body, path)
 
+    def test_public_pages_print_no_template_comment_and_no_dead_footer_link(self):
+        """A {# #} comment over several lines is not a comment to Django: the note
+        about the staff portal was printed in the public footer, and pushed the
+        page wider than a phone."""
+        c = Client()
+        for path in ("/", "/console/"):
+            body = c.get(path).content.decode()
+            self.assertNotIn("{#", body, path)
+            self.assertNotIn("operator portal", body.lower(), path)
+            footer = body[body.index("<footer"):]
+            self.assertNotIn('href="#"', footer, path)
+
     # The demo class names also appear in the stylesheet, which ships in both
     # modes — so these assert on the rendered elements, never the bare string.
     LIVE_BODY, DEMO_BODY = b'<body class="">', b'<body class="is-demo">'

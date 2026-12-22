@@ -68,10 +68,10 @@ const Scan = () => {
   return (
     <Screen pad={false} scroll={false}>
       <View style={{ paddingHorizontal: 20 }}>
-        <Header title="Scan to Pay" sub="Point at a Zitch QR code" onBack={() => router.back()} />
+        <Header title="Scan to pay" sub="Point at a Zitch QR code" onBack={() => router.back()} />
       </View>
 
-      <View style={{ flex: 1, paddingHorizontal: 16 }}>
+      <View style={{ flex: 1, paddingHorizontal: 20 }}>
         {cameraSupported && permission?.granted ? (
           <View style={{ flex: 1, borderRadius: 22, overflow: 'hidden', backgroundColor: '#000' }}>
             <CameraView
@@ -108,13 +108,12 @@ const Scan = () => {
         {scanPaused ? <View style={{ marginTop: 12 }}><Btn label="Scan again" variant="outline" onPress={() => { handled.current = false; setScanPaused(false); }} /></View> : null}
         {/* Manual fallback — always available so the screen is never a dead end. */}
         <Card style={{ marginTop: 14, marginBottom: 18 }}>
-          <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginBottom: 10 }}>Or enter account / phone</Text>
           <Field
             value={manual}
             label="Account or phone number"
             onChangeText={(v) => setManual(v.replace(/[^\d+]/g, '').slice(0, 15))}
             keyboardType="number-pad"
-            placeholder="10-digit account or 11-digit phone"
+            placeholder="10 or 11 digits"
             prefix={<ZIcon name="bank" size={18} color={c.ink3} />}
           />
           <View style={{ height: 12 }} />

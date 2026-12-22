@@ -469,7 +469,7 @@ const SendMoney = () => {
           reference={txnRef}
           status={pending ? (underReview ? 'Under review' : 'Processing') : 'Successful'}
           footer={pending ? (
-            <View style={{ marginTop: 12 }}>
+            <View>
               <Btn
                 label={txnRef ? 'View transfer status' : 'Check transaction history'}
                 variant="outline"
@@ -649,7 +649,7 @@ const SendMoney = () => {
       )}
 
       <Label>Amount</Label>
-      <Field value={amt} onChangeText={(v) => { const normalized = normalizeAmountInput(v); if (normalized !== null) setAmt(normalized); }} keyboardType="decimal-pad" placeholder="Enter amount" prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontWeight: '800' }} />} />
+      <Field grouped value={amt} onChangeText={(v) => { const normalized = normalizeAmountInput(v); if (normalized !== null) setAmt(normalized); }} keyboardType="decimal-pad" placeholder="Enter amount" prefix={<Naira style={{ color: c.ink2, fontSize: 16, fontWeight: '800' }} />} />
       <View style={{ height: 6 }} />
       {/* The note is one tap away instead of a field of its own, so the recent
           transfers fit on the screen (review, Nov 2026). */}

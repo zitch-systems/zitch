@@ -61,7 +61,7 @@ def camera_csp(nonce: str) -> str:
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
         f"style-src 'nonce-{nonce}'; "
         f"script-src 'nonce-{nonce}' 'wasm-unsafe-eval'; connect-src 'self'; "
-        "img-src data: blob:; media-src blob: mediastream:; object-src 'none'"
+        "img-src data: blob:; font-src 'self'; media-src blob: mediastream:; object-src 'none'"
     )
 
 

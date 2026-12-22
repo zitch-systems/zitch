@@ -80,6 +80,8 @@
   table.tbl{width:100%;border-collapse:collapse;font-size:13.5px;}
   .tbl th{text-align:left;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--t3);padding:12px 20px;border-bottom:1px solid var(--line);white-space:nowrap;}
   .tbl th.r{text-align:right;}
+  /* An amount or a time on one line: "-₦15,000" broke after its minus sign. */
+  .tbl td.num{white-space:nowrap;}
   .tbl td{padding:13px 20px;border-bottom:1px solid var(--line);vertical-align:middle;}
   .tbl tr:last-child td{border-bottom:none;}
   .tbl tr.click{cursor:pointer;} .tbl tr.click:hover td{background:#F7FBFA;}
@@ -127,7 +129,8 @@
   .note.warn{background:#FFF4E0;color:#9A5B00;}
   .rbac-note{display:flex;align-items:center;gap:6px;color:var(--t3);font-size:12px;margin:12px 0 0;}
 
-  .margin-edit{display:flex;align-items:center;gap:16px;}
+  .margin-edit{display:flex;align-items:center;gap:16px;margin-bottom:14px;}
+  .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;}
   .margin-edit input[type=range]{flex:1;accent-color:var(--teal-deep);}
   .margin-val{font-family:var(--disp);font-size:24px;font-weight:700;color:var(--navy);white-space:nowrap;}
   .margin-val span{font-size:13px;color:var(--t3);font-weight:500;}

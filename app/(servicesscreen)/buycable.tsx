@@ -9,7 +9,7 @@ import { classifySpendResponse, recoveredBill } from '@/lib/spendOutcome';
 import { EP } from '@/lib/endpoints';
 import { Screen, Header, Btn, Sheet, PinPad, money } from '@/components/design/ui';
 import { Label, ProviderGrid, PlanList, ConfirmSheet, BalanceHint } from '@/components/design/flowkit';
-import { RecentField } from '@/components/design/billkit';
+import { RecentField, ResolvedAccount } from '@/components/design/billkit';
 import { useBillRecents, refreshBillRecents, shortDate } from '@/lib/recents';
 import Receipt from '@/components/design/Receipt';
 import { notify } from '@/components/design/Notify';
@@ -20,11 +20,12 @@ const PROVIDERS = [
   { id: '1', name: 'GOtv', color: '#92C020', logo: require('@/assets/images/providers/gotv.png') },
   { id: '2', name: 'DStv', color: '#0A66C2', logo: require('@/assets/images/providers/dstv.png') },
   { id: '3', name: 'StarTimes', color: '#F47B20', logo: require('@/assets/images/providers/startimes.png') },
-  // Showmax has no raster logo asset yet; ProviderGrid renders an initials tile
-  // in its brand colour as a fallback. id '4' follows the sequential cablenetwork
-  // codes used by the backend (1=GoTV, 2=DSTV, 3=StarTimes).
-  { id: '4', name: 'Showmax', color: '#1A1A2E' },
 ];
+
+/** Provider and package as one name: most packages already start with the
+ *  provider's ("GOtv Jolli"), and it was printed twice. */
+const packageName = (provider: string, plan = '') =>
+  (plan.toLowerCase().startsWith(provider.toLowerCase()) ? plan : `${provider} ${plan}`.trim());
 
 type Step = null | 'confirm' | 'pin';
 
@@ -297,7 +298,7 @@ const BuyCable = () => {
             ? pendingMessage
             : recovered
               ? 'This confirms your earlier subscription. No new subscription was purchased. Start a new purchase to subscribe again.'
-            : `${provider.name} ${planObj?.label || ''} on ${iuc} is now active.`}
+            : `${packageName(provider.name, planObj?.label)} on ${iuc} is now active.`}
           rows={[['Customer', verifiedName], ['Provider', provider.name], ['Smartcard / IUC', iuc], ['Plan', planLabel], ...(recovered ? [] : feeRows), ['Total', receiptTotal == null ? 'Check History' : money(receiptTotal), true]]}
           reference={txnRef}
           status={pending ? 'Processing' : 'Successful'}
@@ -324,12 +325,12 @@ const BuyCable = () => {
         menuTitle="Recent smartcard numbers"
         anotherLabel="Use another smartcard number"
         tag={iuc && cards.some((r) => r.iuc === iuc) ? 'Last used' : undefined}
-        placeholder="1234 5678 90"
+        placeholder="Enter smartcard number"
         maxLength={12}
       />
-      <View style={{ marginTop: 8, marginBottom: 8 }}>
+      <View style={{ marginTop: verifiedName ? 0 : 8, marginBottom: 8 }}>
         {verifiedName ? (
-          <Text style={{ color: c.brandDeep, fontFamily: font.semibold, fontSize: 12.5 }}>✓ {verifiedName}</Text>
+          <ResolvedAccount name={verifiedName} />
         ) : validating ? (
           <Text style={{ color: c.ink3, fontFamily: font.regular, fontSize: 12.5 }}>Checking…</Text>
         ) : iuc.length >= 8 && attemptedRef.current === `${prov}:${iuc}` ? (

@@ -357,12 +357,37 @@ class VtuFormTests(_VtuBase):
         self.assertEqual(resp["screen"], flows.PIN_CHAIN)
         self.assertEqual(resp["data"]["recipient"], "Airtime: MTN")
 
-    def test_a_network_with_no_plans_ends_rather_than_rendering_an_empty_list(self):
+    def test_a_network_with_no_plans_keeps_the_form_open_and_names_one_that_has(self):
         pa, _ = self.open()
         resp = self.submit(pa, kind="data", phone="08051234567", network="2")
-        self.assertEqual(resp["screen"], flows.RESULT_SCREEN)
-        self.assertIn("No GLO data plans", resp["data"]["message"])
-        self.assertFalse(PendingAction.objects.filter(pk=pa.pk).exists())
+        self.assertEqual(resp["screen"], flows.VTU_FORM)
+        self.assertIn("No GLO data plans", resp["data"]["error"])
+        self.assertIn("Try MTN", resp["data"]["error"])
+        # The same open form then takes the other network, or airtime.
+        self.submit(pa, kind="data", phone="08051234567", network="1")
+        resp = self.submit(pa, kind="data", phone="08051234567", network="1")
+        self.assertEqual(resp["screen"], flows.VTU_PLAN)
+
+    def test_with_no_plan_on_any_network_the_form_points_to_airtime(self):
+        pa, _ = self.open()
+        DataPlan.objects.all().delete()
+        resp = self.submit(pa, kind="data", phone=OWN, network="1")
+        self.assertEqual(resp["screen"], flows.VTU_FORM)
+        self.assertIn("Pick airtime", resp["data"]["error"])
+        resp = self.submit(pa, kind="airtime", phone=OWN, network="1", amount="500")
+        self.assertEqual(resp["screen"], flows.PIN_CHAIN)
+
+    def test_asking_for_data_with_none_on_sale_says_so_and_opens_no_form(self):
+        from .router import handle_inbound
+
+        DataPlan.objects.all().delete()
+        with patch("whatsapp.router.reply") as said, \
+             patch("whatsapp.router.flows_live", return_value=True), \
+             patch("whatsapp.router.send_flow") as form:
+            handle_inbound(MSISDN, "data")
+        form.assert_not_called()
+        self.assertIn("reply *airtime*", said.call_args.args[1])
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN).exists())
 
     def test_init_rerenders_the_page_the_session_is_on(self):
         pa, _ = self.open()

@@ -8,6 +8,7 @@ import { Screen, Header, Btn, money } from '@/components/design/ui';
 import { Hero, SectionLabel } from '@/components/design/widgets';
 import ZIcon from '@/components/design/ZIcon';
 import { useTheme, font } from '@/lib/theme';
+import { dateLabel } from '@/lib/format';
 import { daysUntil, ratePct, lockProgress } from '@/lib/savings';
 
 type Plan = {
@@ -50,10 +51,10 @@ const PlanCard = ({ plan }: { plan: Plan }) => {
   const matureLine = matured
     ? 'Matured'
     : left < 0
-      ? `${plan.matures_at} · Awaiting payout`
+      ? `${dateLabel(plan.matures_at)} · Awaiting payout`
       : left === 0
         ? 'Maturing today'
-        : `${plan.matures_at} · ${left} day${left === 1 ? '' : 's'} left`;
+        : `${dateLabel(plan.matures_at)} · ${left} day${left === 1 ? '' : 's'} left`;
 
   return (
     <View style={{ borderRadius: 18, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, padding: 16, marginBottom: 12 }}>
@@ -177,11 +178,12 @@ const MySavings = () => {
   }
 
   return (
-    <Screen scroll={false}>
-      {header}
+    <Screen scroll={false} pad={false}>
+      <View style={{ paddingHorizontal: 20 }}>{header}</View>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 28 }}
+        // The page margin is inside the list, so the card's shadow is not cut off.
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 28 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.brand} colors={[c.brand]} />}
       >
         {loadError ? (

@@ -226,3 +226,12 @@ class RailListTests(TestCase):
         for reply in ("yes", "ok", "no"):
             self.assertEqual(router._match_banks(reply), [], reply)
         self.assertEqual([b.code for b in router._match_banks("yes mfb")], ["nip090142"])
+
+
+class FcmbCheckDigitTests(TestCase):
+    def test_fcmb_fits_its_own_numbers_on_its_payout_code(self):
+        """FCMB is paid through 000003, but its account numbers carry 214."""
+        from transfers.nuban import nuban_valid
+
+        number = next(f"123456789{d}" for d in range(10) if nuban_valid(f"123456789{d}", "214"))
+        self.assertTrue(nuban_valid(number, "000003"))

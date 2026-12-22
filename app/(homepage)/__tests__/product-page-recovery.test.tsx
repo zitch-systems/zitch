@@ -33,7 +33,7 @@ jest.mock('@/components/design/ui', () => {
   const ReactActual = jest.requireActual<typeof import('react')>('react');
   const { View, Text, Pressable } = jest.requireActual<typeof import('react-native')>('react-native');
   const Container = ({ children, ...props }: { children: ReactNode }) => ReactActual.createElement(View, props, children);
-  return { Screen: Container, Card: Container, NText: Text, Sheet: () => null, PinPad: () => null,
+  return { Screen: Container, Card: Container, NText: Text, Header: ({ title, sub }: { title?: string; sub?: string }) => ReactActual.createElement(Text, null, [title, sub].filter(Boolean).join(' · ')), Sheet: () => null, PinPad: () => null,
     Btn: ({ label, ...props }: any) => ReactActual.createElement(Pressable, { ...props, accessibilityLabel: label }, ReactActual.createElement(Text, null, label)),
     money: (value: number) => `₦${value}` };
 });

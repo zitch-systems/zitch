@@ -1,4 +1,12 @@
-import { groupAccountNumber, money, moneyk, providerInitials } from '@/lib/format';
+import { dateLabel, groupAccountNumber, money, moneyk, providerInitials } from '@/lib/format';
+
+it('writes a server date the way the app writes dates, on the right day', () => {
+  expect(dateLabel('2027-02-10')).toBe('10 Feb, 2027');
+  expect(dateLabel('2027-01-01')).toBe('1 Jan, 2027');
+  // not a plain date: shown as given, never "Invalid Date"
+  expect(dateLabel('soon')).toBe('soon');
+  expect(dateLabel(null)).toBe('');
+});
 
 describe('money', () => {
   // Design `fmtN`: whole naira, with kobo shown only when actually present.

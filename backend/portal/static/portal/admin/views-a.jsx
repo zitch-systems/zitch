@@ -408,7 +408,7 @@ function Transactions({ toast, refresh }) {
               ? <div className="note warn"><Icon name="alert" size={15} /> Conflicting provider evidence is under finance review. Do not mark this settled or ask the customer to retry.</div>
               : sel.canRequery
               ? <div className="note warn"><Icon name="alert" size={15} /> Provider timeout — money held PENDING. Requery settles it (success) or refunds it (definitive failure), exactly like the reconcile cron.</div>
-              : sel.status === 'success'
+              : sel.status === 'success' || sel.status === 'successful'
               ? <div className="note"><Icon name="check" size={15} /> Settled. Failed payouts auto-refund via the reversal webhook; purchases via reconciliation.</div>
               : sel.status === 'failed'
               ? <div className="note warn"><Icon name="alert" size={15} /> Failed. Check the customer's history for the matching refund before telling them anything.</div>
@@ -530,11 +530,11 @@ function Fx({ toast, refresh }) {
       <div className="grid-2-1">
         <Card title="Corridors & live rates" sub={'Customer margin: ' + D.FX.margin + ' bps'} pad={false}>
           <table className="tbl">
-            <thead><tr><th>Corridor</th><th className="r">Provider rate</th><th className="r">Customer rate</th><th className="r">24h volume</th><th>Settlement</th></tr></thead>
+            <thead><tr><th>Corridor</th><th className="r">Provider rate</th><th className="r">Customer rate</th><th className="r">24h volume</th><th>Settle</th></tr></thead>
             <tbody>
               {D.FX.rates.map((r) => (
                 <tr key={r.pair}>
-                  <td><b>{FLAGS[r.pair] || ''} {r.pair}</b>{r.pair === 'NGN/CNY' && <div className="sm dim">Quote/display only — settlement blocked</div>}</td>
+                  <td><b style={{ whiteSpace: 'nowrap' }}>{FLAGS[r.pair] || ''} {r.pair}</b>{r.pair === 'NGN/CNY' && <div className="sm dim">Quotes only</div>}</td>
                   <td className="r num">{r.provider ? '₦' + r.provider.toLocaleString('en-NG', { minimumFractionDigits: 2 }) : '—'}</td>
                   <td className="r num"><b>{r.customer ? '₦' + r.customer.toLocaleString('en-NG', { minimumFractionDigits: 2 }) : '—'}</b></td>
                   <td className="r num">{r.vol24 ? D.fmtN(r.vol24, 'NGN') : '—'}</td>
@@ -542,7 +542,6 @@ function Fx({ toast, refresh }) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Toggle on={r.settle} disabled={!can.money || r.pair === 'NGN/CNY'} label={r.pair}
                         onChange={(v) => setCorridor(r.pair, v)} />
-                      {r.pair === 'NGN/CNY' && <Icon name="lock" size={13} style={{ color: '#7B828E' }} />}
                     </div>
                   </td>
                 </tr>

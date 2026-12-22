@@ -126,7 +126,7 @@ const SmartPaste = () => {
           accessibilityLabel="Paste an account or phone number"
           accessibilityHint="Reads your clipboard only after you tap"
           style={({ pressed }) => ({
-            flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18, padding: 14, borderRadius: 16,
+            flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18, marginHorizontal: 20, padding: 14, borderRadius: 16,
             backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, opacity: pressed ? 0.82 : 1,
           })}
         >

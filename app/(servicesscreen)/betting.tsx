@@ -182,12 +182,31 @@ const Betting = () => {
     );
   }
 
+  // Nothing to choose from: say so on its own, not above a form that cannot be used.
+  if (!catalogueLoading && platforms.length === 0) {
+    return (
+      <Screen>
+        <Header title="Betting" sub="Fund your betting wallet instantly" onBack={() => router.back()} />
+        <View style={{ alignItems: 'center', paddingHorizontal: 16, paddingTop: 46 }}>
+          <View style={{ width: 72, height: 72, borderRadius: 24, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}>
+            <ZIcon name="dice" size={30} color={c.ink3} />
+          </View>
+          <Text style={{ fontSize: 18, fontFamily: font.bold, color: c.ink1, marginTop: 18, textAlign: 'center' }}>No betting platforms right now</Text>
+          <Text style={{ fontSize: 13.5, color: c.ink3, fontFamily: font.regular, lineHeight: 20, textAlign: 'center', marginTop: 8 }}>Betting top-ups are not available at the moment. Please try again later.</Text>
+          <View style={{ width: '100%', marginTop: 22 }}>
+            <Btn label="Try again" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} />
+          </View>
+        </View>
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <Header title="Betting" sub="Fund your betting wallet instantly" onBack={() => router.back()} />
 
       <Label>Select platform</Label>
-      {catalogueLoading ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Loading available platforms…</Text> : platforms.length === 0 ? <View style={{ marginBottom: 16 }}><Text style={{ color: c.ink3, fontFamily: font.regular }}>No platforms are available right now.</Text><Btn label="Try again" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} /></View> : null}
+      {catalogueLoading ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Loading available platforms…</Text> : null}
 
       <ProviderGrid items={platforms.map((p) => ({ id: p.code, name: p.name, color: p.color }))} value={selected} onPick={(code) => { platformChosen.current = true; idEdited.current = false; setSelected(code); }} cols={3} borderless />
 
@@ -218,6 +237,7 @@ const Betting = () => {
       <QuickAmounts amounts={AMOUNTS} value={amt} onPick={setAmt} />
       <Field
         tint
+        grouped
         value={amt}
         onChangeText={(v) => { const normalized = normalizeAmountInput(v); if (normalized !== null) setAmt(normalized); }}
         keyboardType="decimal-pad"

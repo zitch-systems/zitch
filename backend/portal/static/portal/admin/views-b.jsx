@@ -262,7 +262,7 @@ function AiControls({ toast, refresh }) {
   return (
     <div>
       <PageHead title="AI controls" sub="The model only proposes — validation, confirm and PIN still gate every movement." />
-      <div className={'ai-status ' + blocker.tone} style={{ marginBottom: 14 }}>
+      <div className={'note ' + blocker.tone} style={{ margin: '0 0 16px' }}>
         <Icon name={blocker.tone === 'ok' ? 'check' : 'lock'} size={14} /> <span>{blocker.text}</span>
       </div>
       <div className="grid-2-1">
@@ -521,7 +521,7 @@ function SettingRow({ s, toast, refresh }) {
           ? <span className="dim mono sm" title="Hidden — stored encrypted, never shown">••••••••</span>
           : s.editable && can.settings
             ? <span style={{ display: 'flex', gap: 6 }}>
-                <input className="mono sm" value={val} style={{ width: 110 }} aria-label={s.key}
+                <input className="f-input mono sm" value={val} style={{ width: 84, padding: '6px 10px' }} aria-label={s.key}
                        onChange={(e) => setVal(e.target.value)}
                        onKeyDown={(e) => { if (e.key === 'Enter' && String(val).trim() !== String(s.value)) save(); }} />
                 <button className="btn ghost sm-btn" disabled={busy || String(val).trim() === String(s.value)} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
@@ -553,17 +553,18 @@ function Settings({ toast, refresh }) {
           {DB.TEAM.map((m) => (
             <div key={m.email} className="kv tight">
               <span><b>{m.name}</b> <em className="dim sm">{m.email}</em></span>
-              <Badge v={m.role === 'super_admin' ? 'success' : m.role === 'finance' ? 'human' : m.role === 'support' ? 'bot' : 'draft'}>{m.role}</Badge>
+              <Badge v={m.role === 'super_admin' ? 'success' : m.role === 'finance' ? 'human' : m.role === 'support' ? 'bot' : 'draft'}>{String(m.role || '').replace('_', ' ')}</Badge>
             </div>
           ))}
           <div className="note" style={{ marginTop: 12 }}><Icon name="lock" size={14} /> Staff accounts and role groups are managed in Django admin.</div>
         </Card>
       </div>
+      <div className="stack">
       <OperatorMfaCard />
       <DjangoAdminCard />
       <Card title="Role permissions" sub="Enforced server-side on every endpoint" pad={false}>
         <table className="tbl">
-          <thead><tr><th>Permission</th>{DB.ROLES.map((r) => <th key={r} className="r">{r}</th>)}</tr></thead>
+          <thead><tr><th>Permission</th>{DB.ROLES.map((r) => <th key={r} className="r">{r.replace('_', ' ')}</th>)}</tr></thead>
           <tbody>
             {DB.PERMS.map((p) => (
               <tr key={p.perm}>
@@ -576,6 +577,7 @@ function Settings({ toast, refresh }) {
           </tbody>
         </table>
       </Card>
+      </div>
     </div>
   );
 }

@@ -58,7 +58,7 @@ const Wallet = () => {
           colors={['#087F77', '#006D65', '#004D47']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={{ margin: 16, borderRadius: 22, padding: 18, overflow: 'hidden', shadowColor: '#004D47', shadowOpacity: 0.5, shadowRadius: 22, shadowOffset: { width: 0, height: 16 }, elevation: 6 }}
+          style={{ marginHorizontal: 20, marginVertical: 16, borderRadius: 22, padding: 18, overflow: 'hidden', shadowColor: '#004D47', shadowOpacity: 0.22, shadowRadius: 12, shadowOffset: { width: 0, height: 8 }, elevation: 4 }}
         >
           <View pointerEvents="none" style={{ position: 'absolute', right: -18, bottom: -22, opacity: 0.18 }}>
             <ZCoil height={175} box={140} />
@@ -125,16 +125,16 @@ const Wallet = () => {
         </LinearGradient>
       </>
     )}>
-      {balanceError ? <Text accessibilityRole="alert" style={{ color: c.amber, marginHorizontal: 16, marginBottom: 12, fontFamily: font.medium }}>{balanceLoaded ? 'Showing your last known balance. ' : ''}{balanceError} Pull down to retry.</Text> : null}
-      {balanceError || historyError ? <View style={{ marginHorizontal: 16, marginBottom: 12 }}><Btn label="Refresh account" disabled={loading} onPress={() => { void reload(); void reloadLinked(); }} /></View> : null}
+      {balanceError ? <Text accessibilityRole="alert" style={{ color: c.amber, marginHorizontal: 20, marginBottom: 12, fontFamily: font.medium }}>{balanceLoaded ? 'Showing your last known balance. ' : ''}{balanceError} Pull down to retry.</Text> : null}
+      {balanceError || historyError ? <View style={{ marginHorizontal: 20, marginBottom: 12 }}><Btn label="Refresh account" disabled={loading} onPress={() => { void reload(); void reloadLinked(); }} /></View> : null}
       {balanceLoaded && capabilityMessage ? (
-        <Text style={{ color: c.ink2, fontFamily: font.regular, lineHeight: 20, marginHorizontal: 16, marginBottom: 16 }}>
+        <Text style={{ color: c.ink2, fontFamily: font.regular, lineHeight: 20, marginHorizontal: 20, marginBottom: 16 }}>
           {capabilityMessage} {fundingMessage}
         </Text>
       ) : null}
 
       {/* Money in and out on one compact strip (17 Nov 2026: "reduce the heights"). */}
-      <View testID="money-in-out" style={{ flexDirection: 'row', marginHorizontal: 16, borderRadius: 14, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, paddingVertical: 9 }}>
+      <View testID="money-in-out" style={{ flexDirection: 'row', marginHorizontal: 20, borderRadius: 14, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, paddingVertical: 9 }}>
         {[
           { k: 'Money in', v: moneyIn, color: c.lime, sign: '+' },
           { k: 'Money out', v: moneyOut, color: c.ink1, sign: '-' },
@@ -142,7 +142,7 @@ const Wallet = () => {
           <View key={s.k} style={{ flex: 1, minWidth: 0, paddingHorizontal: 14, borderLeftWidth: i ? 1 : 0, borderLeftColor: c.line }}>
             <Text style={{ fontSize: 11.5, color: c.ink3, fontFamily: font.regular }}>{s.k}</Text>
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={{ fontSize: 16, fontFamily: font.extrabold, color: s.color, marginTop: 1, fontVariant: ['tabular-nums'] }}>
-              {historyError ? 'Unavailable' : !hydrated ? 'Loading…' : showBal ? `${s.sign}${money(s.v)}` : '₦ ••••••'}
+              {historyError ? 'Unavailable' : !hydrated ? 'Loading…' : showBal ? `${s.v > 0 ? s.sign : ''}${money(s.v)}` : '₦ ••••••'}
             </Text>
           </View>
         ))}
@@ -151,7 +151,7 @@ const Wallet = () => {
       {/* Connected external bank accounts (Mono open-banking) */}
       <ConnectedAccounts />
 
-      <View style={{ paddingHorizontal: 18, paddingTop: 16 }}>
+      <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
         <SectionLabel action="See all" onAction={() => router.push('/history')}>Recent activity</SectionLabel>
         {historyError && txns.length > 0 ? <Text accessibilityRole="alert" style={{ color: c.amber, marginBottom: 10 }}>Showing previously loaded activity. {historyError} Pull down to retry.</Text> : null}
         {txns.length === 0 ? (
