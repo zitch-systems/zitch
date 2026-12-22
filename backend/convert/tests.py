@@ -177,7 +177,7 @@ class FxRatesTests(TestCase):
 
     @patch("convert.views.requests.get")
     def test_fx_rates_malformed_reply_is_not_a_500_or_cached(self, mock_get):
-        from convert.views import FX_CACHE_KEY
+        from convert.views import FX_ASKED_KEY, FX_CACHE_KEY
 
         for bad in (["not", "a", "dict"], {"result": "success", "rates": None},
                     {"result": "success", "rates": ["USD"]}, {"result": "success"}):
@@ -187,7 +187,8 @@ class FxRatesTests(TestCase):
                 res, _ = self.post("/api/convert/fx/")
                 self.assertEqual(res.status_code, 502)
                 self.assertIsNone(cache.get(FX_CACHE_KEY))
-        # The next good reply is fetched and served, not a cached bad payload.
+        # A minute later the next good reply is fetched and served, not a cached bad payload.
+        cache.delete(FX_ASKED_KEY)
         mock_get.return_value = _FakeResp(FX_OK)
         res, body = self.post("/api/convert/fx/")
         self.assertEqual(res.status_code, 200)
@@ -202,3 +203,29 @@ class FxRatesTests(TestCase):
         res, body = self.post("/api/convert/fx/")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(len(body["currencies"]), 3)
+
+    @patch("convert.views.requests.get", side_effect=requests.Timeout("slow"))
+    def test_a_failing_provider_is_not_asked_again_by_every_caller(self, mock_get):
+        # Anyone can call this, and each wait on the provider holds one of the
+        # server's few threads.
+        for _ in range(5):
+            res, _body = self.post("/api/convert/fx/")
+            self.assertEqual(res.status_code, 502)
+        self.assertEqual(mock_get.call_count, 1)
+
+    @patch("convert.views.requests.get")
+    def test_the_last_rates_are_shown_while_the_provider_is_down(self, mock_get):
+        from convert.views import FX_ASKED_KEY, FX_CACHE_KEY
+
+        mock_get.return_value = _FakeResp(FX_OK)
+        self.post("/api/convert/fx/")
+        # Two hours pass.
+        kept = cache.get(FX_CACHE_KEY)
+        cache.set(FX_CACHE_KEY, {**kept, "fetched": kept["fetched"] - 2 * 3600}, 3600)
+        cache.delete(FX_ASKED_KEY)
+        mock_get.side_effect = requests.ConnectionError("down")
+        for _ in range(3):
+            res, body = self.post("/api/convert/fx/")
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(body["updated"], FX_OK["time_last_update_utc"])
+        self.assertEqual(mock_get.call_count, 2)
