@@ -503,6 +503,32 @@ class AdminApiTests(TestCase):
         self.assertEqual(res.status_code, 400)
 
 
+class BootstrapReadsOnlyWhatItShowsTests(TestCase):
+    def test_no_table_is_read_from_end_to_end(self):
+        """It loaded every customer, wallet and WhatsApp link to name a few
+        hundred rows: 116 MB for one call at 40,000 customers, by any operator."""
+        import re
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        customer = User.objects.create_user(username="08088880091", phone="08088880091",
+                                            first_name="Ada", last_name="Eze")
+        WhatsAppLink.objects.create(user=customer, wa_msisdn="2348088880091", status=WhatsAppLink.ACTIVE)
+        ConversationState.objects.create(msisdn="2348088880091")
+        viewer = User.objects.create_user(username="viewer", password="x" * 16, is_staff=True)
+        token = AccessToken.issue(viewer, scope=AccessToken.ADMIN).key
+        with CaptureQueriesContext(connection) as captured:
+            res = self.client.get("/api/admin/bootstrap", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(res.status_code, 200)
+        whole = {re.search(r'FROM "(\w+)"', q["sql"]).group(1) for q in captured
+                 if q["sql"].startswith("SELECT") and " WHERE " not in q["sql"] and " LIMIT " not in q["sql"]
+                 and not re.match(r"SELECT \(*(CAST\()?(COUNT|SUM)\(", q["sql"])}
+        self.assertEqual(whole, set())
+        # The rows still carry the customer's name.
+        self.assertEqual([c["user"] for c in res.json()["convos"]], ["Ada Eze"])
+
+
 class AdminApiFeatureTests(TestCase):
     """The deeper-read + manual-credit endpoints: customer 360, server-side
     search, broadcast delivery detail, webhook/recon history, wallet credit."""
