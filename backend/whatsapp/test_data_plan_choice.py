@@ -59,6 +59,12 @@ class DataPlanChoiceTests(TestCase):
                 router._start_data(self.user, MSISDN)  # noqa: SLF001
                 self.assertEqual(self.say(text)["plan_code"], code)
 
+    def test_the_right_size_for_another_length_is_offered_not_chosen(self):
+        payload = self.say("20GB for 7 days")
+        self.assertNotIn("plan_code", payload)
+        self.assertEqual(payload["plan_choices"], ["wema:2:300"])
+        self.assertIn("20GB · 30 days", self.last_reply())
+
     def test_a_size_is_never_read_as_part_of_another(self):
         """ "5GB" used to pick the 1.5GB plan, and "1GB" a plan with a 1GB bonus."""
         for text in ("5GB", "1GB"):

@@ -2758,6 +2758,9 @@ def _pick_described(text: str, items: list):
         # is not the night bonus on another plan. A price in the message can still
         # tell two plans of that size apart, but never pick one of another size.
         items = _plans_of_size(low, items)
+        lasting = data_bundles.days(low)
+        if lasting and not any(data_bundles.days(i.validity) & lasting for i in items):
+            return None  # right size, but not for as long as they asked: offer, don't choose
         amounts = {parse_amount(n.replace(" ", "")) for n in
                    re.findall(r"\d[\d,]*(?:\.\d+)?\s*[km]?\b", data_bundles.without_sizes(low))}
         found = items if len(items) == 1 else [i for i in items if price(i) in amounts]
