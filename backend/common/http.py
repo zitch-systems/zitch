@@ -6,6 +6,7 @@ for local/test builds; production keeps credentials out of request bodies and
 the logs/analytics systems that commonly capture them.
 """
 import functools
+import hashlib
 import json
 import logging
 from datetime import timedelta
@@ -397,6 +398,7 @@ class SpendKey(str):
         # Server-derived keys only: the same spend's key in the PREVIOUS time
         # bucket, so a double-submit straddling a bucket boundary still dedups.
         obj.previous = previous
+        obj.seen = False  # True once existing_for_key has found its ledger row
         return obj
 
 
@@ -411,7 +413,6 @@ def spend_key(client_key, user, *parts, window_seconds: int = 30):
     debiting twice. The real client always sends a unique key, so it never hits
     the fallback.
     """
-    import hashlib
     import time
 
     fingerprint_raw = "|".join(
@@ -426,7 +427,10 @@ def spend_key(client_key, user, *parts, window_seconds: int = 30):
         # distinct values onto the same prefix.
         if len(key) > 80:
             key = "client-" + hashlib.sha256(key.encode()).hexdigest()
-        return SpendKey(key, fingerprint)
+        spend = SpendKey(key, fingerprint)
+        if client_key == getattr(user, "request_key", None):
+            user.request_spend = spend  # read by _answer_for_every_copy
+        return spend
     bucket = int(time.time() // max(1, window_seconds))
 
     def _auto(b):
@@ -878,6 +882,57 @@ def require_user(view):
         # — no database write, because this runs on every API call.
         from common.risk import attach_device
         attach_device(request, user)
-        return view(request, *args, **kwargs)
+        return _answer_for_every_copy(view, request, *args, **kwargs)
 
     return wrapper
+
+
+#: Longer than any request runs, so a copy whose worker died is forgotten.
+_COPY_SECONDS = 300
+
+
+def _count_copy(name, step) -> int:
+    from django.core.cache import cache
+
+    try:
+        cache.add(name, 0, _COPY_SECONDS)
+        return cache.incr(name, step)
+    except Exception:  # noqa: BLE001 - without the cache, only the ledger is asked
+        return 0
+
+
+def _answer_for_every_copy(view, request, *args, **kwargs):
+    """Refuse a payment only when that answer holds for every copy of it.
+
+    After a timeout or a dropped connection the app sends the payment again with
+    the same retry key, and the first request can still be running. The app drops
+    the key when a copy is refused, so the customer's next try is a new payment. A
+    copy that is refused (name enquiry down, a limit, the balance) is therefore
+    answered with the payment another copy has made meanwhile, or with a 409, on
+    which the app keeps the key, while another copy is still running.
+    """
+    raw = (getattr(request, "data", None) or {}).get("idempotency_key")
+    if not raw:
+        return view(request, *args, **kwargs)
+    from wallet.models import Transaction
+    from wallet.services import existing_for_key
+
+    user = request.user_obj
+    user.request_key, user.request_spend = raw, None
+    name = "copies:" + hashlib.sha256(json.dumps([user.pk, raw]).encode()).hexdigest()
+    counted = _count_copy(name, 1)
+    try:
+        response = view(request, *args, **kwargs)
+    finally:
+        # Before the ledger is read: a copy that ends in between has its row there.
+        others = counted and _count_copy(name, -1)
+    spend = user.request_spend
+    if response.status_code < 400 or getattr(spend, "seen", False):
+        return response
+    made = existing_for_key(user, spend)
+    if made is None and others > 0:
+        return fail("This request may already have gone through. Check your history before trying again.",
+                    status=409, code="duplicate", duplicate=True)
+    if made is None or made.transaction_status == Transaction.FAILED:
+        return response
+    return idempotent_replay(made)

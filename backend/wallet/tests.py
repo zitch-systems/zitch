@@ -675,6 +675,33 @@ class IdempotencyTests(TestCase):
         credit(self.user, Decimal("70000"), "Seed")
         self.assert_told_it_was_paid(self.overlapping_copies("30000"))
 
+    def test_a_limit_met_after_the_pin_check_is_not_a_refusal_either(self):
+        credit(self.user, Decimal("70000"), "Seed")
+        self.assert_told_it_was_paid(self.overlapping_copies(
+            "30000", step="verify_transaction_pin", works=None))
+
+    NO_ANSWER = {"success": False, "unreachable": True, "message": "No answer"}
+
+    def test_a_failed_name_enquiry_does_not_hide_the_copy_that_paid(self):
+        self.assert_told_it_was_paid(self.overlapping_copies("5000", first=self.NO_ANSWER))
+
+    @override_settings(CACHES={"default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": "redis://127.0.0.1:1"}})
+    def test_without_the_cache_the_ledger_is_still_asked(self):
+        self.assert_told_it_was_paid(self.overlapping_copies("5000", first=self.NO_ANSWER))
+
+    def test_a_copy_is_not_refused_while_another_can_still_pay(self):
+        (_, first), (refused, _) = self.overlapping_copies("5000", second=self.NO_ANSWER)
+        self.assertTrue(first["success"], first)
+        self.assertEqual(self.transfers_made, 1)
+        self.assertEqual(refused.status_code, 409)  # the app keeps its retry key
+
+    def test_the_last_copy_to_be_refused_gets_the_refusal(self):
+        (last, _), (earlier, _) = self.overlapping_copies(
+            "5000", first=self.NO_ANSWER, second=self.NO_ANSWER)
+        self.assertEqual((earlier.status_code, last.status_code), (409, 503))
+        self.assertEqual(self.transfers_made, 0)
+
 
 @skipUnlessDBFeature("has_select_for_update")
 class RetryDuringSettlementTests(TransactionTestCase):

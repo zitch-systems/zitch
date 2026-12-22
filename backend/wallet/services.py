@@ -94,6 +94,8 @@ def existing_for_key(user, key: str) -> Transaction | None:
         prior = Transaction.objects.filter(user=user, idempotency_key=previous).first()
     if prior is not None:
         prior._requested_idempotency_fingerprint = getattr(key, "fingerprint", "")
+        if hasattr(key, "seen"):
+            key.seen = True
     return prior
 
 
