@@ -1063,6 +1063,26 @@ class DiagnosticsPageTests(TestCase):
         self.assertEqual(probe.call_args[0][0], "08030000000")   # digits only
         self.assertIn("Accepted is not delivered", res.content.decode())
 
+    def test_only_a_role_that_may_message_customers_can_send_one(self):
+        """The page opens for every operator, read-only ones included. The button
+        texts any number and spends the SMS wallet, which sign-in codes need."""
+        for role, sends in (("read_only", False), ("finance", False), ("support", True)):
+            with self.subTest(role=role), \
+                    patch("utility.providers.sms_probe", return_value={"sent": {"ok": True}}) as probe:
+                self.client.force_login(make_staff(f"diag-{role}", role=role))
+                res = self.client.post("/admin/diagnostics/", {"sms_to": "08030000000"})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(probe.called, sends)
+                self.assertEqual("can&#x27;t send a test SMS" in res.content.decode(), not sends)
+
+    def test_a_test_sms_is_on_the_audit_log(self):
+        self.client.force_login(self.staff)
+        with patch("utility.providers.sms_probe", return_value={"send": {"ok": True}}):
+            self.client.post("/admin/diagnostics/", {"sms_to": "08030000000"})
+        row = AuditLog.objects.get(action="diagnostics.sms_test")
+        self.assertEqual(row.actor_id, str(self.staff.pk))
+        self.assertNotIn("08030000000", row.target)
+
     def test_no_secret_reaches_the_page(self):
         self.client.force_login(self.staff)
         with override_settings(TERMII={"API_KEY": "tk_supersecret", "SENDER_ID": "Zitch",

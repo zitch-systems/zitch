@@ -17,7 +17,9 @@ pasted between operators. There is deliberately no token here to leak.
 
 The SMS test is the one action with a cost and a side effect (it sends a real
 message and spends Termii credit), so it is POST-only behind its own button with
-an explicit number — never something a page load can trigger.
+an explicit number — never something a page load can trigger. The page opens for
+every operator, so the button also asks for a role that may message customers,
+and each use is audited.
 """
 import json
 
@@ -56,15 +58,21 @@ def diagnostics_view(request):
 
     from django.core.management import call_command
 
+    from common.http import mask_pii
+    from portal.roles import caps_of
     from utility import wema
     from utility.providers import sms_live, sms_probe, vas_can_settle, vtu_live
+    from whatsapp.ops import record_audit
 
     parts = []
     sent = ""
 
     # --- the one action with a side effect -----------------------------------
-    if request.method == "POST" and request.POST.get("sms_to"):
+    if request.method == "POST" and request.POST.get("sms_to") and not caps_of(request.user)["broadcast"]:
+        sent = _section("SMS delivery test — not sent", "Your role can't send a test SMS.")
+    elif request.method == "POST" and request.POST.get("sms_to"):
         phone = "".join(c for c in request.POST["sms_to"] if c.isdigit())[:14]
+        record_audit("diagnostics.sms_test", actor=request.user, target=mask_pii(phone))
         result = _safe("sms", lambda: sms_probe(phone))
         sent = _section("SMS delivery test — result", _json(result),
                         note="A real message was sent (or attempted). "
