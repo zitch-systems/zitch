@@ -2197,8 +2197,8 @@ def resolve_recipient(request):
 
 
 @api
-@ratelimit("transfer_send", limit=12, window=60)
 @require_user
+@ratelimit("transfer_send", limit=12, window=60)
 def transfer_send(request):
     """POST /api/transfer/send/ {access_token, identifier, amount, transaction_pin, note?}
     -> {success, wallet, reference}

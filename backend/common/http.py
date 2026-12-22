@@ -402,6 +402,17 @@ class SpendKey(str):
         return obj
 
 
+def _ledger_key(client_key) -> str:
+    """The client's retry key as the ledger stores it, or "" when it sent none."""
+    # Request JSON is untrusted: objects/lists/numbers have no ``strip`` and used
+    # to turn a malformed idempotency_key into a 500 on money endpoints.
+    key = client_key.strip() if isinstance(client_key, str) else ""
+    # The model column is bounded to 80. Hash an oversized untrusted key
+    # instead of letting PostgreSQL reject it mid-payment or truncating two
+    # distinct values onto the same prefix.
+    return "client-" + hashlib.sha256(key.encode()).hexdigest() if len(key) > 80 else key
+
+
 def spend_key(client_key, user, *parts, window_seconds: int = 30):
     """The idempotency key to use for a spend.
 
@@ -418,15 +429,8 @@ def spend_key(client_key, user, *parts, window_seconds: int = 30):
     fingerprint_raw = "|".join(
         [str(getattr(user, "id", user)), *[str(p) for p in parts]])
     fingerprint = hashlib.sha256(fingerprint_raw.encode()).hexdigest()
-    # Request JSON is untrusted: objects/lists/numbers have no ``strip`` and used
-    # to turn a malformed idempotency_key into a 500 on money endpoints.
-    key = client_key.strip() if isinstance(client_key, str) else ""
+    key = _ledger_key(client_key)
     if key:
-        # The model column is bounded to 80. Hash an oversized untrusted key
-        # instead of letting PostgreSQL reject it mid-payment or truncating two
-        # distinct values onto the same prefix.
-        if len(key) > 80:
-            key = "client-" + hashlib.sha256(key.encode()).hexdigest()
         spend = SpendKey(key, fingerprint)
         if client_key == getattr(user, "request_key", None):
             user.request_spend = spend  # read by _answer_for_every_copy
@@ -909,7 +913,9 @@ def _answer_for_every_copy(view, request, *args, **kwargs):
     the key when a copy is refused, so the customer's next try is a new payment. A
     copy that is refused (name enquiry down, a limit, the balance) is therefore
     answered with the payment another copy has made meanwhile, or with a 409, on
-    which the app keeps the key, while another copy is still running.
+    which the app keeps the key, while another copy is still running. The 409 also
+    answers a copy that was refused before the view looked at its key, when that
+    key has already paid.
     """
     raw = (getattr(request, "data", None) or {}).get("idempotency_key")
     if not raw:
@@ -929,10 +935,14 @@ def _answer_for_every_copy(view, request, *args, **kwargs):
     spend = user.request_spend
     if response.status_code < 400 or getattr(spend, "seen", False):
         return response
-    made = existing_for_key(user, spend)
-    if made is None and others > 0:
-        return fail("This request may already have gone through. Check your history before trying again.",
-                    status=409, code="duplicate", duplicate=True)
-    if made is None or made.transaction_status == Transaction.FAILED:
+    made = existing_for_key(user, spend or _ledger_key(raw))
+    if made is None:
+        final = others <= 0
+    else:
+        final = made.transaction_status == Transaction.FAILED
+    if final:
         return response
-    return idempotent_replay(made)
+    if made is not None and spend:
+        return idempotent_replay(made)
+    return fail("This request may already have gone through. Check your history before trying again.",
+                status=409, code="duplicate", duplicate=True)

@@ -166,6 +166,8 @@ def ratelimit(scope: str, limit: int, window: int):
                     # This rejection happens before the wrapped handler executes,
                     # so money clients can safely distinguish it from an unknown
                     # provider/gateway 429 and discard an unused attempt key.
+                    # A retry's key may be used already: keep this decorator
+                    # below @require_user on a payment, which checks.
                     return fail(
                         "Too many requests. Please slow down and try again shortly.",
                         status=429,

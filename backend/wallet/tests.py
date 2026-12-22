@@ -12,8 +12,9 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import IntegrityError, connections, transaction as db_transaction
-from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
 from accounts.models import AccessToken
@@ -701,6 +702,21 @@ class IdempotencyTests(TestCase):
             "5000", first=self.NO_ANSWER, second=self.NO_ANSWER)
         self.assertEqual((earlier.status_code, last.status_code), (409, 503))
         self.assertEqual(self.transfers_made, 0)
+
+    @override_settings(RATELIMIT_ENABLE=True)
+    def test_a_rate_limited_retry_does_not_give_up_a_key_that_paid(self):
+        """The limit counts everyone behind one address. The app drops its key on
+        "rate_limited", so a customer whose first answer was lost paid twice."""
+        cache.clear()
+        self.addCleanup(cache.clear)
+        for path in ("/api/transfer/send/", "/api/transfers/send/", "/api/cards/fund/", "/api/loans/repay/"):
+            with self.subTest(path):
+                debit(self.user, Decimal("1000"), "Transfer", idempotency_key=path)
+                for _ in range(15):  # others behind the same address
+                    self.post(path, {"access_token": self.token})
+                answers = [self.post(path, {"access_token": self.token, "idempotency_key": key})[0].status_code
+                           for key in ("k-new", path)]
+                self.assertEqual(answers, [429, 409])  # on a 409 the app keeps its key
 
 
 @skipUnlessDBFeature("has_select_for_update")

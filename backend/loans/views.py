@@ -174,8 +174,8 @@ def loan_request(request):
 
 
 @api
-@ratelimit("loan_repay", limit=12, window=60)
 @require_user
+@ratelimit("loan_repay", limit=12, window=60)
 def loan_repay(request):
     """POST /api/loans/repay/ {access_token, amount, transaction_pin}
     -> {success, wallet, loan}

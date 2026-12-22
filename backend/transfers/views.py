@@ -317,8 +317,8 @@ def transfer_charge(request):
 
 
 @api
-@ratelimit("bank_transfer", limit=12, window=60)
 @require_user
+@ratelimit("bank_transfer", limit=12, window=60)
 def bank_transfer(request):
     """POST /api/transfers/send/
     {access_token, account_number, bank, name, amount, note?, transaction_pin}
