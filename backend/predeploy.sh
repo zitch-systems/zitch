@@ -87,10 +87,10 @@ esac
 
 # Auto-provision a super_admin operator from env vars (Render free tier has no
 # shell, so this is the only way to bootstrap admin access without one). Skipped
-# when DJANGO_SUPERUSER_PASSWORD is unset, and idempotent: seed_ops upserts the
-# account without re-applying the bootstrap password to an existing operator.
-# This prevents an old Render secret from undoing a password rotation on every
-# deploy. An explicit one-deploy recovery reset is available below.
+# when DJANGO_SUPERUSER_PASSWORD is unset, and idempotent: seed_ops leaves an
+# operator that exists as it is. This prevents an old Render secret from undoing
+# a password rotation, or bringing back an operator the owner switched off, on
+# every deploy. An explicit one-deploy recovery reset is available below.
 if [ -n "${DJANGO_SUPERUSER_PASSWORD:-}" ]; then
   ADMIN_USERNAME="${DJANGO_SUPERUSER_USERNAME:-admin}"
   PASSWORD_MODE="--preserve-existing-password"

@@ -122,8 +122,9 @@ services:
       # than only in predeploy.sh) so the fields are visible in the Render dashboard
       # instead of being invisible unless you read the build script.
       # Sign in at /portal/ with the USERNAME below, or with the EMAIL — both work.
-      # Re-deploying with a new PASSWORD resets it, which is the recovery path
-      # if it is ever lost.
+      # Re-deploying with a new PASSWORD changes nothing by itself: an operator
+      # that exists is left as it is. To apply it (a lost or stolen password, or
+      # an operator switched off by mistake) use the recovery switch below.
       - key: DJANGO_SUPERUSER_USERNAME
         value: "admin"
       - key: DJANGO_SUPERUSER_EMAIL

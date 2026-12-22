@@ -28,6 +28,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 User = get_user_model()
 
@@ -65,7 +66,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--preserve-existing-password",
             action="store_true",
-            help="Apply the password only when the named operator is first created.",
+            help="Leave the named operator as it is if it already exists.",
         )
 
     @staticmethod
@@ -110,6 +111,7 @@ class Command(BaseCommand):
             self._upsert(username, role, DEMO_PASSWORD, f"{username}@zitch.ng")
         self.stdout.write(self.style.SUCCESS(f"Seeded {len(DEMO_OPERATORS)} demo operators."))
 
+    @transaction.atomic  # all or nothing: the next deploy leaves an operator that exists alone
     def _upsert(self, username, role, password, email, *, preserve_existing_password=False):
         # phone stays NULL. It used to be fabricated from `hash(username)`, which
         # was both non-deterministic (Python salts str hashes per process, so a
@@ -122,18 +124,20 @@ class Command(BaseCommand):
         user, created = User.objects.get_or_create(
             username=username, defaults={"email": email, "phone": None},
         )
+        if preserve_existing_password and not created:
+            # An ordinary deploy. The owner may have switched this operator off
+            # or lowered its role since; only the recovery reset puts it back.
+            self.stdout.write(f"  kept operator '{username}' as it is")
+            return
         user.is_staff = True
         user.is_active = True
         # Role updates replace privileges instead of accumulating them. Without
         # this, downgrading a super-admin left is_superuser=True and moving an
         # operator between groups kept the old role's capabilities.
         user.is_superuser = role == "super_admin"
-        reset = created or not preserve_existing_password
-        if reset:
-            user.set_password(password)
+        user.set_password(password)
         user.save()
-        if reset:
-            user.end_sessions()
+        user.end_sessions()
         user.groups.clear()
         if role != "super_admin":
             group, _ = Group.objects.get_or_create(name=role)

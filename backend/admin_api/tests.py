@@ -820,6 +820,39 @@ class SeedOpsCommandTests(TestCase):
         self.assertTrue(user.check_password("First#pass1"))
         self.assertFalse(user.check_password("Stale#bootstrap2"))
 
+    def test_a_deploy_does_not_undo_what_an_owner_changed(self):
+        """Every deploy runs this for the bootstrap operator. It switched the
+        account back on and made it a super admin again, with its old password."""
+        from django.core.management import call_command
+
+        def deploy(**flags):
+            call_command("seed_ops", username="zoe", role="super_admin", password="First#pass1", **flags)
+            return User.objects.get(username="zoe")
+
+        zoe = deploy(preserve_existing_password=True)          # the first one creates it
+        self.assertTrue(zoe.is_active and zoe.is_staff and zoe.is_superuser)
+        User.objects.filter(pk=zoe.pk).update(is_active=False, is_superuser=False)
+        zoe = deploy(preserve_existing_password=True)
+        self.assertEqual((zoe.is_active, zoe.is_superuser), (False, False))
+        zoe = deploy()                                         # DJANGO_SUPERUSER_RESET_PASSWORD=true
+        self.assertEqual((zoe.is_active, zoe.is_superuser), (True, True))
+
+    def test_a_first_deploy_that_dies_halfway_is_finished_by_the_next(self):
+        """An operator that exists is left as it is, so one created without its
+        role or password would have stayed that way."""
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        first = dict(username="zoe", role="super_admin", password="First#pass1",
+                     preserve_existing_password=True)
+        with patch.object(User, "set_password", side_effect=OSError("the database went away")):
+            with self.assertRaises(OSError):
+                call_command("seed_ops", **first)
+        call_command("seed_ops", **first)
+        zoe = User.objects.get(username="zoe")
+        self.assertTrue(zoe.is_staff and zoe.is_superuser and zoe.check_password("First#pass1"))
+
     def test_operator_gets_no_fabricated_phone(self):
         """The operator's phone must stay NULL. It used to be derived from
         hash(username), which invented a plausible 080… number — and `phone` is
