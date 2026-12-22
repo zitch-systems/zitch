@@ -23,6 +23,17 @@ python manage.py createsuperuser
 python manage.py runserver      # http://127.0.0.1:8000  (admin at /admin/)
 ```
 
+## Packages
+Edit `requirements.in`, then write the exact versions and their checksums into
+`requirements.txt`, which is what every build installs. With Python 3.11, as in
+production:
+```bash
+pip install pip-tools
+pip-compile --generate-hashes --strip-extras requirements.in   # add --upgrade to move everything
+```
+Dependabot does the same for its weekly update. `.github/workflows/dependency-audit.yml`
+checks the result for known vulnerabilities every weekday.
+
 ## Point the app at it
 In the mobile app, `components/configFiles/apiConfig.tsx`:
 ```ts

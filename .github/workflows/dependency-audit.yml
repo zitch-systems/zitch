@@ -1,0 +1,42 @@
+# Known vulnerabilities in the Python packages the API and the MCP server install.
+#
+# Kept out of ci.yml on purpose: advisories appear on any day, some have no fix
+# yet, and Render only deploys a commit whose checks pass. One must not hold back
+# an urgent release. So this runs every weekday morning, when GitHub emails a
+# failure to whoever last edited the schedule, and on pull requests that change
+# the packages. (ci.yml audits the Meta connector.)
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "41 4 * * 1-5"
+  pull_request:
+    paths:
+      - "backend/requirements.*"
+      - "mcp-server/pyproject.toml"
+      - ".github/workflows/dependency-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: pip install pip-audit==2.10.1
+      # Ignored: a crash in Pillow's ImageMath, which nothing here uses, with no
+      # fixed release. Remove it once Dependabot brings one.
+      - name: API
+        run: pip-audit -r backend/requirements.txt --disable-pip --ignore-vuln CVE-2026-137940
+      - name: MCP server
+        if: always()
+        run: pip-audit ./mcp-server
