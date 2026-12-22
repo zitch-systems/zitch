@@ -127,6 +127,19 @@ def client_ip(request) -> str:
         return "unknown"
 
 
+def _caller(request) -> str:
+    """The address a limit is counted on.
+
+    One IPv6 connection owns a whole /64, 18 billion billion addresses, so a count for
+    each of them would be no limit at all.
+    """
+    address = client_ip(request)
+    if ":" not in address:
+        return address
+    ip = ipaddress.IPv6Address(address)
+    return str(ip.ipv4_mapped or ipaddress.ip_network((int(ip), 64), strict=False))
+
+
 def count_in_window(key: str, window: int) -> int:
     """Add one to a fixed-window counter in the cache and return the new count.
 
@@ -161,7 +174,7 @@ def ratelimit(scope: str, limit: int, window: int):
         @functools.wraps(view)
         def wrapper(request, *args, **kwargs):
             if getattr(settings, "RATELIMIT_ENABLE", True):
-                key = f"rl:{scope}:{opaque_cache_identifier(scope, client_ip(request))}"
+                key = f"rl:{scope}:{opaque_cache_identifier(scope, _caller(request))}"
                 if count_in_window(key, window) > limit:
                     # This rejection happens before the wrapped handler executes,
                     # so money clients can safely distinguish it from an unknown
