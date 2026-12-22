@@ -1,69 +1,77 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-NG">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Payment request | Zitch</title>
+<meta name="description" content="Someone is requesting a payment on Zitch. Open the Zitch app to pay them securely." />
+<!-- A link-only page: keep it out of search. -->
+<meta name="robots" content="noindex" />
 <link rel="icon" type="image/png" sizes="48x48" href="assets/landing-v2/favicon-48.png?v=coil" />
 <link rel="apple-touch-icon" href="assets/landing-v2/apple-touch-180.png?v=coil" />
-<title>Payment request — Zitch</title>
-<meta name="description" content="Someone is requesting a payment on Zitch. Open the Zitch app to pay them securely." />
-<!-- Personalised, link-only utility page (the app's BizPayment share links point here) — keep out of search. -->
-<meta name="robots" content="noindex" />
-<link rel="stylesheet" href="_ds/remotejobs44-design-system-01e971a1-a75c-46a8-961e-ce72965a5e0a/colors_and_type.css" />
-<link rel="stylesheet" href="assets/fonts-v1/fonts.css" />
-<style>
-  :root{--wrap:520px;
-    /* ===== Zitch teal brand — overrides the design-system blue ===== */
-    --brand-50:#E6F7F4;--brand-100:#C2EDE7;--brand-200:#8FDDD4;--brand-300:#54C9BD;
-    --brand-400:#2BBAAF;--brand-500:#12A99B;--brand-600:#0FA295;--brand-700:#00847B;
-    --brand-800:#00615A;--brand-900:#043C37;--brand-950:#04221F;--brand:var(--brand-600);
-    --accent:#F5A623;--accent-light:#FBC85A;--accent-dark:#D48A0A;
-    --bg-app:#F4FAF9;--bg-section:#E9F5F2;--bg-card:#FFFFFF;
-    --border-1:#DCEDE9;--border-2:#CFE5E0;--border-3:#E9F5F2;
-    --shadow-md-brand:0 4px 20px rgba(0,132,123,.18);
-    --shadow-lg-brand:0 8px 32px rgba(0,132,123,.20);
-  }
-  *{box-sizing:border-box;}
-  body{margin:0;background:var(--bg-app);color:var(--fg-1);font-family:var(--font-body);min-height:100vh;display:flex;flex-direction:column;}
-  a{color:inherit;text-decoration:none;}
-  .wrap{max-width:var(--wrap);margin:0 auto;padding:0 24px;width:100%;}
-  header{padding:22px 0;}
-  .brand{display:inline-flex;align-items:center;gap:11px;}
-  .brand .mark{width:38px;height:38px;border-radius:11px;object-fit:cover;display:block;}
-  .brand .word{font-family:var(--font-display);font-weight:800;font-size:22px;letter-spacing:-.02em;}
-  main{flex:1;display:flex;align-items:center;padding:24px 0 48px;}
-  .card{background:var(--bg-card);border:1px solid var(--border-1);border-radius:22px;padding:32px 28px;box-shadow:var(--shadow-lg-brand);text-align:center;}
-  .badge{width:64px;height:64px;border-radius:20px;background:var(--brand-50);display:flex;align-items:center;justify-content:center;margin:0 auto 18px;font-size:30px;}
-  .eyebrow{font-family:var(--font-display);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--brand-700);}
-  h1{font-family:var(--font-display);font-size:26px;font-weight:800;letter-spacing:-.02em;margin:10px 0 4px;}
-  .how{margin-top:26px;text-align:left;border-top:1px solid var(--border-1);padding-top:20px;}
-  .how h2{font-family:var(--font-display);font-size:14px;font-weight:700;margin-bottom:12px;}
-  .step{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px;font-size:14px;color:var(--fg-2);line-height:1.5;}
-  .step .n{flex:none;width:24px;height:24px;border-radius:12px;background:var(--bg-section);color:var(--brand-800);font-family:var(--font-display);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;}
-  .btn{display:flex;align-items:center;justify-content:center;gap:9px;height:52px;border-radius:14px;font-family:var(--font-display);font-weight:600;font-size:15px;margin-top:20px;background:var(--brand-700);color:#fff;box-shadow:var(--shadow-md-brand);}
-  .btn:hover{background:var(--brand-800);}
-  .fine{font-size:12px;color:var(--fg-3);margin-top:16px;line-height:1.6;}
-  footer{padding:20px 0 26px;text-align:center;font-size:12.5px;color:var(--fg-3);}
-</style>
+<meta name="theme-color" content="#ffffff" />
+<link rel="preload" href="assets/fonts-v2/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css?v=c9981df6" />
+<script src="assets/landing-v1/zitch-coil.v3.js" defer></script>
+<script src="site.js?v=e6878381" defer></script>
 </head>
 <body>
-<header><div class="wrap"><a class="brand" href="/"><img class="mark" src="assets/landing-v2/logo-96.webp?v=coil" width="96" height="96" alt="" /><span class="word">Zitch</span></a></div></header>
-<main><div class="wrap">
-  <div class="card">
-    <div class="badge">💸</div>
-    <div class="eyebrow">Payment request</div>
-    <!-- Fixed wording: nothing on this page is taken from the link that opened it. -->
-    <h1>Someone is requesting a payment</h1>
-    <div class="how">
-      <h2>How to pay</h2>
-      <div class="step"><span class="n">1</span><span>Open the Zitch app (or download it below) and sign in.</span></div>
-      <div class="step"><span class="n">2</span><span>Tap <strong>Send money → To Zitch</strong> and enter the requester's phone number or tag.</span></div>
-      <div class="step"><span class="n">3</span><span>Confirm the name that comes up matches who you expect, then pay with your PIN.</span></div>
-    </div>
-    <a class="btn" href="/">Get the Zitch app</a>
-    <p class="fine">Zitch will never ask for your PIN, password or OTP outside the app. Always confirm the recipient's name before you pay — payments can't be reversed once sent.</p>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-wa" viewBox="0 0 360 362"><path fill="currentColor" fill-rule="evenodd" d="M307.546 52.5655C273.709 18.685 228.706.0171895 180.756 0 81.951 0 1.53846 80.404 1.50408 179.235c-.01719 31.594 8.24238 62.432 23.92782 89.609L0 361.736l95.0236-24.925c26.1794 14.285 55.6594 21.805 85.6554 21.814h.077c98.788 0 179.21-80.413 179.244-179.244.017-47.898-18.608-92.9263-52.454-126.8069v-.0086ZM180.756 328.354h-.06c-26.73-.008-52.952-7.194-75.831-20.765l-5.4408-3.231-56.3902 14.791 15.0494-54.981-3.5411-5.638C39.6304 234.809 31.749 207.391 31.7662 179.244 31.8006 97.1036 98.6334 30.2707 180.817 30.2707c39.793.0172 77.198 15.5308 105.328 43.6958 28.131 28.1565 43.61 65.5955 43.593 105.3975-.035 82.149-66.867 148.982-148.982 148.982v.008Zm81.719-111.577c-4.478-2.243-26.497-13.073-30.606-14.568-4.108-1.496-7.09-2.243-10.073 2.243-2.982 4.487-11.568 14.577-14.181 17.559-2.613 2.991-5.226 3.361-9.704 1.117-4.477-2.243-18.908-6.97-36.02-22.226-13.313-11.878-22.304-26.54-24.916-31.027-2.613-4.486-.275-6.91 1.959-9.136 2.011-2.011 4.478-5.234 6.721-7.847 2.244-2.613 2.983-4.486 4.478-7.469 1.496-2.991.748-5.603-.369-7.847-1.118-2.243-10.073-24.289-13.812-33.253-3.636-8.7321-7.331-7.546-10.073-7.6921-2.613-.129-5.595-.1547-8.586-.1547s-7.839 1.1173-11.947 5.6038c-4.108 4.486-15.6769 15.324-15.6769 37.361 0 22.037 16.0469 43.344 18.2899 46.335 2.243 2.991 31.585 48.225 76.51 67.632 10.684 4.615 19.029 7.374 25.535 9.437 10.727 3.412 20.49 2.931 28.208 1.779 8.604-1.289 26.498-10.838 30.228-21.298 3.73-10.46 3.73-19.433 2.613-21.298-1.117-1.865-4.108-2.991-8.586-5.234l.008-.017Z"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top" id="top">
+  <div class="top-row">
+    <a class="logo" href="index.html" aria-label="Zitch home"><span class="logo-mark" data-coil data-h="36" aria-hidden="true"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>zitch</a>
+    <nav class="top-nav" aria-label="Main">
+      <a href="index.html#say">What to text</a>
+      <a href="index.html#app">The app</a>
+      <a href="index.html#fees">Fees</a>
+      <a href="index.html#security">Security</a>
+      <a href="index.html#faq">Questions</a>
+    </nav>
+    <a class="btn btn-ink btn-s" href="https://wa.me/2349062831750?text=Hi"><svg aria-hidden="true"><use href="#i-wa"/></svg>Start a chat</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
   </div>
-</div></main>
-<footer>© Zitch Technologies · <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></footer>
+  <nav class="menu" id="menu" aria-label="Menu" hidden>
+    <a href="index.html#say">What to text</a>
+    <a href="index.html#app">The app</a>
+    <a href="index.html#fees">Fees</a>
+    <a href="index.html#security">Security</a>
+    <a href="index.html#faq">Questions</a>
+    <a href="https://wa.me/2348166938327">Get help</a>
+  </nav>
+</header>
+
+<main class="doc-page pay" id="main">
+  <!-- Fixed wording: nothing on this page is taken from the link that opened it. -->
+  <h1>Someone is requesting a payment</h1>
+  <p class="lede">Pay them from your Zitch app. Before you do, make sure you know who’s asking.</p>
+  <ol class="steps">
+    <li>Open the Zitch app and sign in.</li>
+    <li>Tap <strong>Transfer</strong>, choose <strong>To Zitch</strong> and enter the requester’s phone number or tag.</li>
+    <li>Check that the name that comes up is the person you expect, then pay with your PIN.</li>
+  </ol>
+  <div class="doc-note">
+    <p><strong>You can’t take a payment back.</strong> If you don’t recognise the name, don’t pay.</p>
+    <p>Nobody from Zitch will ask for your PIN, password or one-time code.</p>
+  </div>
+  <p class="pay-new">New to Zitch? <a href="https://wa.me/2349062831750?text=Hi">Open an account on WhatsApp</a>, or <a href="index.html">see how Zitch works</a>.</p>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-top">
+      <a class="logo" href="index.html" aria-label="Zitch home"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" loading="lazy" />zitch</a>
+      <nav aria-label="Zitch"><h2>Zitch</h2><a href="index.html#say">What to text</a><a href="index.html#app">The app</a><a href="index.html#fees">Fees</a><a href="index.html#security">Security</a></nav>
+      <nav aria-label="Help"><h2>Help</h2><a href="index.html#faq">Questions</a><a href="https://wa.me/2348166938327">Support on WhatsApp</a><!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--><a href="https://instagram.com/zitchng" rel="noopener">Instagram</a></nav>
+      <nav aria-label="Legal"><h2>Legal</h2><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="terms.html#refunds">Refunds and disputes</a><a href="partnership.html">Wema Bank partnership</a></nav>
+    </div>
+    <p class="foot-legal">© 2026 Zitch Technologies Ltd (RC 6920451), 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. In partnership with Wema Bank Plc. Banking services by Wema Bank Plc, licensed by the CBN. Deposits insured by NDIC.</p>
+    <p class="foot-legal">WhatsApp is a trademark of Meta. Network and provider names belong to their owners.</p>
+  </div>
+</footer>
 </body>
 </html>

@@ -1,0 +1,5 @@
+# Found a security problem in Zitch? Tell us here. Please do not test on other people's accounts.
+Contact: mailto:support@zitch.ng
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://zitch.ng/.well-known/security.txt

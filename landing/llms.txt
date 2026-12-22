@@ -1,34 +1,40 @@
 # Zitch
 
-> Zitch is a Nigerian fintech app for instant money transfers, airtime, data, bill payments, virtual dollar cards, savings, loans and multi-currency wallets — plus full banking inside WhatsApp.
+> Zitch lets people in Nigeria send money, buy airtime and data, and pay for electricity and cable TV by texting a WhatsApp number. There is also a Zitch app for the same account.
 
-Zitch is operated by Zitch Technologies Limited in partnership with CBN-licensed financial institutions. Every transaction is authorised by the user's PIN, fingerprint or Face ID, protected by BVN/NIN and face-verification KYC, and recorded in an append-only audit trail. Zitch is available on Android and iOS, and customers can also bank by chatting with Zitch on WhatsApp in plain language.
+Zitch is run by Zitch Technologies Ltd (RC 6920451) in partnership with Wema Bank Plc. Banking services by Wema Bank Plc, licensed by the CBN. Deposits insured by NDIC.
 
-## What you can do with Zitch
-- Send money: instant transfers to any Nigerian bank; free Zitch-to-Zitch transfers.
-- Airtime & data: top up MTN, Airtel, Glo and 9mobile, with up to 3% back.
-- Bills: electricity for all discos (prepaid and postpaid) and cable TV (DStv, GOtv, StarTimes).
-- Virtual dollar cards: spend a USD wallet anywhere online.
-- Fixed savings: lock funds and earn up to 18% per annum.
-- Loans: quick credit with clear terms, repaid in-app.
-- Multi-currency: hold and convert NGN, USD, GBP, CAD and CNY at honest, time-boxed rates.
-- WhatsApp banking: check balances, send money and pay bills by chat — money only moves after PIN or biometric approval.
+## What you can do
+- Send money to any Nigerian bank. You see the account name and the fee before you approve.
+- Buy airtime and data for MTN, Airtel, Glo and 9mobile, for yourself or someone else.
+- Pay for prepaid and postpaid electricity. The token arrives in the chat and is printed on the receipt.
+- Pay for DStv, GOtv and StarTimes.
+- Check your balance and history, and get a PDF statement.
+- Add money by bank transfer to your own Wema Bank account number.
 
-## Key facts
-- Company: Zitch Technologies Limited
-- Country: Nigeria (based in Ketu, Lagos)
-- Platforms: Android and iOS, plus WhatsApp banking
-- Pricing: free to download and open an account; free Zitch-to-Zitch transfers
-- Support hours: 8am–8pm daily
+Zitch does not do saving, borrowing or currency exchange yet.
+
+## How it works
+1. Send "Hi" to +234 906 283 1750 on WhatsApp: https://wa.me/2349062831750?text=Hi
+2. Open your account on a private form that asks for your BVN or NIN.
+3. Text what you want, for example "send 5k to Ada", "2k airtime" or "bill".
+4. Check the details, then approve with your PIN on a private form, or with your fingerprint or Face ID in the Zitch app. The PIN never goes in the chat.
+
+## Fees
+- Transfers to another bank, VAT included: ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000, ₦53.75 above that.
+- Transfers of ₦10,000 or more to another bank also carry ₦50 stamp duty.
+- Transfers to Wema Bank, ALAT or another Zitch account: no fee.
+- Airtime, data, electricity and cable TV: no added fee.
 
 ## Contact
+- Support on WhatsApp: https://wa.me/2348166938327
 - Email: support@zitch.ng
-- Phone: +234 816 693 8327
 - Instagram: https://instagram.com/zitchng
-- Facebook: https://facebook.com/zitchng
+- Address: 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos
 
-## Links
+## Pages
 - Home: https://zitch.ng/
-- Frequently asked questions: https://zitch.ng/#faq
-- Privacy and data protection policy: https://zitch.ng/privacy.html
-- Terms of use: https://zitch.ng/terms.html
+- Questions: https://zitch.ng/#faq
+- Wema Bank partnership: https://zitch.ng/partnership
+- Terms of use: https://zitch.ng/terms
+- Privacy policy: https://zitch.ng/privacy

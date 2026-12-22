@@ -1,88 +1,77 @@
-# Zitch landing page — static deploy
+# zitch.ng
 
-Self-contained static site for Zitch: **WhatsApp banking first** (send money, airtime and data,
-bills — by chat), with the Zitch app as the second half of the page. No build step, no server
-code — deployable to any static host.
+The public website: plain HTML, CSS and JavaScript. There is no build step. Cloudflare Pages publishes
+this folder from `main`, and every branch gets its own preview address.
 
-Pages: `index.html` (landing) · `terms.html` · `privacy.html` · `pay.html`. Type loads from local fonts; everything else `index.html` needs is in `assets/` (`brand/`, `logos/`,
-`landing-v1/`).
+| File | What it is |
+| --- | --- |
+| `index.html` | The home page |
+| `terms.html`, `privacy.html`, `partnership.html` | Legal pages. The app, the emails and the WhatsApp sign-up form link to them |
+| `pay.html` | Where a payment-request link opens (`/pay?account=…&phone=…`) |
+| `404.html` | Any address that doesn't exist |
+| `site.css`, `site.js`, `chat.js` | Styles, page behaviour, and the WhatsApp example |
+| `_headers`, `_redirects` | Security headers, caching, and short links (`/a/…` and `/s/…` go to the API) |
+| `prototype.html`, `app/`, `shared.jsx` | An older demo of the app at `/prototype`, hidden from search engines |
 
-What is on the landing page:
+## Before you publish a change
 
-- **Product demos** — interactive WhatsApp example and an app preview inside responsive device frames. On narrow displays, switch between previews. The app loads when its frame first enters view. The gallery below shows all three screens on wide displays and offers Wallet, Home and Airtime controls on smaller displays.
-- **Help** — the search box filters the existing FAQ questions and answers locally.
-- **Chat demo** — a scripted copy of the real WhatsApp flow: "Hi" → numbered menu → reply with a
-  number or type it → private form → name check → PIN → receipt. Every name, account and price
-  in it is a sample; nothing is sent anywhere.
-- **Logo tickers** — partner logos (`assets/partners-v1/`, the files supplied by the owner, only
-  trimmed and resized) and provider logos run as two tickers. Without script, or with reduced
-  motion, they are a still, centred row.
-- **Small motion** — stats count up once, section headlines rise in word by word, the four
-  "how it works" steps play in turn on wide screens, and a thin line under the nav tracks scroll.
-- **Animated mark** — `landing-v1/zitch-coil.v2.js`, the same renderer as
-  `assets/zitch-loader.v1.js` plus `decorative`, `maxDensity`, `fps` and adaptive segment size
-  for small and background coils.
+```bash
+python3 scripts/stamp-landing.py
+python3 scripts/test-landing.py
+```
 
-> `/assets/*` is cached as immutable for a year (`_headers`). Never edit a file under
-> `assets/landing-v1/` in place: add `landing-v2/` (or a new filename) and point `index.html` at it.
+The first command marks `site.css`, `site.js` and `chat.js` with their version, so a returning visitor
+never gets an old copy. Run it after changing any of the three. The second opens every page in Chrome at seven
+widths and tries every animation, form and button. It needs `pip install playwright==1.55.0`. GitHub runs
+it on each pull request that touches this folder.
 
-> The previous VTU / bill-payment landing was replaced by this page. It is in git history:
-> `git show d07a767:landing/index.html`. The older banking landing is still in `../landing-legacy/`.
+**Never change a file inside `assets/`, `uploads/` or `_ds/`.** Browsers keep them for a year. Add a file with a
+new name, or a new folder, and point the page at that.
 
-> **WhatsApp:** every "Chat with Zitch / Chat on WhatsApp / Link your WhatsApp / Bank on WhatsApp"
-> button opens the banking bot at `https://wa.me/2349062831750?text=Hi` (+234 906 283 1750, the
-> Meta Cloud API number — same as `BANK_WHATSAPP` in `components/configFiles/links.ts`).
-> Human support stays on +234 816 693 8327 (`SUPPORT_WHATSAPP`).
+## The WhatsApp example and the app screens
 
-> The app links open a demo. Add store badges only when verified store URLs are available.
+`chat.js` repeats what the real bot says. Its wording was recorded from `backend/whatsapp`, and it follows the same
+fees and Tier 1 limits. When the bot's wording changes, change it here too. The people, accounts and
+balances are made up, and nothing typed there leaves the page.
 
-> **Legal details:** Terms and Privacy name the operator as Zitch Technologies Ltd (RC 6920451),
-> 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel confirm the wording before relying on it.
+The app screens in `assets/landing-v3/app/` are pictures of the real app with a made-up account. The receipts are the
+bot's own pictures, with the changing parts drawn over them by `chat.js`.
 
-`prototype.html` + `app/` + `shared.jsx` remain the interactive app prototype (served at
-`/prototype.html`), independent of the marketing pages.
+| Script | Makes |
+| --- | --- |
+| `scripts/build-landing-images.cjs` | `share.png` (what WhatsApp and X show for a link to the site), the QR code and the ribbon |
+| `scripts/build-landing-receipts.py` | The blank receipts that `chat.js` fills in |
 
-`assets/zitch-loader.v1.js` is the branded coil loader (`ZitchLoader.mount(el, { height })`) — the
-prototype's boot splash and its "Authorizing payment…" state use it. It is also the source the
-mobile app's loader sprite is baked from (`scripts/bake-loader-sprite.cjs`), so web and app play
-the same animation. The filename is versioned because `/assets/*` is cached as immutable: bump it
-(`v2`) when the animation changes.
+## Facts the page has to get right
 
-Why split it out of the backend: the Django app on Render's free plan serves this page at `/`,
-but free Render services sleep after idle — the first visitor waits ~50s for a cold start.
-A static edge host serves it instantly and free.
+- **WhatsApp:** every "Start a chat" button opens the bot, `https://wa.me/2349062831750?text=Hi` (`BANK_WHATSAPP` in
+  `components/configFiles/links.ts`). People answer on +234 816 693 8327 (`SUPPORT_WHATSAPP`).
+- **Fees:** the table and the calculator are checked against `backend/wallet/transfer_fees.py`.
+- **Claims:** `backend/portal/test_landing_claims.py` stops user counts, ratings and services that aren't live from
+  coming back. Add a store badge only once there is a verified link to the listing.
+- **Legal:** Zitch Technologies Ltd (RC 6920451), 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel
+  confirm the wording of the Terms and the Privacy Policy.
+- **`.well-known/security.txt`** has an end date. The checks print a note two months before it.
 
-Why split it out of the backend: the Django app on Render's free plan serves this page at `/`,
-but free Render services sleep after idle — the first visitor waits ~50s for a cold start.
-A static edge host serves it instantly and free.
+## Security headers
 
-## Deploy on Cloudflare (recommended)
+`_headers` lets the pages load only this site's own files, plus Cloudflare's visitor statistics. So a page can't
+have inline scripts, `style="…"` attributes or anything from another website. `prototype.html` has its own
+looser rule with the fingerprint of its one inline script; the checks print the new one if that script changes.
 
-Dashboard → **Workers & Pages → Create → Pages → Connect to Git** → pick `zitch-systems/zitch`:
+Cloudflare's Bot Fight Mode adds a small inline script to pages, which this rule blocks. The browser console shows
+a message about it. Nothing on the page depends on it.
 
-- Production branch: `main`
-- Build command: *(leave empty)*
-- Build output directory: `landing`
+## The loader
 
-Every push to `main` that touches this folder redeploys. Add the custom domain under
-the project's **Custom domains** tab. The free plan allows commercial use and has
-unmetered static bandwidth.
+`assets/zitch-loader.v1.js` is the turning coil, `ZitchLoader.mount(el, { height })`. The demo, the staff console and the
+mobile app's loading picture (`scripts/bake-loader-sprite.cjs`) all come from it.
 
-## Deploy on Vercel (alternative)
+## Hosting
 
-Add New → Project → import `zitch-systems/zitch`:
+Cloudflare → **Workers & Pages** → the `zitch` project: production branch `main`, no build command, output folder
+`landing`. Another static host also works, but it won't read `_headers` and `_redirects`: copy those rules over, or the
+approval links in WhatsApp stop opening.
 
-- Root Directory: `landing`
-- Framework Preset: **Other** (no build command, output `.`)
-
-Note: Vercel's free Hobby plan is licensed for **non-commercial use only** — for a
-commercial product you need Pro ($20/seat/mo).
-
-## Notes
-
-- The "Sign in" / "Open the web app" links and the hero demo iframe point at `prototype.html`
-  (the static app prototype, same one Render serves at `/prototype/`).
-- The footer's "Admin portal" link was deliberately removed from this public copy — the staff
-  console stays on Render at `/portal/`. Restore the `<li>` in `index.html` if you want it back.
-- External CDNs used: Google Fonts (landing + prototype) and unpkg React/Babel (prototype only). The landing no longer loads Lucide.
-- `_headers` sets security headers on Cloudflare Pages; other hosts (Vercel etc.) ignore the file.
+The page that sold airtime and bills before WhatsApp banking is in git: `git show d07a767:landing/index.html`. An older one is in
+`../landing-legacy/`.

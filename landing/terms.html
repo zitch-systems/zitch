@@ -1,173 +1,96 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-NG">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Terms &amp; Conditions | Zitch</title>
+<meta name="description" content="The terms you agree to when you open a Zitch account: eligibility, fees, refunds, disputes and what each side is responsible for." />
+<link rel="canonical" href="https://zitch.ng/terms" />
 <link rel="icon" type="image/png" sizes="48x48" href="assets/landing-v2/favicon-48.png?v=coil" />
 <link rel="apple-touch-icon" href="assets/landing-v2/apple-touch-180.png?v=coil" />
-<title>Terms & Conditions — Zitch</title>
-<meta name="description" content="The Terms & Conditions governing use of the Zitch bill-payment and VTU platform." />
-<link rel="stylesheet" href="_ds/remotejobs44-design-system-01e971a1-a75c-46a8-961e-ce72965a5e0a/colors_and_type.css" />
-<link rel="stylesheet" href="assets/fonts-v1/fonts.css" />
-<style>
-  :root{--wrap:1080px;
-    /* ===== Zitch teal brand — overrides the design-system blue ===== */
-    --brand-50:#E6F7F4;--brand-100:#C2EDE7;--brand-200:#8FDDD4;--brand-300:#54C9BD;
-    --brand-400:#2BBAAF;--brand-500:#12A99B;--brand-600:#0FA295;--brand-700:#00847B;
-    --brand-800:#00615A;--brand-900:#043C37;--brand-950:#04221F;--brand:var(--brand-600);
-    --accent:#F5A623;--accent-light:#FBC85A;--accent-dark:#D48A0A;
-    --bg-app:#F4FAF9;--bg-section:#E9F5F2;--bg-card:#FFFFFF;
-    --border-1:#DCEDE9;--border-2:#CFE5E0;--border-3:#E9F5F2;
-    --shadow-sm-brand:0 1px 4px rgba(0,132,123,.08);
-    --shadow-md-brand:0 4px 20px rgba(0,132,123,.18);
-    --shadow-lg-brand:0 8px 32px rgba(0,132,123,.20);
-    --shadow-xl-brand:0 16px 56px rgba(0,132,123,.24);
-  }
-  [data-theme="dark"]{
-    --bg-app:#04211D;--bg-section:#062B26;--bg-card:#0A362F;
-    --border-1:#123F38;--border-2:#174B42;--border-3:#0B2E29;--brand:var(--brand-400);
-  }
-  *{box-sizing:border-box;}
-  html{scroll-behavior:smooth;}
-  body{margin:0;background:var(--bg-app);color:var(--fg-1);font-family:var(--font-body);}
-  a{color:var(--brand-700);text-decoration:none;}
-  a:hover{text-decoration:underline;}
-  svg,img{display:block;}
-  [data-lucide]{width:20px;height:20px;stroke-width:1.75;}
-  .wrap{max-width:var(--wrap);margin:0 auto;padding:0 24px;}
-
-  /* brand */
-  .brand{display:inline-flex;align-items:center;gap:11px;}
-  .brand .mark{width:34px;height:34px;border-radius:10px;object-fit:cover;display:block;flex-shrink:0;}
-  .brand .word{font-family:var(--font-display);font-weight:800;font-size:20px;letter-spacing:-.02em;color:var(--fg-1);}
-
-  /* header */
-  header.nav{position:sticky;top:0;z-index:70;background:rgba(244,250,249,.92);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);border-bottom:1px solid var(--border-1);}
-  .nav-in{display:flex;align-items:center;justify-content:space-between;gap:20px;height:66px;}
-  .nav-right{display:flex;align-items:center;gap:10px;}
-  .back{display:inline-flex;align-items:center;gap:7px;font-family:var(--font-display);font-weight:600;font-size:14px;color:var(--fg-2);}
-  .back:hover{color:var(--brand-700);text-decoration:none;}
-  .back [data-lucide]{width:16px;height:16px;}
-  .icon-btn{width:42px;height:42px;border-radius:11px;border:1.5px solid var(--border-2);background:transparent;color:var(--fg-2);cursor:pointer;display:grid;place-items:center;}
-  .icon-btn:hover{border-color:var(--brand-500);color:var(--brand-700);}
-
-  /* title band */
-  .title-band{border-bottom:1px solid var(--border-1);background:var(--bg-card);position:relative;overflow:hidden;}
-  .title-band::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 70% 80% at 20% -20%,rgba(15,162,149,.10),transparent 70%);pointer-events:none;}
-  .title-in{position:relative;padding:56px 24px 44px;}
-  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-display);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--brand-700);}
-  .title-in h1{font-family:var(--font-display);font-weight:800;font-size:clamp(32px,4.4vw,50px);letter-spacing:-.025em;line-height:1.05;color:var(--fg-1);margin:14px 0 0;}
-  .updated{display:inline-flex;align-items:center;gap:8px;margin-top:18px;font-size:13.5px;color:var(--fg-3);background:var(--bg-section);border:1px solid var(--border-1);padding:7px 14px;border-radius:999px;}
-  .updated [data-lucide]{width:15px;height:15px;color:var(--brand-600);}
-  .lead{font-size:16.5px;line-height:1.65;color:var(--fg-2);max-width:640px;margin-top:20px;}
-
-  /* layout */
-  .doc{display:grid;grid-template-columns:238px 1fr;gap:52px;padding:52px 24px 80px;align-items:start;}
-  .toc{position:sticky;top:88px;}
-  .toc .h{font-family:var(--font-display);font-size:11.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-4);margin-bottom:14px;}
-  .toc ol{list-style:none;margin:0;padding:0;counter-reset:t;display:grid;gap:2px;}
-  .toc a{display:block;padding:7px 12px;border-radius:9px;font-size:13.5px;line-height:1.35;color:var(--fg-2);border-left:2px solid transparent;transition:background .15s,color .15s,border-color .15s;}
-  .toc a:hover{background:var(--bg-section);color:var(--brand-700);text-decoration:none;}
-  .toc a.active{color:var(--brand-700);background:var(--brand-50);border-left-color:var(--brand-600);font-weight:600;}
-
-  .content{max-width:720px;}
-  .content section{scroll-margin-top:88px;margin-bottom:38px;}
-  .content h2{font-family:var(--font-display);font-weight:700;font-size:22px;letter-spacing:-.01em;color:var(--fg-1);margin:0 0 14px;display:flex;gap:12px;align-items:baseline;}
-  .content h2 .num{font-size:14px;font-weight:700;color:var(--brand-600);font-variant-numeric:tabular-nums;flex-shrink:0;}
-  .content h3{font-family:var(--font-display);font-weight:700;font-size:16px;color:var(--fg-1);margin:22px 0 8px;}
-  .content p{font-size:15.5px;line-height:1.68;color:var(--fg-2);margin:0 0 14px;}
-  .content ul{margin:0 0 14px;padding-left:20px;}
-  .content li{font-size:15.5px;line-height:1.62;color:var(--fg-2);margin-bottom:8px;}
-  .content strong{color:var(--fg-1);font-weight:600;}
-  .callout{background:var(--brand-50);border:1.5px solid var(--brand-100);border-left:3px solid var(--brand-600);border-radius:12px;padding:16px 18px;margin:0 0 14px;}
-  .callout p{margin:0;color:var(--brand-800);font-size:14.5px;}
-  .ph{border-bottom:1px dotted var(--fg-4);}
-
-  /* footer */
-  footer{background:var(--brand-900);color:#93a4c4;padding:40px 0;font-size:13.5px;}
-  .foot-in{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;}
-  .foot-links{display:flex;gap:22px;flex-wrap:wrap;}
-  .foot-links a{color:#93a4c4;}
-  .foot-links a:hover{color:#fff;text-decoration:none;}
-  .foot-in .brand .word{color:#fff;}
-
-  @media (max-width:900px){
-    .doc{grid-template-columns:1fr;gap:0;}
-    .toc{position:static;margin-bottom:36px;padding:18px 18px 8px;background:var(--bg-section);border:1px solid var(--border-1);border-radius:14px;}
-    .toc ol{grid-template-columns:1fr 1fr;gap:0 14px;}
-  }
-  @media (max-width:560px){
-    .wrap{padding:0 18px;}
-    /* Both also carry .wrap, whose shorthand above would drop their top and bottom space. */
-    .title-in{padding:32px 18px 28px;}
-    .doc{padding:28px 18px 56px;}
-    .toc ol{grid-template-columns:1fr;}
-    .back span{display:none;}
-  }
-
-  body[data-theme="dark"] header.nav{background:rgba(5,32,28,.85);}
-  body[data-theme="dark"] .title-band{background:var(--bg-card);}
-  body[data-theme="dark"] .callout{background:rgba(15,162,149,.14);border-color:var(--brand-800);}
-  body[data-theme="dark"] .callout p{color:var(--brand-200);}
-</style>
+<meta name="theme-color" content="#ffffff" />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://zitch.ng/terms" />
+<meta property="og:site_name" content="Zitch" />
+<meta property="og:locale" content="en_NG" />
+<meta property="og:title" content="Terms &amp; Conditions" />
+<meta property="og:description" content="The terms you agree to when you open a Zitch account: eligibility, fees, refunds, disputes and what each side is responsible for." />
+<meta property="og:image" content="https://zitch.ng/assets/landing-v3/share.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="A WhatsApp chat with Zitch: “send 5k to Ada”, and the receipt that comes back" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="preload" href="assets/fonts-v2/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css?v=c9981df6" />
+<script src="assets/landing-v1/zitch-coil.v3.js" defer></script>
+<script src="site.js?v=e6878381" defer></script>
 </head>
-<body data-screen-label="Terms & Conditions">
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-wa" viewBox="0 0 360 362"><path fill="currentColor" fill-rule="evenodd" d="M307.546 52.5655C273.709 18.685 228.706.0171895 180.756 0 81.951 0 1.53846 80.404 1.50408 179.235c-.01719 31.594 8.24238 62.432 23.92782 89.609L0 361.736l95.0236-24.925c26.1794 14.285 55.6594 21.805 85.6554 21.814h.077c98.788 0 179.21-80.413 179.244-179.244.017-47.898-18.608-92.9263-52.454-126.8069v-.0086ZM180.756 328.354h-.06c-26.73-.008-52.952-7.194-75.831-20.765l-5.4408-3.231-56.3902 14.791 15.0494-54.981-3.5411-5.638C39.6304 234.809 31.749 207.391 31.7662 179.244 31.8006 97.1036 98.6334 30.2707 180.817 30.2707c39.793.0172 77.198 15.5308 105.328 43.6958 28.131 28.1565 43.61 65.5955 43.593 105.3975-.035 82.149-66.867 148.982-148.982 148.982v.008Zm81.719-111.577c-4.478-2.243-26.497-13.073-30.606-14.568-4.108-1.496-7.09-2.243-10.073 2.243-2.982 4.487-11.568 14.577-14.181 17.559-2.613 2.991-5.226 3.361-9.704 1.117-4.477-2.243-18.908-6.97-36.02-22.226-13.313-11.878-22.304-26.54-24.916-31.027-2.613-4.486-.275-6.91 1.959-9.136 2.011-2.011 4.478-5.234 6.721-7.847 2.244-2.613 2.983-4.486 4.478-7.469 1.496-2.991.748-5.603-.369-7.847-1.118-2.243-10.073-24.289-13.812-33.253-3.636-8.7321-7.331-7.546-10.073-7.6921-2.613-.129-5.595-.1547-8.586-.1547s-7.839 1.1173-11.947 5.6038c-4.108 4.486-15.6769 15.324-15.6769 37.361 0 22.037 16.0469 43.344 18.2899 46.335 2.243 2.991 31.585 48.225 76.51 67.632 10.684 4.615 19.029 7.374 25.535 9.437 10.727 3.412 20.49 2.931 28.208 1.779 8.604-1.289 26.498-10.838 30.228-21.298 3.73-10.46 3.73-19.433 2.613-21.298-1.117-1.865-4.108-2.991-8.586-5.234l.008-.017Z"/></symbol>
+</svg>
 
-<header class="nav">
-  <div class="wrap nav-in">
-    <a class="brand" href="index.html"><img class="mark" src="assets/landing-v2/logo-96.webp?v=coil" width="96" height="96" alt="Zitch" /><span class="word">Zitch</span></a>
-    <div class="nav-right">
-      <a class="back" href="index.html"><i data-lucide="arrow-left"></i><span>Back to site</span></a>
-      <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle dark mode"></button>
-    </div>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top" id="top">
+  <div class="top-row">
+    <a class="logo" href="index.html" aria-label="Zitch home"><span class="logo-mark" data-coil data-h="36" aria-hidden="true"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>zitch</a>
+    <nav class="top-nav" aria-label="Main">
+      <a href="index.html#say">What to text</a>
+      <a href="index.html#app">The app</a>
+      <a href="index.html#fees">Fees</a>
+      <a href="index.html#security">Security</a>
+      <a href="index.html#faq">Questions</a>
+    </nav>
+    <a class="btn btn-ink btn-s" href="https://wa.me/2349062831750?text=Hi"><svg aria-hidden="true"><use href="#i-wa"/></svg>Start a chat</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
   </div>
+  <nav class="menu" id="menu" aria-label="Menu" hidden>
+    <a href="index.html#say">What to text</a>
+    <a href="index.html#app">The app</a>
+    <a href="index.html#fees">Fees</a>
+    <a href="index.html#security">Security</a>
+    <a href="index.html#faq">Questions</a>
+    <a href="https://wa.me/2348166938327">Get help</a>
+  </nav>
 </header>
 
-<div class="title-band">
-  <div class="wrap title-in">
-    <span class="eyebrow">Legal</span>
-    <h1>Terms & Conditions</h1>
-    <div class="updated"><i data-lucide="calendar"></i> Last updated: 3 July 2026</div>
-    <p class="lead">These Terms govern your access to and use of the Zitch bill-payment and virtual top-up (VTU) platform. Please read them carefully — by creating an account or using Zitch, you agree to them.</p>
-  </div>
-</div>
-
-<div class="wrap doc">
-  <!-- TOC -->
-  <nav class="toc" aria-label="Table of contents">
-    <div class="h">On this page</div>
-    <ol>
-      <li><a href="#about">1. About these Terms</a></li>
-      <li><a href="#definitions">2. Definitions</a></li>
-      <li><a href="#eligibility">3. Eligibility</a></li>
-      <li><a href="#account">4. Your account</a></li>
-      <li><a href="#services">5. Our services</a></li>
-      <li><a href="#wallet">6. Wallet & funding</a></li>
-      <li><a href="#transactions">7. Transactions & delivery</a></li>
-      <li><a href="#pricing">8. Fees, pricing & cashback</a></li>
-      <li><a href="#refunds">9. Refunds & reversals</a></li>
-      <li><a href="#use">10. Acceptable use</a></li>
-      <li><a href="#thirdparty">11. Third-party billers</a></li>
-      <li><a href="#ip">12. Intellectual property</a></li>
-      <li><a href="#liability">13. Disclaimers & liability</a></li>
-      <li><a href="#suspension">14. Suspension & termination</a></li>
-      <li><a href="#changes">15. Changes to these Terms</a></li>
-      <li><a href="#law">16. Governing law</a></li>
-      <li><a href="#contact">17. Contact us</a></li>
-    </ol>
-  </nav>
-
-  <!-- CONTENT -->
-  <main class="content">
+<main class="doc-page" id="main">
+  <h1>Terms &amp; Conditions</h1>
+  <p class="lede">These Terms govern your access to and use of the Zitch bill-payment and virtual top-up (VTU) platform. Please read them carefully — by creating an account or using Zitch, you agree to them.</p>
+  <p class="doc-date">Last updated: <time datetime="2026-07-03">3 July 2026</time></p>
+  <div class="doc-grid">
+    <nav class="doc-nav" aria-label="On this page">
+      <ol>
+        <li><a href="#about">About these Terms</a></li>
+        <li><a href="#definitions">Definitions</a></li>
+        <li><a href="#eligibility">Eligibility</a></li>
+        <li><a href="#account">Your account</a></li>
+        <li><a href="#services">Our services</a></li>
+        <li><a href="#wallet">Wallet &amp; funding</a></li>
+        <li><a href="#transactions">Transactions &amp; delivery</a></li>
+        <li><a href="#pricing">Fees, pricing &amp; cashback</a></li>
+        <li><a href="#refunds">Refunds &amp; reversals</a></li>
+        <li><a href="#use">Acceptable use</a></li>
+        <li><a href="#thirdparty">Third-party billers</a></li>
+        <li><a href="#ip">Intellectual property</a></li>
+        <li><a href="#liability">Disclaimers &amp; liability</a></li>
+        <li><a href="#suspension">Suspension &amp; termination</a></li>
+        <li><a href="#changes">Changes to these Terms</a></li>
+        <li><a href="#law">Governing law</a></li>
+        <li><a href="#contact">Contact us</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
     <section id="about">
-      <h2><span class="num">01</span> About these Terms</h2>
-      <p>These Terms & Conditions ("Terms") are a legal agreement between you ("you", "the user") and Zitch Technologies Ltd, a company registered in Nigeria (RC 6920451) with its office at 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos ("Zitch", "we", "us", "our"). They apply to your use of the Zitch mobile app, website and related services (together, the "Platform").</p>
+      <h2>1. About these Terms</h2>
+      <p>These Terms &amp; Conditions ("Terms") are a legal agreement between you ("you", "the user") and Zitch Technologies Ltd, a company registered in Nigeria (RC 6920451) with its office at 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos ("Zitch", "we", "us", "our"). They apply to your use of the Zitch mobile app, website and related services (together, the "Platform").</p>
       <p>If you do not agree with these Terms, please do not use the Platform. Your continued use means you accept these Terms and our <a href="privacy.html">Privacy Policy</a>, which forms part of this agreement.</p>
-      <div class="callout"><p><strong>Zitch is a bill-payment and VTU service — not a bank.</strong> We help you buy airtime, data and PINs and pay bills. We do not take deposits, pay interest, or provide banking, lending or investment services.</p></div>
+      <div class="doc-note"><p><strong>Zitch is a bill-payment and VTU service — not a bank.</strong> We help you buy airtime, data and PINs and pay bills. We do not take deposits, pay interest, or provide banking, lending or investment services.</p></div>
     </section>
 
     <section id="definitions">
-      <h2><span class="num">02</span> Definitions</h2>
+      <h2>2. Definitions</h2>
       <ul>
         <li><strong>"Wallet"</strong> — the prepaid balance you hold on the Platform, used only to purchase the services we offer.</li>
         <li><strong>"Services"</strong> — airtime, mobile data, recharge-card PINs, cable/TV subscriptions, electricity payments, internet subscriptions, exam PINs, betting-wallet funding and other bill payments made available on the Platform.</li>
@@ -178,7 +101,7 @@
     </section>
 
     <section id="eligibility">
-      <h2><span class="num">03</span> Eligibility</h2>
+      <h2>3. Eligibility</h2>
       <p>To use Zitch you must:</p>
       <ul>
         <li>be at least <strong>18 years old</strong> and able to enter a binding contract;</li>
@@ -190,18 +113,18 @@
     </section>
 
     <section id="account">
-      <h2><span class="num">04</span> Your account</h2>
+      <h2>4. Your account</h2>
       <p>You need an account to use most Services. You are responsible for all activity that happens under your account, and for keeping your login details and Transaction PIN confidential.</p>
       <ul>
         <li>Keep one account per person; do not share, sell or transfer your account.</li>
         <li>Never disclose your PIN, one-time passwords (OTPs) or password to anyone — Zitch staff will never ask for them.</li>
-        <li>Tell us immediately at support@zitch.ng if you suspect unauthorised access.</li>
+        <li>Tell us immediately at <!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--> if you suspect unauthorised access.</li>
       </ul>
       <p>We may refuse, suspend or close an account that provides false information, or that we reasonably believe is being used for fraud or other prohibited activity.</p>
     </section>
 
     <section id="services">
-      <h2><span class="num">05</span> Our services</h2>
+      <h2>5. Our services</h2>
       <p>Through the Platform you can, subject to availability:</p>
       <ul>
         <li>buy <strong>airtime</strong> and <strong>mobile data</strong> on MTN, Airtel, Glo and 9mobile;</li>
@@ -216,7 +139,7 @@
     </section>
 
     <section id="wallet">
-      <h2><span class="num">06</span> Wallet & funding</h2>
+      <h2>6. Wallet &amp; funding</h2>
       <p>Your Wallet is a <strong>prepaid balance</strong> that exists only to let you buy the Services above. It is not a bank account, does not earn interest, and is not covered by any deposit-insurance scheme.</p>
       <ul>
         <li>You can fund your Wallet by bank transfer, debit card or USSD through our Payment Partners.</li>
@@ -226,14 +149,14 @@
     </section>
 
     <section id="transactions">
-      <h2><span class="num">07</span> Transactions & delivery</h2>
+      <h2>7. Transactions &amp; delivery</h2>
       <p>You authorise each payment with your Transaction PIN. Once authorised, most Services are delivered instantly or within a few minutes.</p>
-      <div class="callout"><p><strong>Please check your details carefully.</strong> You are responsible for entering the correct phone number, meter number, smartcard number, IUC, biller and amount. Value delivered to a correct-but-unintended recipient because of your input error cannot always be recovered.</p></div>
-      <p>Where a Biller's system is slow or offline, delivery may be delayed. If value is not delivered, see <a href="#refunds">Refunds & reversals</a> below.</p>
+      <div class="doc-note"><p><strong>Please check your details carefully.</strong> You are responsible for entering the correct phone number, meter number, smartcard number, IUC, biller and amount. Value delivered to a correct-but-unintended recipient because of your input error cannot always be recovered.</p></div>
+      <p>Where a Biller's system is slow or offline, delivery may be delayed. If value is not delivered, see <a href="#refunds">Refunds &amp; reversals</a> below.</p>
     </section>
 
     <section id="pricing">
-      <h2><span class="num">08</span> Fees, pricing & cashback</h2>
+      <h2>8. Fees, pricing &amp; cashback</h2>
       <p>Opening and keeping a Wallet is free, and there are no monthly subscription fees. You pay only for the value you buy, plus any service or convenience fee shown to you <strong>before</strong> you confirm a transaction.</p>
       <ul>
         <li>Cashback and discounts (for example on airtime and data) are promotional, may change, and may be withdrawn at any time.</li>
@@ -243,17 +166,17 @@
     </section>
 
     <section id="refunds">
-      <h2><span class="num">09</span> Refunds & reversals</h2>
+      <h2>9. Refunds &amp; reversals</h2>
       <p>If a transaction fails after your Wallet is debited and no value is delivered, we will <strong>automatically reverse</strong> the amount to your Wallet, usually within minutes.</p>
       <ul>
-        <li>If an auto-reversal has not appeared within <strong>24 hours</strong>, contact support@zitch.ng with your transaction reference and we will investigate.</li>
+        <li>If an auto-reversal has not appeared within <strong>24 hours</strong>, contact <!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--> with your transaction reference and we will investigate.</li>
         <li>Successfully delivered value (e.g. airtime sent, a token generated, a subscription activated) is generally <strong>not refundable</strong>, including where you entered incorrect details.</li>
         <li>Disputes should be raised within <strong>30 days</strong> of the transaction. We may need to confirm the outcome with the relevant Biller or Payment Partner before resolving a claim.</li>
       </ul>
     </section>
 
     <section id="use">
-      <h2><span class="num">10</span> Acceptable use</h2>
+      <h2>10. Acceptable use</h2>
       <p>You agree not to use the Platform to:</p>
       <ul>
         <li>commit fraud, launder money, finance terrorism, or handle proceeds of crime;</li>
@@ -267,87 +190,63 @@
     </section>
 
     <section id="thirdparty">
-      <h2><span class="num">11</span> Third-party billers</h2>
+      <h2>11. Third-party billers</h2>
       <p>Zitch acts as an intermediary that passes your instruction and payment to the relevant Biller. The underlying service (network coverage, electricity supply, TV programming, exam registration, etc.) is provided by that third party and governed by their own terms.</p>
       <p>We are not responsible for a Biller's downtime, service quality, pricing, or refusal to deliver, except to the extent we are required by law. Where value is not delivered because of a Biller failure, our responsibility is limited to reversing the affected amount to your Wallet.</p>
     </section>
 
     <section id="ip">
-      <h2><span class="num">12</span> Intellectual property</h2>
+      <h2>12. Intellectual property</h2>
       <p>The Zitch name, logo, app, website, designs and content are owned by us or our licensors and are protected by law. You may use the Platform for its intended purpose but may not copy, modify, distribute or create derivative works from it without our written permission. Biller names and logos are the property of their respective owners and are used only to identify the Services available.</p>
     </section>
 
     <section id="liability">
-      <h2><span class="num">13</span> Disclaimers & limitation of liability</h2>
+      <h2>13. Disclaimers &amp; limitation of liability</h2>
       <p>The Platform is provided on an "as is" and "as available" basis. We work hard to keep it running smoothly but do not guarantee it will always be uninterrupted, error-free or secure.</p>
       <p>To the fullest extent permitted by law, Zitch is not liable for indirect, incidental or consequential losses, or for loss caused by a Biller, Payment Partner, network or event beyond our reasonable control. Our total liability for any claim relating to a transaction is limited to the value of that transaction.</p>
       <p>Nothing in these Terms excludes liability that cannot be excluded under Nigerian law.</p>
     </section>
 
     <section id="suspension">
-      <h2><span class="num">14</span> Suspension & termination</h2>
+      <h2>14. Suspension &amp; termination</h2>
       <p>You may stop using Zitch at any time and ask us to close your account. We may suspend or terminate your access — with notice where practicable — if you breach these Terms, if required by law, or to protect the Platform, other users or third parties. On closure, any legitimate remaining Wallet balance will be returned to you through a verified method, subject to any lawful holds.</p>
     </section>
 
     <section id="changes">
-      <h2><span class="num">15</span> Changes to these Terms</h2>
+      <h2>15. Changes to these Terms</h2>
       <p>We may update these Terms from time to time. When we make material changes, we will update the "Last updated" date and, where appropriate, notify you in the app or by email. Continuing to use the Platform after a change means you accept the updated Terms.</p>
     </section>
 
     <section id="law">
-      <h2><span class="num">16</span> Governing law & disputes</h2>
+      <h2>16. Governing law &amp; disputes</h2>
       <p>These Terms are governed by the laws of the Federal Republic of Nigeria. We would like to resolve any concern directly first, so please contact us. If a dispute cannot be resolved amicably, it will be subject to the jurisdiction of the courts of Nigeria.</p>
     </section>
 
     <section id="contact">
-      <h2><span class="num">17</span> Contact us</h2>
+      <h2>17. Contact us</h2>
       <p>Questions about these Terms? Reach us at:</p>
       <ul>
-        <li>Email: support@zitch.ng</li>
-        <li>Phone / WhatsApp: +234 816 693 8327</li>
+        <li>Email: <!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--></li>
+        <li>Phone / WhatsApp: <a href="https://wa.me/2348166938327">+234 816 693 8327</a></li>
         <li>Address: 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos, Nigeria</li>
       </ul>
     </section>
-  </main>
-</div>
 
-<footer>
-  <div class="wrap foot-in">
-    <a class="brand" href="index.html"><img class="mark" src="assets/landing-v2/logo-96.webp?v=coil" width="96" height="96" alt="Zitch" /><span class="word">Zitch</span></a>
-    <div class="foot-links">
-      <a href="index.html">Home</a>
-      <a href="privacy.html">Privacy Policy</a>
-      <a href="index.html#contact">Contact</a>
-      <span>© 2026 Zitch</span>
     </div>
   </div>
-</footer>
+</main>
 
-<script src="assets/vendor/lucide-1.76.0.min.js"></script>
-<script>
-  function drawIcons(){ if (window.lucide) lucide.createIcons(); }
-  drawIcons();
-  (function(){
-    var btn = document.getElementById('themeBtn');
-    var SUN = '<i data-lucide="sun"></i>', MOON = '<i data-lucide="moon"></i>';
-    function apply(m){ document.body.setAttribute('data-theme', m); btn.innerHTML = m==='dark'?SUN:MOON; drawIcons(); try{localStorage.setItem('zvtu-theme',m);}catch(e){} }
-    var init='light'; try{init=localStorage.getItem('zvtu-theme')||'light';}catch(e){}
-    apply(init);
-    btn.addEventListener('click', function(){ apply(document.body.getAttribute('data-theme')==='dark'?'light':'dark'); });
-  })();
-  // Active TOC highlight
-  (function(){
-    var links = [].slice.call(document.querySelectorAll('.toc a'));
-    var map = {}; links.forEach(function(a){ var id=a.getAttribute('href').slice(1); map[id]=a; });
-    var secs = [].slice.call(document.querySelectorAll('.content section'));
-    if (!('IntersectionObserver' in window)) return;
-    var io = new IntersectionObserver(function(entries){
-      entries.forEach(function(en){
-        if (en.isIntersecting){ links.forEach(function(l){ l.classList.remove('active'); }); if (map[en.target.id]) map[en.target.id].classList.add('active'); }
-      });
-    }, { rootMargin:'-40% 0px -55% 0px', threshold:0 });
-    secs.forEach(function(s){ io.observe(s); });
-  })();
-</script>
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-top">
+      <a class="logo" href="index.html" aria-label="Zitch home"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" loading="lazy" />zitch</a>
+      <nav aria-label="Zitch"><h2>Zitch</h2><a href="index.html#say">What to text</a><a href="index.html#app">The app</a><a href="index.html#fees">Fees</a><a href="index.html#security">Security</a></nav>
+      <nav aria-label="Help"><h2>Help</h2><a href="index.html#faq">Questions</a><a href="https://wa.me/2348166938327">Support on WhatsApp</a><!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--><a href="https://instagram.com/zitchng" rel="noopener">Instagram</a></nav>
+      <nav aria-label="Legal"><h2>Legal</h2><a href="terms.html" aria-current="page">Terms</a><a href="privacy.html">Privacy</a><a href="terms.html#refunds">Refunds and disputes</a><a href="partnership.html">Wema Bank partnership</a></nav>
+    </div>
+    <p class="foot-legal">© 2026 Zitch Technologies Ltd (RC 6920451), 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. In partnership with Wema Bank Plc. Banking services by Wema Bank Plc, licensed by the CBN. Deposits insured by NDIC.</p>
+    <p class="foot-legal">WhatsApp is a trademark of Meta. Network and provider names belong to their owners.</p>
+  </div>
+</footer>
 </body>
 </html>

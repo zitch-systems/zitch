@@ -1,13 +1,25 @@
+# Applied by Cloudflare Pages. Rules run in order, and two rules that set the same header
+# are joined, so a page that needs its own value removes the first one ("! Name").
 /*
-  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
 
-# Fingerprinted, rarely-changing static assets — cache hard for fast repeat views.
+# The old app demo has inline code. Its script is allowed by fingerprint: change the script,
+# and scripts/test-landing.py prints the new one.
+/prototype*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-tTlvMqkpGhY7+qQFQmUPazF4OYGJP8JwTmzI8Ftb1xw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+
+# Fingerprinted, rarely-changing static assets: cache hard for fast repeat views.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Brand mark + base design-system tokens/fonts for the landing — also long-lived.
 /uploads/*
   Cache-Control: public, max-age=31536000, immutable
 

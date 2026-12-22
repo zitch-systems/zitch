@@ -1,6 +1,6 @@
-"""The served landing pages must not make claims the business cannot support.
+"""The public site must not make claims the business cannot support.
 
-Two separate problems were live on `/`:
+Two separate problems were live on it:
 
 1. **Currency/remittance claims.** `compliance/WHATSAPP_PAYMENTS_COMPLIANCE_QA_v1.0.md`
    §3 answers a regulator's request for an IMTO licence by stating that Zitch "does
@@ -14,58 +14,66 @@ Two separate problems were live on `/`:
 
 This test exists because prose regressions are invisible: a designer restoring an old
 hero section, or a copy revert, puts a regulatory contradiction back on a public page
-with nothing to catch it. Both served copies are checked, because they are separate
-files that drifted from the same source.
+with nothing to catch it. It reads the files zitch.ng is served from (`landing/`),
+and `llms.txt`, which is what an AI assistant repeats about Zitch.
 """
+import json
+import re
 from pathlib import Path
 
 from django.test import TestCase
 
-BACKEND = Path(__file__).resolve().parent.parent
-PAGES = {
-    "portal (served at /)": BACKEND / "portal" / "templates" / "portal" / "landing.html",
-    "console (served at /console/)": BACKEND / "console" / "pages" / "landing.html",
-}
+REPO = Path(__file__).resolve().parent.parent.parent
+#: The app demo behind /prototype is not part of the site: nothing links to it.
+PAGES = [*(p for p in sorted((REPO / "landing").glob("*.html")) if p.name != "prototype.html"),
+         REPO / "landing" / "llms.txt"]
 
-# Substrings that must not appear. Each one is a specific claim, not a keyword sweep —
-# so the failure message says which claim came back.
+# Patterns that must not appear, in any case. Each one is a specific claim, not a
+# keyword sweep — so the failure message says which claim came back. The two figures
+# are caught however they are worded: "More than 5,000 people" got past "5,000+".
 BANNED = {
-    "5,000+": "fabricated user count",
-    "₦1bn": "fabricated transaction volume",
+    r"\d,000\s*(\+|people|users|customers)": "fabricated user count",
+    r"\d\s?(bn|billion)\b": "fabricated transaction volume",
     "multi-currency": "multi-currency claim (compliance QA §3 denies it)",
-    "Multi-currency": "multi-currency claim (compliance QA §3 denies it)",
-    "NGN → USD": "quoted FX rate",
-    "NGN → GBP": "quoted FX rate",
-    "NGN → CAD": "quoted FX rate",
-    "NGN → CNY": "quoted FX rate",
-    "IMTO": "international remittance claim",
+    "ngn → ": "quoted FX rate",
+    "imto": "international remittance claim",
     "international money transfer": "international remittance claim",
+    "dollar card": "product that is not live",
+    "virtual card": "product that is not live",
+    "cashback": "product that is not live",
+    "loans": "product that is not live",
+    "per annum": "savings rate on a product that is not live",
 }
+#: The Terms and Privacy Policy are legal wording: only their owner changes them.
+LEGAL = {"terms.html": {"cashback"}, "privacy.html": {"cashback", "loans"}}
 
 
 class LandingClaimsTests(TestCase):
-    def test_no_unsupportable_claims_on_the_served_pages(self):
-        for label, path in PAGES.items():
-            body = path.read_text(encoding="utf-8")
-            for needle, why in BANNED.items():
-                self.assertNotIn(
-                    needle, body,
-                    f"{label}: {path.name} contains {needle!r} — {why}. See "
-                    "compliance/WHATSAPP_PAYMENTS_COMPLIANCE_QA_v1.0.md §3.")
+    def test_no_unsupportable_claims_on_the_public_site(self):
+        self.assertGreaterEqual(len(PAGES), 6)
+        for path in PAGES:
+            body = path.read_text(encoding="utf-8").lower()
+            for claim, why in BANNED.items():
+                found = re.search(claim, body)
+                if found and claim not in LEGAL.get(path.name, ()):
+                    self.fail(f"landing/{path.name} contains {found.group()!r} — {why}. See "
+                              "compliance/WHATSAPP_PAYMENTS_COMPLIANCE_QA_v1.0.md §3.")
 
-    def test_the_currencies_section_and_its_links_are_gone_together(self):
-        # A dangling #fx anchor is how half a revert survives review: the section is
-        # removed but the nav still advertises "Currencies".
-        for label, path in PAGES.items():
-            body = path.read_text(encoding="utf-8")
-            self.assertNotIn('id="fx"', body, f"{label}: currencies section is back")
-            self.assertNotIn('href="#fx"', body, f"{label}: link to a removed section")
+    def test_no_link_to_a_staff_page_or_to_nowhere(self):
+        """The money-control surface is staff-only and must not be advertised to the
+        public. A footer link to it used to sit on both landing pages."""
+        for path in PAGES:
+            body = path.read_text(encoding="utf-8").lower()
+            for words in ("admin portal", "operator portal"):
+                self.assertFalse(words in body, f"{path.name} mentions the {words}")
+            for link in re.findall(r'href="([^"]*)"', body):
+                self.assertNotEqual(link, "#", path.name)
+                self.assertNotRegex(link, r"/(portal|console|admin)(/|$)", path.name)
 
     def test_the_store_listing_matches(self):
         # The Play/App Store description is a public claim on the same footing as the
         # website, and it made the same one.
-        import json
-        app_json = json.loads((BACKEND.parent / "app.json").read_text(encoding="utf-8"))
+        app_json = json.loads((REPO / "app.json").read_text(encoding="utf-8"))
         description = app_json["expo"]["description"]
         for needle in ("multi-currency", "dollar card"):
             self.assertNotIn(needle, description.lower(),
