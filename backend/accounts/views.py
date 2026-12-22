@@ -171,6 +171,43 @@ def _otp_on_cooldown(phone: str, purpose: str = OTP.SIGNUP) -> bool:
         purpose=purpose, created__gte=now - timedelta(hours=24)).count() >= limit
 
 
+def _signup_on_cooldown(phone: str, existing) -> bool:
+    """_otp_on_cooldown for a sign-up request, the same whether or not the number
+    has an account (`existing`).
+
+    A number with an account is sent no sign-up code, so no OTP row starts its
+    cooldown or counts towards its day: a request and a resend straight after got
+    200 and 429 for a new number but 200 and 200 for a customer's. A reset code,
+    which only a customer's number is sent, did start it. So its requests are
+    noted in the cache (_take_signup_send) and held to the same two limits. An
+    account with no password yet is sent real codes on a resend; those rows
+    still count, because they bound the guesses.
+    """
+    if existing is None:
+        return _otp_on_cooldown(phone)
+    if cache.get(f"signup_resend_wait:{phone}"):
+        return True
+    limit = int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0)
+    sent = OTP.objects.filter(phone=phone, purpose=OTP.SIGNUP,
+                              created__gte=timezone.now() - timedelta(hours=24)).count()
+    return 0 < limit <= max(sent, cache.get(f"signup_resend_day:{phone}") or 0)
+
+
+def _take_signup_send(phone: str, existing) -> bool:
+    """Spend one of this hour's sign-up sends; False once they are gone.
+
+    Every number spends one, with an account or without: when only new numbers
+    did, a spent hour refused a new number and answered a customer's as usual.
+    """
+    if not _signup_sms_budget_ok():
+        log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
+        return False
+    if existing is not None:
+        cache.set(f"signup_resend_wait:{phone}", 1, OTP.RESEND_COOLDOWN_SECONDS)
+        count_in_window(f"signup_resend_day:{phone}", 24 * 3600)
+    return True
+
+
 def _is_operator(user) -> bool:
     return bool(user.is_staff or user.is_superuser)
 
@@ -509,8 +546,12 @@ def phone_verification(request):
     if _otp_undeliverable(phone):
         return fail("SMS verification is temporarily unavailable. Please try again later.",
                     status=503)
-    if not _otp_on_cooldown(phone):
-        existing = User.objects.filter(phone=phone).first()
+    existing = User.objects.filter(phone=phone).first()
+    if not _signup_on_cooldown(phone, existing):
+        if not _take_signup_send(phone, existing):
+            # SMS pumping: many different numbers, each under its own daily cap.
+            return fail("SMS verification is temporarily unavailable. Please try again later.",
+                        status=503)
         if existing is not None and not _reminder_allowed(phone):
             # Already reminded recently. No OTP row is written for this branch, so
             # without this an IP-rotating caller could SMS/email the owner forever.
@@ -523,11 +564,6 @@ def phone_verification(request):
             send_email(existing.email or "", "Zitch sign-in reminder", reminder,
                        html=_branded_email("You already have a Zitch account", reminder,
                                            note="If this wasn't you, you can safely ignore this email."))
-        elif not _signup_sms_budget_ok():
-            # SMS pumping: many different numbers, each under its own daily cap.
-            log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
-            return fail("SMS verification is temporarily unavailable. Please try again later.",
-                        status=503)
         else:
             code = _otp_code()
             OTP.issue(phone=phone, code=code, email=_signup_email(phone, email))
@@ -695,8 +731,14 @@ def resend_verify_otp(request):
     if _otp_undeliverable(phone):
         return fail("SMS verification is temporarily unavailable. Please try again later.",
                     status=503)
-    if _otp_on_cooldown(phone):
+    existing = User.objects.filter(phone=phone).first()
+    if _signup_on_cooldown(phone, existing):
         return fail("Please wait a moment before requesting another code", status=429)
+    # The hourly cap was only on the first request, so a run across many numbers
+    # went through this endpoint uncapped.
+    if not _take_signup_send(phone, existing):
+        return fail("SMS verification is temporarily unavailable. Please try again later.",
+                    status=503)
     # A SIGNUP OTP authenticates into the matching account (verify_otp resolves the
     # phone to the existing user), so minting one here and DELIVERING it to a
     # client-supplied email would be a full, password-less account takeover from
@@ -705,24 +747,12 @@ def resend_verify_otp(request):
     #     signup OTP — reply with the same generic message, no enumeration;
     #   * a mid-signup account (created but no password yet) may still resend, but
     #     only to its OWN email on file — never a client-supplied address.
-    existing = User.objects.filter(phone=phone).first()
     if existing is not None and existing.has_usable_password():
-        # No code is issued for an established account, so nothing put it on the
-        # cooldown above: asked twice, a registered number answered 200 and 200
-        # where an unregistered one answered 200 and 429. Give it the same wait.
-        if not cache.add(f"signup_resend_wait:{phone}", 1, 20):
-            return fail("Please wait a moment before requesting another code", status=429)
         return ok(message="OTP resent")
     if existing is not None:
         email = existing.email or ""
     else:
         email = _signup_email(phone, supplied_email, resend=True)
-        # The hourly cap on codes to new numbers was only on the first request,
-        # so a run across many numbers went through this endpoint uncapped.
-        if not _signup_sms_budget_ok():
-            log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
-            return fail("SMS verification is temporarily unavailable. Please try again later.",
-                        status=503)
     code = _otp_code()
     OTP.issue(phone=phone, code=code, email=email)
     # SMS ONLY, same reason as phone_verification: a signup OTP authenticates into
