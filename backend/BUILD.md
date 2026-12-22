@@ -256,9 +256,9 @@ following `../docs/whatsapp-production-operations.md`.
   `utility/providers.py` `vtu_*` wrappers (the name is historical). There is no
   fallback provider, so an unmapped service is NOT quietly fulfilled elsewhere: it is
   refused before any debit. **Airtime** works as soon as `WEMA_AIRTIME_KEY` is set.
-  **Data/cable** need `python manage.py seed_wema_plans` to map each plan's
-  `wema_code` from Wema's live catalogue (run with live keys; review with
-  `--dry-run` first). **Electricity/betting** need `--only billers` to map a
+  **Data/cable** need `python manage.py seed_wema_plans` (run with live keys; review
+  with `--dry-run` first): it lists the bank's own data packages as our plans and maps
+  each bouquet's `wema_code`. **Electricity/betting** need `--only billers` to map a
   `WemaBiller` row each. Until a service is mapped it is off sale.
 - **`WEMA_VAS_STATUS_LEGEND` / `WEMA_BILLS_STATUS_LEGEND` gate VAS sales.** ALAT's
   status endpoints answer with a bare integer `transactionStatus`; the confirmed

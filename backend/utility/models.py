@@ -1,3 +1,5 @@
+import re
+
 from django.db import models
 
 # Network / provider ids match the values the Expo app sends.
@@ -33,6 +35,20 @@ class DataPlan(models.Model):
         # A plan with no bank package code has no route on the bank rail: listing
         # it meant a debit and a refund for every purchase (as CablePlan below).
         return plans.exclude(**prefix).exclude(wema_code="")
+
+    @property
+    def size(self) -> str:
+        """The main allowance alone: "1.5GB" of "1.5GB + 1GB YT Night"."""
+        return re.split(r" \+ | \(", self.name, maxsplit=1)[0]
+
+    @property
+    def extras(self) -> str:
+        """The rest of the name, for the line under the size: "plus 1GB YT Night" for
+        a bonus, or "3.15GB + 3GB Night" when it says what the size is made of."""
+        rest = self.name[len(self.size):].strip()
+        if rest.startswith("+"):
+            return "plus " + rest[1:].strip()
+        return rest.replace("(", "").replace(")", "")
 
     def __str__(self):
         return f"{self.get_network_display()} {self.name} ({self.validity})"

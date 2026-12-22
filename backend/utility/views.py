@@ -19,6 +19,7 @@ from common.ratelimit import ratelimit
 from wallet.models import Transaction
 from wallet.services import DuplicateTransaction, InsufficientFunds, LimitExceeded, existing_for_key, run_provider_purchase
 
+from . import data_bundles
 from .models import CablePlan, DataPlan
 from .providers import (
     bill_charge,
@@ -156,13 +157,17 @@ def get_data_plans(request):
     plan_type = str(request.data.get("selectedPlanType", ""))
     from . import vtpass
 
-    categorized = not vtpass.selected()
     plans = DataPlan.available(network=net)
+    # Plan types (SME, Gifting) are only a choice when this network has more than
+    # one: the bank's own list has none, and an empty tab reads as "no data today".
+    categorized = (not vtpass.selected()
+                   and plans.values("plan_type").distinct().count() > 1)
     if categorized:
         plans = plans.filter(plan_type=plan_type)
     return ok(has_plan_types=categorized, data_plans=[
-        {"name": p.name, "validity": p.validity, "plan_code": p.plan_code, "price": str(p.price)}
-        for p in plans
+        {"name": p.name, "validity": p.validity, "plan_code": p.plan_code, "price": str(p.price),
+         "size": p.size, "extras": p.extras, "period": data_bundles.period(p.validity)}
+        for p in data_bundles.arrange(plans)
     ])
 
 

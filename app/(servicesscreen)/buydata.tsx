@@ -31,6 +31,17 @@ const PLAN_TYPES = [
   { v: '4', label: 'Corporate' },
 ];
 
+// The bank's list runs to dozens of plans per network, so a long one is split by how
+// long the plans last. The server says which group each plan is in.
+const PERIODS = [
+  { v: 'monthly', label: 'Monthly' },
+  { v: 'weekly', label: 'Weekly' },
+  { v: 'daily', label: 'Daily' },
+  { v: 'longer', label: 'Longer' },
+];
+const PLANS_BEFORE_TABS = 9;
+
+type Plan = { id: string; label: string; name: string; validity?: string; sub?: string; period: string; price: number };
 type Step = null | 'confirm' | 'pin';
 
 const BuyData = () => {
@@ -39,7 +50,8 @@ const BuyData = () => {
   const isCurrentSession = () => sessionGeneration.current === getSessionGeneration();
   const { balance, reload, billPaymentsAvailable, phoneNumber } = useWallet();
   const [planType, setPlanType] = useState('1');
-  const [hasPlanTypes, setHasPlanTypes] = useState(true);
+  const [hasPlanTypes, setHasPlanTypes] = useState(false);
+  const [period, setPeriod] = useState('');
   const [plan, setPlan] = useState('');
   const { recents, own, ownNet, phone, net, suggested, changePhone, pickNetwork, lockRecipient } =
     useTopUpRecipient(phoneNumber);
@@ -55,7 +67,7 @@ const BuyData = () => {
   const [quoteRevision, setQuoteRevision] = useState(0);
   const [checkingPrice, setCheckingPrice] = useState(false);
   const [priceFor, setPriceFor] = useState('');
-  const [plans, setPlans] = useState<{ id: string; label: string; sub?: string; price: number }[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
   const [plansFor, setPlansFor] = useState('');
   const [loadingPlans, setLoadingPlans] = useState(false);
   const [catalogueRevision, setCatalogueRevision] = useState(0);
@@ -86,8 +98,12 @@ const BuyData = () => {
           setHasPlanTypes(res.has_plan_types !== false);
           setPlans(res.data_plans.map((p: any) => ({
             id: String(p.plan_code),
-            label: p.name,
-            sub: p.validity,
+            // The tile leads with the main allowance; what comes with it goes underneath.
+            label: p.size || p.name,
+            name: p.name,
+            validity: p.validity,
+            sub: [p.validity, p.extras].filter(Boolean).join(' · '),
+            period: p.period || '',
             price: Number(p.price ?? 0),
           })));
           setPlansFor(requestedFor);
@@ -123,13 +139,17 @@ const BuyData = () => {
   const currentPlanContext = `${net}|${planType}`;
   const currentPlans = plansFor === currentPlanContext ? plans : [];
   const planObj = currentPlans.find((p) => p.id === plan);
-  const planLabel = [planObj?.label, planObj?.sub].filter(Boolean).join(' · ') || '—';
+  const planLabel = [planObj?.name, planObj?.validity].filter(Boolean).join(' · ') || '—';
+  const periods = currentPlans.length > PLANS_BEFORE_TABS && currentPlans.every((p) => p.period)
+    ? PERIODS.filter((o) => currentPlans.some((p) => p.period === o.v)) : [];
+  const shownPeriod = periods.some((o) => o.v === period) ? period : periods[0]?.v;
   const currentPrice = !checkingPrice && priceFor === `${currentPlanContext}|${plan}` ? price : '';
   const amount = Number(currentPrice || 0);
   const hasAuthoritativePrice = /^\d+(?:\.\d{1,2})?$/.test(currentPrice) && Number.isFinite(amount) && amount > 0;
   const quotedPlans = hasAuthoritativePrice
     ? currentPlans.map((item) => item.id === plan ? { ...item, price: amount } : item)
     : currentPlans;
+  const shownPlans = periods.length > 1 ? quotedPlans.filter((item) => item.period === shownPeriod) : quotedPlans;
   const valid = billPaymentsAvailable === true && /^0[789]\d{9}$/.test(phone) && !!planObj && hasAuthoritativePrice && amount <= balance;
   const purchase = async (enteredPin: string) => {
     if (!isCurrentSession() || !valid || done || purchaseInFlight.current) return;
@@ -274,7 +294,11 @@ const BuyData = () => {
       ) : currentPlans.length === 0 ? (
         <View><Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>No plans available for this selection.</Text><Btn label="Retry plans" variant="outline" onPress={() => setCatalogueRevision((value) => value + 1)} /></View>
       ) : (
-        <PlanGrid plans={quotedPlans} value={plan} onPick={setPlan} />
+        <View style={{ gap: 12 }}>
+          {/* Changing tab drops the chosen plan, or a plan out of sight could be bought. */}
+          {periods.length > 1 && <PillTabs options={periods} value={shownPeriod!} onChange={(v) => { setPeriod(v); setPlan(''); }} />}
+          <PlanGrid plans={shownPlans} value={plan} onPick={setPlan} />
+        </View>
       )}
       {planObj && !hasAuthoritativePrice ? (
         <View style={{ marginTop: 12, gap: 8 }}>

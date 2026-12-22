@@ -12,8 +12,8 @@ class _WemaCatalogueSyncMixin:
     Data and cable purchases cannot be fulfilled at all until a plan carries the
     rail's own packageCode, and that mapping only existed as a management command —
     unreachable on a deploy with no shell, which is exactly where it is needed. This runs the same
-    command rather than reimplementing the matching, which is best-effort (price, then a
-    normalised name) and deliberately reviewed rather than trusted.
+    command rather than reimplementing it: data plans are imported from the bank's list,
+    bouquets and billers are matched by name, and both are reviewed rather than trusted.
 
     Dry-run first, always: the action reports what WOULD change so the matches can be
     read, because a wrong packageCode sells the customer a different bundle than the one
@@ -30,9 +30,11 @@ class _WemaCatalogueSyncMixin:
         lines = [ln for ln in buf.getvalue().splitlines() if ln.strip()]
         if not lines:
             lines = ["No output — nothing matched, or the catalogue is already in sync."]
+        if len(lines) > 40:  # the totals come last, so show them before cutting the list
+            lines = [lines[-1], *lines[:39], f"and {len(lines) - 40} more"]
         level = messages.WARNING if dry else messages.SUCCESS
         self.message_user(request, ("DRY RUN — nothing written. " if dry else "")
-                          + " | ".join(lines[:40]), level)
+                          + " | ".join(lines), level)
 
     @admin.action(description="Preview a Wema catalogue sync (dry run, writes nothing)")
     def preview_wema_codes(self, request, queryset):

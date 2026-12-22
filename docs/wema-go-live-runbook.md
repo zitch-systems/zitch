@@ -239,11 +239,12 @@ deploy is ready.
   `whatsapp.WebhookEvent` and then set `WEMA_CALLBACK_ENFORCE_IPS=true`.
 
 ### Step 6 — seed the catalogue
-- `python manage.py seed_wema_plans` — maps the live data/cable catalogue onto
+- `python manage.py seed_wema_plans` — puts the bank's own data packages on sale
+  (those whose size, validity and price are clear) and maps each bouquet onto its
   `wema_code` (cable scoped per biller). Re-runnable. **No shell:** Django admin →
   Data plans (and Cable plans) → *"Preview a Wema catalogue sync"*, then *"Apply"*.
-  Preview first: the matching is by price then normalised name, and a wrong
-  `packageCode` sells the customer a different bundle than the one they paid for.
+  Preview first and read each line against the bank's package named on it: a wrong
+  `packageCode` sells the customer something other than what they paid for.
 
 ### Step 7 — controlled smoke test (small real money)
 1. Provision a NUBAN for a test user (BVN/NIN → OTP), confirm PND is lifted.

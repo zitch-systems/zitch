@@ -63,9 +63,10 @@ python manage.py seed_plans
 # Same reason as the operator bootstrap below: there is no shell on this plan, so
 # a deploy is the only place a one-off management command can run against the
 # production database with the live keys. Gated on an env var rather than run
-# every time, because this is a best-effort NAME MATCH against the bank's
-# catalogue and a wrong match routes somebody's meter number to the wrong
-# distributor — it wants reading before it is trusted, not repeating unattended.
+# every time: data plans are imported from the bank's own list, but bouquets and
+# distributors are a NAME MATCH against its catalogue, and a wrong match routes
+# somebody's meter number to the wrong distributor — it wants reading before it is
+# trusted, not repeating unattended.
 #
 #   SEED_WEMA_CATALOGUE=dry   report the matches, write nothing
 #   SEED_WEMA_CATALOGUE=billers|data|cable|all   write that catalogue

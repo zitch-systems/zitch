@@ -1,6 +1,7 @@
 from wallet.electricity import is_postpaid, prepaid_token  # noqa: E402
 from transfers import bank_resolver  # noqa: E402 - router_tail runs inside router's globals
 from exams import views as exam_rules  # noqa: E402
+from utility import data_bundles  # noqa: E402
 
 
 
@@ -2069,28 +2070,55 @@ def _start_data(user, msisdn: str, phone=None, network=None) -> None:
     return _ask_network(msisdn)
 
 
+def _plan_line(plan) -> str:
+    """The line under a plan's size: "N1,000.00 · plus 1GB YT Night"."""
+    return _money(plan.price) + (f" · {plan.extras}" if plan.extras else "")
+
+
+def _offer_plans(pa: PendingAction, msisdn: str, plans: list, ask: str) -> None:
+    """A tap-to-pick list ("☰ Choose a plan"), as designed; the row ids are the
+    numbers the typed path accepts, and "the 3GB one" still works."""
+    pa.payload["plan_choices"] = [p.plan_code for p in plans]
+    _touch(pa, state="plan", payload=pa.payload)
+    rows = [(str(i + 1), f"{p.size} · {p.validity}"[:24], _plan_line(p)[:72])
+            for i, p in enumerate(plans)]
+    phone = pa.payload.get("phone") or ""
+    head = f"{NETWORK_NAMES.get(pa.payload['net'], '')}{' · ' + phone if phone else ''}\n{ask}"
+    return reply_list(msisdn, head, rows, button_label="Choose a plan")
+
+
+def _plans_of_size(text: str, plans) -> list:
+    """The plans whose main allowance is the size typed ("3GB", "3gb for 7 days")."""
+    wanted, lasting = data_bundles.sizes(text)[:1], data_bundles.days(text)
+    found = [p for p in plans if data_bundles.sizes(p.name)[:1] == wanted]
+    return [p for p in found if data_bundles.days(p.validity) & lasting] or found
+
+
 def _advance_data(pa: PendingAction, user, msisdn: str, text: str) -> None:
     st = pa.state
     if st == "network":
         net = _choice_id(text, NETWORK_NAMES)
         if net is None:
             return _vtu_reprompt(pa, msisdn, text, lambda: _ask_network(msisdn))
-        plans = list(DataPlan.available(network=net)[:8])
+        everything = list(DataPlan.available(network=net))
+        plans = data_bundles.short_list(everything, 8)
         if not plans:
             _clear_actions(msisdn)
             return reply(msisdn, "No data plans available for that network right now.")
         pa.payload["net"] = net
-        pa.payload["plan_choices"] = [p.plan_code for p in plans]
-        _touch(pa, state="plan", payload=pa.payload)
-        # A tap-to-pick list ("☰ Choose a plan"), as designed; the row ids are the
-        # numbers the typed path accepts, and "the 3GB one" still works.
-        rows = [(str(i + 1), f"{p.name} · {p.validity}"[:24], _money(p.price))
-                for i, p in enumerate(plans)]
-        phone = pa.payload.get("phone") or ""
-        head = f"{NETWORK_NAMES.get(net, '')}{' · ' + phone if phone else ''}\nWhich plan?"
-        return reply_list(msisdn, head, rows, button_label="Choose a plan")
+        ask = "Which plan?"
+        if len(everything) > len(plans):
+            ask += " For more, type a size, for example *3GB*."
+        return _offer_plans(pa, msisdn, plans, ask)
     if st == "plan":
-        plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.available(network=pa.payload["net"], plan_code=c).first())
+        if data_bundles.sizes(text):
+            # The list shows a few of the network's plans; a typed size finds the rest.
+            found = _plans_of_size(text, DataPlan.available(network=pa.payload["net"]))
+            plan = _pick_described(text, found)
+            if plan is None and found:
+                return _offer_plans(pa, msisdn, data_bundles.short_list(found, 8), "Which of these?")
+        else:
+            plan = _pick(text, pa.payload.get("plan_choices", []), lambda c: DataPlan.available(network=pa.payload["net"], plan_code=c).first())
         if plan is None:
             return _reroute_or_reprompt(pa, msisdn, text,
                                        "Reply with a plan number from the list, or \"cancel\".")
@@ -2708,7 +2736,6 @@ _CHEAPEST_WORDS = re.compile(
     r"small(est)? one|budget)\b")
 _BIGGEST_WORDS = re.compile(
     r"\b(biggest|largest|highest|most expensive|maximum|max|largest one)\b")
-_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*(gb|mb|tb)\b")
 
 
 def _pick_described(text: str, items: list):
@@ -2726,13 +2753,15 @@ def _pick_described(text: str, items: list):
         dearest = max(price(i) for i in items)
         found = [i for i in items if price(i) == dearest]
         return found[0] if len(found) == 1 else None
-    size = _SIZE.search(low.replace(",", ""))
-    if size:
-        wanted = f"{size[1]}{size[2]}".lower()
-        found = [i for i in items
-                 if wanted in re.sub(r"\s+", "", str(getattr(i, "name", "")).lower())]
-        if len(found) == 1:
-            return found[0]
+    if data_bundles.sizes(low):
+        # The main allowance, compared as an amount: "5GB" is not "1.5GB", and "1GB"
+        # is not the night bonus on another plan. A price in the message can still
+        # tell two plans of that size apart, but never pick one of another size.
+        items = _plans_of_size(low, items)
+        amounts = {parse_amount(n.replace(" ", "")) for n in
+                   re.findall(r"\d[\d,]*(?:\.\d+)?\s*[km]?\b", data_bundles.without_sizes(low))}
+        found = items if len(items) == 1 else [i for i in items if price(i) in amounts]
+        return found[0] if len(found) == 1 else None
     token = re.search(r"(?:₦|ngn|n)?\s*(\d[\d,]*(?:\.\d+)?\s*[km]?)\b", low)
     amount = parse_amount(token[1].replace(" ", "")) if token else None
     if amount:
