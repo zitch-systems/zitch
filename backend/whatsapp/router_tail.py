@@ -1199,8 +1199,9 @@ def _answer_which_recipient(pa: PendingAction, user, msisdn: str, text: str) -> 
     if re.search(r"\d{10,}", text) or _named_send(text):
         _clear_actions(msisdn)          # a whole new instruction
         return handle_inbound(msisdn, text)
-    order = {pk: i for i, pk in enumerate(pa.payload.get("ids") or [])}
-    rows = sorted(user.beneficiaries.filter(pk__in=order), key=lambda r: order[r.pk])
+    ids = pa.payload.get("ids") or []
+    known = user.beneficiaries.in_bulk(ids)
+    rows = [known[pk] for pk in ids if pk in known]
     left = narrow_recipients(rows, text)
     raw = pa.payload.get("amount")
     amount = Decimal(raw) if raw else None
@@ -1208,6 +1209,10 @@ def _answer_which_recipient(pa: PendingAction, user, msisdn: str, text: str) -> 
     # that opened it, so they are carried to the transfer it becomes.
     token = _ai_narration.set(pa.payload.get("narration") or "")
     try:
+        if rows and len(rows) < len(ids):
+            # Someone on it has been removed since, so a number on the list the
+            # customer is looking at may now be somebody else's.
+            return _ask_which_recipient(user, msisdn, amount, rows, "That list has changed. ")
         if len(left) == 1:
             _pay_recipient(user, msisdn, amount, left[0])
             return None

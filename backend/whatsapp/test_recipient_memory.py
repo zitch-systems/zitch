@@ -227,6 +227,21 @@ class RecipientMemoryTests(TestCase):
         self.inbound("2", "n2")
         self.assertPaying(Beneficiary.objects.get(pk=ids[1]).account_number, "1000")
 
+    def test_a_number_never_moves_to_the_next_person(self):
+        # Someone on the list is removed in the app while it is open: "2" then meant
+        # whoever had moved up into second place.
+        for account, name in (("8100004410", "ADA EZE"), ("8100004411", "ADA OBI"),
+                              ("8100004412", "ADA UDO")):
+            self.paid(account, "OPay", "100004", name=name)
+        self.inbound("send 1k to ada", "g1")
+        first, second, third = PendingAction.objects.get(msisdn=MSISDN).payload["ids"]
+        Beneficiary.objects.get(pk=first).delete()
+        self.inbound("2", "g2")
+        self.assertIsNone(self.armed())
+        self.assertEqual(PendingAction.objects.get(msisdn=MSISDN).payload["ids"], [second, third])
+        self.inbound("1", "g3")
+        self.assertPaying(Beneficiary.objects.get(pk=second).account_number, "1000")
+
     def test_an_answer_that_fits_nothing_asks_again_and_pays_nobody(self):
         self.history()
         self.inbound("send 1k to adetayo", "r1")
