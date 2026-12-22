@@ -12,10 +12,10 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from transfers.models import Bank
+from transfers.models import Bank, Beneficiary
 from transfers.services import PayoutError
 from wallet.models import Transaction
 from wallet.services import get_or_create_wallet
@@ -274,3 +274,82 @@ class BankPickerTypedNameTests(TestCase):
                 router.handle_inbound(MSISDN, typed)
             enquiry.assert_called_once_with("0123456789", code)
             self.pa = PendingAction.objects.get(msisdn=MSISDN)
+
+
+class OlderListTapTests(TestCase):
+    """Every list numbers its rows from 1, so a row tapped on an older list answered
+    whatever was being asked now: "ADA OBI" on the last list put CHIDI OKEKE on the
+    confirm card. A list of three or fewer goes out as buttons, and those were not even
+    refused once their question was over: "2" opened Send money."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.client = Client()
+        self.user = _make_user()
+        Bank.objects.create(code="opay", name="OPay", bank_code="100004", active=True)
+        for index, name in enumerate(("ADA EZE", "ADA OBI", "ADA UDO", "ADA NWA",
+                                      "CHIDI UBA", "CHIDI OKEKE", "CHIDI EZE", "CHIDI OBI",
+                                      "TUNDE BELLO", "TUNDE COKER")):
+            Beneficiary.objects.create(user=self.user, name=name, bank_name="OPay",
+                                       bank_code="100004", account_number=f"81000044{index:02d}")
+        self.enterContext(patch.object(router, "_needs_reauth", return_value=False))
+        self.enterContext(patch.object(router, "payout_resolve_account",
+                                       side_effect=lambda acct, code: {
+                                           "success": True, "name": Beneficiary.objects.get(
+                                               account_number=acct).name}))
+        self.enterContext(override_settings(WHATSAPP_TYPING_INDICATOR=False))
+        # The channel is live for lists and buttons only: what Meta is sent is kept.
+        self.enterContext(patch("whatsapp.providers.wa_live", return_value=True))
+        self.sent = []
+        self.enterContext(patch("whatsapp.providers._send_chat", side_effect=self._keep))
+
+    def _keep(self, _url, payload, _headers, _msisdn):
+        self.sent.append(payload)
+        return {"success": True, "message_id": f"wamid.{len(self.sent)}"}
+
+    def _post(self, message, mid):
+        event = {"entry": [{"changes": [{"value": {"messages": [
+            {"from": MSISDN, "id": mid, **message}]}}]}]}
+        self.client.post("/webhooks/whatsapp", data=json.dumps(event),
+                         content_type="application/json")
+
+    def say(self, text, mid):
+        self._post({"type": "text", "text": {"body": text}}, mid)
+
+    def options(self):
+        """{what the customer sees: what a tap sends} on the newest list or buttons."""
+        action = [p for p in self.sent if p["type"] == "interactive"][-1]["interactive"]
+        if action["type"] == "button":
+            return "button_reply", {b["reply"]["title"]: b["reply"]["id"]
+                                    for b in action["action"]["buttons"]}
+        return "list_reply", {r["description"]: r["id"]
+                              for r in action["action"]["sections"][0]["rows"]}
+
+    def tap(self, options, label, mid):
+        kind, ids = options
+        self._post({"type": "interactive", "interactive": {
+            "type": kind, kind: {"id": ids[label], "title": label}}}, mid)
+
+    def test_a_row_on_an_older_list_does_not_answer_a_newer_question(self):
+        self.say("send 1k to ada", "l1")
+        ada = self.options()
+        self.say("send 5k to chidi", "l2")
+        chidi = self.options()
+        self.tap(ada, "ADA OBI", "l3")
+        action = PendingAction.objects.get(msisdn=MSISDN)
+        self.assertNotIn("account", action.payload)
+        self.assertIn("earlier question", _out()[-1])
+        self.tap(chidi, "CHIDI EZE", "l4")               # the newest one still answers
+        action = PendingAction.objects.get(msisdn=MSISDN)
+        self.assertEqual((action.payload["name"], action.payload["amount"]), ("CHIDI EZE", "5000"))
+
+    def test_a_button_whose_question_is_over_is_not_a_menu_number(self):
+        self.say("send 1k to tunde", "b1")
+        tunde = self.options()
+        self.assertEqual(tunde[0], "button_reply")
+        self.say("cancel", "b2")
+        self.tap(tunde, list(tunde[1])[1], "b3")
+        self.assertIn("list has expired", _out()[-1])
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN).exists())

@@ -34,6 +34,7 @@ from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit
                          velocity_exceeded)
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
+from common.ratelimit import opaque_cache_identifier
 from transfers.bank_aliases import aliases_for, slug_for_alias
 from transfers.models import Bank
 from transfers.views import _names_match, clean_nickname
@@ -622,7 +623,31 @@ def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
     return text
 
 
-def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose") -> None:
+#: Between a row's own id and the list it was tapped on.
+LIST_TAG = "~"
+
+
+def _list_key(msisdn: str) -> str:
+    return "wa:list:" + opaque_cache_identifier("wa-list", msisdn)
+
+
+def _list_tag(msisdn: str, body: str, rows) -> str:
+    """What a tap on this list carries back beside the row. Every list numbers its rows
+    from 1 and stays tappable in the chat, so without it a row of an older list answers
+    whatever is being asked now."""
+    asked = _current_action(msisdn)
+    pk = getattr(asked, "pk", None)
+    tag = hashlib.sha256(repr((pk, body, rows)).encode()).hexdigest()[:10]
+    cache.set(_list_key(msisdn), (tag, pk), 3600)
+    return LIST_TAG + tag
+
+
+def _tapped_an_older_list(msisdn: str, tag: str, pa: PendingAction) -> bool:
+    newest = cache.get(_list_key(msisdn)) if tag else None
+    return newest is not None and tuple(newest) != (tag, pa.pk)
+
+
+def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose", tag: str = "") -> None:
     """Interactive list with a numbered-text fallback: live sends a tappable list
     (row ids = the text the router expects), mock/dev sends the equivalent
     numbered text. The OUT log row records the fallback text either way.
@@ -631,31 +656,32 @@ def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose") -> No
     the customer tap a row and then tap Send, while a button sends on the first
     tap. Button ids are the same row ids, so the router sees identical input."""
     rows = list(rows)
+    tag = tag or _list_tag(msisdn, body, rows)
     # Meta accepts ten rows per list, across all its sections. Keep every
     # provider/plan reachable instead of letting send_list truncate the tail.
     if len(rows) > 10:
         pages = (len(rows) + 9) // 10
         for offset in range(0, len(rows), 10):
             reply_list(msisdn, f"{body} ({offset // 10 + 1}/{pages})",
-                       rows[offset:offset + 10], button_label=button_label)
+                       rows[offset:offset + 10], button_label=button_label, tag=tag)
         return
     fallback = body + "\n" + "\n".join(
         f"{rid}  {title}" + (f" - {desc}" if desc else "") for rid, title, desc in rows)
     if 0 < len(rows) <= 3:
         details = "\n".join(f"{title} - {desc}" for _, title, desc in rows if desc)
         return reply_buttons(msisdn, body + (f"\n\n{details}" if details else ""),
-                             [(rid, title) for rid, title, _ in rows], fallback=fallback)
+                             [(rid, title) for rid, title, _ in rows], fallback=fallback, tag=tag)
     from .providers import wa_live
-    sent = send_list(msisdn, body, rows, button_label=button_label) if wa_live() else {}
+    sent = send_list(msisdn, body, rows, button_label=button_label, tag=tag) if wa_live() else {}
     result = sent if sent.get("success") else send_text(msisdn, fallback)
     _log_out(msisdn, fallback, result)
 
 
-def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "") -> None:
+def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "", tag: str = "") -> None:
     """Interactive reply buttons (max 3) with a text fallback, logged like reply()."""
     fallback = fallback or body + "\n" + " / ".join(f"\"{bid}\"" for bid, _ in buttons)
     from .providers import wa_live
-    sent = send_buttons(msisdn, body, buttons) if wa_live() else {}
+    sent = send_buttons(msisdn, body, buttons, tag=tag) if wa_live() else {}
     result = sent if sent.get("success") else send_text(msisdn, fallback)
     _log_out(msisdn, fallback, result)
 
@@ -1810,7 +1836,7 @@ def _handle_simulation_command(user, msisdn: str, low: str) -> None:
 # --------------------------------------------------------------------------- #
 # entry point (called by the webhook, after dedupe)
 # --------------------------------------------------------------------------- #
-def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
+def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
     text = (text or "").strip()
     link = active_link_for(msisdn)
     if link is None:
@@ -1883,6 +1909,9 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
         return reply(msisdn, RETIRED_SETUP_MESSAGE)
 
     pa = _current_action(msisdn)
+    if pa is not None and _tapped_an_older_list(msisdn, list_tag, pa):
+        return reply(msisdn, "⌛ That list is from an earlier question, so nothing was selected. "
+                             "Pick from the latest one, or reply \"menu\" to start again.")
     if pa is not None:
         return _advance(pa, user, msisdn, text)
     if not list_reply and _late_setup_answer(user, msisdn, text):

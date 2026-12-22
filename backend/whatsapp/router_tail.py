@@ -2286,9 +2286,10 @@ def _electricity_next(pa: PendingAction, user, msisdn: str) -> None:
         return reply_list(msisdn, "Which disco?", _DISCO_ROWS, button_label="Choose disco")
     if not p.get("meter_type"):
         _touch(pa, state="meter_type", payload=p)
+        question = f"{DISCO_NAMES.get(p['disco'], '')} Electric: Prepaid or postpaid?"
+        kinds = [("1", "Prepaid"), ("2", "Postpaid")]
         return reply_buttons(
-            msisdn, f"{DISCO_NAMES.get(p['disco'], '')} Electric: Prepaid or postpaid?",
-            [("1", "Prepaid"), ("2", "Postpaid")],
+            msisdn, question, kinds, tag=_list_tag(msisdn, question, kinds),
             fallback="Prepaid or postpaid? Reply 1 Prepaid or 2 Postpaid.")
     if not p.get("meter"):
         _touch(pa, state="meter", payload=p)

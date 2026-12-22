@@ -353,7 +353,8 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
         elif not payload.get("is_text"):
             reply(row.msisdn, media.CANNOT_READ["other"])
         elif payload.get("list_reply"):
-            handle_inbound(row.msisdn, str(payload.get("body") or ""), list_reply=True)
+            handle_inbound(row.msisdn, str(payload.get("body") or ""), list_reply=True,
+                           list_tag=str(payload.get("list_tag") or ""))
         else:
             handle_inbound(row.msisdn, str(payload.get("body") or ""))
     except Exception as exc:  # noqa: BLE001 — durable retry/dead-letter boundary

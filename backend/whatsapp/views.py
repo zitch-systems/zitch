@@ -519,7 +519,7 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     if not isinstance(body, str):
         body = ""
     is_flow_reply = False
-    is_list_reply = False
+    is_list_reply, list_tag = False, ""
     # A voice note or a photo is a message, not an unsupported event. Only the
     # REFERENCE is taken here — the id, and the caption a photo may carry. The
     # bytes are pulled in the worker, off the webhook thread, because Meta
@@ -543,10 +543,14 @@ def _process(msg: dict) -> tuple[int, bool] | None:
         else:
             picked = (inter.get("list_reply") or inter.get("button_reply") or {})
             if isinstance(picked.get("id"), str) and picked["id"]:
-                is_text, body = True, str(picked["id"])
+                from .router import LIST_TAG
+
+                body, _, list_tag = picked["id"].partition(LIST_TAG)
+                is_text = True
                 # A list row only means something to the picker that sent it;
-                # the router must not read a stale "5" as the main menu's 5.
-                is_list_reply = bool(inter.get("list_reply"))
+                # the router must not read a stale "5" as the main menu's 5. A
+                # list of three or fewer goes out as buttons, numbered the same.
+                is_list_reply = bool(inter.get("list_reply")) or body.isdigit()
     # A NUL or half an emoji is legal in Meta's JSON and cannot be stored: a message
     # holding one could never be queued, and every redelivery failed the same way.
     body, media_caption = storable(body), storable(media_caption)
@@ -591,7 +595,7 @@ def _process(msg: dict) -> tuple[int, bool] | None:
         row, _created = enqueue_inbound(
             message_id=mid, msisdn=frm, logged_text=logged,
             payload={"is_text": is_text, "body": body, "flow_reply": is_flow_reply,
-                     "list_reply": is_list_reply,
+                     "list_reply": is_list_reply, "list_tag": list_tag,
                      # An emoji reaction to one of our messages (a thumbs-up on
                      # a receipt) is not a request: answering it with "I can only
                      # read text" is noise. Recorded, never answered.
