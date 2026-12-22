@@ -99,9 +99,9 @@ and keeping the financial record attached to a pseudonymous id.
 
 | Cleared | Retained |
 |---|---|
-| name, email, phone, address, avatar | ledger transactions (5+ year commitment) |
+| name, email, phone, address, avatar (the photo file too) | ledger transactions (5+ year commitment) |
 | BVN/NIN last-4 **and their hashes** | audit log (immutable by design) |
-| transaction PIN, sessions, WhatsApp links, linked banks, operator TOTP | AML cases (regulatory record) |
+| transaction PIN, sessions, one-time code rows, WhatsApp links, linked banks, operator TOTP | AML cases (regulatory record) |
 
 The verification **hashes** go too. They are irreversible but they are *stable
 identifiers* — the same BVN always produces the same hash — so leaving them would let
