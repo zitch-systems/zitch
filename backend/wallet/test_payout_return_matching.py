@@ -154,3 +154,56 @@ class ReturnedFeeTests(PayoutReturnCase):
         small.refresh_from_db()
         self.assertEqual(small.transaction_status, Transaction.FAILED)
         self.assertEqual(self.balance(), Decimal("3989.25"))
+
+
+class UnreferencedPayoutReturnTests(PayoutReturnCase):
+    """A return that names neither the transfer nor a reversal.
+
+    Bills and airtime already had this hold (test_purchase_return_unreferenced);
+    a transfer did not, so its return was credited and the transfer refunded too.
+    """
+
+    BACK = _credit("BANKRET-0", 1000, "NIP TRANSFER ADA OBI")
+
+    def held(self):
+        return [(case.amount,
+                 case.ledger_transaction.meta["wema_reversal_evidence"]["purchase_reference"])
+                for case in unmatched_reversal_evidence()]
+
+    def test_a_return_seen_before_the_refund_is_not_paid_twice(self):
+        self.sweep(self.BACK)
+        self.assertEqual(self.payout.transaction_status, Transaction.FAILED)
+        self.assertEqual(self.balance(), Decimal("5000.00"))
+        self.assertEqual(self.held(), [(Decimal("1000.00"), REF)])
+
+    def test_a_return_seen_after_the_refund_is_not_paid_twice(self):
+        self.sweep()
+        self.sweep(self.BACK)
+        self.sweep(self.BACK)
+        self.assertEqual(self.balance(), Decimal("5000.00"))
+        self.assertEqual(self.held(), [(Decimal("1000.00"), REF)])
+
+    def test_one_transfer_holds_one_credit(self):
+        self.sweep(self.BACK)
+        self.sweep(self.BACK, _credit("DEPOSIT-1", 1000, "FROM A FRIEND"))
+        self.assertEqual(self.balance(), Decimal("6000.00"))
+        self.assertEqual(len(self.held()), 1)
+
+    def test_a_deposit_after_a_quoted_return_still_credits(self):
+        self.sweep(_credit("BANKRET-1", 1000, f"REV {REF}"))
+        self.assertEqual(self.balance(), Decimal("5000.00"))
+        self.sweep(_credit("DEPOSIT-2", 1000, "FROM A FRIEND"))
+        self.assertEqual(self.balance(), Decimal("6000.00"))
+        self.assertEqual(self.held(), [])
+
+    def test_what_is_not_a_return_still_credits(self):
+        for change in ({"transaction_status": Transaction.SUCCESS},
+                       {"meta": {"bank": "GTBank", "account": "0123456789"}}):
+            with self.subTest(change=sorted(change)):
+                Transaction.objects.filter(pk=self.payout.pk).update(**change)
+                before = self.balance()
+                self.assertIsNotNone(apply_wema_credit(
+                    self.wallet, _credit(f"DEPOSIT-{sorted(change)[0]}", 1000, "FROM A FRIEND")))
+                self.assertEqual(self.balance(), before + Decimal("1000.00"))
+                Transaction.objects.filter(pk=self.payout.pk).update(
+                    transaction_status=Transaction.FAILED)
