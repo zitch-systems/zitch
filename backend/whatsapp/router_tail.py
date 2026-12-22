@@ -374,6 +374,22 @@ def name_check_is_fresh(payload: dict, bank_code) -> bool:
     return -1 <= age <= window
 
 
+#: Shown, and kept with the recipient, when the bank gave no holder's name.
+UNNAMED_HOLDER = "Bank recipient"
+
+
+def _changed_hands(user, acct: str, bank, name: str) -> str:
+    """The holder this customer knows the account by, when the bank now names someone
+    else, else "". A phone-number account passes to a new owner with the number, and
+    "Paying Mum" over a card naming a stranger reads as the bot vouching for them."""
+    from django.db.models import Q
+
+    known = [n for n in user.beneficiaries.filter(
+        Q(bank_code=bank.bank_code) | Q(bank_name__iexact=bank.name), account_number=acct)
+        .values_list("name", flat=True) if n.strip() and n != UNNAMED_HOLDER]
+    return "" if any(_names_match(n, name) for n in known) else next(iter(known), "")
+
+
 def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     """Name-enquiry against the bank, then show the confirm card and await PIN."""
     acct = pa.payload["account"]
@@ -385,7 +401,11 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
-    name = (res.get("name") or "").strip() or "Bank recipient"
+    name = (res.get("name") or "").strip() or UNNAMED_HOLDER
+    known = "" if res.get("mock") or name == UNNAMED_HOLDER else _changed_hands(user, acct, bank, name)
+    if known:
+        reply(msisdn, f"⚠️ This account now belongs to {name.upper()}, not {known.upper()}, "
+                      "who you paid before. Check before you approve.")
     amount = Decimal(pa.payload["amount"])
     # Quoted once, here: the fee the customer sees before confirming is the fee
     # the transfer debits, and the funds check before the PIN covers both.

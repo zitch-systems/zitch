@@ -131,6 +131,21 @@ class RecipientMemoryTests(TestCase):
                     self.assertPaying(account, "2000")
                     self.assertEqual(self.armed().payload["bank_code"], at)
 
+    def test_a_known_account_that_has_changed_hands_is_pointed_out(self):
+        # OPay and PalmPay accounts are phone numbers, and numbers get reissued.
+        # "Paying Mum" was said over a card naming a stranger, and nothing more.
+        mum = self.paid("8100004410", "OPay", "100004", nickname="Mum", saved=True)
+        for i, (now, warned) in enumerate((("CHUKWUDI OKORO", True), ("BALOGUN ADETAYO", False))):
+            for text in ("send 2k to mum", "2k 8100004410 opay"):
+                with self.subTest(now=now, text=text):
+                    self.enquiry.return_value = {"success": True, "name": now}
+                    self.inbound("cancel", f"c{i}{text}")
+                    before = len(self.replies())
+                    self.inbound(text, f"m{i}{text}")
+                    said = "\n".join(self.replies()[before:])
+                    self.assertPaying("8100004410", "2000")
+                    self.assertEqual("now belongs to CHUKWUDI OKORO, not " + mum.name in said, warned)
+
     # --- asking, and hearing the answer ------------------------------------ #
     def test_one_account_under_two_bank_spellings_is_listed_once(self):
         self.history()
