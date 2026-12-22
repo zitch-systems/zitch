@@ -7,6 +7,7 @@ answered 429 for good. A bucket is an IP address, which a mobile carrier shares
 between many customers, or an account's failed sign-in count.
 """
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.cache.backends.locmem import LocMemCache
@@ -71,3 +72,13 @@ class WindowExpiryTests(SimpleTestCase):
             self.assertEqual(count_in_window("k", 60), 2)
         with self.later(61):
             self.assertEqual(count_in_window("k", 60), 1)
+
+
+class OneCounterTests(SimpleTestCase):
+    def test_nothing_else_counts_with_incr(self):
+        """A limit that calls cache.incr() itself can get stuck, as described above."""
+        backend = Path(__file__).resolve().parent.parent
+        found = {path.relative_to(backend).as_posix() for path in backend.rglob("*.py")
+                 if "/test" not in path.as_posix() and "cache.incr(" in path.read_text(encoding="utf-8")}
+        # common/http.py counts the copies of one payment, whose key is not a limit.
+        self.assertEqual(found, {"common/ratelimit.py", "common/http.py"})

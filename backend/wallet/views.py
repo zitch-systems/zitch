@@ -20,7 +20,7 @@ from common.http import (
     MIN_TRANSFER, api, check_daily_limit, check_send_limits, fail, idempotent_replay,
     mask_pii, ok, parse_amount, require_user, spend_key, verify_transaction_pin,
 )
-from common.ratelimit import ratelimit
+from common.ratelimit import count_in_window, ratelimit
 from utility.providers import (funding_initialize, funding_verify,
                                payment_provider, partnership_new_business_allowed)
 from utility import wema as wema_provider
@@ -732,16 +732,8 @@ def _bank_otp_rejections(attempt) -> int:
     The key carries the attempt's expiry so a restart that the bank answers with
     the same tracking id (update_or_create keeps the row) starts a fresh count.
     """
-    from django.core.cache import cache
-
     key = f"wema-otp-reject:{attempt.pk}:{int(attempt.expires_at.timestamp())}"
-    ttl = int(WEMA_ATTEMPT_TTL.total_seconds()) + 3600
-    cache.add(key, 0, ttl)
-    try:
-        return cache.incr(key)
-    except ValueError:  # evicted between add and incr
-        cache.set(key, 1, ttl)
-        return 1
+    return count_in_window(key, int(WEMA_ATTEMPT_TTL.total_seconds()) + 3600)
 
 
 def complete_wema_provisioning(user, otp: str, tracking_id: str,

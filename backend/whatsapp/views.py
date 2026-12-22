@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
-from common.ratelimit import opaque_cache_identifier, ratelimit
+from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 
 from . import media
 from .flows import resolve_approve_token
@@ -479,15 +479,8 @@ def _inbound_throttled(msisdn: str) -> bool:
     RATELIMIT_ENABLE (off under tests) like the rest of the rate limiting."""
     if not getattr(settings, "RATELIMIT_ENABLE", True):
         return False
-    from django.core.cache import cache
-
     key = f"wa:in:{opaque_cache_identifier('whatsapp-inbound', msisdn)}"
-    cache.add(key, 0, 60)
-    try:
-        return cache.incr(key) > 30
-    except ValueError:
-        cache.set(key, 1, 60)
-        return False
+    return count_in_window(key, 60) > 30
 
 
 def _process(msg: dict) -> tuple[int, bool] | None:

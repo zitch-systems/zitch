@@ -133,22 +133,15 @@ def _watch_failures(channel: str, user_pk, code: str) -> None:
         return
     from django.core.cache import cache
 
+    from common.ratelimit import count_in_window
     from utility.alerts import alert
 
-    def bump(key):
-        cache.add(key, 0, _WATCH_SECONDS)
-        try:
-            return cache.incr(key)
-        except ValueError:  # expired between add and incr
-            cache.set(key, 1, _WATCH_SECONDS)
-            return 1
-
-    if bump(f"tier2_face:user:{user_pk}") >= STUCK_FAILURES and cache.add(
+    if count_in_window(f"tier2_face:user:{user_pk}", _WATCH_SECONDS) >= STUCK_FAILURES and cache.add(
             f"tier2_face:stuck-alerted:{user_pk}", 1, 6 * 3600):
         alert("Tier 2 face check: a customer has failed 3 times in an hour and may be stuck",
               level="error", user_id=user_pk, channel=channel, last_code=code)
     if cache.add(f"tier2_face:seen:{code}:{user_pk}", 1, _WATCH_SECONDS):
-        customers = bump(f"tier2_face:code:{code}")
+        customers = count_in_window(f"tier2_face:code:{code}", _WATCH_SECONDS)
         if customers >= SPREAD_CUSTOMERS and cache.add(f"tier2_face:spread-alerted:{code}", 1, 3 * 3600):
             alert("Tier 2 face check: the same failure for several customers in an hour - "
                   "check the face page and wallet/selfie.py", level="error",
