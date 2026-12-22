@@ -714,13 +714,14 @@ def mask_pii(value: str) -> str:
     correlate repeated attempts, hide the rest. A failed-login trail must not
     become a plaintext list of real emails/phones that anyone with audit read
     can harvest. `jane@zitch.ng` -> `j***@zitch.ng`; `08012345678` ->
-    `0801***78`; short values collapse to `***`."""
+    `0801***78`; short values collapse to `***`. Never longer than AuditLog.target:
+    an endless "domain" made a failed staff sign-in a 500 with no audit row."""
     v = (value or "").strip()
     if not v:
         return ""
     if "@" in v:
         local, _, domain = v.partition("@")
-        return f"{(local[:1] or '')}***@{domain}"
+        return f"{(local[:1] or '')}***@{domain}"[:120]
     if len(v) <= 4:
         return "***"
     return f"{v[:4]}***{v[-2:]}"
