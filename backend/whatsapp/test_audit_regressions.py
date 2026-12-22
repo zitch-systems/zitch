@@ -385,3 +385,30 @@ class TemplateButtonTests(TestCase):
             with self.subTest(button=button):
                 self._post({"type": "button", "button": button}, f"odd-{index}")
                 self.assertIn("I can only read", _out()[-1])
+
+
+class LongMessageTests(TestCase):
+    """A phone lets its owner type 65,536 characters. Nothing cut them: the log's own
+    redaction took half a minute over that much "1.1.1.", for a sender with no account,
+    and the model was sent (and Zitch charged for) all of it."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = _make_user()
+
+    _post = StaleListTapTests._post
+
+    def test_a_message_is_cut_before_anything_reads_it(self):
+        text = "a " * 32768
+        with patch("whatsapp.views._redact_chat_log", return_value="[long]") as logged, \
+                patch("whatsapp.jobs.handle_inbound") as routed:
+            self._post({"type": "text", "text": {"body": text}}, "long-1")
+        self.assertEqual(logged.call_args.args[0], text[:4096])
+        self.assertEqual(routed.call_args.args[1], text[:4096])
+
+    def test_so_is_a_voice_note(self):
+        from whatsapp import router
+
+        with patch("whatsapp.router._route_free_text") as routed:
+            router.handle_inbound(MSISDN, "well then " * 6000)
+        self.assertLessEqual(max(len(value) for value in routed.call_args.args if isinstance(value, str)), 4096)

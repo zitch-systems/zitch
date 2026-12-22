@@ -29,7 +29,7 @@ from .linking import LINK_CODE_TTL
 from .models import Broadcast, BroadcastRecipient, ConversationState, WhatsAppLink
 from .ops import record_audit, validate_broadcast_spec
 from .providers import verify_signature, wa_enabled, wa_live, wa_mode
-from .router import is_awaiting_bvn, is_awaiting_pin, reply
+from .router import LIST_TAG, MAX_TYPED, is_awaiting_bvn, is_awaiting_pin, reply
 
 WHATSAPP_WEBHOOK_BODY_MAX = 1024 * 1024
 WHATSAPP_FLOW_BODY_MAX = 1024 * 1024
@@ -548,17 +548,16 @@ def _process(msg: dict) -> tuple[int, bool] | None:
         else:
             picked = (inter.get("list_reply") or inter.get("button_reply") or {})
             if isinstance(picked.get("id"), str) and picked["id"]:
-                from .router import LIST_TAG
-
                 body, _, list_tag = picked["id"].partition(LIST_TAG)
                 is_text = True
                 # A list row only means something to the picker that sent it;
                 # the router must not read a stale "5" as the main menu's 5. A
                 # list of three or fewer goes out as buttons, numbered the same.
                 is_list_reply = bool(inter.get("list_reply")) or body.isdigit()
-    # A NUL or half an emoji is legal in Meta's JSON and cannot be stored: a message
-    # holding one could never be queued, and every redelivery failed the same way.
-    body, media_caption = storable(body), storable(media_caption)
+    # Cut before anything reads it (see MAX_TYPED). A NUL or half an emoji is legal in
+    # Meta's JSON and cannot be stored: a message holding one could never be queued,
+    # and every redelivery failed the same way.
+    body, media_caption = storable(body[:MAX_TYPED]), storable(media_caption)
     # Mask a PIN before it ever touches the log/monitor — by flow state AND by
     # shape, so a PIN typed out-of-band is never stored in clear.
     looks_like_pin = bool(is_text and _PIN_RE.fullmatch(body or ""))

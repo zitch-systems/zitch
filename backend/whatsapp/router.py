@@ -623,6 +623,10 @@ def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
     return text
 
 
+#: Characters read of one message, the most WhatsApp lets a business send. A phone lets
+#: its owner type 65,536, and "1.1.1.1." that long held the log's redaction, and with it
+#: every thread of the service, for 25 seconds.
+MAX_TYPED = 4096
 #: Between a row's own id and the list it was tapped on.
 LIST_TAG = "~"
 
@@ -1837,7 +1841,7 @@ def _handle_simulation_command(user, msisdn: str, low: str) -> None:
 # entry point (called by the webhook, after dedupe)
 # --------------------------------------------------------------------------- #
 def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
-    text = (text or "").strip()
+    text = (text or "").strip()[:MAX_TYPED]      # a voice note's transcript comes straight here
     link = active_link_for(msisdn)
     if link is None:
         return _handle_unlinked(msisdn, text)
