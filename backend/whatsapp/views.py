@@ -20,6 +20,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
+from common.text import storable
 
 from . import media
 from .flows import resolve_approve_token
@@ -150,7 +151,15 @@ def webhook(request):
                             "statuses": [{"id": s.get("id", ""), "status": s.get("status", "")}
                                          for s in statuses]},
                    action=f"messages:{len(messages)} statuses:{len(statuses)}")
-    queued = [_process(message) for message in messages]
+    # Each message is queued on its own. One that cannot be must not cost the rest
+    # of the batch theirs: its error is raised once they are safe (Meta then
+    # redelivers, and the ones already queued are dropped as duplicates).
+    queued, failure = [], None
+    for message in messages:
+        try:
+            queued.append(_process(message))
+        except Exception as exc:  # noqa: BLE001 - re-raised below
+            failure = failure or exc
     for status in statuses:
         _apply_status(status)
     if messages and not getattr(settings, "WHATSAPP_PROCESS_INLINE", False):
@@ -168,6 +177,8 @@ def webhook(request):
         if job is None or not (dispatch_greeting(job[0]) if job[1]
                                else dispatch_message(job[0])):
             drain_in_background()
+    if failure is not None:
+        raise failure
     return JsonResponse({"status": True})
 
 
@@ -529,6 +540,9 @@ def _process(msg: dict) -> tuple[int, bool] | None:
                 # A list row only means something to the picker that sent it;
                 # the router must not read a stale "5" as the main menu's 5.
                 is_list_reply = bool(inter.get("list_reply"))
+    # A NUL or half an emoji is legal in Meta's JSON and cannot be stored: a message
+    # holding one could never be queued, and every redelivery failed the same way.
+    body, media_caption = storable(body), storable(media_caption)
     # Mask a PIN before it ever touches the log/monitor — by flow state AND by
     # shape, so a PIN typed out-of-band is never stored in clear.
     looks_like_pin = bool(is_text and _PIN_RE.match(body or ""))

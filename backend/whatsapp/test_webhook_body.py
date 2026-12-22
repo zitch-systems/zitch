@@ -131,3 +131,52 @@ class WebhookTests(TestCase):
                                     content_type="application/json",
                                     HTTP_X_HUB_SIGNATURE_256="sha256=deadbeef")
         self.assertEqual(response.status_code, 401)
+
+
+@override_settings(WHATSAPP=LIVE, WHATSAPP_PROCESS_INLINE=False)
+class UnstorableMessageTests(TestCase):
+    """Text the database or the queue's encryption refuses (a NUL, half an emoji)
+    made the webhook answer 500 to a batch Meta then sent again for days, and the
+    messages behind it in the batch were never queued."""
+
+    def post(self, first):
+        event = _event("PLACEHOLDER")
+        messages = event["entry"][0]["changes"][0]["value"]["messages"]
+        messages.append({"id": "wamid.body-2", "from": "2348022222222",
+                         "type": "text", "text": {"body": "balance"}})
+        body = json.dumps(event).replace("PLACEHOLDER", first).encode()
+        signature = hmac.new(b"shh", body, hashlib.sha256).hexdigest()
+        self.client.raise_request_exception = False
+        with mock.patch("whatsapp.jobs.drain_in_background"), \
+                mock.patch("whatsapp.jobs.dispatch_message", return_value=True):
+            return self.client.post("/webhooks/whatsapp", data=body, content_type="application/json",
+                                    HTTP_X_HUB_SIGNATURE_256=f"sha256={signature}")
+
+    def test_a_nul_or_half_an_emoji_is_dropped_and_the_message_is_queued(self):
+        from whatsapp.jobs import _decrypt
+        from whatsapp.models import WaMessageLog
+
+        for escaped in (r"\u0000", r"\ud83d"):
+            with self.subTest(escaped=escaped):
+                WaMessageLog.objects.all().delete()
+                self.assertEqual(self.post(f"hel{escaped}lo").status_code, 200)
+                bodies = [_decrypt(row.processing_payload)["body"]
+                          for row in WaMessageLog.objects.order_by("wa_message_id")]
+                self.assertEqual(bodies, ["hello", "balance"])
+
+    def test_a_message_that_cannot_be_queued_does_not_take_the_rest_with_it(self):
+        from whatsapp import jobs
+        from whatsapp.models import WaMessageLog
+
+        queue = jobs.enqueue_inbound
+
+        def refuse_the_first(**kwargs):
+            if kwargs["message_id"] == "wamid.body-1":
+                raise RuntimeError("cannot be stored")
+            return queue(**kwargs)
+
+        with mock.patch("whatsapp.jobs.enqueue_inbound", side_effect=refuse_the_first):
+            response = self.post("menu")
+        self.assertEqual(response.status_code, 500)       # Meta sends the batch again
+        self.assertEqual(list(WaMessageLog.objects.values_list("wa_message_id", flat=True)),
+                         ["wamid.body-2"])
