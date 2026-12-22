@@ -215,6 +215,7 @@ Design notes worth knowing before you change any of it:
   `crypto.timingSafeEqual` (`src/auth.ts`) to avoid a timing side-channel. `/healthz` and the
   OAuth endpoints are the only unauthenticated routes — the latter necessarily so, since
   authenticating is what they're *for* — and they are still behind the per-IP rate limiter.
+  After ten wrong passphrases in an hour, the sign-in page stops checking that caller's.
 - **Rate limiting**: a fixed-window limiter (`src/rateLimit.ts`), 30 requests/minute per API-key
   fingerprint by default, configurable via `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX_REQUESTS`.
   In-memory and per-process — this is sized for a small admin/maintenance workload, not a public
