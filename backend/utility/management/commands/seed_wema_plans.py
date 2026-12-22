@@ -76,8 +76,11 @@ _CABLE_WORDS = {"1": "gotv", "2": "dstv", "3": "startimes"}
 # Words that say nothing about WHICH bouquet it is. "weekly", "quarterly" and the
 # like are kept: they are a different product at a different price.
 _BOUQUET_NOISE = {"monthly", "month", "bouquet", "package", "plan", "subscription"}
-# StarTimes sells the same bouquet for antenna (DTT) and dish (DTH) decoders.
-_BOUQUET_SAME = {"dtt": "antenna", "dth": "dish"}
+# StarTimes sells the same bouquet for antenna (DTT) and dish (DTH) decoders. The bank
+# writes the November 2026 packages as "GOSELECT" (GOtv) and "SELECTE36" (DStv).
+_BOUQUET_SAME = {"dtt": "antenna", "dth": "dish",
+                 **{f"go{name}": name for name in ("easy", "starter", "select", "sports")},
+                 **{f"{name}e36": name for name in ("starter", "select", "sports", "premium")}}
 
 
 def _cable_bouquet(name, provider) -> tuple:

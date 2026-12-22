@@ -67,8 +67,8 @@ class CableCatalogueSyncTests(TestCase):
         with mock.patch("utility.wema.get_bills", return_value={
                 "success": True, "raw": {"result": [{"name": "Cable Tv", "billers": [
                     {"name": "GoTV", "packages": [
-                        {"id": 12, "name": "GoTV Jolli Bouquet", "amount": 5800},
-                        {"id": 13, "name": "GoTV Max", "amount": 3950},
+                        {"id": 12, "name": "GOEASY N4200", "amount": 4200},
+                        {"id": 13, "name": "GOEASY Weekly N1200", "amount": 1200},
                     ]},
                     {"name": "Startimes Payments", "packages": [
                         {"id": 21, "name": "DTT Nova Monthly (NGN1900)", "amount": 1900},
@@ -76,14 +76,14 @@ class CableCatalogueSyncTests(TestCase):
                     ]},
                 ]}]}}):
             call_command("seed_wema_plans", only="cable", dry_run=True, stdout=StringIO())
-            self.assertEqual(CablePlan.objects.get(cable_plan_code="gotv-jolli").wema_code, "")
+            self.assertEqual(CablePlan.objects.get(cable_plan_code="gotv-easy").wema_code, "")
             call_command("seed_wema_plans", only="cable", stdout=StringIO())
 
         call_command("seed_plans", stdout=StringIO())
-        plan = CablePlan.objects.get(cable_plan_code="gotv-jolli")
-        self.assertEqual((plan.wema_code, plan.price), ("12", 5800))
-        self.assertEqual(CablePlan.objects.get(cable_plan_code="startimes-nova").wema_code, "")
-        self.assertIsNone(_wema_vas_route("dstv", {"variation_code": "gotv-jolli"}))
+        plan = CablePlan.objects.get(cable_plan_code="gotv-easy")
+        self.assertEqual((plan.wema_code, plan.price), ("12", 4200))
+        self.assertEqual(CablePlan.objects.get(cable_plan_code="startimes-basic-dish").wema_code, "")
+        self.assertIsNone(_wema_vas_route("dstv", {"variation_code": "gotv-easy"}))
 
 
 def catalogue(*, category="Electricity", biller="Ikeja Electricity", packages=None):

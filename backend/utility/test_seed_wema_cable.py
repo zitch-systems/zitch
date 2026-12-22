@@ -123,6 +123,52 @@ class CableMatchTests(TestCase):
             sorted(CablePlan.available_for_provider("3").values_list("name", "wema_code", "price")),
             [("StarTimes Nova (Antenna)", "21", Decimal("1900")), ("StarTimes Nova (Dish)", "22", Decimal("1900"))])
 
+    def test_the_seeded_packages_are_the_ones_the_bank_sells(self):
+        """The bank's whole TV list as reported on 22 Dec 2026."""
+        CablePlan.objects.update_or_create(cable_plan_code="dstv-compact", defaults={
+            "provider": "2", "name": "DStv Compact", "price": 19000, "wema_code": "1600"})
+        call_command("seed_plans", stdout=StringIO())
+        out = _sync(
+            _biller("GoTV", (1897, "GOEASY N4000", 4000), (1896, "GOSELECT N11000", 11000),
+                    (1895, "GOSPORTS N21000", 21000), (1894, "GOSTARTER N6000", 6000)),
+            _biller("DSTV Box Office Wallet Topup", (1364, "Box Office Wallet Topup", 0)),
+            _biller("DSTV Subscription", (1893, "DStv Premium Streaming Subscription N44,500", 44500),
+                    (1888, "Great Wall Africa Bouquet N3,800", 3800), (1889, "HDPVR Access Service N6,000", 6000),
+                    (1901, "Premium N44,500", 44500), (1891, "SELECTE36 N11,000", 11000),
+                    (1892, "SPORTSE36 N21,000", 21000), (1890, "STARTERE36 N6,000", 6000),
+                    (1900, "Stream Select N11,000", 11000), (1899, "Stream Sports N21000", 21000),
+                    (1898, "Stream Starter N6,000", 6000)),
+            _biller("Startimes Payments",
+                    (1317, "DTH Nova Weekly (NGN700)", 700), (1318, "DTH Nova Monthly (NGN1900)", 1900),
+                    (1320, "DTT Nova Weekly (NGN700)", 700), (1322, "DTT Nova Monthly (NGN1900)", 1900),
+                    (1323, "DTH Basic Monthly (NGN5100)", 5100), (1324, "DTH Basic Weekly (NGN1550)", 1550),
+                    (1328, "DTH Classic Weekly (NGN2300)", 2500), (1329, "DTH Classic Monthly (NGN6800)", 6800),
+                    (1330, "DTH Super Weekly (NGN3000)", 3000), (1331, "DTH Super Monthly (NGN9000)", 9000),
+                    (1332, "DTT Super Weekly (NGN3000)", 3000), (1333, "DTT Classic Weekly (NGN1900)", 1900),
+                    (1654, "DTT Classic Monthly (NGN5500)", 5500), (1655, "DTT Super Monthly (NGN8800)", 8800),
+                    (1656, "DTT Basic Weekly (NGN1250)", 1250), (1657, "DTT Basic Monthly (NGN3700)", 3700),
+                    (1662, "DTH Chinese Monthly (NGN19000)", 19000),
+                    (1746, "DTH Combo Classic Monthly (NGN6800)", 6800),
+                    (1747, "DTH Combo Classic Weekly (NGN2300)", 2300),
+                    (1748, "DTH Combo Super Monthly (NGN9000)", 9000),
+                    (1749, "DTH Combo Super Weekly (NGN3000)", 3000),
+                    (1750, "DTH Combo Basic Monthly (NGN4700)", 4700)))
+        self.assertEqual({plan.name: (plan.wema_code, int(plan.price)) for plan in CablePlan.available()}, {
+            "GOtv Easy": ("1897", 4000), "GOtv Starter": ("1894", 6000),
+            "GOtv Select": ("1896", 11000), "GOtv Sports": ("1895", 21000),
+            "DStv Starter": ("1890", 6000), "DStv Select": ("1891", 11000),
+            "DStv Sports": ("1892", 21000), "DStv Premium": ("1901", 44500),
+            "StarTimes Nova (Antenna)": ("1322", 1900), "StarTimes Nova (Dish)": ("1318", 1900),
+            "StarTimes Basic (Antenna)": ("1657", 3700), "StarTimes Basic (Dish)": ("1323", 5100),
+            "StarTimes Classic (Antenna)": ("1654", 5500), "StarTimes Classic (Dish)": ("1329", 6800),
+            "StarTimes Super (Antenna)": ("1655", 8800), "StarTimes Super (Dish)": ("1331", 9000)})
+        self.assertIn("cable: 16 bouquet(s) mapped, 1 off sale", out)
+
+        # The next deploy retires the packages that lost their number, and only those.
+        call_command("seed_plans", stdout=StringIO())
+        self.assertFalse(CablePlan.objects.get(cable_plan_code="dstv-compact").active)
+        self.assertEqual(CablePlan.available().count(), 16)
+
     def test_other_rail_bouquets_are_left_alone(self):
         other = CablePlan.objects.create(provider="1", name="GOtv Jolli", cable_plan_code="vtpass:1:gotv-jolli",
                                          price=Decimal("5800"))

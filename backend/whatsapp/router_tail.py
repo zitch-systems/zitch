@@ -2749,7 +2749,10 @@ def _pick_described(text: str, items: list):
         cheapest = min(price(i) for i in items)
         found = [i for i in items if price(i) == cheapest]
         return found[0] if len(found) == 1 else None
-    if _BIGGEST_WORDS.search(low):
+    # "Max" was a GOtv package until November 2026: on a TV list it is a name, not
+    # "the dearest one".
+    named_max = isinstance(items[0], CablePlan) and re.search(r"\bmax\b", low)
+    if _BIGGEST_WORDS.search(low) and not named_max:
         dearest = max(price(i) for i in items)
         found = [i for i in items if price(i) == dearest]
         return found[0] if len(found) == 1 else None
