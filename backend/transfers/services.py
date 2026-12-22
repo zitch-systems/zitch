@@ -117,6 +117,15 @@ def _suggest(name: str, leftovers: list[dict], limit: int = 5) -> list:
     return [r for _, _, r in scored[:limit]]
 
 
+def nip_code(code: str) -> str:
+    """The six-digit NIP code a rail code stands for: "90832" is "090832".
+
+    Only a dropped leading zero is put back. A three-digit sort code belongs to
+    another numbering: 011 is First Bank, 000011 is Unity Bank.
+    """
+    return code.zfill(6) if len(code) == 5 else code
+
+
 def compare_bank_codes(remote: list[dict]) -> dict:
     """Classify our payout bank codes against the rail's own bank list.
 
@@ -155,9 +164,7 @@ def compare_bank_codes(remote: list[dict]) -> dict:
     by_number: dict[str, set] = {}
     for row in rows:
         by_code.setdefault(row["bank_code"], row)
-        number = row["bank_code"].lstrip("0")
-        if number:
-            by_number.setdefault(number, set()).add(row["bank_code"])
+        by_number.setdefault(nip_code(row["bank_code"]), set()).add(row["bank_code"])
 
     labels = ("exact", "squashed", "alias")
     out = {"agree": [], "differ": [], "ambiguous": [], "unmatched": [], "renamed": [],
@@ -179,7 +186,7 @@ def compare_bank_codes(remote: list[dict]) -> dict:
                 claimed.add(id(by_code[ours]))
                 out["renamed"].append({**row, "rail_name": by_code[ours].get("bank_name", "")})
                 continue
-            forms = by_number.get(ours.lstrip("0")) if ours.strip("0") else None
+            forms = by_number.get(nip_code(ours))
             if forms and len(forms) == 1:
                 # The same number with or without its leading zero ("90003" for
                 # "090003"): the rail's spelling of our own code.
