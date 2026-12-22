@@ -708,7 +708,7 @@ from portal.roles import require_cap
 @require_cap("wa")
 def ops_handover(request):
     """POST /api/whatsapp/ops/handover/ {msisdn} — pause the bot, assign to agent."""
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -726,7 +726,7 @@ def ops_handover(request):
 @require_cap("wa")
 def ops_return_to_bot(request):
     """POST /api/whatsapp/ops/return-to-bot/ {msisdn} — re-enable the bot + AI."""
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -742,8 +742,8 @@ def ops_return_to_bot(request):
 @require_cap("wa")
 def ops_reply(request):
     """POST /api/whatsapp/ops/reply/ {msisdn, text} — agent message to the user."""
-    msisdn = (request.data.get("msisdn") or "").strip()
-    text = (request.data.get("text") or "").strip()
+    msisdn = text_field(request.data, "msisdn").strip()
+    text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")
     result = reply(msisdn, text, agent=True)
@@ -791,7 +791,7 @@ def _resolve_approvable(request):
     is indistinguishable from "expired" — a wrong-user probe learns nothing
     about whether the token was real.
     """
-    pa = resolve_approve_token((request.data.get("token") or "").strip())
+    pa = resolve_approve_token(text_field(request.data, "token").strip())
     if pa is None or pa.user_id != request.user_obj.id:
         return None, fail("This request has expired or was already completed.", status=410)
     return pa, None

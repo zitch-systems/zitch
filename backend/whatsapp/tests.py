@@ -1381,6 +1381,14 @@ class OperatorTests(TestCase):
         self.assertEqual(convo.assigned_agent_id, self.staff.id)
         self.assertTrue(AuditLog.objects.filter(action="conversation.handover").exists())
 
+    def test_a_number_sent_as_a_number_is_refused_not_a_crash(self):
+        # A JSON body is typed: see zitch_api/test_typed_json_fields.py.
+        for path in ("handover", "return-to-bot", "reply"):
+            with self.subTest(path=path):
+                _, body = self.post_as(f"/api/whatsapp/ops/{path}/", self.staff_token,
+                                       {"msisdn": 2348011112222, "text": "hi"})
+                self.assertIn("required", body["message"])
+
     def test_ops_requires_staff(self):
         # A normal user's app-scoped token is refused at the scope gate (401),
         # before any staff/role check — it can never reach the ops surface.
