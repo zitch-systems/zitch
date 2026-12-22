@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.utils import timezone
+from django.utils.html import escape
 
 from .models import OTP, AccessToken, User
 
@@ -68,7 +69,7 @@ class UserAdmin(BaseUserAdmin):
                          f"{req.due:%Y-%m-%d}). Sections: {', '.join(sorted(data))}.")
             sent = send_email(
                 to, f"Zitch NDPR data export — request {req.pk}", body_text,
-                html=branded_message("Your Zitch data export", body_text,
+                html=branded_message("Your Zitch data export", escape(body_text),
                                      note="The complete record is the attached JSON file."),
                 attachments=[{"filename": f"zitch-dsr-{req.pk}.json", "content": payload}])
             log.info("dsr_export request=%s by=%s ok=%s", req.pk, request.user.pk,

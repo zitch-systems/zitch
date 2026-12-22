@@ -608,6 +608,18 @@ class DsrFromAdminTests(TestCase):
         self.assertEqual(req.status, DataSubjectRequest.COMPLETED)
         self.assertEqual(req.requested_by, self.op_a)
 
+    @override_settings(COMPLIANCE_EXPORT_EMAIL="dpo@zitch.ng")
+    def test_the_export_email_shows_the_customers_address_as_text(self):
+        """A valid address may hold markup inside quotes, and the customer chooses it.
+        It put a link of theirs into a Zitch email to the compliance officer."""
+        self.subject.email = '"<a/href=https://evil.test>Open</a>"@x.com'
+        self.subject.full_clean(exclude=["password"])       # the address is accepted
+        self.subject.save(update_fields=["email"])
+        with mock.patch("utility.providers.send_email", return_value={"success": True}) as send:
+            self.admin.dsr_export(self._req(self.op_a), self._subjects())
+        self.assertNotIn("<a/href", send.call_args[1]["html"])
+        self.assertIn("&lt;a/href", send.call_args[1]["html"])
+
     @override_settings(COMPLIANCE_EXPORT_EMAIL="")
     def test_export_refuses_rather_than_falling_back_to_the_browser(self):
         with mock.patch("utility.providers.send_email") as send:
