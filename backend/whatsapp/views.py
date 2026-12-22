@@ -495,6 +495,12 @@ def _inbound_throttled(msisdn: str) -> bool:
     return count_in_window(key, 60) > 30
 
 
+def _number_changed(system) -> bool:
+    """WhatsApp's notice that the customer on this number now uses another one. It
+    has been named user_changed_number and customer_changed_number."""
+    return isinstance(system, dict) and str(system.get("type")).endswith("_changed_number")
+
+
 def _process(msg: dict) -> tuple[int, bool] | None:
     """Queue one message. Returns (row id, is a greeting) for a new message that
     was typed or tapped, for the caller to dispatch. A photo or voice note is
@@ -590,6 +596,7 @@ def _process(msg: dict) -> tuple[int, bool] | None:
                      # a receipt) is not a request: answering it with "I can only
                      # read text" is noise. Recorded, never answered.
                      "silent": msg_type == "reaction",
+                     "moved": msg_type == "system" and _number_changed(msg.get("system")),
                      "retired_setup_input": private_setup_input,
                      "media_kind": msg_type if media_id else "",
                      "media_id": media_id, "media_caption": media_caption},

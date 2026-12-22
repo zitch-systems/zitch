@@ -346,6 +346,10 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
                     reply(row.msisdn, instead)
         elif payload.get("silent"):
             pass
+        elif payload.get("moved"):
+            from .linking import number_moved
+
+            number_moved(row.msisdn)
         elif not payload.get("is_text"):
             reply(row.msisdn, media.CANNOT_READ["other"])
         elif payload.get("list_reply"):
