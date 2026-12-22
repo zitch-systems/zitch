@@ -60,6 +60,11 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
             res = _bank_resolution(text, acct)
             if res.bank is not None or res.named:
                 return _offer_bank(pa, user, msisdn, res)
+        if pa.payload.get("bank_query"):
+            # "send 1k to my opay": the bank was already given, only the account
+            # number was missing.
+            return _offer_bank(pa, user, msisdn, _bank_resolution(
+                pa.payload["bank_query"], acct, whole_answer=True))
         return reply(msisdn, "Which bank? Type the bank name (e.g. GTBank, Access, Opay).")
 
     if state == "bank":
@@ -108,6 +113,9 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
             _clear_actions(msisdn)
             return reply(msisdn, "Something went wrong picking that bank. Reply \"menu\" to start over.")
         return _resolve_and_confirm(pa, user, msisdn, bank)
+
+    if state == RECIPIENT_STATE:
+        return _answer_which_recipient(pa, user, msisdn, text)
 
     if state == NAME_RETRY_STATE:
         return _retry_name_check(pa, user, msisdn, text)
@@ -309,9 +317,34 @@ def nuban_bank_candidates(account: str, banks=None) -> list:
             if nuban_valid(digits, bank.bank_code)]
 
 
+def name_check_stamp(account, bank_code) -> dict:
+    """When, and for exactly which account, the bank last gave a holder's name."""
+    return {"at": int(time.time()), "for": f"{bank_code}:{account}"}
+
+
+def name_check_is_fresh(payload: dict, bank_code) -> bool:
+    """Whether the name on the confirm card came from the bank for this same
+    account within WHATSAPP_NAME_CHECK_FRESH_SECONDS.
+
+    Anything unclear (no stamp, another account or bank, a clock that went
+    backwards) is not fresh, and the bank is asked again. 0 always asks again."""
+    window = float(getattr(settings, "WHATSAPP_NAME_CHECK_FRESH_SECONDS", 0) or 0)
+    stamp = payload.get("name_checked")
+    if window <= 0 or not isinstance(stamp, dict):
+        return False
+    if stamp.get("for") != f"{bank_code}:{payload.get('account')}":
+        return False
+    try:
+        age = time.time() - float(stamp.get("at"))
+    except (TypeError, ValueError):
+        return False
+    return -1 <= age <= window
+
+
 def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     """Name-enquiry against the bank, then show the confirm card and await PIN."""
     acct = pa.payload["account"]
+    typing_while_waiting()
     res = payout_resolve_account(acct, bank.bank_code)
     if not res.get("success"):
         if res.get("unreachable"):
@@ -327,7 +360,7 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
 
     fee = transfer_fee(amount, bank.bank_code, bank.name)
     pa.payload.update({"bank_code": bank.bank_code, "bank_name": bank.name, "name": name,
-                       "fee": str(fee)})
+                       "fee": str(fee), "name_checked": name_check_stamp(acct, bank.bank_code)})
     if not _arm_confirm(pa, user):
         return
     cost = (f"\nBank fee {_money(fee)} • Total {_money(amount + fee)}" if fee > 0 else "")
@@ -613,8 +646,15 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
     # minutes old by the time the PIN comes back, and routing is purely by
     # {account_number, bank_code} - if the account now resolves to someone else,
     # paying against the stale name sends money to the wrong real person.
+    #
+    # Not when the bank gave that name moments ago (see name_check_is_fresh): the
+    # second enquiry then repeats the first, and on 22 Dec 2026 a transfer spent
+    # over five seconds before reaching the bank, so its screen said "Pending".
     confirmed_name = pa.payload["name"]
-    fresh = payout_resolve_account(pa.payload["account"], bank.bank_code)
+    if name_check_is_fresh(pa.payload, bank.bank_code):
+        fresh = {"success": True, "name": confirmed_name}
+    else:
+        fresh = payout_resolve_account(pa.payload["account"], bank.bank_code)
     if not fresh.get("success") or not str(fresh.get("name") or "").strip():
         # A read, so asking again is safe. On 27 Nov 2026 the bank answered one
         # enquiry with no name for an account it had named two minutes earlier,
@@ -734,9 +774,19 @@ _SAVE_DECLINE_TTL = 180 * 24 * 3600
 # word to, and a name. Anything carrying an account number is a paste and is
 # handled by _start_transfer_from_paste, which is why the digit guard below
 # refuses this path outright rather than trying to be clever about both.
+#
+# What people put around it is allowed for ("abeg send me 2k to ada", "transfer
+# N2,000 naira give ada"), and so is the other order ("send ada 2k"). On 22 Dec
+# 2026 the "me" in "Send me 1k to adetayo opay" was enough to miss this.
+_ASK = r"^(?:(?:please|pls|plz|kindly|abeg|can\s+you|could\s+you|help\s+me|i\s+want\s+to)\s+)*"
+_AMOUNT_WORD = r"(?P<amount>(?:₦|#|n|ngn)?\s*[\d,.]+\s*[km]?)(?:\s*naira)?"
+_WHO = r"(?P<who>[a-z][a-z'\u2019 .\-]{0,59}?)"
 _SEND_TO_NAME = re.compile(
-    r"^(?:send|pay|transfer)\s+(?P<amount>[\d,.]+\s*[km]?)\s+to\s+(?P<who>[a-z][a-z' .\-]{0,39})$",
-    re.I)
+    _ASK + r"(?:send|pay|transfer|trf|move)\s+(?:me\s+)?" + _AMOUNT_WORD
+    + r"\s+(?:to|give)\s+" + _WHO + r"(?:\s+(?:please|pls|plz|abeg))?[.!]*$", re.I)
+_SEND_NAME_AMOUNT = re.compile(
+    _ASK + r"(?:send|pay|transfer|trf)\s+(?!me\b|money\b)" + _WHO + r"\s+" + _AMOUNT_WORD
+    + r"(?:\s+(?:please|pls|plz|abeg))?[.!]*$", re.I)
 
 
 def _decline_key(pk: int) -> str:
@@ -947,7 +997,7 @@ def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
     through the bank's own name check and the confirm card with PIN or
     fingerprint, so the customer sees exactly who is being paid before it moves.
     """
-    m = _SEND_TO_NAME.match(text.strip())
+    m = _SEND_TO_NAME.match(text.strip()) or _SEND_NAME_AMOUNT.match(text.strip())
     if not m:
         return False
     # Anything carrying an account number is a paste, not a name.
@@ -960,37 +1010,125 @@ def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
     return _pay_named(user, msisdn, amount, who)
 
 
-def _pay_named(user, msisdn: str, amount, who: str) -> bool:
-    """Open a transfer to the one account `who` names; see _start_transfer_to_saved."""
-    from .people import matching_recipients
+#: A transfer to someone the customer has paid before, waiting to hear which of
+#: their accounts was meant.
+RECIPIENT_STATE = "recipient"
+_RECIPIENTS_LISTED = 5
 
-    who = " ".join(str(who or "").split())[:40]
+
+def _pay_named(user, msisdn: str, amount, who: str, bank: str = "") -> bool:
+    """Open a transfer to the account `who` names among the people this customer
+    has paid; see _start_transfer_to_saved.
+
+    `bank` is the bank when it was given apart from the name (the model returns
+    them apart). It used to be dropped here, so "adetayo" + "OPay" was asked about
+    as a bare "adetayo". `amount` None means it was not said: it is asked for,
+    with the person kept.
+    """
+    from .people import find_recipients
+
+    who = " ".join(str(who or "").split())[:60]
     if not who or _NOT_A_TRANSFER.search(who):
         return False
-    rows = list(user.beneficiaries.filter(saved=True).exclude(nickname="")
-                .filter(nickname__iexact=who)[:2])
-    if len(rows) != 1:
-        rows = matching_recipients(user, who)
-    if not rows:
+    if not bank:
+        named = list(user.beneficiaries.filter(saved=True).exclude(nickname="")
+                     .filter(nickname__iexact=who)[:2])
+        if len(named) == 1:
+            return _pay_recipient(user, msisdn, amount, named[0])
+    found = find_recipients(user, who, bank)
+    if found.own and not found.rows:
+        return _ask_own_account(user, msisdn, amount, found.bank)
+    if not found.rows:
         return False
-    if len(rows) > 1:
-        reply(msisdn, _which_recipient(rows, amount))
+    if len(found.rows) == 1 and not found.other_banks:
+        return _pay_recipient(user, msisdn, amount, found.rows[0])
+    if _blocked_from_spending(user, msisdn):
         return True
-    row = rows[0]
-    reply(msisdn, f"Paying *{row.display_name}* - {row.bank_name} {row.account_number}.")
+    lead = ""
+    if found.other_banks:
+        lead = (f"You haven't sent to your {found.bank} account from here before. "
+                if found.own else f"You haven't paid them at {found.bank} before. ")
+    _ask_which_recipient(user, msisdn, amount, found.rows[:_RECIPIENTS_LISTED], lead)
+    return True
+
+
+def _pay_recipient(user, msisdn: str, amount, row) -> bool:
+    """The transfer to one known account. The bank still names the account holder
+    and the customer still confirms with PIN or fingerprint.
+
+    The confirm card shows the holder's name, so it is the only message sent,
+    unless the customer calls them something else: the card says "JOHN DOE", and
+    only this line ties that to "mum"."""
+    if amount is None:
+        return _ask_transfer_amount(
+            user, msisdn, row.account_number, row.bank_name, bank_is_name=True,
+            question=f"How much would you like to send to *{row.display_name}* "
+                     f"({row.bank_name})? (e.g. 5000 or 5k)")
+    if row.nickname:
+        reply(msisdn, f"Paying *{row.display_name}* - {row.bank_name} {row.account_number}.")
     return _begin_bank_transfer(user, msisdn, amount, row.account_number, row.bank_name,
                                 bank_is_name=True)
 
 
-def _which_recipient(rows, amount) -> str:
-    """Ask which of several accounts that fit a name is meant. The account is
-    masked: the list is a choice between people, not a directory of numbers."""
-    lines = [f"{i}. *{r.display_name}* - {r.bank_name} ••••{r.account_number[-4:]}"
-             for i, r in enumerate(rows[:5], 1)]
-    first = rows[0]
-    example = f"send {amount:,.0f} to {first.name.title()} {first.bank_name.split()[0]}"
-    return ("I found more than one person by that name:\n\n" + "\n".join(lines)
-            + f"\n\nSay the full name and the bank, for example *{example}*.")
+def _ask_own_account(user, msisdn: str, amount, bank: str) -> bool:
+    """"send 1k to my opay" from someone who has never paid it: ask for the one
+    thing missing, instead of answering with their Zitch account details."""
+    if amount is None or not bank:
+        return False
+    if _blocked_from_spending(user, msisdn):
+        return True
+    _new_flow(user, msisdn, "transfer", "account",
+              {"amount": str(amount), "bank_query": bank, "pin_attempts": 0})
+    reply(msisdn, f"You haven't sent to your {bank} account from here before. What is its "
+                  "10-digit account number? Next time you can just say \"my "
+                  f"{bank.split()[0]}\".")
+    return True
+
+
+def _ask_which_recipient(user, msisdn: str, amount, rows, lead: str = "") -> None:
+    """Ask which of several accounts is meant, and remember the question.
+
+    It used to end "Say the full name and the bank" and keep nothing, so "Opay"
+    in reply was read as a new message about nothing. The reply is now the answer:
+    a tap, a number, the bank, the name or the last digits. Accounts are masked:
+    this is a choice between people, not a directory of numbers.
+    """
+    _new_flow(user, msisdn, "transfer", RECIPIENT_STATE,
+              {"amount": None if amount is None else str(amount),
+               "ids": [r.pk for r in rows], "pin_attempts": 0})
+    what = f"send {_money(Decimal(str(amount)))} to" if amount is not None else "pay"
+    reply_list(msisdn, f"{lead}Which account should I {what}?",
+               [(str(i), f"{r.bank_name[:13].strip()} ••{r.account_number[-4:]}",
+                 r.display_name[:72])
+                for i, r in enumerate(rows, 1)], button_label="Accounts")
+
+
+def _answer_which_recipient(pa: PendingAction, user, msisdn: str, text: str) -> None:
+    from .people import narrow_recipients
+
+    if re.search(r"\d{10,}", text) or _SEND_TO_NAME.match(text.strip()) \
+            or _SEND_NAME_AMOUNT.match(text.strip()):
+        _clear_actions(msisdn)          # a whole new instruction
+        return handle_inbound(msisdn, text)
+    order = {pk: i for i, pk in enumerate(pa.payload.get("ids") or [])}
+    rows = sorted(user.beneficiaries.filter(pk__in=order), key=lambda r: order[r.pk])
+    left = narrow_recipients(rows, text)
+    raw = pa.payload.get("amount")
+    amount = Decimal(raw) if raw else None
+    # The words the customer gave the payment ("for rent") belong to the message
+    # that opened it, so they are carried to the transfer it becomes.
+    token = _ai_narration.set(pa.payload.get("narration") or "")
+    try:
+        if len(left) == 1:
+            _pay_recipient(user, msisdn, amount, left[0])
+            return None
+        if left and len(left) < len(rows):
+            return _ask_which_recipient(user, msisdn, amount, left)
+    finally:
+        _ai_narration.reset(token)
+    return _reroute_or_reprompt(
+        pa, msisdn, text, "Tap an account above, or reply with its number or bank "
+                          "(e.g. 1 or OPay). Or \"cancel\".")
 
 
 #: "get queen danjuma account", "what is Ada's account number", "send me Tunde
@@ -2894,8 +3032,8 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
             from common.http import parse_amount as parse_money
 
             amount = parse_money(amt) if amt not in (None, "", 0) else None
-            if amount is not None and amount > 0 and _pay_named(
-                    user, msisdn, amount, str(p.get("beneficiary_ref"))):
+            if (amount is None or amount > 0) and _pay_named(
+                    user, msisdn, amount, str(p.get("beneficiary_ref")), bank):
                 return True
         _start_transfer(user, msisdn)  # partial details -> guided flow
         return True
@@ -3171,7 +3309,7 @@ def authorise_flow_execution(pa: PendingAction, user) -> str:
     if (getattr(settings, "WHATSAPP_PROCESS_INLINE", False)
             and getattr(settings, "WHATSAPP_FLOW_INLINE", True)):
         return run_flow_execution(pa, user)
-    from .jobs import drain_in_background, enqueue_flow_execution
+    from .jobs import dispatch_flow_execution, drain_in_background, enqueue_flow_execution
     proof = (getattr(pa, "_unlock_proof", None) or pa.payload
              if pa.action_type == "unlock" else {})
 
@@ -3228,7 +3366,9 @@ def authorise_flow_execution(pa: PendingAction, user) -> str:
     # test runner, where the suite drives the queue itself and a second thread
     # would only race it.
     if not getattr(settings, "TESTING", False):
-        db_transaction.on_commit(drain_in_background)
+        # On its own thread when one is free: behind a busy drain the payment
+        # waited for the worker's next look, on the clock the customer watches.
+        db_transaction.on_commit(lambda: dispatch_flow_execution(pa.pk) or drain_in_background())
     # Unlock is an authentication result, not a money movement. There is no
     # transaction row for _await_settlement to find, so sending it through the
     # payment-status fallback mislabeled every successful unlock as "Pending".

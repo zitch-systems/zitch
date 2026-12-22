@@ -39,7 +39,7 @@ class WorkerDatabaseRestartTests(SimpleTestCase):
         def register(signum, handler):
             handlers[signum] = handler
 
-        def process(_batch):
+        def process(_batch, **_kw):
             outcome = outcomes[len(calls)]
             calls.append(outcome)
             if len(calls) == len(outcomes):

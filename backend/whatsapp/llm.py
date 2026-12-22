@@ -17,6 +17,7 @@ platform is willing to do — only how well it understands a sentence.
 import base64
 import hashlib
 import logging
+import threading
 
 from django.conf import settings
 
@@ -338,16 +339,41 @@ def _log_usage(cfg: dict, resp) -> None:
              n("cache_creation_input_tokens"), n("output_tokens"))
 
 
-def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict | None:
+_clients: dict = {}
+_clients_lock = threading.Lock()
+
+
+def _anthropic_client(cfg: dict):
+    """One client per (key, endpoint, timeout), kept for the life of the process.
+
+    A client owns its connection pool. Building one per message meant every
+    message the assistant read opened a new TLS connection before it could ask
+    anything. Keyed by a digest, so a changed key or endpoint gets its own client
+    at once and the key is not held as a dictionary key; the old one is dropped.
+    """
     import anthropic
 
-    # Bound the call: this runs INSIDE the synchronous Meta webhook, so an
-    # unbounded client (SDK default ~10 min with retries) would stall the handler
-    # and trigger Meta retries → webhook disablement. Fail fast.
+    from common import http_pool
+
     kwargs = {"api_key": cfg["api_key"], "timeout": cfg["timeout"], "max_retries": 0}
     if cfg["base_url"]:
         kwargs["base_url"] = cfg["base_url"]
-    client = anthropic.Anthropic(**kwargs)
+    if http_pool._UNDER_TEST_RUNNER:
+        return anthropic.Anthropic(**kwargs)    # the class the suite patches
+    ident = hashlib.sha256(repr(sorted(kwargs.items())).encode()).hexdigest()
+    with _clients_lock:
+        client = _clients.get(ident)
+        if client is None:
+            client = anthropic.Anthropic(**kwargs)
+            _clients.clear()
+            _clients[ident] = client
+        return client
+
+
+def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict | None:
+    # Bounded (timeout, no retries): the reply waits on this call, and past the
+    # timeout the deterministic router answers instead.
+    client = _anthropic_client(cfg)
     opts = _anthropic_options(cfg["model"], max_tokens=512)
     if opts["forced_tool"]:
         tool_choice = {"type": "any"}
@@ -637,13 +663,8 @@ def describe_image(data: bytes, mime: str, cfg: dict | None = None) -> str:
     media_type = mime if mime.startswith("image/") else "image/jpeg"
     try:
         if cfg["wire"] == "anthropic":
-            import anthropic
-
-            kwargs = {"api_key": cfg["api_key"], "timeout": cfg["timeout"], "max_retries": 0}
-            if cfg["base_url"]:
-                kwargs["base_url"] = cfg["base_url"]
             opts = _anthropic_options(cfg["model"], max_tokens=300)
-            resp = anthropic.Anthropic(**kwargs).messages.create(
+            resp = _anthropic_client(cfg).messages.create(
                 model=cfg["model"], max_tokens=opts["max_tokens"], **opts["extra"],
                 messages=[{"role": "user", "content": [
                     {"type": "image",

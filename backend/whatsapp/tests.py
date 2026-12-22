@@ -177,7 +177,7 @@ class WhatsAppWorkerAlertSweepTests(TestCase):
         def register(signum, handler):
             handlers[signum] = handler
 
-        def drain_once(_batch):
+        def drain_once(_batch, **_kw):
             handlers[signal.SIGTERM](signal.SIGTERM, None)
             return 1, 0
 
@@ -1989,9 +1989,7 @@ class WhatsAppWebDrainTests(TestCase):
     def test_a_reply_arrives_with_no_worker_running(self):
         """The production path, with the worker service absent — which is how it
         behaves when it was never created, crashed at boot, or was OOM-killed."""
-        from whatsapp.jobs import _drain_worker
-
-        # Run the drain body synchronously so the test observes its effect rather
+        # Run the thread's body synchronously so the test observes its effect rather
         # than racing a daemon thread; the threading wrapper is covered below.
         with patch("whatsapp.jobs.threading.Thread") as thread:
             response = self._inbound()
@@ -1999,13 +1997,14 @@ class WhatsAppWebDrainTests(TestCase):
         thread.assert_called_once()
         self.assertTrue(thread.call_args.kwargs["daemon"])
 
-        # _drain_worker normally runs in its own thread, where close_all() only
+        # The body normally runs in its own thread, where close_all() only
         # reaps that thread's connection. Calling it synchronously here would
         # close TestCase's outer PostgreSQL transaction and poison this test and
         # every following test in the class. Cleanup itself is asserted by the
         # dedicated failure-path test below; keep this test focused on draining.
         with patch("django.db.connections.close_all") as close_all:
-            _drain_worker(5)
+            started = thread.call_args.kwargs
+            started["target"](*started["args"])
         close_all.assert_called_once()
         row = WaMessageLog.objects.get(wa_message_id="drain-1")
         self.assertIsNotNone(row.processed_at)
