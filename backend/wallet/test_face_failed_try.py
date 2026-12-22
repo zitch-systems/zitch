@@ -5,6 +5,7 @@ posted a failure. That first failure closed the customer's session, so a pass on
 the same link afterwards would have matched nothing and been thrown away. The
 customer was told nothing in the chat, and our log held no reason.
 """
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -128,6 +129,12 @@ class SameLinkTests(FailedTryTestCase):
         self.result(PASSED, browser=True)
         self.assertFalse(self.user.bvn_verified)
 
+    def test_a_long_message_does_not_hold_the_service(self):
+        """Anyone can post here, by naming the page's own address as the origin. One
+        60 KB word in the message kept every other request waiting for six seconds."""
+        started = time.process_time()
+        self.result({**FAILED, "message": "x" * 60_000}, browser=True)
+        self.assertLess(time.process_time() - started, 2)
 
     def test_the_same_pass_posted_twice_does_not_reopen_an_older_failed_link(self):
         """A result can arrive twice. The second post of a pass must not find the

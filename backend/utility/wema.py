@@ -1516,9 +1516,14 @@ def _account_lookup_miss(results):
 
 
 def _safe_bank_text(text: str) -> str:
-    """The bank's refusal wording for a log line, with digits and addresses masked."""
-    text = re.sub(r"\S+@\S+", "[email]", str(text or ""))
-    return re.sub(r"\d", "#", text).strip()[:120] or "-"
+    """The bank's refusal wording for a log line, with digits and addresses masked.
+
+    Word by word, because the face page's result can come from anyone: the pattern
+    this used for addresses started again at every letter, and one 64 KB word held
+    the whole service for seven seconds."""
+    words = _LOG_UNSAFE.sub(" ", str(text or "")).split()
+    text = " ".join("[email]" if "@" in word else word for word in words)
+    return re.sub(r"\d", "#", text)[:120].strip() or "-"
 
 
 def _phone_form(phone: str) -> str:

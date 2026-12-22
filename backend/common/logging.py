@@ -6,8 +6,13 @@ import re
 # Restrict the local part to email characters.  A broad ``[^\s@]*`` can start at
 # the ``e`` in ``email=ada@example.com`` and accidentally retain the label's first
 # character instead of the address's first character.
+#
+# This reads every line the server logs, so it has to read each character once. The
+# look-behind and the possessive ``*+`` do that: without them a match was tried from
+# every letter of "a.a.a.a...", and one 20,000-character field in a log line held
+# the whole service for five seconds.
 _EMAIL = re.compile(
-    r"(?i)\b([a-z0-9._%+-])[a-z0-9._%+-]*@([a-z0-9.-]+\.[a-z]{2,})\b"
+    r"(?i)(?<![a-z0-9._%+-])([a-z0-9._%+-])[a-z0-9._%+-]*+@([a-z0-9.-]+\.[a-z]{2,})\b"
 )
 _NG_PHONE = re.compile(r"(?<!\d)(?:\+?234|0)[789]\d{9}(?!\d)")
 _LABELLED_SECRET = re.compile(
