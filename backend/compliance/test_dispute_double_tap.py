@@ -8,6 +8,7 @@ from django.test import Client, TestCase
 from compliance.models import Dispute
 from wallet.services import debit
 from wallet.tests import make_user
+from whatsapp.models import AuditLog
 
 
 class DisputeDoubleTapTests(TestCase):
@@ -43,3 +44,9 @@ class DisputeDoubleTapTests(TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["dispute_id"], first_tap[1].pk)
         self.assertEqual(Dispute.objects.count(), 1)
+
+    def test_a_withdrawal_is_audited_as_the_customers_own(self):
+        _, body = self.open()
+        self.assertEqual(self.post("/api/disputes/withdraw/", dispute_id=body["dispute_id"])[0], 200)
+        row = AuditLog.objects.get(action="dispute.withdrawn")
+        self.assertEqual((row.actor_type, row.actor_id), ("user", str(self.user.pk)))

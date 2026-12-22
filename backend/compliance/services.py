@@ -568,13 +568,14 @@ def resolve_dispute(dispute, *, status, actor=None, resolution=""):
     dispute.resolved = timezone.now()
     dispute.resolved_by = actor
     dispute.save(update_fields=["status", "resolution", "resolved", "resolved_by"])
+    by_customer = actor is not None and getattr(actor, "pk", None) == dispute.user_id
     record_audit(f"dispute.{status}", actor=actor, target=dispute.reference,
+                 actor_type="user" if by_customer else "admin",
                  after={"dispute": dispute.pk, "resolution": dispute.resolution,
                         "on_time": dispute.resolved <= dispute.due})
     # The chat promised "you'll get an update here" when the problem was
     # reported. A customer withdrawing their own claim needs no message.
-    if not (status == Dispute.WITHDRAWN and actor is not None
-            and getattr(actor, "pk", None) == dispute.user_id):
+    if not (status == Dispute.WITHDRAWN and by_customer):
         from wallet.notices import queue_dispute_resolved
 
         queue_dispute_resolved(dispute)
