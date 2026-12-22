@@ -1825,6 +1825,12 @@ def wema_provisioned_wallets():
             .exclude(bank_name__icontains=DEMO_ACCOUNT_MARKER))
 
 
+def _reversal_lookback_start():
+    """How far back a returned credit is matched to a payout without an exact index."""
+    days = int(getattr(settings, "WEMA_REVERSAL_LOOKBACK_DAYS", 30) or 30)
+    return timezone.now() - timedelta(days=days)
+
+
 def self_payout_references(user) -> list[str]:
     """Recent references of this user's outbound bank-transfer payouts.
 
@@ -1841,11 +1847,9 @@ def self_payout_references(user) -> list[str]:
     a bounded, indexed exact lookup for reference-shaped values in a row when the
     recent set misses, so a late reversal remains safe without loading all payout
     references for every account."""
-    days = int(getattr(settings, "WEMA_REVERSAL_LOOKBACK_DAYS", 30) or 30)
-    since = timezone.now() - timedelta(days=days)
     payouts = (Transaction.objects
                .filter(BANK_PAYOUT_META_FILTER, user=user,
-                       direction=Transaction.OUT, created__gte=since)
+                       direction=Transaction.OUT, created__gte=_reversal_lookback_start())
                .only("reference", "meta"))
     return [txn.reference for txn in payouts
             if txn.reference and is_bank_payout(txn)]
@@ -1978,7 +1982,18 @@ def _historical_reversal_reference(user, tx: dict) -> str | None:
     for payout in payouts:
         if payout.reference and is_bank_payout(payout):
             return payout.reference
-    return None
+    # The bank also gives each transfer a reference of its own. It is kept on the
+    # payout, and the bank has indexed some transfers under it alone (see
+    # wema.confirm_transfer_status). A return naming only that one was credited as
+    # a new deposit while the failed transfer was refunded as well. Labels glued to
+    # it ("REV-<reference>") are split off. No index covers this key, so the search
+    # keeps to the reversal lookback.
+    parts = {part for name in candidates for part in re.split(r"[-_]", name) if len(part) >= 10}
+    payout = (Transaction.objects
+              .filter(user=user, direction=Transaction.OUT, created__gte=_reversal_lookback_start(),
+                      meta__wema_transfer__platform_reference__in=[*candidates, *parts])
+              .only("reference").first())
+    return payout.reference if payout is not None else None
 
 
 def _own_bank_debit_purchase_reference(user, tx: dict) -> str | None:
