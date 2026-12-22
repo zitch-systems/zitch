@@ -29,6 +29,10 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
             # The message that opened this already gave the account and named the
             # bank ("Transfer to access 1668720613 centrac enterprise"); only the
             # amount was missing. Carry on from there instead of asking again.
+            known = Bank.objects.filter(code=pa.payload.get("bank_slug") or "",
+                                        active=True).first()
+            if known is not None:
+                return _resolve_and_confirm(pa, user, msisdn, known)
             return _offer_bank(pa, user, msisdn, _bank_resolution(
                 pa.payload.get("bank_query") or "", acct,
                 whole_answer=bool(pa.payload.get("bank_is_name"))))
@@ -1097,19 +1101,22 @@ def _pay_named(user, msisdn: str, amount, who: str, bank: str = "") -> bool:
     return True
 
 
-def _bank_name_today(row) -> str:
-    """The name a saved recipient's bank is listed under now.
+def _bank_on_file(row):
+    """The bank a known account is at, as it is listed now: the one its row names, else
+    the one with its code, else the institution its name says. None when none of those
+    is exactly one active bank.
 
-    Rows keep the name they were saved with. A bank since renamed or listed twice
-    ("Amucha Microfinance Bank", now Nombank MFB) is found by its code, then by
-    the institution its name says, instead of asking the customer which bank."""
+    Rows keep the name they were saved with, and a bank may have been renamed or listed
+    twice since ("Amucha Microfinance Bank", now Nombank MFB). Read as a customer's
+    words instead, the name can mean another bank too: the rail lists FCMB and FCMB
+    Microfinance Bank, and the account number then chose."""
     active = Bank.objects.filter(active=True)
-    if active.filter(name__iexact=row.bank_name).exists():
-        return row.bank_name
-    same = list(active.filter(bank_code=row.bank_code)[:2]) if row.bank_code else []
-    if not same:
-        same = [b for b in active if bank_resolver.same_name(b.name, row.bank_name)]
-    return same[0].name if len(same) == 1 else row.bank_name
+    for kept in ({"name__iexact": row.bank_name}, {"bank_code": row.bank_code}):
+        found = list(active.filter(**kept)[:2]) if all(kept.values()) else []
+        if len(found) == 1:
+            return found[0]
+    same = [b for b in active if bank_resolver.same_name(b.name, row.bank_name)]
+    return same[0] if len(same) == 1 else None
 
 
 def _pay_recipient(user, msisdn: str, amount, row) -> bool:
@@ -1119,16 +1126,18 @@ def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     The confirm card shows the holder's name, so it is the only message sent,
     unless the customer calls them something else: the card says "JOHN DOE", and
     only this line ties that to "mum"."""
-    bank = _bank_name_today(row)
+    bank = _bank_on_file(row)
+    where = bank.name if bank else row.bank_name
     if amount is None:
         return _ask_transfer_amount(
-            user, msisdn, row.account_number, bank, bank_is_name=True,
+            user, msisdn, row.account_number, where, bank_is_name=True, bank=bank,
             question=f"How much would you like to send to *{row.display_name}* "
-                     f"({bank})? (e.g. 5000 or 5k)")
+                     f"({where})? (e.g. 5000 or 5k)")
     if row.nickname:
-        reply(msisdn, f"Paying *{row.display_name}* - {bank} {row.account_number}.")
-    return _begin_bank_transfer(user, msisdn, amount, row.account_number, bank,
-                                bank_is_name=True)
+        reply(msisdn, f"Paying *{row.display_name}* - {where} {row.account_number}.")
+    return _begin_bank_transfer(user, msisdn, amount, row.account_number, where,
+                                bank_is_name=True,
+                                resolution=bank and bank_resolver.Resolution(bank=bank))
 
 
 def _ask_own_account(user, msisdn: str, amount, bank: str) -> bool:
@@ -1390,19 +1399,21 @@ def _amount_answer(text: str):
 
 
 def _ask_transfer_amount(user, msisdn: str, acct: str, bank_query: str,
-                         *, bank_is_name: bool = False, question: str | None = None) -> bool:
+                         *, bank_is_name: bool = False, question: str | None = None,
+                         bank=None) -> bool:
     """Open a transfer that knows its account (and maybe its bank), at the amount.
 
     The bank is resolved again once the amount arrives, from the same words, so
     nothing here has to be right yet - but naming it in the question shows the
-    customer what was understood.
+    customer what was understood. `bank` is one already known for certain.
     """
     if _blocked_from_spending(user, msisdn):
         return True
     res = _bank_resolution(bank_query, acct, whole_answer=bank_is_name)
     _new_flow(user, msisdn, "transfer", "amount",
               {"account": acct, "bank_query": str(bank_query or "")[:300],
-               "bank_is_name": bool(bank_is_name), "pin_attempts": 0})
+               "bank_is_name": bool(bank_is_name),
+               "bank_slug": bank.code if bank else "", "pin_attempts": 0})
     where = f"{res.bank.name} {acct}" if res.bank is not None else acct
     reply(msisdn, question or f"How much would you like to send to {where}? (e.g. 5000 or 5k)")
     return True

@@ -107,6 +107,30 @@ class RecipientMemoryTests(TestCase):
             self.assertIn("haven't paid them at OPay", self.last_reply())
         self.enquiry.assert_not_called()
 
+    def test_a_known_account_is_paid_at_the_bank_it_was_paid_at(self):
+        # The rail lists FCMB and its microfinance arm, whose names read the same.
+        # The bank of someone already paid was read back from its name, so this
+        # money went to the microfinance bank, or the customer was asked which.
+        for code, name, bank_code in (("fcmb", "FCMB", "000003"),
+                                      ("nip090409", "FCMB MICROFINANCE BANK", "090409"),
+                                      ("flutterwave", "Flutterwave MFB (Orokam)", "090567")):
+            Bank.objects.create(code=code, name=name, bank_code=bank_code, active=True)
+        for i, (person, account, bank, code, at) in enumerate((
+                ("NGOZI EZE", "3319328210", "FCMB", "000003", "000003"),
+                ("MUSA BELLO", "3012345678", "FCMB", "000003", "000003"),
+                ("IFE ALABI", "3319328211", "FCMB MICROFINANCE BANK", "090409", "090409"),
+                ("BOLA AINA", "3319328212", "FCMB", "214", "000003"),            # code since corrected
+                ("UCHE NNA", "3319328213", "OROKAM MFB", "090567", "090567"))):  # bank since renamed
+            self.paid(account, bank, code, name=person)
+            for amount in ("2k", ""):
+                with self.subTest(person=person, amount=amount):
+                    router._clear_actions(MSISDN)
+                    router._pay_named(self.user, MSISDN, router.parse_amount(amount), person)
+                    if not amount:
+                        self.inbound("2k", f"amount{i}")
+                    self.assertPaying(account, "2000")
+                    self.assertEqual(self.armed().payload["bank_code"], at)
+
     # --- asking, and hearing the answer ------------------------------------ #
     def test_one_account_under_two_bank_spellings_is_listed_once(self):
         self.history()
