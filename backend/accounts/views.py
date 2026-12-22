@@ -1334,6 +1334,12 @@ def _email_change_reauth(request, user, data):
 EMAIL_LOCKED_MESSAGE = "Your email is verified, so it can't be changed."
 NAME_LOCKED_MESSAGE = ("Your name is verified with your bank, so it can't be changed here. "
                        "Contact Zitch Support to correct it.")
+# The operator consoles email the second sign-in code to this address
+# (admin_api.views._email_code_error). The app asks only for the password before
+# changing it, and the password is what that code exists to back up: moved from
+# here, an operator's codes would go to whoever had learned their password.
+OPERATOR_EMAIL_MESSAGE = ("This is a staff account. Its sign-in codes go to its email address, "
+                          "so a super admin has to change it.")
 
 
 def _name_is_verified(user) -> bool:
@@ -1410,6 +1416,8 @@ def update_info(request):
                 # Keep the proven phone/username and recovery access intact.
                 return fail("To change your phone number, contact Zitch Support so we can verify the replacement safely.",
                             status=403, code="phone_change_unavailable")
+            if changing_email and _is_operator(user):
+                return fail(OPERATOR_EMAIL_MESSAGE, status=403, code="operator_email_locked")
             if changing_email and user.email_verified:
                 # Fixed once verified (review, 17 Nov 2026).
                 return fail(EMAIL_LOCKED_MESSAGE, status=403, code="email_locked")
@@ -1739,6 +1747,8 @@ def email_verify_start(request):
             if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
                 return fail("That email is already on another account")
         target = new_email or (user.email or "").strip().lower()
+        if target != (user.email or "").strip().lower() and _is_operator(user):
+            return fail(OPERATOR_EMAIL_MESSAGE, status=403, code="operator_email_locked")
         if not target:
             return fail("No email address on this account — include one in the request")
         if _otp_on_cooldown(user.phone, OTP.EMAIL):

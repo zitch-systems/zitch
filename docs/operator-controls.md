@@ -69,6 +69,10 @@ Because the emailed code counts, turning the flag on does not lock out an operat
 has not set up an authenticator. An operator in these roles with no email address on
 their account cannot sign in until a super admin adds one.
 
+The code goes to the address on the account, so only a super admin changes that address
+(Django admin, Users). The customer app refuses to change it for a staff account: it asks
+only for the password, which is the factor the emailed code backs up.
+
 An operator who has enrolled is always challenged regardless of the flag.
 
 ---
