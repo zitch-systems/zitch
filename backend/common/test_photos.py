@@ -3,6 +3,7 @@
 The web service is one process with 512 MB. A 518 KB icon file sent to the QR
 scanner page took 646 MB, because opening an .ico decodes the picture inside it.
 """
+import base64
 import io
 import re
 import struct
@@ -21,6 +22,7 @@ from PIL import Image, UnidentifiedImageError
 from common import photos
 from common.photos import PhotosBusy, PhotoTooLarge, open_photo
 from utility.qr import decode_image
+from wallet import selfie
 from wallet.tests import make_user
 from whatsapp import llm, scan_views
 from whatsapp.models import ScanSession
@@ -36,6 +38,20 @@ def saved(picture, fmt, **options) -> bytes:
 
 def plain(width, height):
     return Image.new("RGB", (width, height), (200, 30, 30))
+
+
+def segment(marker, body) -> bytes:
+    return bytes([0xFF, marker]) + struct.pack(">H", len(body) + 2) + body
+
+
+def many_passes(passes, width=4000, height=3992) -> bytes:
+    """A progressive JPEG that draws nothing, over and over: 10 bytes a pass."""
+    no_codes = b"\x01" + b"\0" * 15 + b"\0"
+    return (b"\xff\xd8" + segment(0xDB, b"\0" + b"\x01" * 64)
+            + segment(0xC2, struct.pack(">BHHB", 8, height, width, 1) + b"\x01\x11\0")
+            + segment(0xC4, b"\0" + no_codes) + segment(0xC4, b"\x10" + no_codes)
+            + segment(0xDA, b"\x01\x01\0\0\0\x0d")
+            + segment(0xDA, b"\x01\x01\0\0\0\xdc") * passes + b"\xff\xd9")
 
 
 class OpenPhotoTests(SimpleTestCase):
@@ -72,6 +88,54 @@ class OpenPhotoTests(SimpleTestCase):
         data[16:33] = header + struct.pack(">I", zlib.crc32(b"IHDR" + header))
         with self.assertRaises(PhotoTooLarge), open_photo(bytes(data)):
             pass
+
+    def test_a_picture_drawn_over_and_over_is_refused_before_it_is_read(self):
+        # 100 KB of this held a thread for 24 seconds, and the scan page takes 3 MB.
+        with open_photo(many_passes(20)) as photo:
+            photo.load()
+        slow = many_passes(3000)
+        self.assertLess(len(slow), 31_000)
+        with mock.patch("PIL.ImageFile.ImageFile.load", side_effect=AssertionError("read")):
+            with self.assertRaises(PhotoTooLarge), open_photo(slow, max_camera_pixels=50_000_000):
+                pass
+            self.assertIsNone(decode_image(slow))
+            with self.assertRaises(llm.ImageTooLarge):
+                llm.fit_image(slow, "image/jpeg")
+            self.assertEqual(selfie.assess(base64.b64encode(slow).decode()).code, "selfie_too_large")
+
+    def test_thousands_of_exif_blocks_are_refused(self):
+        # Pillow joins them one at a time while it opens the file: 3 MB took 4 seconds.
+        photo = saved(plain(40, 30), "JPEG")
+        block = segment(0xE1, b"Exif\0\0MM\0*\0\0\0\x08\0\0\0\0\0\0")
+        for blocks, opens in ((2, True), (200, False)):
+            data = photo[:2] + block * blocks + photo[2:]
+            with self.subTest(blocks=blocks):
+                if opens:
+                    with open_photo(data) as opened:
+                        self.assertEqual(opened.size, (40, 30))
+                else:
+                    with self.assertRaises(PhotoTooLarge), open_photo(data):
+                        pass
+
+    def test_a_postscript_file_is_never_run(self):
+        # Pillow opens one by giving it to Ghostscript, where that is installed.
+        page = (b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n%%EndComments\n"
+                b"(anything the sender likes) pop\nshowpage\n%%EOF\n")
+        with mock.patch("PIL.EpsImagePlugin.Ghostscript", side_effect=OSError("run")) as run:
+            self.assertIsNone(decode_image(page))
+            llm.fit_image(page, "image/jpeg")
+            self.assertEqual(selfie.assess(base64.b64encode(page * 200).decode()).code, "selfie_unreadable")
+        run.assert_not_called()
+
+    def test_every_kind_a_customer_sends_still_opens(self):
+        code = qrcode.make("0123456789").convert("RGB").resize((2400, 2400))
+        for fmt, options in (("JPEG", {}), ("JPEG", {"progressive": True}), ("PNG", {}), ("GIF", {}),
+                             ("WEBP", {"method": 0}), ("MPO", {"save_all": True, "append_images": [code]})):
+            with self.subTest(fmt=fmt, **options):
+                data = saved(code, fmt, **options)
+                self.assertEqual(decode_image(data), "0123456789")
+                shrunk, mime = llm.fit_image(data, "image/" + fmt.lower())
+                self.assertEqual((max(Image.open(io.BytesIO(shrunk)).size), mime), (1568, "image/jpeg"))
 
     def test_one_photo_is_open_at_a_time(self):
         small, seen = saved(plain(8, 8), "PNG"), []
