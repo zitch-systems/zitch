@@ -326,7 +326,7 @@ def _submit_bill_amount(pa, data: dict) -> dict:
             "again.", status="failed")
     pa.payload["pin_attempts"] = 0
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    F.put_on_pad(pa, fields)
     pa.payload["flow_screen"] = F.PIN_CHAIN   # routed into, so never the root
     _touch(pa, state=F.FLOW_PIN_STATE, payload=pa.payload)
     return F._pin_screen(fields, screen=F.PIN_CHAIN)

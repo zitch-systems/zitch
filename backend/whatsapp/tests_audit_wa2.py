@@ -92,11 +92,15 @@ class SendMoneyResubmitFromPinTests(_SendBase):
         with patch("transfers.services.payout_send",
                    return_value={"success": True, "status": "success"}), \
              patch("whatsapp.router.reply"), patch("whatsapp.router.reply_receipt"):
+            # Asked once more, with what the PIN will now pay on the page: see
+            # OnePadTwoPaymentsTests.
+            again = _exchange(sign_flow_token(pa), {"pin": "1234"})
+            self.assertEqual((again["screen"], again["data"]["amount"]),
+                             (flows.PIN_RETRY, "₦4,000.00"))
             _exchange(sign_flow_token(pa), {"pin": "1234"})
         txn = Transaction.objects.filter(user=self.user, idempotency_key=f"wa-{pa.pk}").first()
         self.assertIsNotNone(txn)
         self.assertEqual(txn.amount, Decimal("4000"))
-
 
     def test_the_app_never_approves_a_payment_it_did_not_show(self):
         """The approve link names the action, and the form can change what the action
@@ -135,6 +139,93 @@ class SendMoneyResubmitFromPinTests(_SendBase):
                           app("preview", link)["summary"])
             self.assertTrue(app("execute", link, transaction_pin="1234")["success"])
         self.assertEqual(paid.call_args.args[4:], ("0987654321", "MALLORY OBI"))
+
+
+@override_settings(WHATSAPP_FLOW={"RESULT_SCREEN": True, "MENU_FORM": True,
+                                  "VTU_ONE_SCREEN": True, "TRANSFER_FORM_V2": True})
+class OnePadTwoPaymentsTests(_SendBase):
+    """A card opened on two phones linked to one WhatsApp is one session, and a PIN page
+    sends back a PIN and nothing about what it was showing. The customer is typing theirs
+    under Ada's name; the other phone fills in the form again, or picks another item off
+    the same menu card, for somebody else."""
+
+    HOLDERS = {"0123456789": "ADA EZE", "0987654321": "MALLORY OBI"}
+
+    def setUp(self):
+        super().setUp()
+        for target in ("utility.providers.payout_resolve_account",
+                       "whatsapp.router.payout_resolve_account"):
+            patcher = patch(target, side_effect=lambda account, _bank, **_kw: {
+                "success": True, "name": self.HOLDERS[account]})
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch("transfers.services.payout_send",
+                        return_value={"success": True, "status": "success"})
+        self.paid = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fill(self, token, account, amount):
+        pad = _exchange(token, {"amount": amount, "account_number": account, "bank": "GTBank",
+                                "narration": ""})
+        self.assertEqual(pad["screen"], flows.PIN_CHAIN)
+        self.assertIn(self.HOLDERS[account], pad["data"]["recipient"])
+
+    def check(self, token, swap):
+        self.fill(token, "0123456789", "1000")
+        swap()
+        shown = _exchange(token, {"pin": "1234"})
+        self.paid.assert_not_called()                       # nobody saw Mallory and agreed
+        self.assertEqual(shown["screen"], flows.PIN_RETRY)
+        self.assertIn("MALLORY OBI", shown["data"]["recipient"])
+        self.assertEqual(shown["data"]["amount"], "₦15,000.00")
+        _exchange(token, {"pin": "1234"})                   # having seen it, the PIN is for it
+        self.assertEqual(self.paid.call_args.args[4:], ("0987654321", "MALLORY OBI"))
+
+    def test_the_form_filled_in_again_behind_the_pad(self):
+        pa, _ = self.open()
+        token = sign_flow_token(pa)
+        self.check(token, lambda: self.fill(token, "0987654321", "15000"))
+
+    def test_another_payment_started_from_the_same_menu_card(self):
+        _, flow = self.say("menu")
+        token = flow.call_args.args[1]
+
+        def again():
+            _exchange(token, {"item": "2"})
+            self.fill(token, "0987654321", "15000")
+
+        _exchange(token, {"item": "2"})
+        self.check(token, again)
+
+    def test_the_same_payment_opened_again_asks_for_the_pin_once(self):
+        pa, _ = self.open()
+        token = sign_flow_token(pa)
+        self.fill(token, "0123456789", "1000")
+        self.fill(token, "0123456789", "1000")
+        _exchange(token, {"pin": "1234"})
+        self.assertEqual(self.paid.call_args.args[4:], ("0123456789", "ADA EZE"))
+
+    def test_a_change_while_the_pin_is_being_checked(self):
+        """The check takes a third of a second, and what was paid was whatever the
+        payment had become by the end of it."""
+        pa, _ = self.open()
+        token = sign_flow_token(pa)
+        self.fill(token, "0123456789", "1000")
+        pa.refresh_from_db()
+
+        def slow_check(_user, _pin):
+            self.fill(token, "0987654321", "15000")
+            return True, "", ""
+
+        with patch("whatsapp.views.evaluate_transaction_pin", side_effect=slow_check):
+            res = self.client.post(
+                "/api/whatsapp/approve/execute/", content_type="application/json",
+                data=json.dumps({"access_token": AccessToken.issue(self.user).key,
+                                 "token": flows.sign_approve_token(pa),
+                                 "transaction_pin": "1234"})).json()
+        self.paid.assert_not_called()
+        self.assertEqual(res["outcome"], "failed")
+        self.assertIn("was changed while you were confirming it", res["message"])
 
 
 @override_settings(WHATSAPP_FLOW=VTU_ON)

@@ -3433,6 +3433,15 @@ _UNLINKED_CHANNEL = ("This WhatsApp number is no longer connected to your Zitch 
                      "so nothing was sent and you were not charged.")
 
 
+_EDITED = ("This payment was changed while you were confirming it, so nothing was sent. "
+           "Check it in the chat, then confirm it again.")
+
+
+def _edited_since(live: PendingAction, pa: PendingAction) -> bool:
+    """Whether the form changed this payment while the PIN for it was being checked."""
+    return live.state != EXECUTING_STATE and _flow_summary(live) != _flow_summary(pa)
+
+
 def authorise_flow_execution(pa: PendingAction, user) -> str:
     """The PIN just passed. Get the money OFF Meta's clock.
 
@@ -3475,6 +3484,8 @@ def authorise_flow_execution(pa: PendingAction, user) -> str:
         if live is None or (live.expired and live.state != EXECUTING_STATE):
             return Outcome("This request expired or was cancelled. Start again in the chat.",
                            OUTCOME_FAILED)
+        if _edited_since(live, pa):
+            return Outcome(_EDITED, OUTCOME_FAILED)
         current = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
         if current is None or not current.is_active:
             return Outcome("Your Zitch account is currently suspended. Please contact support.",
@@ -3711,6 +3722,8 @@ def run_flow_execution(pa: PendingAction, user) -> str:
             return Outcome("This request expired or was cancelled. Start again in the chat.",
                            OUTCOME_FAILED)
 
+        if _edited_since(live, pa):
+            return Outcome(_EDITED, OUTCOME_FAILED)
         live_user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
         if live_user is None or not live_user.is_active:
             live.delete()

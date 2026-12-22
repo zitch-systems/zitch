@@ -1414,6 +1414,61 @@ def _remember_form(pa) -> None:
     pa.payload[_FORM_BEHIND_PIN] = {"state": pa.state, "screen": _flow_screen(pa, "")}
 
 
+#: How long a PIN page left open can still matter. Its payment is gone well before.
+_PAD_TTL = 600
+
+
+def _pad_key(pa) -> str:
+    """One Flow session: every PIN page opened from a menu card, or from the
+    action's own card, sends its PIN back on the same token."""
+    return f"wa_pad:{pa.payload.get('menu_session') or f'{pa.pk}:{pa.created.timestamp()}'}"
+
+
+def _pad_says(fields) -> str:
+    fields = fields if isinstance(fields, dict) else {}
+    said = "\n".join(str(fields.get(key) or "") for key in ("amount", "recipient", "details"))
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def put_on_pad(pa, fields: dict) -> None:
+    """`fields` are about to be shown on a PIN page of this session."""
+    from django.core.cache import cache
+
+    pa.payload["flow_fields"] = fields
+    try:
+        key, says = _pad_key(pa), _pad_says(fields)
+        if not cache.add(key, says, _PAD_TTL) and cache.get(key) != says:
+            cache.set(key, "changed", _PAD_TTL)
+    except Exception:  # noqa: BLE001 - never lose a payment page to the cache
+        log.warning("wa_pad_not_recorded pa=%s", pa.pk, exc_info=True)
+
+
+def _typed_under_another(pa) -> bool:
+    """Whether the right PIN just given may have been typed on a page showing some
+    other payment. True once per change; the caller shows this one and asks again.
+
+    A PIN page sends back the PIN and nothing about what it was showing, and one
+    card opened on two phones linked to the same WhatsApp is one session. While the
+    customer typed theirs under "ADA EZE", the other phone could fill in the form
+    again, or pick another item off the same menu card, and the PIN paid that.
+    Someone who corrects their own form is asked once more too: from here the two
+    look the same. A PIN page that sent back what it showed would tell them apart,
+    but that needs the Flow published again.
+    """
+    from django.core.cache import cache
+
+    try:
+        key, says = _pad_key(pa), _pad_says(_pa_screen_fields(pa))
+        if cache.get(key) in (None, says):
+            cache.delete(key)
+            return False
+        cache.set(key, says, _PAD_TTL)
+        return True
+    except Exception:  # noqa: BLE001
+        log.warning("wa_pad_not_checked pa=%s", pa.pk, exc_info=True)
+        return False
+
+
 def _return_to_form(pa) -> bool:
     """Put `pa` back on the form recorded by _remember_form, so the ordinary
     dispatch below re-runs every check on what was resubmitted and re-arms the
@@ -1464,7 +1519,7 @@ def _open_pin_screen(pa) -> dict:
             status="failed")
 
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    put_on_pad(pa, fields)
     pa.payload["flow_screen"] = PIN_SCREEN
     pa.save(update_fields=["payload"])
     return _pin_screen(fields, screen=PIN_SCREEN)
@@ -2521,6 +2576,13 @@ def _submit_pin(token: str, data: dict) -> dict:
         pa.save(update_fields=["payload"])
         return _pin_screen(summary, error=message, screen=PIN_RETRY)
 
+    if _typed_under_another(pa):
+        pa.payload["flow_screen"] = PIN_RETRY
+        pa.save(update_fields=["payload"])
+        return _pin_screen(summary, screen=PIN_RETRY,
+                           error="Another payment was opened on this card too. Check this is "
+                                 "the right one, then enter your PIN again.")
+
     try:
         # Hands off to the queue in production and runs in-process in dev/test -
         # either way this returns fast enough for Meta's 10-second data-exchange
@@ -2780,7 +2842,7 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
     # gains the balance and the narration on this path too - an inline dict would
     # ship a response missing properties the published screen declares.
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    put_on_pad(pa, fields)
     _remember_form(pa)
     pa.payload["flow_screen"] = PIN_CHAIN   # routed into, so never the root
     _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)
@@ -2981,7 +3043,7 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
                        "name_checked": name_check_stamp(account, bank.bank_code),
                        "narration": clean_narration(data.get("narration"))})
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    put_on_pad(pa, fields)
     _remember_form(pa)
     # The form routes to PIN_CHAIN, not PIN_SCREEN - see the PIN_CHAIN comment.
     pa.payload["flow_screen"] = PIN_CHAIN
