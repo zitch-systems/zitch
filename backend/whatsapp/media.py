@@ -200,12 +200,14 @@ def payment_request(described: str) -> tuple:
     confirm card and the PIN. A line with too little to act on leaves the
     description to be read as before.
     """
-    listed = _listed_accounts(described or "")
+    listed, unread = _listed_accounts(described or "")
     if listed:
         described = _ACCOUNT_LINE.sub("", described).strip()
+    # Two accounts shown and one of them unreadable is still a choice.
+    ask = len(listed) > 1 or bool(listed and unread)
     match = _PAYMENT_LINE.search(described or "")
     if not match:
-        if len(listed) > 1:
+        if ask:
             return _several(listed, ""), described
         return "", described
     rest = (described[:match.start()] + described[match.end():]).strip()
@@ -243,7 +245,7 @@ def payment_request(described: str) -> tuple:
         # come back as its first one, and the chat sent to that one even after
         # the customer named the other bank (Cardtonic, 19 Dec 2026). Every
         # account it shows is kept, and the customer picks.
-        if len(listed) > 1:
+        if ask:
             return _several(listed, amount), rest
         if len(account) != 10 and len(listed) == 1:
             account, bank = listed[0][0], listed[0][1]
@@ -254,9 +256,15 @@ def payment_request(described: str) -> tuple:
     return "", rest or described
 
 
-def _listed_accounts(described: str) -> list:
-    """[(account, bank, name)] from the reader's ACCOUNT lines, each account once."""
-    found, seen = [], set()
+def _listed_accounts(described: str) -> tuple:
+    """([(account, bank, name)], unread) from the reader's ACCOUNT lines: each
+    account once, and how many lines held a number that is no account.
+
+    The same number at two banks is two accounts: OPay and PalmPay both use the
+    phone number, and are often shown with its leading 0."""
+    from transfers.bank_resolver import _name_key
+
+    found, seen, unread = [], [], 0
     for line in _ACCOUNT_LINE.findall(described):
         fields = {}
         for key, value in _FIELD.findall(line):
@@ -264,11 +272,18 @@ def _listed_accounts(described: str) -> list:
             if value.lower() not in _EMPTY:
                 fields[key.lower()] = value
         account = _digits(fields.get("account", ""))
-        if len(account) != 10 or account in seen:
+        if re.fullmatch(r"0[789][01]\d{8}", account):
+            account = account[1:]
+        if len(account) != 10:
+            unread += bool(account)
             continue
-        seen.add(account)
+        bank = _name_key(fields.get("bank", ""))
+        if any(account == other and (not bank or not known or bank == known)
+               for other, known in seen):
+            continue
+        seen.append((account, bank))
         found.append((account, _plain(fields.get("bank", "")), _plain(fields.get("name", ""))))
-    return found
+    return found, unread
 
 
 def _plain(value: str) -> str:

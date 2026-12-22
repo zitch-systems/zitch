@@ -82,6 +82,24 @@ class AlreadyVerifiedTests(TestCase):
                 self.user, "12", "Allen Avenue", "Lagos", "Ikeja")
         self.assertEqual(state, "not_confirmed")
 
+    def test_a_refused_resend_leaves_the_corrected_address_free_to_go(self):
+        """An unanswered send left the request marked as waiting; a refusal of the
+        next one kept that mark, and it blocked the corrected address for days."""
+        long_ago = timezone.now() - timedelta(days=9)
+        User.objects.filter(pk=self.user.pk).update(
+            address_verification_pending=True, address_verification_requested_at=long_ago,
+            tier3_review="pending", tier3_review_at=long_ago)
+        with patch("utility.wema.upgrade_tier3",
+                   return_value={"success": False, "message": "Address mismatch"}):
+            send_tier3_address(self.user, "12", "Allen Avenue", "Lagos", "Ikeja")
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.address_verification_pending)
+        with patch("utility.wema.upgrade_tier3", return_value={"success": True}) as bank:
+            _sent, state, _address = send_tier3_address(
+                self.user, "14", "Allen Avenue", "Lagos", "Ikeja")
+        bank.assert_called_once()
+        self.assertEqual(state, "processing")
+
 
 class ShownLimitTests(TestCase):
     def test_tier_2_with_a_bank_account_shows_the_updated_daily_limit(self):

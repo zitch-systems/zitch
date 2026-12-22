@@ -145,15 +145,18 @@ def _bank_resolution(text: str, acct: str, *, whole_answer: bool = False):
                                  whole_answer=whole_answer)
 
 
-def listed_accounts(text: str):
+def listed_accounts(text: str, reply_text: str = ""):
     """The accounts a picture showed, carried in a message (media._several).
 
     (message, [(account, bank, name)]): the message with the chosen account in
     place of the list once the customer has said which one - by its number, its
     place in the list, or its bank - else "" with the list to ask from. A
-    message without a list comes back as it is, with [].
+    message without a list comes back as it is, with []. `reply_text` is the
+    customer's latest answer, which `text` ends with: a place in the list is read
+    from it alone, so "2" still counts after an answer that named no account.
     """
     from .media import LISTED_ACCOUNTS, LISTED_LEAD
+    from .people import list_position
 
     found = LISTED_ACCOUNTS.search(text or "")
     if not found:
@@ -165,22 +168,36 @@ def listed_accounts(text: str):
             listed.append((m[1], m[2].strip(), (m[3] or "").strip()))
     if not listed:
         return re.sub(r"\s+", " ", LISTED_ACCOUNTS.sub(" ", text)).strip(), []
-    said = text[:found.start()] + " " + text[found.end():]
-    said = " ".join(re.sub(re.escape(LISTED_LEAD), " ", said, flags=re.I).split())
-    after = text[found.end():].strip().rstrip(".")
+    def without_lead(words):
+        return " ".join(re.sub(re.escape(LISTED_LEAD), " ", words, flags=re.I).split())
 
-    def chosen(picks):
+    before = without_lead(text[:found.start()])
+    after = text[found.end():].strip()
+    said = f"{before} {after}".strip()
+
+    def chosen(picks, words):
         if len(picks) != 1:
             return None
         account, bank, _name = picks[0]
-        return " ".join(p for p in (said, account, bank) if p)
+        return " ".join(p for p in (words, account, bank) if p)
 
-    if re.fullmatch(r"\d", after) and 1 <= int(after) <= len(listed):
-        return chosen([listed[int(after) - 1]]), listed
-    digits = set(re.findall(r"\d{10}", re.sub(r"[ -]", "", said)))
-    by_number = [row for row in listed if row[0] in digits]
+    # "2" answers "which one?" and nothing else: kept in the message, it was read
+    # as the amount.
+    latest = " ".join((reply_text or after).split())
+    place = list_position(latest, len(listed))
+    if place is not None:
+        earlier = after[:-len(latest)] if after.endswith(latest) else ""
+        return chosen([listed[place]], f"{before} {earlier}".strip()), listed
+    # A number is matched as it was typed: joined up, "5000 0123456789" is one
+    # long number that holds a different ten digits.
+    typed = {re.sub(r"\D", "", n): n
+             for n in re.findall(r"(?<!\d)\d(?:[ -]?\d){9}(?!\d)", said)}
+    by_number = [row for row in listed if row[0] in typed]
     if by_number:
-        return chosen(by_number), listed
+        words = said
+        for row in by_number:
+            words = words.replace(typed[row[0]], " ")
+        return chosen(by_number, " ".join(words.split())), listed
     # Every bank the words name, not only the strongest: "palmpay or nombank"
     # names two, and is not a choice.
     banks = list(Bank.objects.filter(active=True))
@@ -199,7 +216,7 @@ def listed_accounts(text: str):
         return bool(pks & named) or bool(
             set(bank_resolver._core(bank_resolver.tokens(bank_name))) & words)
 
-    return chosen([row for row in listed if meant(row[1])]), listed
+    return chosen([row for row in listed if meant(row[1])], said), listed
 
 
 def _ask_which_listed(user, msisdn: str, text: str, listed: list, *, rounds: int = 0) -> None:
@@ -207,8 +224,12 @@ def _ask_which_listed(user, msisdn: str, text: str, listed: list, *, rounds: int
     lines = "\n".join(
         f"{i}. {bank or 'Bank not shown'} {account}" + (f" ({name})" if name else "")
         for i, (account, bank, name) in enumerate(listed, start=1))
-    question = (f"The picture shows {len(listed)} accounts:\n{lines}\n"
-                "Which one should I send to? Reply with its number or its bank.")
+    if len(listed) == 1:
+        question = (f"I could read only one of the accounts in the picture:\n{lines}\n"
+                    "Reply 1 to send to it, or send the account number and bank you want.")
+    else:
+        question = (f"The picture shows {len(listed)} accounts:\n{lines}\n"
+                    "Which one should I send to? Reply with its number or its bank.")
     if rounds >= _MAX_FOLLOW_UPS:
         return reply(msisdn, "I still can't tell which account you mean. Send the account "
                              "number and bank, e.g. 0123456789 GTBank 5000.\n\n" + menu_text())
@@ -1052,6 +1073,21 @@ def _pay_named(user, msisdn: str, amount, who: str, bank: str = "") -> bool:
     return True
 
 
+def _bank_name_today(row) -> str:
+    """The name a saved recipient's bank is listed under now.
+
+    Rows keep the name they were saved with. A bank since renamed or listed twice
+    ("Amucha Microfinance Bank", now Nombank MFB) is found by its code, then by
+    the institution its name says, instead of asking the customer which bank."""
+    active = Bank.objects.filter(active=True)
+    if active.filter(name__iexact=row.bank_name).exists():
+        return row.bank_name
+    same = list(active.filter(bank_code=row.bank_code)[:2]) if row.bank_code else []
+    if not same:
+        same = [b for b in active if bank_resolver.same_name(b.name, row.bank_name)]
+    return same[0].name if len(same) == 1 else row.bank_name
+
+
 def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     """The transfer to one known account. The bank still names the account holder
     and the customer still confirms with PIN or fingerprint.
@@ -1059,14 +1095,15 @@ def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     The confirm card shows the holder's name, so it is the only message sent,
     unless the customer calls them something else: the card says "JOHN DOE", and
     only this line ties that to "mum"."""
+    bank = _bank_name_today(row)
     if amount is None:
         return _ask_transfer_amount(
-            user, msisdn, row.account_number, row.bank_name, bank_is_name=True,
+            user, msisdn, row.account_number, bank, bank_is_name=True,
             question=f"How much would you like to send to *{row.display_name}* "
-                     f"({row.bank_name})? (e.g. 5000 or 5k)")
+                     f"({bank})? (e.g. 5000 or 5k)")
     if row.nickname:
-        reply(msisdn, f"Paying *{row.display_name}* - {row.bank_name} {row.account_number}.")
-    return _begin_bank_transfer(user, msisdn, amount, row.account_number, row.bank_name,
+        reply(msisdn, f"Paying *{row.display_name}* - {bank} {row.account_number}.")
+    return _begin_bank_transfer(user, msisdn, amount, row.account_number, bank,
                                 bank_is_name=True)
 
 

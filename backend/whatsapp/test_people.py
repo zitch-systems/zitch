@@ -15,7 +15,7 @@ from transfers.models import Bank, Beneficiary
 from wallet.models import Transaction
 
 from . import router
-from .people import name_score
+from .people import find_recipients, name_score, narrow_recipients
 from . import tests as base
 from .tests import MSISDN, make_user
 from .models import WhatsAppLink
@@ -169,3 +169,73 @@ class PeopleByNameTests(TestCase):
 class PinTipTests(SimpleTestCase):
     def test_the_tip_says_how_to_pin(self):
         self.assertIn("Pin", router.PIN_TIP)
+
+
+class WhichBankAndWhichRowTests(TestCase):
+    """The bank or the place in the list is part of the instruction."""
+
+    def setUp(self):
+        self.user, _ = make_user()
+        for code, name, bank_code in (
+                ("opay", "OPay", "100004"), ("firstbank", "First Bank", "011"),
+                ("gtb", "GTBank", "058"), ("kuda", "Kuda MFB", "090267"),
+                ("access", "Access Bank", "044"), ("aella", "Aella MFB", "090614")):
+            Bank.objects.create(code=code, name=name, bank_code=bank_code, active=True)
+
+    def paid(self, bank, code, number="0123456789", name="ADA OBI", **kw):
+        return Beneficiary.objects.create(
+            user=self.user, name=name, bank_name=bank, bank_code=code,
+            account_number=number, **kw)
+
+    def test_a_banks_long_name_is_that_bank(self):
+        self.paid("GTBank", "058")
+        kuda = self.paid("Kuda MFB", "090267", "2012345678")
+        for said in ("Kuda Microfinance Bank", "Kuda", "kuda mfb"):
+            found = find_recipients(self.user, "ada", said)
+            self.assertEqual((found.rows, found.other_banks), ([kuda], False), said)
+
+    def test_a_bank_we_cannot_place_is_asked_about_never_ignored(self):
+        self.paid("GTBank", "058")
+        for said in ("Grooming MFB", "Aella", "First Bank Nigeria", "Access Microfinance Bank",
+                     "Kuda Microfinance Bank"):
+            found = find_recipients(self.user, "ada", said)
+            self.assertTrue(found.other_banks, said)
+            self.assertTrue(found.bank, said)
+
+    def test_an_unlisted_bank_still_matches_its_own_saved_row(self):
+        self.paid("GTBank", "058")
+        row = self.paid("Grooming Microfinance Bank", "090195", "1112223334")
+        found = find_recipients(self.user, "ada", "Grooming MFB")
+        self.assertEqual((found.rows, found.other_banks), ([row], False))
+
+    def test_words_that_name_no_bank_are_not_one(self):
+        row = self.paid("GTBank", "058")
+        found = find_recipients(self.user, "ada", "bank")
+        self.assertEqual((found.rows, found.other_banks), ([row], False))
+
+    def test_an_ordinal_is_a_place_in_the_list(self):
+        rows = [self.paid("OPay", "100004", "8012345678"), self.paid("First Bank", "011", "3012345678"),
+                self.paid("GTBank", "058")]
+        for said, place in (("the first one", 0), ("first one", 0), ("second", 1),
+                            ("the second one", 1), ("2nd", 1), ("the last one", 2), ("3", 2)):
+            self.assertEqual(narrow_recipients(rows, said), [rows[place]], said)
+        self.assertEqual(narrow_recipients(rows, "first bank"), [rows[1]])
+        # "First" alone could be either, so it is not chosen between.
+        self.assertEqual(narrow_recipients(rows, "first"), rows[:2])
+        self.assertEqual(narrow_recipients(rows, "9"), [])
+
+    def test_my_and_a_person_is_the_person(self):
+        mum = self.paid("GTBank", "058", nickname="Mum", saved=True)
+        self.assertEqual(find_recipients(self.user, "my mum").rows, [mum])
+        self.assertEqual(find_recipients(self.user, "my ada").rows, [mum])
+        self.assertEqual(find_recipients(self.user, "my landlord").rows, [])
+
+    def test_a_retired_bank_row_is_paid_at_the_bank_it_became(self):
+        Bank.objects.create(code="nombank", name="NOMBANK MFB", bank_code="090645", active=True)
+        Bank.objects.create(code="fsdhx", name="FSDH MERCHANT BANK LIMIT", bank_code="400001", active=True)
+        old = self.paid("Amucha Microfinance Bank", "090645")
+        self.assertEqual(router._bank_name_today(old), "NOMBANK MFB")
+        old = self.paid("FSDH Merchant Bank", "601", "1112223334")
+        self.assertEqual(router._bank_name_today(old), "FSDH MERCHANT BANK LIMIT")
+        same = self.paid("GTBank", "058", "9998887776")
+        self.assertEqual(router._bank_name_today(same), "GTBank")

@@ -196,11 +196,13 @@ class Command(BaseCommand):
         # logo, popularity) stay authoritative here.
         bk = restored = 0
         for code, name, color, bank_code, logo, popular in BANKS:
-            bank, created = Bank.objects.update_or_create(
-                code=code,
-                defaults={"name": name, "color": color,
-                          "logo": logo, "popular": popular, "active": True},
-            )
+            # A popular bank is always offered. Any other one stays off once it
+            # is retired (admin, or wema_banks_sync --retire, which never takes
+            # a popular one): every deploy used to bring it back.
+            shown = {"name": name, "color": color, "logo": logo, "popular": popular}
+            if popular:
+                shown["active"] = True
+            bank, created = _seed(Bank, {"code": code}, shown, {"active": True})
             if (created or not bank.bank_code) and bank.bank_code != bank_code:
                 bank.bank_code = bank_code
                 bank.save(update_fields=["bank_code"])

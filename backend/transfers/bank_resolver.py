@@ -48,6 +48,7 @@ GENERIC = frozenset({
     "mfb", "mfbank", "microfinance", "micro", "finance", "financial", "psb", "payment",
     "payments", "service", "services", "digital", "company", "co", "of", "for", "and",
     "the", "merchant", "mortgage", "mfi", "group", "holdings", "holding",
+    "limit",            # the rail cuts "LIMITED" short: "FSDH MERCHANT BANK LIMIT"
 })
 
 #: Words that mark the word before them as a bank's name: "aella mfb", "first bank".
@@ -261,6 +262,12 @@ def _identity(name: str) -> tuple:
     return frozenset(_core(words)), _kind(words)
 
 
+def same_name(a: str, b: str) -> bool:
+    """Whether two bank names say the same institution: "Kuda MFB" and "Kuda
+    Microfinance Bank" do, "Parallex Bank" and "Parallex MFB" do not."""
+    return bool(_name_key(a)) and _identity(a) == _identity(b)
+
+
 _CANONICAL_KEYS = {slug: {_identity(n) for n in names if _name_key(n)}
                    for slug, names in CANONICAL_NAMES.items()}
 
@@ -454,6 +461,15 @@ def _curated(bank) -> bool:
 
 
 _IDENTITY_SLUG = {identity: slug for slug, ids in _CANONICAL_KEYS.items() for identity in ids}
+
+
+def same_institution(name: str, bank) -> bool:
+    """Whether `name` can be `bank`: the same kind of institution as its row
+    says, or one of the names we know that bank by."""
+    slug = _IDENTITY_SLUG.get(_identity(name))
+    if slug and slug in (bank.code, _IDENTITY_SLUG.get(_identity(bank.name))):
+        return True
+    return _kind(tokens(name)) == _kind(tokens(bank.name))
 
 
 def _dedupe(banks: list) -> list:

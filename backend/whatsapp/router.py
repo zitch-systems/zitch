@@ -2026,7 +2026,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     low = text.lower()
     # A picture that showed several accounts: the one the customer named, or
     # ask which. Never the first one by default.
-    picked, listed = listed_accounts(whole)
+    picked, listed = listed_accounts(whole, text if earlier else "")
     if listed and not picked:
         return _ask_which_listed(user, msisdn, whole, listed,
                                  rounds=int((earlier or {}).get("rounds") or 0))

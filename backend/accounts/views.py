@@ -3257,7 +3257,10 @@ def send_tier3_address(user, house, street, state, lga):
         log.info("kyc_tier3_already_verified user=%s account=%s", user.pk, wallet.account_number)
         outcome = grant_tier3_once_bank_shows_it(user, wallet)
         return True, ("ready" if outcome in ("verified", "already_verified") else "processing"), user.address
-    User.objects.filter(pk=user.pk).update(tier3_review="rejected", tier3_review_at=now)
+    # Nothing is with the bank any more. Left set by an earlier send that was never
+    # answered, the flag blocked the corrected address for five days.
+    User.objects.filter(pk=user.pk).update(
+        address_verification_pending=False, tier3_review="rejected", tier3_review_at=now)
     # The bank's own reason, readable. mask_pii kept only the first four and last
     # two characters ("Cust***ed"), which hid why every attempt failed (5 Dec
     # 2026). It is the bank's status text, not an identifier: only runs of
