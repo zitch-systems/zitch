@@ -12,8 +12,8 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction as db_transaction
-from django.test import Client, TestCase
+from django.db import IntegrityError, connections, transaction as db_transaction
+from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
 from accounts.models import AccessToken
@@ -632,6 +632,89 @@ class IdempotencyTests(TestCase):
         with self.assertRaises(DuplicateTransaction):
             debit(self.user, Decimal("100"), "X", idempotency_key="k-raw-1")
         self.assertEqual(self.bal(), Decimal("19900"))  # the second debit rolled back
+
+    def overlapping_copies(self, amount, step="payout_resolve_account",
+                           works={"success": True, "name": "JOHN DOE", "mock": True}, **answers):
+        """Send one transfer twice with one key: the second copy runs from start to
+        end while the first is still at ``step``, so both got past the replay
+        check. ``first`` and ``second`` are what that step answers each of them."""
+        from transfers.models import Bank
+
+        Bank.objects.create(code="gtb", name="GTBank", bank_code="058", color="#E32119")
+        body = {"access_token": self.token, "account_number": "0123456789", "bank": "gtb",
+                "name": "John Doe", "amount": amount, "transaction_pin": "1234",
+                "idempotency_key": "k-overlap"}
+        second = []
+
+        def at_step(*_args, **_kwargs):
+            if second:
+                return answers.get("second", works)
+            second.append(None)
+            second[0] = self.post("/api/transfers/send/", body)
+            return answers.get("first", works)
+
+        with patch(f"transfers.views.{step}", side_effect=at_step):
+            first = self.post("/api/transfers/send/", body)
+        self.transfers_made = Transaction.objects.filter(
+            user=self.user, service__startswith="Transfer to").count()
+        return first, second[0]
+
+    def assert_told_it_was_paid(self, copies):
+        """A refusal makes the app drop its retry key, so the customer's next try
+        would pay a second time for a transfer that went through."""
+        (_, first), (_, second) = copies
+        self.assertTrue(second["success"], second)
+        self.assertEqual((first.get("success"), first.get("duplicate"), first.get("reference")),
+                         (True, True, second["reference"]), first)
+        self.assertEqual(self.transfers_made, 1)
+
+    def test_an_overlapping_retry_is_not_told_the_balance_is_short(self):
+        self.assert_told_it_was_paid(self.overlapping_copies("15000"))
+
+    def test_an_overlapping_retry_is_not_told_the_limit_is_reached(self):
+        credit(self.user, Decimal("70000"), "Seed")
+        self.assert_told_it_was_paid(self.overlapping_copies("30000"))
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class RetryDuringSettlementTests(TransactionTestCase):
+    """PostgreSQL: a retry must not wait for the first request while holding the
+    wallet and user rows. Settling the first needs the user row to commit, so the
+    two deadlocked and one of them answered 500."""
+
+    def test_the_retry_is_a_duplicate_and_the_settlement_commits(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from wallet.services import DuplicateTransaction, settle_or_refund
+
+        user, _ = make_user("08010000009", "overlap@zitch.test", balance="5000")
+        txn = debit(user, Decimal("1000"), "Transfer to ADA", idempotency_key="k-lock")
+        settling, answered = Event(), Event()
+
+        def settle():
+            try:
+                with db_transaction.atomic():
+                    outcome = settle_or_refund(txn, {"success": True, "status": "SUCCESS"})
+                    settling.set()
+                    answered.wait(3)
+                return outcome
+            finally:
+                connections.close_all()
+
+        def retry():
+            settling.wait(5)
+            try:
+                debit(user, Decimal("1000"), "Transfer to ADA", idempotency_key="k-lock")
+            except DuplicateTransaction:
+                return "duplicate"
+            finally:
+                answered.set()
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.submit(settle), pool.submit(retry)
+            self.assertEqual((first.result(20), second.result(20)), ("success", "duplicate"))
 
 
 class ReservedFundingTests(TestCase):

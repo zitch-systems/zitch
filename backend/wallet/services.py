@@ -363,6 +363,12 @@ def debit(user, amount, service: str, meta: dict | None = None, reference: str |
     """
     amount = Decimal(str(amount))
     wallet = Wallet.objects.select_for_update().get(user=user)
+    if existing_for_key(user, idempotency_key) is not None:
+        # A retry that overlapped its first request. The first is already off the
+        # balance and in today's total, so the checks below would refuse a payment
+        # that went through. Answered here, it also never waits on the first row
+        # while holding this lock.
+        raise DuplicateTransaction(idempotency_key)
     bill_source = None
     if enforce_limits:
         if is_biller_service(service):
