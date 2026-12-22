@@ -1,0 +1,46 @@
+"""How long an answer takes must not say whether, or in what state, an account is.
+
+The words of these answers were made identical on purpose. The work behind them
+was not.
+"""
+import json
+import threading
+from unittest.mock import patch
+
+from django.contrib.auth.hashers import get_hasher
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
+
+from accounts.models import User
+
+CUSTOMER, FROZEN, STRANGER = "08031112222", "08032223333", "08033334444"
+
+
+class AnswerTimeTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = Client()
+        for phone in (CUSTOMER, FROZEN):
+            user = User.objects.create(username=phone, phone=phone, phone_verified=True,
+                                       is_active=phone != FROZEN)
+            user.set_password("Correct#pass1")
+            user.save()
+
+    def post(self, path, body):
+        return self.client.post(path, data=json.dumps(body), content_type="application/json")
+
+    def test_a_frozen_account_costs_as_much_hashing_as_any_other(self):
+        """Sign-in hashes the password even for a number nobody has. A frozen
+        account skipped it, so one guess showed that the account is frozen."""
+        hasher = type(get_hasher())
+        cost = {}
+        for phone in (STRANGER, CUSTOMER, FROZEN):
+            with patch.object(hasher, "encode", autospec=True, side_effect=hasher.encode) as encode:
+                response = self.post("/api/sigin/", {"email_or_phone": phone, "password": "Wrong#pass1"})
+            self.assertEqual((response.status_code, response.json()["message"]), (401, "Incorrect details"))
+            cost[phone] = encode.call_count
+        self.assertEqual(cost, {STRANGER: 1, CUSTOMER: 1, FROZEN: 1})
+
+    def test_a_frozen_account_is_still_refused_with_the_right_password(self):
+        response = self.post("/api/sigin/", {"email_or_phone": FROZEN, "password": "Correct#pass1"})
+        self.assertEqual((response.status_code, response.json()["message"]), (401, "Incorrect details"))

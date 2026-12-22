@@ -499,7 +499,9 @@ def signin(request):
         return fail("Too many failed attempts. Please wait before trying again.", status=429)
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
-    if user is None or not user.is_active or not user.check_password(password):
+    # The password before the account's state, for the same reason: a frozen
+    # account that skipped the hashing answered at once, which said it is frozen.
+    if user is None or not user.check_password(password) or not user.is_active:
         # Security event: surfaces credential-stuffing / targeted brute force in
         # the logs (the per-IP rate limiter caps it; this makes it observable).
         for bucket in {ident} | account_idents:
