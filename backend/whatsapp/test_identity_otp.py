@@ -516,6 +516,19 @@ class PinResetOtpTests(TestCase):
         self.assertIn("PIN reset code", sent["screen_data"]["label"])
         self.assertNotIn(code, str(sent))                    # code never in the flow send
 
+    def test_wrong_codes_sent_together_each_cost_an_attempt(self):
+        # Each request reads the action, spends a third of a second checking the code,
+        # then wrote back the count it had read: a burst of guesses cost one attempt.
+        from whatsapp.flows import _submit_pin_reset_code
+
+        pa, code, _ = self._reset()
+        wrong = "000000" if code != "000000" else "111111"
+        together = [PendingAction.objects.get(pk=pa.pk) for _ in range(2)]
+        for request in together:
+            _submit_pin_reset_code(request, self.user, wrong)
+        pa.refresh_from_db()
+        self.assertEqual(pa.payload["pin_reset_otp_attempts"], 2)
+
     def test_only_the_code_reaches_the_pin_pair_and_the_reset_completes(self):
         from whatsapp.flows import CODE_RETRY, PIN_CHAIN, PIN_CONFIRM, SUCCESS_SCREEN
 

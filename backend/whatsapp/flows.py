@@ -2994,7 +2994,7 @@ def _submit_pin_reset_code(pa, user, code: str) -> dict:
     from django.contrib.auth.hashers import check_password
     from django.utils import timezone
 
-    from .router import _clear_actions, _touch
+    from .router import PHONE_CODE_ATTEMPTS, _clear_actions, _touch, count_code_attempt
 
     digits = "".join(ch for ch in str(code) if ch.isdigit())
     if len(digits) != 6:
@@ -3003,15 +3003,15 @@ def _submit_pin_reset_code(pa, user, code: str) -> dict:
     if exp and timezone.now() > timezone.datetime.fromisoformat(exp):
         _clear_actions(pa.msisdn)
         return _success_screen("That code expired. Reply *reset pin* in the chat to start again.")
-    if not check_password(digits, pa.payload.get("pin_reset_otp_hash", "")):
-        attempts = int(pa.payload.get("pin_reset_otp_attempts") or 0) + 1
-        pa.payload["pin_reset_otp_attempts"] = attempts
-        pa.save(update_fields=["payload"])
-        if attempts >= 3:
+    attempts = count_code_attempt(pa, "pin_reset_otp_attempts")
+    if (attempts > PHONE_CODE_ATTEMPTS
+            or not check_password(digits, pa.payload.get("pin_reset_otp_hash", ""))):
+        if attempts >= PHONE_CODE_ATTEMPTS:
             _clear_actions(pa.msisdn)
             return _success_screen("That's 3 incorrect codes - the PIN reset was cancelled. "
                                    "Reply *reset pin* in the chat to start again.")
-        return _pin_reset_code_screen(pa, error=f"That code isn't right. {3 - attempts} attempt(s) left.")
+        return _pin_reset_code_screen(
+            pa, error=f"That code isn't right. {PHONE_CODE_ATTEMPTS - attempts} attempt(s) left.")
     # Possession proven: the create/confirm pair arrives on the SAME session's
     # next page.
     for key in ("pin_reset_otp_hash", "pin_reset_otp_exp", "pin_reset_otp_attempts"):

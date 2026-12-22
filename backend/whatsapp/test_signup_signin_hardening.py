@@ -80,6 +80,16 @@ class SignupCodeCapTests(TestCase):
             self.sign_up(f"0807777002{index}")
         self.assertEqual(self.sms.call_count, 3)
 
+    def test_guesses_sent_together_do_not_share_an_attempt(self):
+        self.sign_up("08077770009")
+        code = self.sms.call_args[0][1].split("Zitch: ")[1][:6]
+        wrong = "000000" if code != "000000" else "111111"
+        together = [WaOnboarding.objects.get(msisdn=MSISDN) for _ in range(4)]
+        said = [router.check_onboarding_phone_code(request, guess)[0]
+                for request, guess in zip(together, (wrong, wrong, wrong, code))]
+        self.assertEqual(said, ["retry", "retry", "locked", "locked"])
+        self.assertFalse(WaOnboarding.objects.get(msisdn=MSISDN).payload.get("phone_verified_flow"))
+
     def test_the_identity_steps_phone_code_stops_for_the_day_too(self):
         user = User.objects.create(username=LOCAL, phone=LOCAL, first_name="Ngozi")
         WhatsAppLink.objects.create(user=user, wa_msisdn=MSISDN, status=WhatsAppLink.ACTIVE)

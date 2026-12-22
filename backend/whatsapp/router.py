@@ -2887,6 +2887,27 @@ def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
     return True
 
 
+#: Tries at one SMS code before it is done with.
+PHONE_CODE_ATTEMPTS = 3
+
+
+def count_code_attempt(row, key: str) -> int:
+    """Count one try at a code on the stored row, before the code is checked, and
+    return how many that makes.
+
+    Submissions overlap: a double tap, a retry from Meta, one card open on two
+    devices. Each read the count, spent a third of a second checking its code, then
+    wrote back one more than it had read, so a burst of guesses cost one attempt."""
+    with db_transaction.atomic():
+        live = type(row).objects.select_for_update().filter(pk=row.pk).first()
+        if live is None:
+            return PHONE_CODE_ATTEMPTS + 1      # ended by the one before it
+        live.payload[key] = int(live.payload.get(key) or 0) + 1
+        live.save(update_fields=["payload"])
+    row.payload[key] = live.payload[key]
+    return row.payload[key]
+
+
 def check_onboarding_phone_code(ob: WaOnboarding, code: str):
     """("ok", "") verified, ("retry", why) try again, or ("locked", why) for
     10 minutes after 3 wrong codes. The sign-up is never ended here: the phone
@@ -2900,16 +2921,14 @@ def check_onboarding_phone_code(ob: WaOnboarding, code: str):
     if not ob.payload.get("phone_code_hash") or (
             exp and timezone.now() > timezone.datetime.fromisoformat(exp)):
         return "retry", "That code expired. Tap Resend code for a new one."
-    if not check_password(digits, ob.payload["phone_code_hash"]):
-        attempts = int(ob.payload.get("phone_code_attempts") or 0) + 1
-        ob.payload["phone_code_attempts"] = attempts
-        if attempts >= 3:
+    attempts = count_code_attempt(ob, "phone_code_attempts")
+    if attempts > PHONE_CODE_ATTEMPTS or not check_password(digits, ob.payload["phone_code_hash"]):
+        if attempts >= PHONE_CODE_ATTEMPTS:
             ob.payload["phone_code_locked_until"] = (timezone.now() + PHONE_CODE_LOCK).isoformat()
             ob.payload.pop("phone_code_hash", None)
-            ob.save(update_fields=["payload"])
+            type(ob).objects.filter(pk=ob.pk).update(payload=ob.payload)
             return "locked", PHONE_CODE_LOCKED_TEXT
-        ob.save(update_fields=["payload"])
-        return "retry", f"That code isn't right. {3 - attempts} attempt(s) left."
+        return "retry", f"That code isn't right. {PHONE_CODE_ATTEMPTS - attempts} attempt(s) left."
     ob.payload["phone_verified_flow"] = True
     for key in ("phone_code_hash", "phone_code_exp", "phone_code_attempts"):
         ob.payload.pop(key, None)
