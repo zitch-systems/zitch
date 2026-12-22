@@ -487,7 +487,12 @@ def await_payout_settlement(txn, budget_seconds=None) -> None:
     if budget <= 0 or txn is None:
         return
     started = time.monotonic()
-    next_lookup = 1.5
+    # The bank's callback settles the row, usually about three seconds in, and is
+    # seen on the next read. Asking the bank for the status blocks this loop for
+    # as long as the bank takes to answer (1.6 s on 22 Dec 2026), so asking early
+    # only hid a callback that had just arrived and delayed the receipt. It is
+    # the fallback for a callback that is late or lost.
+    next_lookup = min(5.0, budget * 0.6)
     while True:
         txn.refresh_from_db(fields=["transaction_status", "meta"])
         if txn.transaction_status != Transaction.PENDING:
@@ -509,7 +514,7 @@ def await_payout_settlement(txn, budget_seconds=None) -> None:
                     continue
             except Exception:  # noqa: BLE001 - the reconcile job still settles it
                 log.warning("payout_settle_wait_lookup_failed ref=%s", txn.reference)
-        time.sleep(min(0.75, max(0.05, budget - elapsed)))
+        time.sleep(min(0.3, max(0.05, budget - elapsed)))
 
 
 def execute_payout(user, amount: Decimal, account_number: str, bank, name: str,

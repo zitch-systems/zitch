@@ -4,11 +4,13 @@ Mirrors the rest of Zitch: with no WHATSAPP_TOKEN the channel runs in MOCK mode
 (outbound is logged, inbound signatures are accepted) so the whole flow is
 testable without a Meta app. Real Graph API calls kick in once keys are set.
 """
+import contextvars
 import hashlib
 import hmac
 import logging
 import threading
 import time
+from contextlib import contextmanager
 
 import requests
 from django.conf import settings
@@ -168,6 +170,57 @@ def send_text(msisdn: str, text: str) -> dict:
         "text": {"body": text[:4096]},
     }
     return _send_chat(url, payload, headers, msisdn)
+
+
+def show_typing(message_id: str) -> bool:
+    """Mark a customer's message read and show "typing..." while it is answered.
+
+    WhatsApp clears the indicator when the reply arrives, or after 25 seconds.
+    Cosmetic: a short timeout, never retried, and any failure is only logged at
+    debug, because the reply itself does not depend on it."""
+    if not wa_live() or not message_id:
+        return False
+    url = f"{_cfg()['BASE_URL']}/{_cfg()['PHONE_NUMBER_ID']}/messages"
+    try:
+        response = _graph().post(
+            url, headers={"Authorization": f"Bearer {_cfg()['TOKEN']}"}, timeout=(2, 4),
+            json={"messaging_product": "whatsapp", "status": "read",
+                  "message_id": message_id, "typing_indicator": {"type": "text"}})
+        return bool(response.ok)
+    except requests.RequestException as exc:
+        log.debug("wa_typing_not_shown error_type=%s", type(exc).__name__)
+        return False
+
+
+#: The WhatsApp id of the message being answered on this thread, until used.
+_ANSWERING = contextvars.ContextVar("wa_answering", default="")
+
+
+@contextmanager
+def answering(message_id: str):
+    token = _ANSWERING.set(str(message_id or ""))
+    try:
+        yield
+    finally:
+        _ANSWERING.reset(token)
+
+
+def typing_while_waiting() -> None:
+    """Show "typing..." because the next step is a wait: the assistant's model or
+    the bank. At most once per message, and on its own thread so the wait is not
+    made longer.
+
+    Only before a wait. WhatsApp clears the indicator when a reply arrives, so
+    one that lands after a quick reply would stay up for 25 seconds."""
+    message_id = _ANSWERING.get()
+    if not message_id or not wa_live() or not getattr(settings, "WHATSAPP_TYPING_INDICATOR", True):
+        return
+    _ANSWERING.set("")
+    try:
+        threading.Thread(target=show_typing, args=(message_id,), name="wa-typing",
+                         daemon=True).start()
+    except RuntimeError:            # no more threads: the reply matters, this does not
+        log.debug("wa_typing_not_started")
 
 
 def _log_if_rejected(response, msisdn: str) -> dict:

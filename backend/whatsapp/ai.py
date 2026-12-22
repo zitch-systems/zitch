@@ -62,7 +62,12 @@ SYSTEM_PROMPT = (
     "numbers appear as opaque tokens like num_ref_1 — copy a token verbatim into "
     "the matching field. Never invent or guess an account number, "
     "meter number, or smartcard number. If a transfer names a person without an "
-    "account number, set beneficiary_ref and leave account fields null. If "
+    "account number, set beneficiary_ref and leave account_number null. When the "
+    "message also names a bank (\"send 2k to adetayo opay\"), set bank_name to it "
+    "too and keep it out of beneficiary_ref: the backend uses both to find the "
+    "account they paid before. Sending money to the customer's OWN account "
+    "elsewhere (\"send 1k to my opay\", \"transfer 5k to my gtb\") is a transfer "
+    "with beneficiary_ref \"me\" and that bank_name, never account_details. If "
     "airtime/data has no target phone, leave phone null. If the message isn't a "
     "supported action, call clarify — and put the reason in plain words the "
     "customer will read, saying what you need from them. Zitch cannot read the "
@@ -319,7 +324,9 @@ TOOLS = [
                                               "description": "The name of the person to pay "
                                                              "when the message gives a name "
                                                              "and no account number, e.g. "
-                                                             "\"queen danjuma\", \"mum\"."},
+                                                             "\"queen danjuma\", \"mum\"; "
+                                                             "\"me\" for the customer's "
+                                                             "own account at bank_name."},
                           "account_number": {"type": ["string", "null"]},
                           "bank_name": {"type": ["string", "null"],
                                         "description": "The bank the message names, e.g. "

@@ -2826,6 +2826,7 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
     render = render or _transfer_form_screen
     from common.http import MIN_TRANSFER, daily_limit_error, send_limit_error, parse_amount
     from transfers.models import Bank
+    from .router import name_check_stamp
     from utility.providers import payout_resolve_account
 
     from .router import (_clear_actions, _flow_fields, _fresh_wallet_balance, _insufficient,
@@ -2967,6 +2968,7 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
     pa.payload.update({"amount": str(amount), "account": account,
                        "bank_code": bank.bank_code, "bank_name": bank.name,
                        "name": name, "fee": str(fee), "pin_attempts": 0,
+                       "name_checked": name_check_stamp(account, bank.bank_code),
                        "narration": clean_narration(data.get("narration"))})
     fields = _flow_fields(pa)
     pa.payload["flow_fields"] = fields

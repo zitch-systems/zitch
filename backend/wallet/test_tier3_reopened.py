@@ -132,9 +132,9 @@ class CapMessageTests(TestCase):
             tier3_review_at=timezone.now())
         self.user.refresh_from_db()
         msg = bank_spend_error(self.user, Decimal("100001"))
-        self.assertIn("address is verified", msg)
-        self.assertIn("awaiting bank confirmation", msg)
-        self.assertNotIn("checking your address", msg)
+        # Every limit refusal is the same short line (#892, #893); what must not
+        # come back is calling this an address check.
+        self.assertEqual(msg, "Limit exceeded.")
 
 
 class ChatTapTests(TestCase):

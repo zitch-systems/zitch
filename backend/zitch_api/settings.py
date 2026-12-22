@@ -1167,6 +1167,15 @@ PAYOUT_SETTLE_WAIT_SECONDS = 0.0 if TESTING else max(0.0, min(
 # leaves at most 8 s in, well inside Meta's 10 s.
 WHATSAPP_FLOW_SETTLE_WAIT = 0.0 if TESTING else max(0.0, min(
     float(os.environ.get("WHATSAPP_FLOW_SETTLE_WAIT", "8") or 0), 8.0))
+# "typing..." under the chat while a message is being answered.
+WHATSAPP_TYPING_INDICATOR = env_bool("WHATSAPP_TYPING_INDICATOR", True)
+# How recently the bank must have named the account holder for a transfer to go
+# without asking it the same question again after the PIN. The confirm card shows
+# that name; this only covers the seconds between the card and the PIN. 0 always
+# asks again. Never more than two minutes, the life of an unconfirmed card.
+# Zero under the test runner, so the tests of the second enquiry still reach it.
+WHATSAPP_NAME_CHECK_FRESH_SECONDS = 0.0 if TESTING else max(0.0, min(
+    float(os.environ.get("WHATSAPP_NAME_CHECK_FRESH_SECONDS", "90") or 0), 120.0))
 WHATSAPP_QUEUE_KEY = os.environ.get("WHATSAPP_QUEUE_KEY", "").strip()
 WHATSAPP_QUEUE_KEY_PREV = os.environ.get("WHATSAPP_QUEUE_KEY_PREV", "").strip()
 if not WHATSAPP_QUEUE_KEY and not _PROD:

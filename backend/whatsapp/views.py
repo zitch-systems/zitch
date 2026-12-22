@@ -150,9 +150,7 @@ def webhook(request):
                             "statuses": [{"id": s.get("id", ""), "status": s.get("status", "")}
                                          for s in statuses]},
                    action=f"messages:{len(messages)} statuses:{len(statuses)}")
-    greeting_pk = None
-    for message in messages:
-        greeting_pk = _process(message)
+    queued = [_process(message) for message in messages]
     for status in statuses:
         _apply_status(status)
     if messages and not getattr(settings, "WHATSAPP_PROCESS_INLINE", False):
@@ -162,9 +160,13 @@ def webhook(request):
         # jobs.drain_in_background. Skipped in inline mode: the message was just
         # handled in this request, and inline exists for hosts where a daemon
         # thread is reaped before it runs — spawning one there is pure noise.
-        from .jobs import drain_in_background, dispatch_greeting
+        from .jobs import dispatch_greeting, dispatch_message, drain_in_background
 
-        if len(messages) != 1 or greeting_pk is None or not dispatch_greeting(greeting_pk):
+        # One message (nearly every callback) is answered at once on its own
+        # thread. A batch, or no free slot, is left to the drain and the worker.
+        job = queued[0] if len(queued) == 1 else None
+        if job is None or not (dispatch_greeting(job[0]) if job[1]
+                               else dispatch_message(job[0])):
             drain_in_background()
     return JsonResponse({"status": True})
 
@@ -488,7 +490,10 @@ def _inbound_throttled(msisdn: str) -> bool:
         return False
 
 
-def _process(msg: dict) -> int | None:
+def _process(msg: dict) -> tuple[int, bool] | None:
+    """Queue one message. Returns (row id, is a greeting) for a new message that
+    was typed or tapped, for the caller to dispatch. A photo or voice note is
+    left to the worker: it can take most of a minute."""
     mid = msg.get("id", "")
     frm = msg.get("from", "")
     # Real Meta messages always carry a stable id; without one we cannot dedupe,
@@ -607,8 +612,9 @@ def _process(msg: dict) -> int | None:
             raise_errors=bool(getattr(settings, "DEBUG", False)
                               or getattr(settings, "TESTING", False)),
         )
-    elif _created and msg_type == "text" and body.strip().lower() in ("hi", "menu", "hello", "start"):
-        return row.pk
+    elif _created and is_text and body:
+        return row.pk, (msg_type == "text"
+                        and body.strip().lower() in ("hi", "menu", "hello", "start"))
 
 
 # --------------------------------------------------------------------------- #

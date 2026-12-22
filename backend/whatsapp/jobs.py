@@ -267,6 +267,15 @@ def _execute_authorised_action(action_id: int, user_id) -> None:
 
 
 def process_inbound_message(pk: int, *, raise_errors=False) -> str:
+    from .providers import answering
+
+    message_id = (WaMessageLog.objects.filter(pk=pk).values_list("wa_message_id", flat=True)
+                  .first() or "")
+    with answering("" if message_id.startswith(FLOW_EXECUTION_PREFIX) else message_id):
+        return _process_inbound_message(pk, raise_errors=raise_errors)
+
+
+def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
     from . import media
 
     started = time.monotonic()
@@ -399,7 +408,8 @@ def _inbound_concurrency() -> int:
         return 4
 
 
-def process_inbound_batch(limit=20) -> int:
+def ready_inbound_ids(limit=20, exclude=()) -> list:
+    """The messages that can be claimed now, oldest first: one per sender."""
     now = timezone.now()
     stale = now - INBOUND_LEASE
     # Only each sender's oldest unprocessed message is claimable (_claim_inbound
@@ -410,10 +420,10 @@ def process_inbound_batch(limit=20) -> int:
         msisdn=OuterRef("msisdn"),
     ).filter(Q(created__lt=OuterRef("created"))
              | Q(created=OuterRef("created"), pk__lt=OuterRef("pk")))
-    ids = list(
+    return list(
         WaMessageLog.objects.filter(
             direction=WaMessageLog.IN, processed_at__isnull=True,
-        ).filter(~Exists(earlier_same_sender)).filter(
+        ).exclude(pk__in=list(exclude)).filter(~Exists(earlier_same_sender)).filter(
             # Rows still under the attempt budget, OR a row that was claimed for
             # its FINAL attempt and never finished. _claim_inbound increments the
             # counter and commits BEFORE the work runs, so a hard kill (deploy,
@@ -432,6 +442,69 @@ def process_inbound_batch(limit=20) -> int:
             Q(processing_started_at__isnull=True) | Q(processing_started_at__lte=stale),
         ).order_by("created").values_list("pk", flat=True)[:limit]
     )
+
+
+class RollingWork:
+    """The worker's work, without anybody waiting for somebody else's.
+
+    process_once answers a batch, waits for ALL of it, then sends up to a batch of
+    broadcast messages one after another, about half a second each, before it
+    looks for new messages. So one transfer waiting on the bank, one voice note or
+    one campaign held every message that arrived meanwhile, whoever sent it.
+
+    Here a free thread takes the next message at once, and broadcasts go out on
+    one thread of their own. Per-sender order is unchanged: the claim enforces it
+    (_claim_inbound), not the batch.
+    """
+
+    def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.workers = _inbound_concurrency()
+        self._inbound = ThreadPoolExecutor(self.workers, thread_name_prefix="wa-inbound")
+        self._outbound = ThreadPoolExecutor(1, thread_name_prefix="wa-broadcast")
+        self._running: dict = {}
+        self._sending = None
+
+    @staticmethod
+    def _own_connection(fn, *args):
+        try:
+            return fn(*args)
+        finally:
+            connections.close_all()     # a pool thread never crosses a request boundary
+
+    def step(self, limit: int) -> tuple[int, int]:
+        """Start what can start now. Returns how many (messages, broadcast batches)."""
+        for pk, future in list(self._running.items()):
+            if future.done():
+                del self._running[pk]
+                # A failed message is recorded on its own row. What reaches here is
+                # the claim failing, e.g. a database restart: the worker's to handle.
+                future.result()
+        started = 0
+        free = self.workers - len(self._running)
+        if free > 0:
+            for pk in ready_inbound_ids(free, exclude=self._running):
+                self._running[pk] = self._inbound.submit(
+                    self._own_connection, process_inbound_message, pk)
+                started += 1
+        sent = 0
+        if self._sending is not None and self._sending.done():
+            future, self._sending = self._sending, None
+            sent = future.result()
+        if self._sending is None and (sent or _outbound_ready()):
+            self._sending = self._outbound.submit(
+                self._own_connection, process_outbound_batch, limit)
+        return started, sent
+
+    def close(self) -> None:
+        """Finish what is running and start nothing new."""
+        for pool in (self._inbound, self._outbound):
+            pool.shutdown(wait=True, cancel_futures=True)
+
+
+def process_inbound_batch(limit=20) -> int:
+    ids = ready_inbound_ids(limit)
     if not ids:
         return 0
     workers = _inbound_concurrency()
@@ -661,6 +734,11 @@ def _abandon_broadcast(broadcast_id: int, error_code: str, detail: str = "") -> 
     return abandoned
 
 
+def _outbound_ready() -> bool:
+    return BroadcastRecipient.objects.filter(
+        status=BroadcastRecipient.QUEUED, processed_at__isnull=True).exists()
+
+
 def process_outbound_batch(limit=20) -> int:
     now = timezone.now()
     stale = now - OUTBOUND_LEASE
@@ -686,7 +764,10 @@ def process_outbound_batch(limit=20) -> int:
     return len(ids)
 
 
-def process_once(limit=20) -> tuple[int, int]:
+def process_once(limit=20, work: RollingWork | None = None) -> tuple[int, int]:
+    """One pass: started through `work` when given, else run to the end here."""
+    if work is not None:
+        return work.step(limit)
     return process_inbound_batch(limit), process_outbound_batch(limit)
 
 
@@ -709,35 +790,60 @@ def process_once(limit=20) -> tuple[int, int]:
 # It is deliberately bounded: one drain at a time per process, a small batch, and
 # every failure swallowed. This is a safety net, not a second worker — it must
 # never become the reason an HTTP worker thread is unavailable to serve requests.
-# Reserve one separate slot for the common greeting case. A media download
-# in the batch drain cannot occupy this slot. Pass only a durable PK through
-# the thread boundary. The normal claim still enforces FIFO and deduplication.
+# One slot is reserved for the common greeting, so a full house of slower
+# messages cannot hold up "hi". Everything else a customer types gets a slot of
+# its own too: it used to wait for the shared drain below, which one payment or
+# voice note can hold for ten seconds or more. Only a durable PK crosses the
+# thread boundary; the normal claim still enforces per-sender order and
+# deduplication, and a message that finds no slot waits in the queue as before.
 _GREETING_SLOT = threading.Lock()
+#: Messages this process answers at once beside the greeting slot. Small on
+#: purpose: each holds a database connection, on the dyno that serves the app.
+DISPATCH_SLOTS = 3
+_MESSAGE_SLOTS = threading.BoundedSemaphore(DISPATCH_SLOTS)
 
 
-def _run_greeting(pk: int) -> None:
+def _run_dispatched(pk: int, slot) -> None:
     try:
         if process_inbound_message(pk) == "sender_busy":
             drain_in_background()
     except Exception:
-        log.exception("wa_greeting_dispatch_failed")
+        log.exception("wa_dispatch_failed")
     finally:
         try:
             connections.close_all()
         finally:
-            _GREETING_SLOT.release()
+            slot.release()
+
+
+def _dispatch(pk: int, slot, name: str) -> bool:
+    if not getattr(settings, "WHATSAPP_WEB_DRAIN", True) or not slot.acquire(blocking=False):
+        return False
+    try:
+        threading.Thread(target=_run_dispatched, args=(pk, slot), name=name,
+                         daemon=True).start()
+        return True
+    except Exception:
+        slot.release()
+        log.exception("wa_dispatch_start_failed")
+        return False
 
 
 def dispatch_greeting(pk: int) -> bool:
-    if not getattr(settings, "WHATSAPP_WEB_DRAIN", True) or not _GREETING_SLOT.acquire(False):
-        return False
-    try:
-        threading.Thread(target=_run_greeting, args=(pk,), name="wa-greeting", daemon=True).start()
-        return True
-    except Exception:
-        _GREETING_SLOT.release()
-        log.exception("wa_greeting_start_failed")
-        return False
+    return _dispatch(pk, _GREETING_SLOT, "wa-greeting")
+
+
+def dispatch_message(pk: int) -> bool:
+    """Answer one queued message now, on its own thread. False when every slot is
+    busy: the message is durably queued, and the drain or the worker has it."""
+    return _dispatch(pk, _MESSAGE_SLOTS, "wa-message")
+
+
+def dispatch_flow_execution(action_id: int) -> bool:
+    """Start an authorised payment's queued job now, as dispatch_message does."""
+    pk = (WaMessageLog.objects.filter(wa_message_id=f"{FLOW_EXECUTION_PREFIX}{action_id}")
+          .values_list("pk", flat=True).first())
+    return pk is not None and dispatch_message(pk)
 
 
 _DRAIN_LOCK = threading.Lock()

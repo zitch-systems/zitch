@@ -11,7 +11,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import InterfaceError, OperationalError, close_old_connections, connections
 
-from whatsapp.jobs import process_once
+from whatsapp.jobs import RollingWork, process_once
 from whatsapp.providers import wa_live
 
 #: Longest pause between attempts while the database is unreachable.
@@ -313,6 +313,7 @@ class Command(BaseCommand):
         expected_poll_interval = 2.0 if settings.WEMA_EXPECTED_DEPOSIT_MINUTES > 0 else 0
 
         outage = DatabaseOutage(self.stderr)
+        work = None if options["once"] else RollingWork()
         alert_thread = None
         if not options["once"]:
             alert_thread = threading.Thread(
@@ -373,7 +374,8 @@ class Command(BaseCommand):
                 next_scheduler_check = now + 300
 
             try:
-                inbound, outbound = process_once(batch)
+                inbound, outbound = (process_once(batch) if work is None
+                                     else process_once(batch, work=work))
             except (OperationalError, InterfaceError) as exc:
                 if options["once"]:
                     raise
@@ -388,5 +390,7 @@ class Command(BaseCommand):
                 return
             if inbound == 0 and outbound == 0:
                 time.sleep(poll)
+        if work is not None:
+            work.close()
         if alert_thread is not None:
             alert_thread.join(timeout=45)

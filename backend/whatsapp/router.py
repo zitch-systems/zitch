@@ -81,7 +81,7 @@ from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
                     sign_onboarding_token)
 from .models import AuditLog, ConversationState, PendingAction, SystemSetting, WaMessageLog, WaOnboarding, WhatsAppLink
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
-                        send_list, send_template, send_text)
+                        send_list, send_template, send_text, typing_while_waiting)
 from . import savings_loans
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
 
@@ -2067,6 +2067,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # Free-form text: let the AI route it (when active) - but the deterministic
     # paths above always win, so core flows never depend on the AI being up.
     if ai_active(link, convo):
+        typing_while_waiting()
         intent = ai.extract_intent(text, context=earlier)
         if intent:
             _record_intent(msisdn, intent)

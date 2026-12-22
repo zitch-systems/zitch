@@ -14,6 +14,7 @@ one account is never chosen between; the caller lists them and asks.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 #: Words that are never part of the name being looked for.
@@ -73,25 +74,197 @@ def _best(scored: list) -> list:
     return [row for s, row in sorted(scored, key=lambda x: -x[0]) if s >= top - 0.05]
 
 
-def matching_recipients(user, query) -> list:
-    """Accounts this customer has paid whose name, nickname or bank matches.
-
-    The bank is matched too, so "queen danjuma wema" picks between two Queen
-    Danjumas at different banks."""
+def _recent_rows(user) -> list:
     from django.db.models import F
 
-    rows = (user.beneficiaries.order_by(F("last_sent_at").desc(nulls_last=True), "-created")
-            [:_SCAN])
-    words = name_tokens(query)
-    scored = []
-    for b in rows:
-        score = name_score(query, f"{b.nickname} {b.name} {b.bank_name}")
-        # At least one word must be the person's: "send 5k to gtbank" names a
-        # bank, not the one person this customer happens to have paid there.
-        person = name_tokens(f"{b.nickname} {b.name}")
-        if score and any(_word_score(w, person) for w in words):
-            scored.append((score, b))
-    return _best(scored)
+    return list(user.beneficiaries.order_by(F("last_sent_at").desc(nulls_last=True), "-created")
+                [:_SCAN])
+
+
+def _person_score(query, row) -> float:
+    """How well `query` names the PERSON on a row: by the customer's own label,
+    or by the holder name the bank gave."""
+    return max(name_score(query, row.nickname), name_score(query, row.name),
+               name_score(query, f"{row.nickname} {row.name}"))
+
+
+def matching_recipients(user, query) -> list:
+    """Accounts this customer has paid whose name or nickname fits.
+
+    A bank in the words narrows them: "queen danjuma wema" picks between two
+    Queen Danjumas at different banks. See find_recipients."""
+    found = find_recipients(user, query)
+    return [] if found.other_banks else found.rows
+
+
+@dataclass
+class Found:
+    """Who a customer's words name, among the accounts they have already paid."""
+    rows: list = field(default_factory=list)
+    #: The bank the words named, as the customer knows it ("OPay"), or "".
+    bank: str = ""
+    #: True when the person was found, but only at banks other than `bank`. The
+    #: rows are then offered, never paid: a named bank is part of the instruction.
+    other_banks: bool = False
+    #: True when the words meant the customer's own account ("my opay").
+    own: bool = False
+
+
+class _Banks:
+    """Reads bank names, building the index of about a thousand banks only when a
+    message needs it: most name one person and no bank."""
+
+    def __init__(self):
+        self._index = None
+
+    @property
+    def index(self):
+        if self._index is None:
+            from transfers.bank_resolver import BankIndex
+            from transfers.models import Bank
+
+            self._index = BankIndex(Bank.objects.filter(active=True))
+        return self._index
+
+    def named(self, phrase: str) -> dict:
+        """{pk: bank} for a phrase that is, in full, the name of a bank."""
+        from transfers.bank_resolver import STRONG, find_mentions, strongest, tokens
+
+        words = tokens(phrase)
+        if not words:
+            return {}
+        mentions = find_mentions(phrase, self.index, whole_answer=True)
+        if sum(m.end - m.start for m in mentions) != len(words):
+            return {}
+        strength, banks, _phrase = strongest(mentions)
+        return banks if strength >= STRONG else {}
+
+    def of(self, row) -> tuple[set, str]:
+        """The bank a saved row is at: ({pk}, bank code). Rows keep the bank's
+        name as it was when they were written ("Wema/ALAT", "Wema Bank"), so the
+        name is read the same way the customer's words are."""
+        return set(self.named(row.bank_name)), str(row.bank_code or "")
+
+
+def _at_bank(row, wanted: dict, banks: _Banks) -> bool:
+    pks, code = banks.of(row)
+    return bool(pks & set(wanted)) or (
+        bool(code) and code in {str(b.bank_code) for b in wanted.values()})
+
+
+def _one_per_account(rows: list, banks: _Banks) -> list:
+    """One row per real account. The same account can be stored under two spellings
+    of its bank ("Wema/ALAT", "Wema Bank"); listing both asked the customer to
+    choose between an account and itself. The same NUMBER at two different banks
+    is two accounts: OPay and PalmPay both use the phone number."""
+    kept: list = []
+    for row in rows:
+        twins = [k for k in kept if k.account_number == row.account_number]
+        if twins:
+            pks, code = banks.of(row)
+            if any((code and code == other_code) or (pks & other_pks)
+                   for other_pks, other_code in map(banks.of, twins)):
+                continue
+        kept.append(row)
+    return kept
+
+
+_OWN = re.compile(r"^(?:my\s*self|me|mine|my(?:\s+own)?)\b\s*", re.I)
+#: Words that only join a person to a bank: "adetayo's opay", "ada on opay".
+_JOIN = re.compile(r"(?:['\u2019]s?\b)|\b(?:on|at|in|with|via)\b", re.I)
+_NOISE = re.compile(r"\b(?:account|acct|acc|wallet|number|no)\b", re.I)
+
+
+#: Words around the answer to "which one?": "the opay one", "use opay please".
+_ANSWER_FILLER = re.compile(
+    r"\b(?:the|one|please|pls|plz|abeg|use|send|pay|to|it|is|its|that|this|for|ok|okay|yes)\b", re.I)
+
+
+def _own_names(user) -> set:
+    wallet = getattr(user, "wallet", None)
+    names = (user.get_full_name() if hasattr(user, "get_full_name") else "",
+             getattr(wallet, "account_name", ""), getattr(user, "name", ""))
+    return {w for n in names for w in name_tokens(n) if len(w) > 1}
+
+
+def _is_own(row, own: set) -> bool:
+    """Whether a paid account is in the customer's own name: at least two of
+    their names, so sharing a first name or a surname is not enough."""
+    return len(own & set(name_tokens(row.name))) >= 2
+
+
+def find_recipients(user, query, bank_name: str = "") -> Found:
+    """Read "adetayo opay", "my opay", "queen danjuma" against the accounts this
+    customer has paid.
+
+    The words are a person, then maybe a bank. The bank can also arrive on its
+    own (`bank_name`, the model's reading of it). A bank that was named must
+    match: an account at a different bank is offered, never paid.
+    """
+    text = " ".join(_NOISE.sub(" ", _JOIN.sub(" ", str(query or ""))).split())
+    own_words = _OWN.match(text)
+    person = text[own_words.end():] if own_words else text
+    rows = _recent_rows(user)
+    if not rows and not own_words:
+        return Found()
+    banks = _Banks()
+    wanted = banks.named(bank_name) if bank_name else {}
+    if own_words:
+        if person:
+            named = banks.named(person)
+            if not named:
+                return Found()              # "my landlord": not an account of theirs
+            wanted = named
+        own = _own_names(user)
+        matched = [r for r in rows if _is_own(r, own)]
+    else:
+        matched = _best([(s, r) for r in rows if (s := _person_score(person, r))])
+        words = person.split()
+        if not matched:
+            # Nobody is called all of that, so the last words may be the
+            # bank: "adetayo opay", "ada first bank".
+            for n in range(min(4, len(words) - 1), 0, -1):
+                named = banks.named(" ".join(words[-n:]))
+                if not named:
+                    continue
+                split = _best([(s, r) for r in rows
+                               if (s := _person_score(" ".join(words[:-n]), r))])
+                if split:
+                    matched, wanted = split, named
+                    break
+    label = ""
+    if wanted:
+        from transfers.bank_resolver import rank
+
+        label = rank(wanted.values())[0].name
+    if not matched:
+        return Found(bank=label, own=bool(own_words))
+    there = [r for r in matched if _at_bank(r, wanted, banks)] if wanted else matched
+    return Found(rows=_one_per_account(there or matched, banks), bank=label,
+                 other_banks=not there, own=bool(own_words))
+
+
+def narrow_recipients(rows: list, answer: str) -> list:
+    """The rows an answer to "which one?" leaves: a number on the list, the last
+    digits of an account, a bank ("opay"), a name, or both."""
+    low = " ".join(str(answer or "").split())
+    if re.fullmatch(r"\d{1,2}", low):
+        return [rows[int(low) - 1]] if 1 <= int(low) <= len(rows) else []
+    digits = re.sub(r"\D", "", low)
+    if len(digits) >= 4 and re.fullmatch(r"[\d\s-]+", low):
+        return [r for r in rows if r.account_number.endswith(digits)]
+    text = " ".join(_ANSWER_FILLER.sub(" ", _NOISE.sub(" ", _JOIN.sub(" ", low))).split())
+    banks = _Banks()
+    wanted = banks.named(text)
+    if wanted:
+        return [r for r in rows if _at_bank(r, wanted, banks)]
+    words = text.split()
+    for n in range(min(4, len(words) - 1), 0, -1):
+        wanted = banks.named(" ".join(words[-n:]))
+        if wanted:
+            person = " ".join(words[:-n])
+            return [r for r in rows if _person_score(person, r) and _at_bank(r, wanted, banks)]
+    return _best([(s, r) for r in rows if (s := _person_score(text, r))])
 
 
 def transaction_names(txn) -> str:

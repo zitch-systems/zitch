@@ -70,20 +70,24 @@ class PeopleByNameTests(TestCase):
     # --- paying by name -------------------------------------------------- #
     def test_a_misspelt_name_pays_the_one_account_it_fits(self):
         self.queen()
-        self.inbound("send 3k to queen dajuma", "s1")
+        with patch.object(router, "payout_resolve_account",
+                          return_value={"success": True, "name": "QUEEN DANJUMA"}):
+            self.inbound("send 3k to queen dajuma", "s1")
         joined = " ".join(self.replies())
         self.assertIn("QUEEN DANJUMA", joined)
         self.assertIn("0459917849", joined)
 
-    def test_a_name_that_fits_two_accounts_opens_nothing(self):
+    def test_a_name_that_fits_two_accounts_asks_and_arms_nothing(self):
         self.queen()
         self.queen(account_number="0123456789", bank_name="GTBank", bank_code="058")
         self.inbound("send 3k to queen danjuma", "s2")
         answer = self.last_reply()
-        self.assertIn("more than one person", answer)
+        self.assertIn("Which account", answer)
         self.assertNotIn("0459917849", answer)      # masked: a choice, not a directory
         self.assertIn("7849", answer)
-        self.assertFalse(router.PendingAction.objects.filter(msisdn=MSISDN).exists())
+        # The question is remembered; no payment is armed until it is answered.
+        self.assertEqual([a.state for a in router.PendingAction.objects.filter(msisdn=MSISDN)],
+                         [router.RECIPIENT_STATE])
 
     def test_naming_the_bank_picks_between_them(self):
         self.queen()
