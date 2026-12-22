@@ -23,7 +23,7 @@ from wallet.transfer_fees import FEE_FOR_KEY
 
 from . import router
 from .flows import FLOW_FORM_STATE, FLOW_PIN_STATE, sign_flow_token
-from .models import PendingAction, WaMessageLog
+from .models import PendingAction, WaMessageLog, WhatsAppLink
 from .test_flows import BANK_FEE_5K, MSISDN, _make_user
 
 
@@ -353,3 +353,35 @@ class OlderListTapTests(TestCase):
         self.tap(tunde, list(tunde[1])[1], "b3")
         self.assertIn("list has expired", _out()[-1])
         self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN).exists())
+
+
+class TemplateButtonTests(TestCase):
+    """A tap on a template's own button ("Stop promotions" under a campaign) arrives as
+    a "button" message. It was answered "I can only read text, voice notes and photos",
+    and the customer who had just opted out stayed on the list."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = _make_user()
+        self.link = WhatsAppLink.objects.get(user=self.user)
+        WhatsAppLink.objects.filter(pk=self.link.pk).update(marketing_opt_in=True)
+
+    _post = StaleListTapTests._post
+
+    def test_stop_promotions_opts_the_customer_out(self):
+        for index, button in enumerate((
+                {"payload": "Stop promotions", "text": "Stop promotions"},
+                {"payload": "opt-out-7", "text": "Stop promotions"},
+                {"text": "STOP"})):
+            with self.subTest(button=button):
+                WhatsAppLink.objects.filter(pk=self.link.pk).update(marketing_opt_in=True)
+                self._post({"type": "button", "button": button}, f"qr-{index}")
+                self.link.refresh_from_db()
+                self.assertFalse(self.link.marketing_opt_in)
+                self.assertIn("unsubscribed", _out()[-1])
+
+    def test_a_button_that_is_not_an_object_or_has_no_text_is_not_a_crash(self):
+        for index, button in enumerate(("stop", None, {}, {"text": 5})):
+            with self.subTest(button=button):
+                self._post({"type": "button", "button": button}, f"odd-{index}")
+                self.assertIn("I can only read", _out()[-1])

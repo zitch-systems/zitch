@@ -516,6 +516,11 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     is_text = msg_type == "text"
     text = msg.get("text")
     body = text.get("body", "") if is_text and isinstance(text, dict) else ""
+    if msg_type == "button" and isinstance(msg.get("button"), dict):
+        # A tap on a template's own button ("Stop promotions" under a campaign):
+        # what the button says is what the customer said.
+        body = msg["button"].get("text")
+        is_text = isinstance(body, str) and bool(body)
     if not isinstance(body, str):
         body = ""
     is_flow_reply = False
