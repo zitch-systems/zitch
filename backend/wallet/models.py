@@ -713,6 +713,10 @@ class WemaFaceSession(models.Model):
     FAILED = "failed"
     STATUSES = [(PENDING, PENDING), (VERIFIED, VERIFIED), (FAILED, FAILED)]
 
+    #: account_failure_category of a try that did not pass on the bank's own page.
+    #: Its link can still be used: see ``completable``.
+    NOT_PASSED = "face_not_passed"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name="wema_face_sessions",
@@ -744,6 +748,32 @@ class WemaFaceSession(models.Model):
             models.Index(fields=["user", "status", "expires_at"],
                          name="wema_face_lookup_idx"),
         ]
+
+    @classmethod
+    def completable(cls):
+        """Checks the bank's result may still decide.
+
+        A check waiting for its result, or one whose last try did not pass while
+        its link is still alive and nothing newer was opened for the customer. The
+        bank's page tells the customer to try again after a failure, so a pass on
+        the same link has to count. The link's expiry still ends it, and so does any
+        refusal by the bank, which leaves a different category.
+        """
+        from django.utils import timezone
+
+        newer = cls.objects.filter(user=models.OuterRef("user"), pk__gt=models.OuterRef("pk"))
+        return cls.objects.filter(
+            models.Q(status=cls.PENDING)
+            | models.Q(~models.Exists(newer), status=cls.FAILED,
+                       account_failure_category=cls.NOT_PASSED, expires_at__gt=timezone.now()))
+
+    @property
+    def opened_nothing(self) -> bool:
+        """The check ended on the bank's page, so the bank was never asked to open
+        an account for it. Anything the bank was asked leaves a state or a category."""
+        return (self.status != self.VERIFIED and not self.is_account_recovery
+                and self.account_state == "unknown"
+                and self.account_failure_category in ("", self.NOT_PASSED))
 
     @property
     def expired(self) -> bool:

@@ -134,6 +134,24 @@ def _active_wema_attempt(user, *, identity_type: str | None = None,
     return qs.order_by("-created").first()
 
 
+def _account_from_an_earlier_try(user, wallet, *, bvn: str, nin: str):
+    """The wallet with the account the bank already holds for this customer, or None.
+
+    Asked before a verified customer's BVN or NIN goes to the bank again: when they
+    switch from a verified BVN to a NIN, and when an earlier try was not finished.
+    A first setup has nothing to read back.
+    """
+    from wallet.partnership import bank_setup_tried
+
+    kind = "bvn" if user.bvn_verified else "nin" if user.nin_verified else ""
+    if wallet.account_number or not kind or not (bvn or nin):
+        return None
+    if not (kind == "bvn" and nin) and not bank_setup_tried(user):
+        return None
+    recovered, _detail = attach_existing_bank_account(user, using_bvn=kind == "bvn")
+    return recovered if recovered is not None and recovered.account_number else None
+
+
 def _account_setup_state(user, wallet) -> dict:
     from .identity import accepted_identity_pending
 
@@ -221,18 +239,17 @@ def wallet_account_create(request):
         return fail("Your BVN is already verified. You do not need to enter it again.", status=409)
     if user.nin_verified and nin and not first_partnership_setup(user):
         return fail("Your NIN is already verified. You do not need to enter it again.", status=409)
-    if user.bvn_verified and nin and not wallet.account_number:
-        # A missing BVN NUBAN must not dead-end the customer. Try the provider
-        # read-back first, but if Wema has not returned the account, continue
-        # through the normal NIN onboarding path below. Wema supports NIN-based
-        # account creation for existing customers; its OTP is bound to the NIN
-        # record and does not require asking for the verified BVN again.
-        recovered, _detail = attach_existing_bank_account(user, using_bvn=True)
-        if recovered is not None and recovered.account_number:
-            return ok(**_account_payload(
-                recovered, already=True, tier=user.tier,
-                bvn_verified=True, nin_verified=user.nin_verified,
-                message="Your verified bank account has been reconnected."))
+    # A missing BVN NUBAN must not dead-end the customer. Try the provider
+    # read-back first, but if Wema has not returned the account, continue
+    # through the normal onboarding path below. Wema supports NIN-based
+    # account creation for existing customers; its OTP is bound to the NIN
+    # record and does not require asking for the verified BVN again.
+    recovered = _account_from_an_earlier_try(user, wallet, bvn=bvn, nin=nin)
+    if recovered is not None:
+        return ok(**_account_payload(
+            recovered, already=True, tier=user.tier,
+            bvn_verified=user.bvn_verified, nin_verified=user.nin_verified,
+            message="Your verified bank account has been reconnected."))
 
     if wallet.account_number:
         if len(bvn) == 11 or len(nin) == 11:
@@ -622,16 +639,15 @@ def start_wema_identity(user, *, bvn="", nin=""):
         return fail("Your BVN is already verified. You do not need to enter it again.", status=409)
     if user.nin_verified and nin and not first_partnership_setup(user):
         return fail("Your NIN is already verified. You do not need to enter it again.", status=409)
-    if user.bvn_verified and nin and not wallet.account_number:
-        # A missing BVN NUBAN must not block the independent NIN rail. Read back
-        # an existing account first; if Wema has not returned one, continue to
-        # _start_wema_attempt below so the NIN-linked SMS OTP can issue the account.
-        recovered, _detail = attach_existing_bank_account(user, using_bvn=True)
-        if recovered is not None and recovered.account_number:
-            return ok(**_account_payload(
-                recovered, already=True, tier=user.tier,
-                bvn_verified=True, nin_verified=user.nin_verified,
-                message="Your verified bank account has been reconnected."))
+    # A missing BVN NUBAN must not block the independent NIN rail. Read back
+    # an existing account first; if Wema has not returned one, continue to
+    # _start_wema_attempt below so the SMS OTP can issue the account.
+    recovered = _account_from_an_earlier_try(user, wallet, bvn=bvn, nin=nin)
+    if recovered is not None:
+        return ok(**_account_payload(
+            recovered, already=True, tier=user.tier,
+            bvn_verified=user.bvn_verified, nin_verified=user.nin_verified,
+            message="Your verified bank account has been reconnected."))
     if len(bvn) == 11:
         using_bvn = True
         identity_type = WemaProvisioningAttempt.BVN

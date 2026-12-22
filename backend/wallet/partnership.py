@@ -4,6 +4,7 @@ import hashlib
 
 from wallet.models import Wallet, UnsettledFunding
 from django.db.models import Q
+from django.utils import timezone
 
 
 
@@ -68,16 +69,40 @@ def partnership_allowed(user):
 PRE_WEMA_IDENTITY_SOURCES = ("9psb_otp", "9psb_face")
 
 
+def bank_setup_tried(user):
+    """Whether this customer ever started opening a bank account, by SMS code or face."""
+    from wallet.models import WemaFaceSession, WemaProvisioningAttempt
+
+    return (WemaProvisioningAttempt.objects.filter(user=user).exists()
+            or WemaFaceSession.objects.filter(user=user).exists())
+
+
+def _bank_may_have_opened_one(user):
+    """An earlier try the bank may have opened an account for, or a code still waiting.
+
+    A code that ran out before the bank accepted it and a face check that did not
+    pass opened nothing. They used to count too, so one unfinished try left a
+    customer whose BVN was verified before Wema with the face check only: on 22 Dec
+    2026 the bank's face page was failing, and there was no way back to the SMS code.
+    """
+    from wallet.models import WemaFaceSession, WemaProvisioningAttempt
+
+    if WemaProvisioningAttempt.objects.filter(user=user).filter(
+            Q(otp_verified_at__isnull=False) | Q(status=WemaProvisioningAttempt.VERIFIED)
+            | Q(status=WemaProvisioningAttempt.PENDING, expires_at__gt=timezone.now())).exists():
+        return True
+    return any(not session.opened_nothing
+               for session in WemaFaceSession.objects.filter(user=user))
+
+
 def first_partnership_setup(user):
     """Preserve independent identity proof without replaying uncertain issuance."""
     from accounts.models import IdentityProof
-    from wallet.models import WemaFaceSession, WemaProvisioningAttempt
 
     if not partnership_allowed(user):
         return False
     if (Wallet.objects.filter(user=user).exclude(account_number="").exists()
-            or WemaFaceSession.objects.filter(user=user).exists()
-            or WemaProvisioningAttempt.objects.filter(user=user).exists()
+            or _bank_may_have_opened_one(user)
             or IdentityProof.objects.filter(user=user, source__in=[IdentityProof.WEMA_WALLET_OTP,
                 IdentityProof.WEMA_FACE, IdentityProof.WEMA_TIER2]).exists()):
         return False
