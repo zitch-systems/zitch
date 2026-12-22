@@ -1665,6 +1665,23 @@ class FxSettlementGateTests(TestCase):
         settled = execute_fx(self.user, quote.quote_ref)
         self.assertTrue(settled.used)
 
+    def test_a_round_trip_never_gains(self):
+        # N24.10 is a cent and a half. Rounded up it bought $0.02, which sold
+        # for N32.00.
+        from wallet.forex import execute_fx
+
+        before = Wallet.objects.get(user=self.user).balance
+        execute_fx(self.user, self._quote("24.10").quote_ref)
+        bought = CurrencyWallet.objects.get(user=self.user, currency="USD").balance
+        execute_fx(self.user, create_fx_quote(self.user, "USD", "NGN", bought).quote_ref)
+        self.assertLess(Wallet.objects.get(user=self.user).balance, before)
+
+    def test_what_is_received_is_priced_on_what_is_taken(self):
+        CurrencyWallet.objects.create(user=self.user, currency="USD", balance=Decimal("5"))
+        quote = create_fx_quote(self.user, "USD", "NGN", Decimal("0.019"))
+        self.assertEqual((quote.sell_amount, quote.receive_amount),
+                         (Decimal("0.01"), Decimal("16.00")))
+
     def test_verification_lost_after_pricing_blocks_settlement(self):
         from wallet.forex import execute_fx
 
