@@ -266,6 +266,12 @@ def files(_):
     for text in (home, (SITE / "llms.txt").read_text(encoding="utf-8")):
         assert f"₦{threshold:,.0f} or more" in text and f"₦{duty:,.0f} stamp duty" in text
 
+    # The plans in the chat are the ones on sale, at the same prices.
+    seeds = (REPO / "backend/utility/management/commands/seed_plans.py").read_text(encoding="utf-8")
+    on_sale = set(re.findall(r'\("([^"]+)", "[^"]*", "[^"]*", (\d+)\)', seeds))
+    in_chat = set(re.findall(r"\['([^']+)', (\d+)\]", (SITE / "chat.js").read_text(encoding="utf-8")))
+    assert len(in_chat) > 15 and in_chat <= on_sale, f"not on sale at this price: {in_chat - on_sale}"
+
 
 @group
 def phones(browser):

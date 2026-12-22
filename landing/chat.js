@@ -41,7 +41,7 @@
   const TV = {
     1: { name: 'GOtv', packs: [['GOtv Smallie', 1575], ['GOtv Jolli', 3950], ['GOtv Max', 5700]] },
     2: { name: 'DStv', packs: [['DStv Padi', 4400], ['DStv Yanga', 6000], ['DStv Compact', 19000]] },
-    3: { name: 'StarTimes', packs: [['StarTimes Nova', 1900], ['StarTimes Basic', 4000]] }
+    3: { name: 'StarTimes', packs: [['StarTimes Nova (Antenna)', 1900], ['StarTimes Nova (Dish)', 1900], ['StarTimes Basic (Antenna)', 4200], ['StarTimes Basic (Dish)', 4200]] }
   };
   const MENU = [
     ['💰', 'Check balance', 'Your Zitch balance'], ['💸', 'Send money', 'Opens the send form'], ['📱', 'Airtime / Data', 'Opens the airtime and data form'],

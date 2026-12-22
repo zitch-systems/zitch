@@ -4,7 +4,9 @@ on:
     paths:
       - 'landing/**'
       - 'scripts/*landing*'
-      - 'backend/wallet/transfer_fees.py' # the page's fees are checked against it
+      # The page's fees and plans are checked against these two.
+      - 'backend/wallet/transfer_fees.py'
+      - 'backend/utility/management/commands/seed_plans.py'
       - '.github/workflows/landing-browser.yml'
 permissions:
   contents: read
@@ -20,6 +22,7 @@ jobs:
             landing
             scripts
             backend/wallet
+            backend/utility/management/commands
       - name: Open every page and try every animation and interaction
         env:
           SHOTS: shots
