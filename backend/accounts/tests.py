@@ -147,9 +147,10 @@ class OnboardingOtpTests(TestCase):
         for _ in range(OTP.MAX_ATTEMPTS):
             res, _ = self.post("/api/verify_otp/", {"phone": "08033334444", "otp": "00000"})
             self.assertEqual(res.status_code, 400)
-        # Cap reached: even the correct code is refused now.
+        # Cap reached: even the correct code is refused now, with the answer any
+        # wrong code gets (a separate one would say the number was sent a code).
         res, _ = self.post("/api/verify_otp/", {"phone": "08033334444", "otp": "13579"})
-        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.status_code, 400)
         self.assertFalse(User.objects.filter(phone="08033334444").exists())
 
     def test_correct_code_works_within_attempt_cap(self):

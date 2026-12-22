@@ -543,6 +543,13 @@ def phone_verification(request):
     return ok(message="If this number can be registered, a verification code has been sent.")
 
 
+# One answer for every sign-up or reset code that did not work: wrong, expired,
+# used, out of guesses, or never sent. Only a number that really was sent a code
+# can expire or run out of guesses, so separate answers for those (the last was a
+# 429) told anyone who asked for a code and typed six wrong ones who has an account.
+CODE_REFUSED_MESSAGE = "That code is wrong or has expired. Check it, or request a new one."
+
+
 @ratelimit("otp_verify", limit=20, window=60)
 @api
 def verify_otp(request):
@@ -597,16 +604,12 @@ def verify_otp(request):
                .order_by("-created", "-pk").first())
         # Select the newest challenge including consumed ones: an old unused
         # code must never reopen after a newer code has already been used.
-        if otp is None or otp.used:
-            return fail("Invalid OTP", status=400)
-        if otp.is_expired:
-            return fail("OTP has expired", status=400)
-        if otp.too_many_attempts:
-            return fail("Too many incorrect attempts. Request a new code.", status=429)
+        if otp is None or otp.used or otp.is_expired or otp.too_many_attempts:
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if not otp.verify_code(code):
             OTP.objects.filter(pk=otp.pk, used=False, attempts__lt=OTP.MAX_ATTEMPTS).update(
                 attempts=F("attempts") + 1)
-            return fail("Invalid OTP", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         # Checked only after the code: whoever holds it holds the phone, and only
         # they may learn that the code was asked for with a different email.
         if submitted_email and otp.email and submitted_email != otp.email.strip().lower():
@@ -622,7 +625,7 @@ def verify_otp(request):
                                  or (user.email or "").strip().lower() != expected_email):
             log.warning("signup_otp_for_existing_account phone=%r ip=%s",
                         mask_pii(phone), client_ip(request))
-            return fail("Invalid OTP", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if user is None and User.objects.filter(username=phone).exists():
             # Older contact edits could leave a retired phone as another user's
             # unique username. SMS proof never authorizes merging those accounts.
@@ -633,7 +636,7 @@ def verify_otp(request):
             return ok(success=True, verified=True, message="Code confirmed")
         if not OTP.objects.filter(pk=otp.pk, used=False,
                                   attempts__lt=OTP.MAX_ATTEMPTS).update(used=True):
-            return fail("Invalid OTP", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if user is None:
             try:
                 with db_transaction.atomic():
@@ -654,7 +657,7 @@ def verify_otp(request):
             # waiting. Require a fresh challenge against that current account,
             # rather than edit a user that we could not lock before the OTP.
             if not created:
-                return fail("Invalid OTP", status=400)
+                return fail(CODE_REFUSED_MESSAGE, status=400)
         fields = ["phone_verified", "tier"]
         user.phone_verified = True
         if password and not user.has_usable_password():
@@ -809,23 +812,19 @@ def password_reset(request):
         user = (User.objects.select_for_update().filter(phone__in=phones).first()
                 or user_by_unique_email(ident, User.objects.select_for_update()))
         if user is None or not user.is_active or not user.phone or _is_operator(user):
-            return fail("Invalid reset code", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         otp = (OTP.objects.select_for_update().filter(phone=user.phone, purpose=OTP.RESET)
                .order_by("-created", "-pk").first())
         if (otp is None or otp.used or (otp.email or "").strip().lower()
-                != (user.email or "").strip().lower()):
-            return fail("Invalid reset code", status=400)
-        if otp.is_expired:
-            return fail("Reset code has expired", status=400)
-        if otp.too_many_attempts:
-            return fail("Too many incorrect attempts. Request a new code.", status=429)
+                != (user.email or "").strip().lower() or otp.is_expired or otp.too_many_attempts):
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if not otp.verify_code(code):
             OTP.objects.filter(pk=otp.pk, used=False, attempts__lt=OTP.MAX_ATTEMPTS).update(
                 attempts=F("attempts") + 1)
-            return fail("Invalid reset code", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if not OTP.objects.filter(pk=otp.pk, used=False,
                                   attempts__lt=OTP.MAX_ATTEMPTS).update(used=True):
-            return fail("Invalid reset code", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         user.set_password(password)
         user.save(update_fields=["password"])
         # Reset and session revocation share the challenge's transaction, so a
