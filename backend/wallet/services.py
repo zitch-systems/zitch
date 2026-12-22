@@ -1996,6 +1996,19 @@ def _historical_reversal_reference(user, tx: dict) -> str | None:
     return payout.reference if payout is not None else None
 
 
+def _is_returned_transfer_fee(user, payout_reference: str, amount: Decimal) -> bool:
+    """Whether a credit naming this transfer is its fee coming back, not its money.
+
+    The bank takes the NIP fee and the stamp duty as postings of their own, so it
+    can return them that way. ``meta.transfer_fee`` holds the two together.
+    """
+    payout = (Transaction.objects
+              .filter(user=user, direction=Transaction.OUT, reference=payout_reference)
+              .only("amount", "meta").first())
+    fee = _reversal_amount((payout.meta or {}).get("transfer_fee")) if payout else None
+    return fee is not None and amount <= fee and amount != payout.amount
+
+
 def _own_bank_debit_purchase_reference(user, tx: dict) -> str | None:
     """This customer's own bill or partner-bank VAS purchase that ``tx`` quotes, or None.
 
@@ -3180,6 +3193,26 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
     refs = self_payout_references(wallet.user) if self_refs is None else self_refs
     matched = (_reversal_reference(tx, refs)
                or _historical_reversal_reference(wallet.user, tx))
+    if matched and _is_returned_transfer_fee(wallet.user, matched, norm["amount_naira"]):
+        # Claimed for an operator, but not against the transfer: a hold there would
+        # keep the customer's own refund back until two operators cleared it. A
+        # refunded transfer gives its fee back too, so nothing more is due then.
+        case, changed = _record_unmatched_reversal(
+            wallet,
+            inbound_reference=norm["reference"],
+            received_amount=norm["amount_naira"],
+            purchase_reference=matched,
+        )
+        if changed:
+            from utility.alerts import alert
+
+            alert("wema_credit_transfer_fee_return_held: the bank gave back a transfer's fee; "
+                  "dismiss it if the transfer was refunded (its fee went back with it), "
+                  "credit it if the transfer was delivered", level="error",
+                  reference=norm["reference"], payout=matched,
+                  account=_masked_account(wallet.account_number),
+                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
+        return None
     if matched:
         # Matching on the reference alone says "this row RELATES to that payout".
         # It does not say the payout came back whole, and reverse_transfer refunds

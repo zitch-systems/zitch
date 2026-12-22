@@ -11,8 +11,12 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from wallet.models import ReversalEvidence, Transaction, Wallet
-from wallet.services import apply_wema_credit, wema_account_reference
+from wallet.services import (
+    _active_reversal_quarantine, apply_wema_credit, unmatched_reversal_evidence,
+    wema_account_reference,
+)
 from wallet.tests import make_user
+from wallet.transfer_fees import debit_transfer_fee
 
 REF = "ZTCH0A1B2C3D4E5F"
 BANK_REF = "000017261222093011874402915530"
@@ -94,3 +98,59 @@ class BankReferenceReturnTests(PayoutReturnCase):
         self.assertIsNotNone(apply_wema_credit(
             friend_wallet, _credit(BANK_REF, 1000, f"NIP/{BANK_REF}/FROM RET")))
         self.assertEqual(self.balance(friend), Decimal("1000.00"))
+
+
+class ReturnedFeeTests(PayoutReturnCase):
+    """The bank takes its fee as a separate posting and can give it back as one."""
+
+    def setUp(self):
+        super().setUp()
+        self.fee = self.charge_fee(self.payout)
+        self.assertEqual(self.balance(), Decimal("3989.25"))
+        self.fee_return = _credit("BANKRET-FEE", "10.75", f"REV NIP CHARGE {REF}")
+        self.principal = _credit("BANKRET-SUM", 1000, f"REV {REF}")
+
+    def charge_fee(self, payout):
+        """What execute_payout writes for a fee: the row, and its amount on the transfer."""
+        payout.meta = {**payout.meta, "transfer_fee": "10.75"}
+        payout.save(update_fields=["meta"])
+        return debit_transfer_fee(self.user, payout, Decimal("10.75"))
+
+    def assert_refunded_in_full(self):
+        self.fee.refresh_from_db()
+        self.assertEqual(self.payout.transaction_status, Transaction.FAILED)
+        self.assertEqual(self.fee.transaction_status, Transaction.FAILED)
+        self.assertEqual(self.balance(), Decimal("5000.00"))
+        self.assertFalse(_active_reversal_quarantine(self.payout))
+        self.assertEqual([case.amount for case in unmatched_reversal_evidence()],
+                         [Decimal("10.75")])
+
+    def test_a_fee_returned_first_does_not_hold_the_refund_back(self):
+        self.sweep(self.fee_return, self.principal)
+        self.assert_refunded_in_full()
+
+    def test_a_fee_returned_last_leaves_no_hold_on_the_transfer(self):
+        self.sweep(self.principal, self.fee_return)
+        self.assert_refunded_in_full()
+
+    def test_a_fee_returned_alone_does_not_stop_the_status_refund(self):
+        self.sweep(self.fee_return)
+        self.assert_refunded_in_full()
+
+    def test_a_larger_part_of_the_transfer_is_still_held_against_it(self):
+        self.sweep(_credit("BANKRET-PART", 400, f"REV {REF}"))
+        self.assertEqual(self.payout.transaction_status, Transaction.PENDING)
+        self.assertTrue(_active_reversal_quarantine(self.payout))
+        self.assertEqual(self.balance(), Decimal("3989.25"))
+
+    def test_a_transfer_smaller_than_its_fee_still_comes_back_whole(self):
+        small = Transaction.objects.create(
+            user=self.user, service="Transfer to ADA", amount=Decimal("10"),
+            direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+            reference="ZTCH0A1B2C3D4E60", meta={"bank": "GTBank", "account": "0123456789"})
+        Wallet.objects.filter(user=self.user).update(balance=Decimal("3979.25"))
+        self.charge_fee(small)
+        apply_wema_credit(self.wallet, _credit("BANKRET-TEN", 10, f"REV {small.reference}"))
+        small.refresh_from_db()
+        self.assertEqual(small.transaction_status, Transaction.FAILED)
+        self.assertEqual(self.balance(), Decimal("3989.25"))
