@@ -4,6 +4,7 @@ import hmac
 import logging
 import re
 import secrets
+import threading
 import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -767,6 +768,30 @@ def resend_verify_otp(request):
 
 
 # ------------------------------ ACCOUNT RECOVERY ------------------------------
+def _send_after_answering(*sends) -> None:
+    """Run these sends on their own thread, so the answer does not wait for them.
+
+    For an answer that must not show whether there was anything to send: waiting
+    for the SMS and email providers made it a second slower exactly when the
+    account exists. It also held one of the web process's eight request threads,
+    for up to a minute when a provider stalls. Only for sends whose result the
+    answer does not use. Tests run them in place.
+    """
+    def run():
+        for send in sends:
+            try:
+                send()
+            except Exception:  # noqa: BLE001 - one channel failing must not cost the other
+                log.warning("deferred_send_failed", exc_info=True)
+
+    if getattr(settings, "TESTING", False):
+        return run()
+    try:
+        threading.Thread(target=run, name="account-send", daemon=True).start()
+    except RuntimeError:            # no more threads: the customer still needs the code
+        run()
+
+
 @ratelimit("otp_send", limit=5, window=60)
 @api
 def password_forgot(request):
@@ -801,17 +826,18 @@ def password_forgot(request):
         code = _otp_code()
         OTP.issue(phone=user.phone, code=code, email=user.email or "", purpose=OTP.RESET)
         message = f"Your Zitch password reset code is {code}"
-        send_sms(user.phone, message)
         # An email nobody has proven (typed into WhatsApp, or at app sign-up,
         # where only the phone is verified) is not a recovery channel. Until the
         # in-app round-trip verifies it, the reset code goes to the phone alone,
         # which is the identity every account actually authenticated with.
         reset_email = "" if _email_unproven_for_recovery(user) else (user.email or "")
-        send_email(reset_email, "Your Zitch password reset code", message,
-                   html=_branded_email("Reset your password",
-                                       "Use this code to reset your Zitch password.",
-                                       code=code,
-                                       note="If you didn't request a reset, ignore this email — your password is unchanged."))
+        html = _branded_email("Reset your password",
+                              "Use this code to reset your Zitch password.",
+                              code=code,
+                              note="If you didn't request a reset, ignore this email — your password is unchanged.")
+        _send_after_answering(
+            lambda: send_sms(user.phone, message),
+            lambda: send_email(reset_email, "Your Zitch password reset code", message, html=html))
     return ok(message="If that account exists, a reset code has been sent.")
 
 

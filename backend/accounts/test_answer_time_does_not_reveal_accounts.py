@@ -44,3 +44,36 @@ class AnswerTimeTests(TestCase):
     def test_a_frozen_account_is_still_refused_with_the_right_password(self):
         response = self.post("/api/sigin/", {"email_or_phone": FROZEN, "password": "Correct#pass1"})
         self.assertEqual((response.status_code, response.json()["message"]), (401, "Incorrect details"))
+
+    @override_settings(TESTING=False)
+    def test_the_reset_answer_does_not_wait_for_the_providers(self):
+        """The SMS and the email go out only when the account exists. Sent before
+        the answer, they made it a second slower for a customer's phone or email,
+        and a stalled provider held a request thread for up to a minute."""
+        answered, sent = threading.Event(), {"sms": threading.Event(), "email": threading.Event()}
+        already_answered = {}
+
+        def provider(name):
+            def send(*args, **kwargs):
+                already_answered[name] = answered.wait(5)
+                sent[name].set()
+                return {"success": True}
+            return send
+
+        with patch("accounts.views.send_sms", side_effect=provider("sms")) as sms, \
+                patch("accounts.views.send_email", side_effect=provider("email")):
+            response = self.post("/api/password/forgot/", {"email_or_phone": CUSTOMER})
+            answered.set()
+            self.assertTrue(all(event.wait(5) for event in sent.values()))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(already_answered, {"sms": True, "email": True})
+        self.assertIn("reset code is", sms.call_args.args[1])
+
+    @override_settings(TESTING=False)
+    def test_a_failed_sms_does_not_stop_the_reset_email(self):
+        emailed = threading.Event()
+        with patch("accounts.views.send_sms", side_effect=RuntimeError("provider bug")), \
+                patch("accounts.views.send_email", side_effect=lambda *a, **k: emailed.set()):
+            response = self.post("/api/password/forgot/", {"email_or_phone": CUSTOMER})
+            self.assertTrue(emailed.wait(5))
+        self.assertEqual(response.status_code, 200)
