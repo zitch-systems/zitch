@@ -505,7 +505,7 @@ def wema_diagnose(request):
         return JsonResponse({"detail": "request too large"}, status=413)
     try:
         payload = json.loads(raw_body or b"{}")
-    except (ValueError, TypeError, UnicodeDecodeError):
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
         return JsonResponse({"detail": "invalid JSON"}, status=400)
     if not isinstance(payload, dict):
         return JsonResponse({"detail": "invalid JSON"}, status=400)
@@ -656,7 +656,7 @@ def sms_diagnose(request):
         return JsonResponse({"detail": "request too large"}, status=413)
     try:
         payload = json.loads(raw_body or b"{}")
-    except (ValueError, TypeError, UnicodeDecodeError):
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
         return JsonResponse({"detail": "invalid JSON"}, status=400)
     if not isinstance(payload, dict):
         return JsonResponse({"detail": "invalid JSON"}, status=400)

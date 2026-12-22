@@ -802,7 +802,8 @@ def parse_json_object(request, *, limit: int | None = None):
         return None, fail("Content-Type must be application/json", status=415)
     try:
         data = json.loads(body or b"{}")
-    except (ValueError, TypeError, UnicodeDecodeError):
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+        # RecursionError: a body of nothing but "[" nests past the parser.
         return None, fail("Invalid JSON body", status=400)
     if not isinstance(data, dict):
         return None, fail("Invalid request body", status=400)
@@ -810,6 +811,13 @@ def parse_json_object(request, *, limit: int | None = None):
     # body became a database error at whichever query met it first.
     if b"\\u0000" in body or b"\x00" in body:
         return None, fail("Invalid request body", status=400)
+    # Nor half an emoji, which is what a length limit leaves when it cuts one in
+    # two. Only a body with a surrogate in it, written either way, is worth checking.
+    if b"\\ud" in body.lower() or b"\xed" in body:
+        try:
+            json.dumps(data, ensure_ascii=False).encode()
+        except (UnicodeEncodeError, RecursionError):
+            return None, fail("Remove the last emoji you typed and try again.", status=400)
     return data, None
 
 
