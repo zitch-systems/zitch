@@ -375,6 +375,16 @@ class User(AbstractUser):
         cap = bank_tier_limit(tier, "daily_spend") if banked else None
         return ours if cap is None else min(ours, cap)
 
+    @classmethod
+    def shown_transfer_limit(cls, tier: int, banked: bool = True) -> Decimal:
+        """The most one transfer can be at `tier`, for display.
+
+        Never more than the day's total: "₦200,000 per transfer, ₦100,000 a day"
+        promises a transfer the bank refuses.
+        """
+        return min(cls.TIER_LIMITS.get(tier, cls.TIER_LIMITS[1]),
+                   cls.shown_daily_transfer_limit(tier, banked=banked))
+
     @property
     def daily_bill_limit(self) -> Decimal:
         return self.DAILY_BILL_LIMITS.get(self.tier, self.DAILY_BILL_LIMITS[1])

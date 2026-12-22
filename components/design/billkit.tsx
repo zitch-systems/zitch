@@ -77,7 +77,9 @@ export const NetworkCircles = ({ value, onPick }: { value: string; onPick: (id: 
             style={{ alignItems: 'center', gap: 8, width: 68 }}
           >
             <View style={{
-              width: 60, height: 60, borderRadius: 30, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center',
+              width: 60, height: 60, borderRadius: 30,
+              // White in dark mode too: the logos are drawn for a white disc.
+              backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center',
               borderWidth: on ? 2.5 : 0, borderColor: c.brand,
               shadowColor: '#063731', shadowOpacity: 0.1, shadowRadius: 7, shadowOffset: { width: 0, height: 6 }, elevation: 3,
             }}>
@@ -157,7 +159,17 @@ export const RecentField = ({
   const shown = focused || !format ? value : format(value);
   return (
     <View style={{ marginBottom: 4 }}>
-      <SectionTitle>{label}</SectionTitle>
+      {/* The tag sits beside the label, not inside the field: next to the arrow and
+          contacts buttons it left too little room and cut the number off on
+          small phones ("0803 000 (", 22 Dec 2026). */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20, marginBottom: 8 }}>
+        <Text style={{ flexShrink: 1, fontSize: 13, fontFamily: font.bold, color: c.ink1 }}>{label}</Text>
+        {tag && value && !focused ? (
+          <View testID="recent-field-tag" style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(15,162,149,0.14)' }}>
+            <Text style={{ fontSize: 11, fontFamily: font.bold, color: c.brand }}>{tag}</Text>
+          </View>
+        ) : null}
+      </View>
       {/* A tap anywhere on the field (not only on the digits) puts the cursor in it
           and opens the keyboard, so a number can be typed straight in (17 Nov 2026).
           The arrow and contacts buttons inside keep their own taps. */}
@@ -171,32 +183,26 @@ export const RecentField = ({
           borderRadius: 18, backgroundColor: active ? c.surface : tint, borderWidth: 2, borderColor: active ? c.brand : 'transparent',
         }}>
         {leading}
-        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TextInput
-            ref={input}
-            value={shown}
-            onChangeText={(v) => onChangeText(v)}
-            onFocus={() => { setFocused(true); setOpen(false); }}
-            onBlur={() => setFocused(false)}
-            placeholder={placeholder}
-            placeholderTextColor={c.ink3}
-            // The number keyboard by default (phone, meter and smartcard numbers).
-            keyboardType={keyboardType}
-            autoCorrect={false}
-            autoCapitalize="none"
-            spellCheck={false}
-            autoComplete={autoComplete}
-            textContentType={autoComplete === 'tel' ? 'telephoneNumber' : undefined}
-            maxLength={maxLength}
-            accessibilityLabel={accessibilityLabel || label}
-            style={[{ flexShrink: 1, minWidth: 60, paddingVertical: 0, fontSize: 15.5, color: c.ink1, fontFamily: font.bold, fontVariant: ['tabular-nums'] }, NO_WEB_OUTLINE]}
-          />
-          {tag && value && !focused ? (
-            <View style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(6,110,102,0.12)' }}>
-              <Text style={{ fontSize: 11, fontFamily: font.bold, color: c.brand }}>{tag}</Text>
-            </View>
-          ) : null}
-        </View>
+        <TextInput
+          ref={input}
+          value={shown}
+          onChangeText={(v) => onChangeText(v)}
+          onFocus={() => { setFocused(true); setOpen(false); }}
+          onBlur={() => setFocused(false)}
+          placeholder={placeholder}
+          placeholderTextColor={c.ink3}
+          // The number keyboard by default (phone, meter and smartcard numbers).
+          keyboardType={keyboardType}
+          autoCorrect={false}
+          autoCapitalize="none"
+          spellCheck={false}
+          autoComplete={autoComplete}
+          textContentType={autoComplete === 'tel' ? 'telephoneNumber' : undefined}
+          maxLength={maxLength}
+          accessibilityLabel={accessibilityLabel || label}
+          // Bold is for a number that is there: an example in bold reads as one.
+          style={[{ flex: 1, minWidth: 0, paddingVertical: 0, fontSize: 16, color: c.ink1, fontFamily: value ? font.bold : font.medium, fontVariant: ['tabular-nums'] }, NO_WEB_OUTLINE]}
+        />
         {items.length ? (
           <Pressable
             onPress={() => { input.current?.blur(); setOpen((o) => !o); }}
@@ -369,7 +375,8 @@ export const PlanGrid = ({ plans, value, onPick }: {
               </Pressable>
             );
           })}
-          {Array.from({ length: columns - row.length }, (_, k) => <View key={`pad-${k}`} style={{ flex: 1 }} />)}
+          {/* The same padding as a tile, or the last row's tiles come out wider. */}
+          {Array.from({ length: columns - row.length }, (_, k) => <View key={`pad-${k}`} style={{ flex: 1, minWidth: 0, paddingHorizontal: 9 }} />)}
         </View>
       ))}
     </View>

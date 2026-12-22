@@ -97,7 +97,7 @@ it('shows the Loan tile and the Fixed Save card, at the best server rate, when b
   await act(async () => { tree = renderer.create(<Home />); });
   expect(labels(tree)).toEqual(expect.arrayContaining(['Loan', 'Fixed Save']));
   expect(labels(tree)).not.toContain('Electricity');
-  expect(text(tree)).toContain('Fixed Save · up to 22% p.a');
+  expect(text(tree)).toContain('Up to 22% p.a');
   expect(text(tree)).toContain('HOT');
   act(() => tree.unmount());
 });

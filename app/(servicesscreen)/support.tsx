@@ -32,7 +32,7 @@ const Support = () => {
   return (
     <Screen pad={false}>
       <View style={{ paddingHorizontal: 20 }}>
-        <Header title="Customer Service" sub="We're here to help" onBack={() => router.back()} />
+        <Header title="Customer service" sub="We're here to help" onBack={() => router.back()} />
       </View>
 
       <View style={{ paddingHorizontal: 20 }}>

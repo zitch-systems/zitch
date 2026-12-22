@@ -95,10 +95,10 @@ const Me = () => {
 
   const chev = <ZIcon name="right" size={18} color={c.ink3} />;
   const grp1: any[] = [
-    { icon: 'user', title: 'Account Details', sub: 'Name, email, phone & photo', go: () => router.push('/accountdetails') },
-    { icon: 'insurance', title: 'Identity Verification', sub: 'BVN, NIN and face check · raise limits', badge: 'Verify', go: () => router.push('/kyc') },
-    { icon: 'history', title: 'Transaction History', go: () => router.push('/history') },
-    { icon: 'chart', title: 'Account Limits', sub: 'Your tier and transaction limits', go: () => router.push('/accountlimits') },
+    { icon: 'user', title: 'Account details', sub: 'Name, email, phone & photo', go: () => router.push('/accountdetails') },
+    { icon: 'insurance', title: 'Identity verification', sub: 'BVN, NIN and face check · raise limits', badge: tier === 3 && !tierError ? undefined : tier === 2 && !tierError ? 'Upgrade' : 'Verify', go: () => router.push('/kyc') },
+    { icon: 'history', title: 'Transaction history', go: () => router.push('/history') },
+    { icon: 'chart', title: 'Account limits', sub: 'Your tier and transaction limits', go: () => router.push('/accountlimits') },
     { icon: 'bank', title: 'Linked bank accounts', sub: 'View and connect bank accounts', go: () => router.push('/wallet') },
     { icon: 'loan', title: 'Buy Now, Pay Later', sub: 'Check availability', go: () => router.push('/bnpl') },
   ];
@@ -106,7 +106,7 @@ const Me = () => {
     // Transaction PIN lives in Security Center (with the password and biometrics),
     // so it isn't listed again here (17 Nov 2026).
     { icon: 'insurance', title: 'Security Center', sub: 'Password, transaction PIN and biometrics', go: () => router.push('/securitysetup') },
-    { icon: 'help', title: 'Customer Service Center', go: () => router.push('/support') },
+    { icon: 'help', title: 'Customer service', go: () => router.push('/support') },
     { icon: 'gift', title: 'Invitation', sub: 'Invite friends to Zitch', go: () => router.push('/invite') },
   ];
 
@@ -114,8 +114,9 @@ const Me = () => {
   // 2026); the groups stay apart by their spacing. The WhatsApp card and the
   // safety tips banner keep their cards: they are calls to action, not lists.
   const Group = ({ items }: { items: any[] }) => (
-    <View style={{ marginHorizontal: 16, marginTop: 14, paddingVertical: 2 }}>
-      <View style={{ paddingHorizontal: 16 }}>
+    <View style={{ marginTop: 14, paddingVertical: 2 }}>
+      {/* The same 20px margin as the greeting, the balance and the cards above. */}
+      <View style={{ paddingHorizontal: 20 }}>
         {items.map((r, i) => (
           <ZItem
             key={r.title}
@@ -140,7 +141,7 @@ const Me = () => {
   return (
     <Screen pad={false} tab>
       {/* header */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 6 }}>
         <Avatar size={50} ring={c.brand} surface={c.surface} uri={avatar} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ fontSize: 18, fontFamily: font.extrabold, color: c.ink1 }}>Hi, {firstName || 'there'}</Text>
@@ -169,7 +170,7 @@ const Me = () => {
       </View>
 
       {/* Bank on WhatsApp — design v2 places this card near the top of Me */}
-      <Pressable accessibilityRole="button" accessibilityLabel="Bank on WhatsApp" onPress={() => router.push('/linkwhatsapp')} style={{ marginHorizontal: 16, marginTop: 14 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Bank on WhatsApp" onPress={() => router.push('/linkwhatsapp')} style={{ marginHorizontal: 20, marginTop: 14 }}>
         <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }}>
           <View style={{ width: 42, height: 42, borderRadius: 13, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}>
             <WhatsAppGlyph size={24} color="#fff" />
@@ -183,7 +184,7 @@ const Me = () => {
       </Pressable>
 
       {/* safety tips */}
-      <Pressable accessibilityRole="button" accessibilityLabel="View safety tips" onPress={() => router.push('/safetytips')} style={{ marginHorizontal: 16, marginTop: 12 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="View safety tips" onPress={() => router.push('/safetytips')} style={{ marginHorizontal: 20, marginTop: 12 }}>
         <Hero style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }} watermark={0}>
           <ZIcon name="insurance" size={22} color="#fff" />
           <View style={{ flex: 1 }}>
@@ -203,7 +204,7 @@ const Me = () => {
           Security Center, the theme in Settings. Me links to both and repeats neither. */}
 
       {/* logout */}
-      <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
+      <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Log out" disabled={loggingOut} onPress={handleLogout} style={{ paddingVertical: 14, borderRadius: 16, backgroundColor: 'rgba(255,59,59,.1)', alignItems: 'center' }}>
           <Text style={{ color: c.red, fontFamily: font.bold }}>{loggingOut ? 'Logging out…' : 'Log out'}</Text>
         </Pressable>

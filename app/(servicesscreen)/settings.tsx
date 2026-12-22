@@ -115,7 +115,7 @@ const Settings = () => {
     { icon: 'insurance', title: 'Security Center', sub: SECURITY_CENTER_SUB, go: () => router.push('/securitysetup') },
     // Verify me (17 Nov 2026): the email from sign-up, then BVN, NIN and the face check.
     { icon: 'user', title: 'Identity verification', sub: 'Your email, BVN, NIN and face check', go: () => router.push('/kyc') },
-    { icon: 'chart', title: 'Account Limits', sub: 'Your tier and transaction limits', go: () => router.push('/accountlimits') },
+    { icon: 'chart', title: 'Account limits', sub: 'Your tier and transaction limits', go: () => router.push('/accountlimits') },
   ];
   const about = [
     { icon: 'ticket', title: 'Terms of Service', go: () => openUrl(TERMS_URL) },

@@ -1652,8 +1652,7 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
                 paid += "\n\nToken not available yet. Check History or contact support with the reference. Do not pay again."
             return (f"*{title}*\n{amount} · {disco}", paid)
         if at == "cable":
-            prov = CABLE_NAMES.get(p.get("prov", ""), "")
-            what = f"{_money(Decimal(p['price']))} · {prov} {p.get('plan_name', '')}".strip()
+            what = f"{_money(Decimal(p['price']))} · {cable_package(p.get('prov', ''), p.get('plan_name', ''))}"
             return (f"*{title}*\n{what}",
                     f"✅ *Subscription paid*\n\n{what} · Smartcard {p.get('iuc', '')}")
     except (KeyError, InvalidOperation):
@@ -1987,6 +1986,21 @@ def _exec_airtime(pa: PendingAction, user, msisdn: str) -> str:
 
 
 # ---- data ----
+def _data_is_off(msisdn: str) -> bool:
+    """Say so, before any question, when no network has a plan we can sell.
+
+    The plans can all be off at once (none mapped to the bank's packages, or the
+    provider paused). Asking for a network and a number first only led to "no
+    plans" at the end, once per network the customer tried."""
+    if DataPlan.available().exists():
+        return False
+    log.warning("wa_data_not_on_sale")
+    _clear_actions(msisdn)
+    reply(msisdn, "Data bundles aren't available right now. Please try again later.\n\n"
+                  "You can still buy airtime: reply *airtime*.")
+    return True
+
+
 def _start_data(user, msisdn: str, phone=None, network=None) -> None:
     """Start data purchase with every safe detail already available.
 
@@ -1997,6 +2011,8 @@ def _start_data(user, msisdn: str, phone=None, network=None) -> None:
     Unknown prefixes continue to the network picker.
     """
     if _blocked_from_spending(user, msisdn, biller=True):
+        return None
+    if _data_is_off(msisdn):
         return None
     own_or_given = _phone_from(str(phone), user) if phone else _own_phone(user)
     payload = {"pin_attempts": 0, **({"phone": own_or_given} if own_or_given else {})}
@@ -2442,7 +2458,7 @@ def _advance_cable(pa: PendingAction, user, msisdn: str, text: str) -> None:
         cust = cust or "-"
         return _send_confirm(
             pa, msisdn,
-            f"📺 *Confirm cable*\n{prov_name} • {pa.payload['plan_name']}\n"
+            f"📺 *Confirm cable*\n{cable_package(pa.payload['prov'], pa.payload['plan_name'])}\n"
             f"Card {iuc} • {cust} • {_money(price)}",
             logo=provider_logo(prov_name))
     if st == "pin":
@@ -2458,7 +2474,7 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
     prov_name = CABLE_NAMES[pa.payload["prov"]]
     iuc, plan_code, price = pa.payload["iuc"], pa.payload["plan_code"], Decimal(pa.payload["price"])
     return _run_vtu(
-        pa, user, msisdn, _bill_total(pa, price), f"Cable - {prov_name} {pa.payload['plan_name']}",
+        pa, user, msisdn, _bill_total(pa, price), f"Cable - {cable_package(pa.payload['prov'], pa.payload['plan_name'])}",
         lambda ref: vtu_purchase(prov, {"billersCode": iuc, "variation_code": plan_code,
                                          **_bill_contact(user, msisdn)}, reference=ref),
         lambda txn, res: ("Cable receipt", [

@@ -52,6 +52,7 @@ const BuyElectricity = () => {
   const { balance, reload, billPaymentsAvailable } = useWallet();
   const [disco, setDisco] = useState('1');
   const [meterType, setMeterType] = useState('prepaid');
+  const meterLabel = meterType === 'postpaid' ? 'Postpaid' : 'Prepaid';
   const [meter, setMeter] = useState('');
   const [amt, setAmt] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -280,7 +281,7 @@ const BuyElectricity = () => {
             ['Customer', verifiedCustomer],
             ['Disco', provider.name],
             ['Meter', meter],
-            ['Type', meterType],
+            ['Type', meterLabel],
             ...(purchasedToken ? ([['Token', purchasedToken]] as [string, string][]) : []),
             ...(recovered ? [] : feeRows),
             ['Total', receiptTotal == null ? 'Check History' : money(receiptTotal), true],
@@ -331,7 +332,7 @@ const BuyElectricity = () => {
         menuTitle="Recent meter numbers"
         anotherLabel="Use another meter number"
         tag={meter && meters.some((r) => r.meter === meter) ? 'Last used' : undefined}
-        placeholder="01234567890"
+        placeholder="Enter meter number"
         maxLength={13}
       />
       <View style={{ marginBottom: 8 }}>
@@ -351,6 +352,7 @@ const BuyElectricity = () => {
       <QuickAmounts amounts={ELEC_AMOUNTS} value={amt} onPick={setAmt} />
       <Field
         tint
+        grouped
         value={amt}
         onChangeText={(v) => { const normalized = normalizeAmountInput(v); if (normalized !== null) setAmt(normalized); }}
         keyboardType="decimal-pad"
@@ -376,7 +378,7 @@ const BuyElectricity = () => {
         title="Confirm payment"
         total={total}
         balance={balance}
-        rows={[['Customer', verifiedCustomer], ['Disco', provider.name], ['Meter', meter], ['Type', meterType], ...feeRows]}
+        rows={[['Customer', verifiedCustomer], ['Disco', provider.name], ['Meter', meter], ['Type', meterLabel], ...feeRows]}
         onPay={() => { reviewedPayment.current = JSON.stringify([[disco, meterType, meter.trim(), String(amount)].join('|'), total]); setStep(null); setPinError(''); setTimeout(() => setStep('pin'), 320); }}
       />
 

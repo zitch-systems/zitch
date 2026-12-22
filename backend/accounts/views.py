@@ -1863,9 +1863,8 @@ def _kyc_state(user) -> dict:
         "transaction_limit": str(user.transaction_limit),
         # The lower of ours and the bank's own cap at the account's bank tier:
         # the amount a transfer can actually reach today.
-        "daily_transfer_limit": str(min(
-            [user.daily_transfer_limit] + ([Decimal(bank_limits["daily_spend"])]
-                                           if bank_limits.get("daily_spend") else []))),
+        "daily_transfer_limit": str(
+            user.daily_transfer_limit if held else _daily_transfer_reachable(user, wallet)),
         "daily_bill_limit": str(user.daily_bill_limit),
         "bvn_verified": user.bvn_verified,
         "nin_verified": user.nin_verified,
@@ -1899,7 +1898,8 @@ def _kyc_state(user) -> dict:
         # instead of a copy that drifts from these tables.
         "tier_ladder": [
             {"tier": t, "name": _TIER_NAMES[t],
-             "per_transfer": str(User.TIER_LIMITS[t]),
+             "per_transfer": str(User.shown_transfer_limit(
+                 t, banked=bool(wallet and wallet.account_number and not held))),
              "daily_transfer": str(User.shown_daily_transfer_limit(
                  t, banked=bool(wallet and wallet.account_number and not held))),
              "daily_bill": str(User.DAILY_BILL_LIMITS[t])}
@@ -2042,17 +2042,36 @@ def set_transaction_limit(request):
               **_limit_state(user))
 
 
+def _daily_transfer_reachable(user, wallet) -> Decimal:
+    """What the customer can really send today in total: ours, or the bank's daily
+    cap on their account when that is lower. The same rule bank_spend_error
+    enforces, including Tier 1 for an account whose bank tier is not read yet."""
+    from utility import wema
+
+    if wallet is None or not wallet.account_number:
+        return user.daily_transfer_limit
+    cap = wema.bank_tier_limit(wallet.bank_tier or 1, "daily_spend")
+    return user.daily_transfer_limit if cap is None else min(user.daily_transfer_limit, cap)
+
+
 def _limit_state(user) -> dict:
     """What the limits screen renders. `self_txn_limit` is null when unset, which
     the app shows as "tier default" rather than as zero — a customer who has
     frozen their own spending at 0 is a different state from one who never set a
-    limit, and the two must not read the same."""
+    limit, and the two must not read the same.
+
+    The transfer figures are the ones a payment can reach (22 Dec 2026): this page
+    said ₦1,000,000 a day beside an Account limits page saying ₦100,000."""
+    from wallet.models import Wallet
+
+    wallet = Wallet.objects.filter(user=user).only("bank_tier", "account_number").first()
+    daily = _daily_transfer_reachable(user, wallet)
     return {
         "tier": user.tier,
-        "tier_transaction_limit": str(user.tier_transaction_limit),
+        "tier_transaction_limit": str(min(user.tier_transaction_limit, daily)),
         "self_txn_limit": None if user.self_txn_limit is None else str(user.self_txn_limit),
-        "transaction_limit": str(user.transaction_limit),
-        "daily_transfer_limit": str(user.daily_transfer_limit),
+        "transaction_limit": str(min(user.transaction_limit, daily)),
+        "daily_transfer_limit": str(daily),
         "daily_bill_limit": str(user.daily_bill_limit),
     }
 

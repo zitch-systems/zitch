@@ -14,7 +14,7 @@ import { useTheme, font } from '@/lib/theme';
 import { TRANSACTION_PIN_LENGTH } from '@/lib/transactionPin';
 
 const SetPin = () => {
-  const { c } = useTheme();
+  const { c, theme } = useTheme();
   const [pin, setPin] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
   const [err, setErr] = useState(false);
@@ -118,7 +118,8 @@ const SetPin = () => {
                   borderRadius: 10,
                   backgroundColor: filled ? color : 'transparent',
                   borderWidth: 2,
-                  borderColor: filled ? color : c.line,
+                  // `line` is within a shade of the page: the empty dots could not be seen.
+                  borderColor: filled ? color : theme === 'dark' ? 'rgba(234,251,247,0.34)' : 'rgba(6,110,102,0.38)',
                 }}
               />
             );

@@ -54,9 +54,9 @@ export const TierDetails = ({ t, done, pill }: { t: LadderTier; done: boolean; p
 
 /** A pill in the ladder's style: teal for your tier, green for verified, plain otherwise. */
 export const TierPill = ({ label, tone }: { label: string; tone: 'current' | 'verified' | 'neutral' }) => {
-  const { c } = useTheme();
+  const { c, theme } = useTheme();
   const bg = tone === 'current' ? 'rgba(6,110,102,0.12)' : tone === 'verified' ? 'rgba(0,160,26,0.10)' : c.surface2;
-  const fg = tone === 'current' ? c.brand : tone === 'verified' ? '#15803D' : c.ink3;
+  const fg = tone === 'current' ? c.brand : tone === 'verified' ? (theme === 'dark' ? '#5BD68A' : '#15803D') : c.ink3;
   return (
     <View style={{ paddingVertical: 4, paddingHorizontal: 9, borderRadius: 999, backgroundColor: bg }}>
       <Text style={{ fontSize: 11.5, fontFamily: font.extrabold, color: fg }}>{label}</Text>

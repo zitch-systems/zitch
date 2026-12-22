@@ -9,14 +9,14 @@ import { SkeletonRow } from '@/components/design/Skeleton';
 import ZIcon from '@/components/design/ZIcon';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet, transactionParams } from '@/lib/wallet';
-import { monthKey, monthLabel, txnDate } from '@/lib/format';
+import { monthKey, monthLabel, whenLabel } from '@/lib/format';
 
 // Category is derived from the icon the wallet mapper already assigned, so the
 // filter and the row's own colour can never disagree about what a transaction
 // is. `in`/`out` stay separate from the service categories because "money in"
 // answers a different question than "airtime".
 const CATEGORIES = [
-  { v: 'all', label: 'All Categories' },
+  { v: 'all', label: 'All categories' },
   { v: 'in', label: 'Money in' },
   { v: 'out', label: 'Money out' },
   { v: 'transfer', label: 'Transfers' },
@@ -96,7 +96,7 @@ const History = () => {
         // matched and all ~100 rows re-rendered on every state change on this
         // screen — a filter tap, a pull-to-refresh, the ledger arriving. Built
         // once per (txns, cat, status) instead, the memo actually holds.
-        rows: rows.map((t) => (t.ts != null ? { ...t, detail: txnDate(t.ts) } : t)),
+        rows: rows.map((t) => (t.ts != null ? { ...t, detail: whenLabel(t.ts) } : t)),
         // Only explicitly settled money belongs in movement totals. Pending or
         // unknown rows remain visible below with their non-green status.
         moneyIn: settledTransactionTotal(rows, 'in'),
@@ -104,7 +104,7 @@ const History = () => {
       }));
   }, [txns, cat, status]);
 
-  const catLabel = CATEGORIES.find((x) => x.v === cat)?.label ?? 'All Categories';
+  const catLabel = CATEGORIES.find((x) => x.v === cat)?.label ?? 'All categories';
   const statusLabel = STATUSES.find((x) => x.v === status)?.label ?? 'All statuses';
 
   return (

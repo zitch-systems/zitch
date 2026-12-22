@@ -80,6 +80,18 @@ class ScannerPageTests(TestCase):
         # does not reliably allow a live preview.
         self.assertIn('capture="environment"', body)
 
+    def test_the_page_sets_its_token_before_the_scanner_reads_it(self):
+        # It was set after: every frame went to /scan/undefined/frame, so a good
+        # link told every customer it had expired.
+        body = self.client.get(f"/scan/{self.session.token}").content.decode()
+        self.assertLess(body.index(f'window.__TOKEN__ = "{self.session.token}"'),
+                        body.index("var token = window.__TOKEN__"))
+
+    def test_a_large_photo_is_made_smaller_before_it_is_sent(self):
+        # The server refuses anything over 3 MB, which many phone photos are.
+        body = self.client.get(f"/scan/{self.session.token}").content.decode()
+        self.assertIn("shrink(file).then(send)", body)
+
     def test_the_page_ships_no_decoder(self):
         # Decoding stays server-side, so a client cannot lie about what it read.
         body = self.client.get(f"/scan/{self.session.token}").content.decode().lower()
@@ -91,7 +103,11 @@ class ScannerPageTests(TestCase):
         self.session.save(update_fields=["expires_at"])
         res = self.client.get(f"/scan/{self.session.token}")
         self.assertEqual(res.status_code, 410)
-        self.assertIn("11", res.content.decode())
+        body = res.content.decode()
+        # The word, not a menu number: the number moved once, and the page then
+        # sent customers to "My saved people".
+        self.assertIn("send <b>scan</b>", body)
+        self.assertNotRegex(body, r"[Rr]eply <b>\d")
 
     def test_an_unknown_token_is_not_an_oracle(self):
         self.assertEqual(self.client.get("/scan/nope").status_code, 410)

@@ -5,11 +5,12 @@ import { getToken } from '@/lib/secureStore';
 import { acquireSpendAttempt, clearSpendAttempt } from '@/lib/pendingSpend';
 import { classifySpendResponse, isRecoveredSpendResponse } from '@/lib/spendOutcome';
 import { loansService } from '@/lib/services/loans';
-import { Screen, Card, Btn, Sheet, PinPad, money } from '@/components/design/ui';
+import { Screen, Header, Card, Btn, Sheet, PinPad, money } from '@/components/design/ui';
 import { Hero, SectionLabel } from '@/components/design/widgets';
 import { notify } from '@/components/design/Notify';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
+import { dateLabel } from '@/lib/format';
 
 type ActiveLoan = {
   reference: string;
@@ -146,9 +147,12 @@ const Loans = () => {
 
   return (
     <Screen pad={false} tab refreshing={loading && loaded} onRefresh={() => { void load(); }}>
-      <Text style={{ paddingHorizontal: 20, paddingTop: 6, fontSize: 26, fontFamily: font.extrabold, color: c.ink1 }}>Loans</Text>
+      {/* Opened from the home grid, so it has a way back like every page there. */}
+      <View style={{ paddingHorizontal: 20 }}>
+        <Header title="Loans" onBack={() => router.back()} />
+      </View>
 
-      {!loaded ? <View style={{ margin: 16 }}><Text style={{ color: c.ink3, fontFamily: font.regular }}>{loading ? 'Checking loan availability…' : 'Loan availability could not be confirmed.'}</Text></View> : productAvailable ? <Hero style={{ margin: 16 }}>
+      {!loaded ? <View style={{ marginHorizontal: 20, marginBottom: 16 }}><Text style={{ color: c.ink3, fontFamily: font.regular }}>{loading ? 'Checking loan availability…' : 'Loan availability could not be confirmed.'}</Text></View> : productAvailable ? <Hero style={{ marginHorizontal: 20, marginBottom: 16 }}>
         <Text style={{ fontSize: 13, color: 'rgba(255,255,255,.85)', fontFamily: font.regular }}>Available credit</Text>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={{ fontSize: 32, fontFamily: font.extrabold, color: '#fff', marginTop: 4, fontVariant: ['tabular-nums'] }}>{money(available)}</Text>
         <View style={{ height: 6, borderRadius: 4, backgroundColor: 'rgba(255,255,255,.25)', marginTop: 14, overflow: 'hidden' }}>
@@ -158,7 +162,7 @@ const Loans = () => {
           {money(limit - available)} of {money(limit)} limit used
         </Text>
       </Hero> : (
-        <View style={{ margin: 16, borderRadius: 18, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, padding: 18 }}>
+        <View style={{ marginHorizontal: 20, marginBottom: 16, borderRadius: 18, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, padding: 18 }}>
           <Text style={{ fontSize: 16, fontFamily: font.bold, color: c.ink1 }}>New loans are unavailable</Text>
           <Text style={{ fontSize: 13.5, color: c.ink3, fontFamily: font.regular, lineHeight: 20, marginTop: 7 }}>{unavailableMessage}</Text>
           {active ? <Text style={{ fontSize: 12.5, color: c.ink2, fontFamily: font.semibold, lineHeight: 18, marginTop: 10 }}>Your existing loan details remain available below.</Text> : null}
@@ -166,14 +170,14 @@ const Loans = () => {
       )}
 
       {!active && productAvailable && (
-        <View style={{ marginHorizontal: 16 }}>
+        <View style={{ marginHorizontal: 20 }}>
           <Card>
             <Btn label="Get a new loan" icon="loan" disabled={loading || !!loadError} onPress={() => router.push('/getloan')} />
           </Card>
         </View>
       )}
 
-      <View style={{ paddingHorizontal: 18, paddingTop: 22 }}>
+      <View style={{ paddingHorizontal: 20, paddingTop: 22 }}>
         {loadError ? <View style={{ gap: 10, marginBottom: 16 }}><Text accessibilityRole="alert" style={{ color: c.amber }}>{loaded ? 'Showing previously loaded details. ' : ''}{loadError}</Text><Btn label="Retry loading loans" disabled={loading} onPress={() => { void load(); }} /></View> : null}
         <SectionLabel>Active loans</SectionLabel>
         {active ? (
@@ -181,7 +185,7 @@ const Loans = () => {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
               <View style={{ flexShrink: 1 }}>
                 <Text style={{ fontFamily: font.bold, color: c.ink1 }}>Quick loan</Text>
-                <Text style={{ fontSize: 12.5, color: c.ink3, marginTop: 2, fontFamily: font.regular }}>Due {active.due_date} · {active.tenure_days} days</Text>
+                <Text style={{ fontSize: 12.5, color: c.ink3, marginTop: 2, fontFamily: font.regular }}>Due {dateLabel(active.due_date)} · {active.tenure_days} days</Text>
               </View>
               <Text style={{ fontSize: 18, fontFamily: font.extrabold, color: c.ink1, fontVariant: ['tabular-nums'] }}>{money(Number(active.outstanding))}</Text>
             </View>

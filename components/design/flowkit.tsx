@@ -21,7 +21,7 @@ export const QUICK_AMOUNTS = [200, 500, 1000, 2000, 5000, 10000];
 
 export const Label = ({ children }: { children: string }) => {
   const { c } = useTheme();
-  return <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginTop: 6, marginBottom: 12 }}>{children}</Text>;
+  return <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginTop: 6, marginBottom: 10 }}>{children}</Text>;
 };
 
 // Two-option pill toggle.
@@ -34,9 +34,12 @@ export const Segmented = ({
   value: string;
   onChange: (v: string) => void;
 }) => {
-  const { c } = useTheme();
+  const { c, theme } = useTheme();
+  // Not `surface3`: that is the page's own colour, so the track vanished and the
+  // unselected option read as stray text.
+  const track = theme === 'dark' ? 'rgba(234,251,247,0.09)' : 'rgba(6,110,102,0.09)';
   return (
-    <View style={{ flexDirection: 'row', gap: 4, padding: 4, backgroundColor: c.surface3, borderRadius: 14, marginBottom: 18 }}>
+    <View style={{ flexDirection: 'row', gap: 4, padding: 4, backgroundColor: track, borderRadius: 14, marginBottom: 18 }}>
       {options.map((o) => {
         const on = value === o.v;
         return (
@@ -52,7 +55,7 @@ export const Segmented = ({
                 pill's corners nest cleanly inside the track instead of poking past
                 its rounded edge. alignSelf:'stretch' keeps the pill full-tab-width. */}
             <View style={{ alignSelf: 'stretch', alignItems: 'center', paddingVertical: 10, borderRadius: 10, backgroundColor: on ? c.surface : 'transparent' }}>
-              <Text style={{ fontSize: 14, fontFamily: font.bold, color: on ? c.brand : c.ink3 }}>{o.label}</Text>
+              <Text style={{ fontSize: 14, fontFamily: font.bold, color: on ? c.brand : c.ink2 }}>{o.label}</Text>
             </View>
           </Pressable>
         );
@@ -217,14 +220,16 @@ export const ProviderGrid = ({
               accessibilityRole="radio"
               accessibilityLabel={it.name}
               accessibilityState={{ selected: on }}
-              style={{ alignItems: 'center', gap: 7, paddingVertical: 12, borderRadius: 16, backgroundColor: borderless && on ? 'rgba(6,110,102,0.10)' : c.surface, borderWidth: borderless ? 0 : 2, borderColor: on ? c.brand : c.line }}
+              // flex: every tile in a row is as tall as the tallest one.
+              style={{ flex: 1, alignItems: 'center', gap: 7, paddingVertical: 12, paddingHorizontal: 6, borderRadius: 16, backgroundColor: borderless && on ? 'rgba(6,110,102,0.10)' : c.surface, borderWidth: borderless ? 0 : 2, borderColor: on ? c.brand : c.line }}
             >
               {it.logo ? (
                 <View style={{ width: '100%', height: 46, borderRadius: 12, backgroundColor: '#fff', borderWidth: borderless ? 0 : 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                   <Image source={it.logo} resizeMode="contain" style={{ width: '100%', height: 32 }} />
                 </View>
               ) : (
-                <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: it.color, alignItems: 'center', justifyContent: 'center' }}>
+                // 46, the logo box's height, so names line up across a mixed row.
+                <View style={{ width: 46, height: 46, borderRadius: 12, backgroundColor: it.color, alignItems: 'center', justifyContent: 'center' }}>
                   <Text style={{ color: '#fff', fontFamily: font.extrabold, fontSize: 14 }}>{initials}</Text>
                 </View>
               )}
@@ -314,14 +319,14 @@ export const BalanceHint = ({ amount, balance, min = 0 }: { amount: number; bala
   );
 };
 
-const Row2 = ({ k, v, strong, icon }: { k: string; v: string; strong?: boolean; icon?: any }) => {
+const Row2 = ({ k, v, strong, icon, first }: { k: string; v: string; strong?: boolean; icon?: any; first?: boolean }) => {
   const { c } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, paddingVertical: 11, borderTopWidth: 1, borderTopColor: c.line }}>
-      <Text style={{ flexShrink: 1, maxWidth: '35%', fontSize: 14, color: c.ink3, fontFamily: font.regular }}>{k}</Text>
-      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'flex-start', gap: 8 }}>
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, paddingVertical: 11, borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
+      <Text style={{ flexShrink: 1, maxWidth: '46%', fontSize: 14, color: c.ink3, fontFamily: font.regular }}>{k}</Text>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
         {icon ? (
-          <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+          <View style={{ width: 22, height: 22, marginVertical: -2, borderRadius: 11, backgroundColor: '#fff', borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
             <Image source={icon} resizeMode="contain" style={{ width: 15, height: 15 }} />
           </View>
         ) : null}
@@ -341,7 +346,8 @@ export const ConfirmSheet = ({
   balance,
   onPay,
   cta,
-  methodTitle = 'Payment Method',
+  methodTitle = 'Payment method',
+  totalLabel = 'Total',
   methodSub,
   productIcon,
   quoteState,
@@ -353,7 +359,7 @@ export const ConfirmSheet = ({
   total: number;
   rows: [string, string][];
   balance: number;
-  /** `pinOnly` is true when the customer chose "Use Payment PIN" rather than the
+  /** `pinOnly` is true when the customer chose "Use payment PIN" rather than the
    *  Pay button. The next PIN pad then opens on the keypad by itself
    *  (preferKeypadOnce), so callers need not pass it on. */
   onPay: (pinOnly?: boolean) => void;
@@ -361,6 +367,7 @@ export const ConfirmSheet = ({
   // received, not paid). Defaults reproduce the standard "Pay with wallet" look.
   cta?: string;            // pay-button label (default: "Pay ₦…")
   methodTitle?: string;    // heading above the wallet card
+  totalLabel?: string;     // the last row (default: "Total")
   methodSub?: string;      // sub-line under "Zitch Wallet" (default: "Available ₦…")
   /** Logo for the first review row (the network/provider being bought from). */
   productIcon?: any;
@@ -396,7 +403,7 @@ export const ConfirmSheet = ({
           accessibilityState={{ disabled: insufficient }}
           style={{ minHeight: 44, justifyContent: 'center' }}
         >
-          <Text style={{ fontSize: 14, fontFamily: font.bold, color: insufficient ? c.ink3 : c.brand }}>Use Payment PIN</Text>
+          <Text style={{ fontSize: 14, fontFamily: font.bold, color: insufficient ? c.ink3 : c.brand }}>Use payment PIN</Text>
         </Pressable>
       </View>
 
@@ -405,8 +412,8 @@ export const ConfirmSheet = ({
       </View>
 
       <View style={{ borderRadius: 16, backgroundColor: c.surface2, paddingHorizontal: 14, paddingBottom: 2, marginBottom: 18 }}>
-        {rows.map((r, i) => <Row2 key={i} k={r[0]} v={r[1]} icon={i === 0 ? productIcon : undefined} />)}
-        <Row2 k="Total" v={money(total)} strong />
+        {rows.map((r, i) => <Row2 key={i} k={r[0]} v={r[1]} first={i === 0} icon={i === 0 ? productIcon : undefined} />)}
+        <Row2 k={totalLabel} v={money(total)} strong first={!rows.length} />
       </View>
 
       <Text style={{ fontSize: 14, fontFamily: font.bold, color: c.ink1, marginBottom: 10 }}>{methodTitle}</Text>

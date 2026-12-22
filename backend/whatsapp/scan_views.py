@@ -169,14 +169,15 @@ _SHELL = """<!doctype html>
   #status {{ margin:16px 20px 32px; font-size:14.5px; text-align:center; min-height:22px;
              line-height:1.5; }}
   input[type=file] {{ display:none; }}
-</style></head><body>{body}
+</style></head><body>
+<!-- Before the page: the scanner's script reads it as it runs. -->
 <script>window.__TOKEN__ = "{token}";</script>
-</body></html>"""
+{body}</body></html>"""
 
 _EXPIRED = """
 <header>Link expired</header>
 <p class="sub">This scanner link has already been used, or it timed out.
-Go back to WhatsApp and reply <b>11</b> to start a new scan.</p>
+Go back to WhatsApp and send <b>scan</b> to start a new one.</p>
 """
 
 _SCANNER = """
@@ -196,6 +197,8 @@ _SCANNER = """
   var pick = document.getElementById('pick');
   var canvas = document.createElement('canvas');
   var stopped = false;
+
+  var EXPIRED = 'This link expired. Go back to WhatsApp and send "scan" for a new one.';
 
   function say(t) { statusEl.textContent = t; }
 
@@ -224,7 +227,7 @@ _SCANNER = """
     canvas.toBlob(function (blob) {
       if (!blob || stopped) return;
       send(blob).then(function (res) {
-        if (res.expired) { return finish({ message: 'This link expired. Reply 10 in WhatsApp to scan again.' }); }
+        if (res.expired) { return finish({ message: EXPIRED }); }
         if (res.found) { return finish(res); }
         setTimeout(tick, 700);
       }).catch(function () { setTimeout(tick, 1200); });
@@ -238,12 +241,35 @@ _SCANNER = """
     pickWrap.hidden = false;
     say(reason);
   }
+  // A phone photo is often over the 3 MB the server accepts, and a QR code needs
+  // far less, so it is made smaller here. A photo this browser cannot draw is
+  // sent as it is.
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file), img = new Image();
+      function done(blob) { URL.revokeObjectURL(url); resolve(blob || file); }
+      img.onerror = function () { done(null); };
+      img.onload = function () {
+        var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        canvas.width = Math.round(img.naturalWidth * scale);
+        canvas.height = Math.round(img.naturalHeight * scale);
+        try {
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(done, 'image/jpeg', 0.85);
+        } catch (e) { done(null); }
+      };
+      img.src = url;
+    });
+  }
   pick.addEventListener('change', function () {
     var file = pick.files && pick.files[0];
     if (!file) return;
+    pick.value = '';   // the same photo can be chosen again
     say('Reading the code…');
-    send(file).then(function (res) {
+    shrink(file).then(send).then(function (res) {
+      if (res.expired) return finish({ message: EXPIRED });
       if (res.found) return finish(res);
+      if (res.error === 'too_large') return say('That photo is too large. Take a new one with the button above.');
       say("I couldn't find a code in that photo. Try again, closer and in better light.");
     }).catch(function () { say('Network problem — try once more.'); });
   });

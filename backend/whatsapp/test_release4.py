@@ -229,7 +229,7 @@ class BillTypeTests(_MoneyBase):
     def to_cable(self, pa):
         page = self.submit(pa, flows.BILL_TYPE, bill="cable")
         self.assertEqual(page["screen"], flows.CABLE_SCREEN)
-        self.assertEqual([p["title"] for p in page["data"]["providers"]], ["GoTV", "DSTV", "StarTimes"])
+        self.assertEqual([p["title"] for p in page["data"]["providers"]], ["GOtv", "DStv", "StarTimes"])
         return page
 
     def test_an_unknown_choice_stays_on_the_page(self):
@@ -277,7 +277,7 @@ class BillTypeTests(_MoneyBase):
         verify.assert_called_once_with("gotv", "1234567890")
         self.assertEqual(plans["screen"], flows.CABLE_PLAN)
         self.assertEqual(plans["data"]["verified"], "✓ Smartcard verified · ADA OBI")
-        self.assertEqual(plans["data"]["summary"], "GoTV · Smartcard 1234567890")
+        self.assertEqual(plans["data"]["summary"], "GOtv · Smartcard 1234567890")
         self.assertEqual(plans["data"]["packages"],
                          [{"id": "gotv-max", "title": "GOtv Max", "description": "₦5,700.00"}])
         self.assertEqual(plans["data"]["balance"], "Available balance ₦20,000.00")
@@ -296,7 +296,7 @@ class BillTypeTests(_MoneyBase):
         verify.assert_called_once_with("gotv", "1234567890", "gotv-max")
         self.assertEqual(confirm["screen"], flows.PIN_CHAIN)
         self.assertEqual(confirm["data"]["amount"], "₦5,700.00")
-        self.assertEqual(confirm["data"]["recipient"], "Package: GoTV GOtv Max")
+        self.assertEqual(confirm["data"]["recipient"], "Package: GOtv Max")
         self.assertIn("1234567890", confirm["data"]["details"])
         pa.refresh_from_db()
         self.assertEqual((pa.state, pa.action_type), (flows.FLOW_PIN_STATE, "cable"))

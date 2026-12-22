@@ -137,6 +137,7 @@ const Limits = () => {
             lower — to raise your tier maximum, verify more of your identity.
           </Text>
           <Field
+            grouped
             value={draft}
             onChangeText={setDraft}
             keyboardType="decimal-pad"

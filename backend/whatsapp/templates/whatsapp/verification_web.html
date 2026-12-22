@@ -7,26 +7,20 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Secure verification · Zitch</title>
   <style nonce="{{ nonce }}">
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #f4f6f2; color: #142621; font: 16px/1.5 system-ui, sans-serif; }
-    main { max-width: 520px; margin: 24px auto; padding: 28px 22px; background: #fff; border-radius: 20px; }
-    .brand { font-weight: 800; letter-spacing: -.04em; font-size: 26px; color: #14583d; }
-    .eyebrow { font-size: 13px; color: #52665c; }
-    h1 { font-size: 26px; line-height: 1.2; margin: 18px 0 12px; }
-    label { display: block; font-weight: 600; margin-top: 16px; }
-    input { width: 100%; border: 1px solid #8c9b93; border-radius: 10px; padding: 12px; margin-top: 6px; font: inherit; }
-    input:focus, button:focus { outline: 3px solid #acdfaa; outline-offset: 2px; }
-    button { width: 100%; min-height: 48px; border: 0; border-radius: 12px; padding: 14px; margin-top: 24px; background: #14583d; color: white; font: inherit; font-weight: 700; }
-    button:disabled { opacity: .6; }
-    .note { color: #52665c; font-size: 14px; }
-    .message { background: #fff5de; border-radius: 10px; padding: 14px; }
-    .privacy { border-top: 1px solid #e4e9e3; margin-top: 26px; padding-top: 16px; }
-    @media (max-width: 560px) { main { margin: 0; min-height: 100dvh; border-radius: 0; } }
+    {% include "whatsapp/_brand_style.html" %}
+    .eyebrow { font-size: 13px; color: var(--ink3); margin: 2px 0 0; }
+    h1 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; margin: 20px 0 8px; }
+    p { margin: 8px 0; }
+    label { display: block; font-size: 13.5px; font-weight: 600; margin: 16px 0 6px; }
+    form button, .btn { margin-top: 20px; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    .two > div { min-width: 0; }
+    .privacy { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; }
   </style>
 </head>
 <body>
 <main>
-  <div class="brand">zitch</div>
+  <div class="brand">Zitch</div>
   <p class="eyebrow">Secure verification · From WhatsApp</p>
   {% if screen == 'pin' %}
     <h1>Confirm it’s you</h1>
@@ -45,7 +39,7 @@
     <h1>Tier 2 · Face check</h1>
     <p>Take a quick selfie with your front camera. Your bank matches it to the photo on your BVN or NIN record.</p>
     {% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
-    <p><a href="{{ face_url }}">Take my selfie</a></p>
+    <a class="btn" href="{{ face_url }}">Take my selfie</a>
   {% elif screen == 'face_pending' %}
     <h1>Your bank is checking your photo</h1>
     <p>We'll message you in WhatsApp with the result. You can close this page.</p>
@@ -68,16 +62,20 @@
       <input id="buildingNumber" name="buildingNumber" value="{{ values.buildingNumber }}" maxlength="24" required>
       <label for="street">Street</label>
       <input id="street" name="street" value="{{ values.street }}" maxlength="100" required>
-      <label for="city">City or town</label>
-      <input id="city" name="city" value="{{ values.city }}" maxlength="60" required>
-      <label for="state">State</label>
-      <input id="state" name="state" value="{{ values.state }}" maxlength="60" required>
+      <div class="two">
+        <div><label for="city">City or town</label>
+        <input id="city" name="city" value="{{ values.city }}" maxlength="60" required></div>
+        <div><label for="state">State</label>
+        <input id="state" name="state" value="{{ values.state }}" maxlength="60" required></div>
+      </div>
       <label for="lga">Local government area (LGA)</label>
       <input id="lga" name="lga" value="{{ values.lga }}" maxlength="60" required>
-      <label for="landmark">Landmark <span class="note">(optional)</span></label>
-      <input id="landmark" name="landmark" value="{{ values.landmark }}" maxlength="100">
-      <label for="postalCode">Postal code <span class="note">(optional)</span></label>
-      <input id="postalCode" name="postalCode" value="{{ values.postalCode }}" inputmode="numeric" maxlength="12">
+      <div class="two">
+        <div><label for="landmark">Landmark <span class="note">(optional)</span></label>
+        <input id="landmark" name="landmark" value="{{ values.landmark }}" maxlength="100"></div>
+        <div><label for="postalCode">Postal code <span class="note">(optional)</span></label>
+        <input id="postalCode" name="postalCode" value="{{ values.postalCode }}" inputmode="numeric" maxlength="12"></div>
+      </div>
       <p class="note">Country: Nigeria</p>
       {% if proof_required %}
         <label for="document">Proof-of-address photo</label>

@@ -1,6 +1,19 @@
 {% extends "admin/login.html" %}
 {% load i18n %}
 
+{% block extrastyle %}{{ block.super }}
+<style>
+  /* Zitch's colours on the sign-in page, in light and dark. */
+  body.login { --primary: #066E66; --secondary: #03344A; --accent: #fff; --header-bg: #03344A; --header-color: #fff; --header-branding-color: #fff;
+    --button-bg: #066E66; --button-hover-bg: #055A53; --default-button-bg: #066E66; --default-button-hover-bg: #055A53; }
+  .login #container { border-radius: 14px; overflow: hidden; }
+  .login #header { padding: 18px 20px; }
+  .login .form-row input { width: 100%; box-sizing: border-box; min-height: 42px; border-radius: 8px; }
+  .login .form-row .help { margin: 6px 0 0; padding: 0; }
+  .login .submit-row { padding: 1em 0 0; margin: 0; }
+  .login .submit-row input { width: 100%; min-height: 44px; border-radius: 999px; font-weight: 600; }
+</style>{% endblock %}
+
 {% block content %}
 {% for error in form.non_field_errors %}<p class="errornote">{{ error }}</p>{% endfor %}
 {% if form.errors and not form.non_field_errors %}<p class="errornote">Please correct the errors below.</p>{% endif %}

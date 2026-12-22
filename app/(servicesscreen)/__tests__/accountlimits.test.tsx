@@ -210,11 +210,11 @@ it('sends Verify Tier 3 to the address page when the bank did not confirm it, an
 
 const ready = { success: true, provider: 'partnership', account_number: '0454243073', account_name: 'Current Account', has_account: true, available: true, can_fund: true, account_setup_state: 'ready' };
 
-it('titles the error state Account Limits', async () => {
+it('titles the error state Account limits', async () => {
   mockApiJson.mockImplementation(async (path: string) => path === '/api/kyc/status/' ? state : { success: false });
   let tree!: renderer.ReactTestRenderer;
   await act(async () => { tree = renderer.create(<AccountLimits />); });
-  expect(JSON.stringify(tree.toJSON())).toContain('header:Account Limits');
+  expect(JSON.stringify(tree.toJSON())).toContain('header:Account limits');
   act(() => tree.unmount());
 });
 

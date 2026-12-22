@@ -203,7 +203,7 @@ const Invite = () => {
               accessibilityLabel="Zitch website, zitch.ng"
               style={{ fontSize: 20, letterSpacing: 1, fontFamily: font.extrabold, color: c.brand }}
             >
-              {INVITE_URL}
+              {INVITE_URL.replace('https://', '')}
             </NText>
           </View>
           <Btn

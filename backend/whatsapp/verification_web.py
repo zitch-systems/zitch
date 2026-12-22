@@ -525,7 +525,7 @@ def verification_page(request, token):
         "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; "
         f"style-src 'nonce-{request.verification_nonce}'; "
         f"script-src 'nonce-{request.verification_nonce}'; connect-src 'self'; "
-        "object-src 'none'"
+        "font-src 'self'; object-src 'none'"
     )
     return response
 

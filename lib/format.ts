@@ -57,20 +57,6 @@ export const monthLabel = (key: string): string => {
   return `${MONTHS[Number(m) - 1] ?? m} ${y}`;
 };
 
-const ordinal = (n: number): string => {
-  // 11th/12th/13th are the exception the naive last-digit rule gets wrong.
-  if (n % 100 >= 11 && n % 100 <= 13) return `${n}th`;
-  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
-};
-
-/** "Aug 15th, 02:24" — a transaction's own timestamp in a list row. */
-export const txnDate = (ts: number): string => {
-  const d = new Date(ts);
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${MONTHS[d.getMonth()]} ${ordinal(d.getDate())}, ${hh}:${mm}`;
-};
-
 /** "Today · 9:14am", "Yesterday · 6:40pm", "14 Nov · 6:40pm" — when, in a short activity row. */
 export const whenLabel = (ts: number, now: number = Date.now()): string => {
   const d = new Date(ts);
@@ -113,6 +99,13 @@ export const providerInitials = (name: string): string => {
 export const dayLabel = (ts: number): string => {
   const d = new Date(ts);
   return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${d.getFullYear()}`;
+};
+
+/** The server's "2027-02-10" as "10 Feb, 2027"; anything else is shown as given. */
+export const dateLabel = (value: string | null | undefined): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? '').trim());
+  // Built from its parts: `new Date("2027-02-10")` is UTC, a day early west of it.
+  return m ? dayLabel(new Date(+m[1], +m[2] - 1, +m[3]).getTime()) : String(value ?? '');
 };
 
 /** "2026-07-15" — the wire form the statement API takes. */

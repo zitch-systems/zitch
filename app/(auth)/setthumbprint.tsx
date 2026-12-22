@@ -152,7 +152,9 @@ const SetThumbprint = () => {
         </Text>
         <Text style={{ fontSize: 14.5, color: c.ink3, marginTop: 10, lineHeight: 22, textAlign: 'center', fontFamily: font.regular }}>
           {available === false
-            ? `No ${kind === 'fingerprint' ? 'fingerprint' : label} is set up on this device yet. Add it in your device settings to use this feature.`
+            ? (kind === 'biometrics'
+              ? 'Face ID or a fingerprint is not set up on this device yet. Add one in your device settings to use this feature.'
+              : `No ${kind === 'fingerprint' ? 'fingerprint' : label} is set up on this device yet. Add it in your device settings to use this feature.`)
             : paymentSupported ? `Use ${inSentence} to unlock the app or approve payments on this device.` : `Use ${inSentence} to unlock the app on this device. Enter your transaction PIN to approve payments in a browser.`}
         </Text>
       </View>

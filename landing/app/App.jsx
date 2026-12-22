@@ -49,9 +49,10 @@
     }, [mode]);
     const dim = DIMS[device];
     const wide = device !== 'phone';
+    const [narrow, setNarrow] = useState(window.innerWidth < 640);
     const railW = device === 'tablet' ? 240 : 200;
     useEffect(() => {
-      const f = () => { if (EMBED) { setScale(Math.min(window.innerHeight / dim.h, window.innerWidth / dim.w)); return; } const sh = (window.innerHeight - 88) / dim.h; const sw = (window.innerWidth - 28) / dim.w; setScale(Math.min(device === 'phone' ? 1.35 : 1, sh, sw)); };
+      const f = () => { setNarrow(window.innerWidth < 640); if (EMBED) { setScale(Math.min(window.innerHeight / dim.h, window.innerWidth / dim.w)); return; } const sh = (window.innerHeight - 88) / dim.h; const sw = (window.innerWidth - 28) / dim.w; setScale(Math.min(device === 'phone' ? 1.35 : 1, sh, sw)); };
       f(); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f);
     }, [device]);
 
@@ -86,10 +87,11 @@
       React.createElement(AppCtx.Provider, { value: app },
         React.createElement('div', { style: { position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: EMBED ? 'transparent' : 'radial-gradient(120% 90% at 50% 0%, #16302B, #0A1614 70%)', overflow: 'hidden' } },
           // top control bar
-          !EMBED && React.createElement('div', { style: { position: 'absolute', top: 0, left: 0, right: 0, height: 54, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 18px', color: 'rgba(255,255,255,.8)', zIndex: 100 } },
-            React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 700, letterSpacing: '.04em' } }, React.createElement(window.ZMark, { size: 18 }), 'ZITCH · Prototype'),
+          !EMBED && React.createElement('div', { style: { position: 'absolute', top: 0, left: 0, right: 0, height: 54, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 18px', color: 'rgba(255,255,255,.8)', fontFamily: 'var(--font, system-ui, sans-serif)', zIndex: 100 } },
+            React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 700, letterSpacing: '.04em', whiteSpace: 'nowrap' } }, React.createElement(window.ZMark, { size: 18 }), narrow ? 'ZITCH' : 'ZITCH · Prototype'),
             React.createElement('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } },
-              React.createElement('div', { style: { display: 'flex', gap: 3, padding: 3, background: 'rgba(255,255,255,.08)', borderRadius: 999, marginRight: 4 } },
+              // A phone has no room to preview a fold or a tablet, and the bar ran off its edge.
+              !narrow && React.createElement('div', { style: { display: 'flex', gap: 3, padding: 3, background: 'rgba(255,255,255,.08)', borderRadius: 999, marginRight: 4 } },
                 ['phone', 'fold', 'tablet'].map((d) => segBtn(d[0].toUpperCase() + d.slice(1), device === d, () => setDevice(d)))),
               ctrlBtn(theme === 'dark' ? '\u2600' : '\u263e', () => setTheme(theme === 'dark' ? 'light' : 'dark')),
               ctrlBtn('Home', () => nav.home()),

@@ -34,10 +34,10 @@ const confirmedPlanFrom = (value: unknown): ConfirmedPlan | null => {
 
 const annualRate = (rate: number): string => `${Number((rate * 100).toFixed(4))}% p.a`;
 
-const Row2 = ({ k, v, strong }: { k: string; v: string; strong?: boolean }) => {
+const Row2 = ({ k, v, strong, first }: { k: string; v: string; strong?: boolean; first?: boolean }) => {
   const { c } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 11, borderTopWidth: 1, borderTopColor: c.line }}>
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 11, borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
       <Text style={{ fontSize: 14, color: c.ink3, fontFamily: font.regular }}>{k}</Text>
       <Text style={{ fontSize: strong ? 16 : 14, fontFamily: strong ? font.extrabold : font.semibold, color: c.ink1, fontVariant: ['tabular-nums'] }}>{v}</Text>
     </View>
@@ -262,6 +262,7 @@ const FixedSave = () => {
       <Label>How much to lock?</Label>
       <QuickAmounts amounts={AMOUNTS} value={amt} onPick={setAmt} />
       <Field
+        grouped
         value={amt}
         onChangeText={(v) => { const n = normalizeWholeNairaInput(v); if (n !== null) setAmt(n); }}
         keyboardType="number-pad"
@@ -293,7 +294,7 @@ const FixedSave = () => {
       </View>
 
       <View style={{ borderRadius: 16, backgroundColor: c.surface, borderWidth: 1.5, borderColor: c.line, paddingHorizontal: 16, paddingBottom: 4, marginBottom: 18 }}>
-        <Row2 k="Estimated interest" v={money(interest)} />
+        <Row2 first k="Estimated interest" v={money(interest)} />
         <Row2 k="Matures in" v={`${days} days`} />
         <Row2 k="Estimated maturity value" v={money(maturity)} strong />
       </View>

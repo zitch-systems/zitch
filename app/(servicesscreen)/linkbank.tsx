@@ -123,7 +123,7 @@ const LinkBank = () => {
         See your balances and move money in — securely, with your consent. Powered by Mono.
       </Text>
 
-      <Card style={{ marginHorizontal: 16, marginTop: 20, gap: 16 }}>
+      <Card style={{ marginTop: 20, gap: 16 }}>
         {CHECKS.map((k) => (
           <View key={k.title} style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
             <View style={{ width: 34, height: 34, borderRadius: 11, backgroundColor: 'rgba(15,162,149,.14)', alignItems: 'center', justifyContent: 'center' }}>
@@ -144,7 +144,7 @@ const LinkBank = () => {
         </Text>
       </View>
 
-      <View style={{ paddingHorizontal: 16, marginTop: 22 }}>
+      <View style={{ marginTop: 22 }}>
         <Btn label={busy ? 'Connecting…' : 'Connect a bank'} icon="bank" disabled={busy} onPress={connect} />
       </View>
     </Screen>

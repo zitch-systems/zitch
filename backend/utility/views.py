@@ -30,7 +30,19 @@ from .providers import (
 )
 
 NETWORK_NAMES = {"1": "MTN", "2": "GLO", "3": "Airtel", "4": "9mobile"}
-CABLE_NAMES = {"1": "GoTV", "2": "DSTV", "3": "StarTimes"}
+# Spelt as the brands (and the app) spell them.
+CABLE_NAMES = {"1": "GOtv", "2": "DStv", "3": "StarTimes"}
+
+
+def cable_package(prov: str, plan_name: str) -> str:
+    """Provider and package as one name. The banks' lists already start most
+    packages with the provider, which read "GoTV GOtv Jolli"."""
+    provider, plan = CABLE_NAMES.get(prov, ""), (plan_name or "").strip()
+    if plan.lower().startswith(provider.lower()):
+        return plan or provider
+    return f"{provider} {plan}".strip()
+
+
 DISCO_NAMES = {
     "1": "Ikeja", "2": "Eko", "3": "Abuja", "4": "Kano", "5": "Port Harcourt",
     "6": "Jos", "7": "Kaduna", "8": "Enugu", "9": "Ibadan",
@@ -290,7 +302,7 @@ def buycable(request):
     if not verified.get("success"):
         return fail(verified.get("message", "Could not verify IUC number"), status=400)
     outcome = _run_purchase(
-        user, total, f"Cable — {CABLE_NAMES.get(prov, prov)} {plan.name}",
+        user, total, f"Cable — {cable_package(prov, plan.name)}",
         {"iuc": iuc, "provider": prov, "plan_code": plan.cable_plan_code,
          "customer_name": str(verified.get("customer_name") or ""),
          "bill_amount": str(plan.price), "bank_fee": str(charge)},

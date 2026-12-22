@@ -134,8 +134,8 @@ const BillTile = ({ tile, onPress }: { tile: Tile; onPress: () => void }) => {
       <View style={{ width: 52, height: 52, borderRadius: 17, backgroundColor: tint, alignItems: 'center', justifyContent: 'center' }}>
         <ZIcon name={tile.icon} size={23} color={tile.more ? c.ink3 : tile.color} />
         {tile.hot ? (
-          <View style={{ position: 'absolute', top: -7, right: -9, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 999, backgroundColor: '#FF3B3B' }}>
-            <Text style={{ fontSize: 9, fontFamily: fontA.display, color: '#fff', letterSpacing: 0.4 }}>HOT</Text>
+          <View style={{ position: 'absolute', top: -7, right: -9, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999, backgroundColor: '#FF3B3B' }}>
+            <Text style={{ fontSize: 10, fontFamily: fontA.display, color: '#fff', letterSpacing: 0.4 }}>HOT</Text>
           </View>
         ) : null}
       </View>
@@ -358,10 +358,10 @@ const Home = () => {
             <ZIcon name="piggy" size={20} color={palette.teal700} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 13.5, fontFamily: fontA.display, color: c.ink1 }}>
-              {products.bestRate ? `Fixed Save · up to ${products.bestRate}% p.a` : 'Fixed Save'}
+            <Text numberOfLines={2} style={{ fontSize: 13.5, fontFamily: fontA.display, color: c.ink1 }}>
+              Fixed Save
             </Text>
-            <Text numberOfLines={1} style={{ fontSize: 11.5, fontFamily: fontA.body, color: c.ink3, marginTop: 2 }}>Grow your savings, locked & safe</Text>
+            <Text numberOfLines={2} style={{ fontSize: 11.5, fontFamily: fontA.body, color: c.ink3, marginTop: 2 }}>{products.bestRate ? `Up to ${products.bestRate}% p.a, locked and safe` : 'Locked and safe'}</Text>
           </View>
           <View style={{ paddingVertical: 9, paddingHorizontal: 16, borderRadius: 999, backgroundColor: palette.teal700 }}>
             <Text style={{ fontSize: 12.5, fontFamily: fontA.display, color: '#fff' }}>Save</Text>

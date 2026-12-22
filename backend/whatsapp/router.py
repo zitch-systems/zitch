@@ -43,7 +43,7 @@ from utility.models import CablePlan, DataPlan
 from utility.providers import (bill_charge, email_live, payout_resolve_account, send_email, send_sms,
                                sms_live, verify_bvn, verify_nin, vtu_purchase,
                                vtu_verify_customer)
-from utility.views import CABLE_NAMES, DISCO_NAMES, NETWORK_NAMES
+from utility.views import CABLE_NAMES, DISCO_NAMES, NETWORK_NAMES, cable_package
 from utility import wema as wema_provider
 from wallet import views as wallet_views
 from wallet.forex import FxError, all_balances, create_fx_quote, currency_balance, execute_fx
@@ -748,7 +748,7 @@ def _flow_summary(pa: PendingAction) -> str:
             return "\n".join(x for x in lines + _fee_lines(p, amount) if x)
         if at == "cable":
             price = Decimal(p["price"])
-            lines = [f"{_money(price)} to {CABLE_NAMES.get(p.get('prov', ''), '')} · {p.get('plan_name', '')}",
+            lines = [f"{_money(price)} for {cable_package(p.get('prov', ''), p.get('plan_name', ''))}",
                      f"Smartcard {p.get('iuc', '')}", p.get("customer") or ""]
             return "\n".join(x for x in lines + _fee_lines(p, price) if x)
         if at == "exam":
@@ -944,8 +944,7 @@ def _flow_fields(pa: PendingAction) -> dict:
             return _with_context({
                 "amount": _money(price),
                 "recipient": _detail_lines([
-                    ("Package", f"{CABLE_NAMES.get(p.get('prov', ''), '')} "
-                                f"{p.get('plan_name', '')}".strip())]),
+                    ("Package", cable_package(p.get("prov", ""), p.get("plan_name", "")))]),
                 "details": _detail_lines([("Smartcard", card), *_total_rows(p, price)])})
         if at == "exam":
             quantity = int(p.get("quantity", 1))

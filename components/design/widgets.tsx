@@ -34,10 +34,11 @@ export const Hero = ({ children, style, watermark = 120 }: { children: React.Rea
         padding: 18,
         overflow: 'hidden',
         shadowColor: '#00847B',
-        shadowOpacity: 0.5,
-        shadowRadius: 22,
-        shadowOffset: { width: 0, height: 16 },
-        elevation: 6,
+        // Soft enough not to spill onto the row below or be cut by a scroll edge.
+        shadowOpacity: 0.22,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 4,
         ...style,
       }}
     >

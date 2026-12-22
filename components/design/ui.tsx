@@ -21,7 +21,7 @@ import { Loading, LoadingMark } from '@/components/design/Loading';
 import { CoilRefreshScrollView } from '@/components/design/CoilRefresh';
 import { Naira, NText } from '@/components/design/Naira';
 import { useTheme, font, radius, ICON_COLORS, iconTint } from '@/lib/theme';
-import { money as fmtMoney, moneyk as fmtMoneyk } from '@/lib/format';
+import { formatAmountInput, money as fmtMoney, moneyk as fmtMoneyk } from '@/lib/format';
 import { isBiometricTxnEnabled, isBiometricAvailable, biometricLabel, setBiometricTxnEnabled } from '@/lib/biometrics';
 import { clearTransactionPin, getTransactionPin, hasTransactionPin } from '@/lib/secureStore';
 import { TRANSACTION_PIN_LENGTH } from '@/lib/transactionPin';
@@ -72,6 +72,14 @@ export const Tap = ({
     {children}
   </Pressable>
 );
+
+// `surface3` and `line` sit within a shade of the page background, so a button,
+// track or empty dot drawn in them there cannot be seen. These two can, on the
+// page and on a white card, in both themes (22 Dec 2026).
+/** Fill for secondary buttons and "off" controls. */
+const softFill = (dark: boolean) => (dark ? 'rgba(234,251,247,0.10)' : 'rgba(6,110,102,0.10)');
+/** Outline for secondary buttons and empty PIN dots. */
+const softEdge = (dark: boolean) => (dark ? 'rgba(234,251,247,0.28)' : 'rgba(6,110,102,0.34)');
 
 const cardShadow = {
   shadowColor: '#063731',
@@ -287,13 +295,14 @@ export const Btn = ({
   full?: boolean;
   style?: ViewStyle;
 }) => {
-  const { c } = useTheme();
+  const { c, theme } = useTheme();
+  const dark = theme === 'dark';
   const variants: Record<BtnVariant, { bg: string; fg: string; border?: string }> = {
     primary: { bg: c.brand, fg: c.inkOnBrand },
     deep: { bg: c.brandDeep, fg: '#fff' },
     dark: { bg: c.ink1, fg: c.bg },
-    ghost: { bg: c.surface3, fg: c.ink1 },
-    outline: { bg: 'transparent', fg: c.ink1, border: c.line },
+    ghost: { bg: softFill(dark), fg: c.ink1 },
+    outline: { bg: c.surface, fg: c.ink1, border: softEdge(dark) },
     cyan: { bg: c.cyan, fg: '#04201C' },
   };
   const v = variants[variant];
@@ -331,7 +340,7 @@ export const Btn = ({
 // ---- Toggle switch ----
 // Shared on/off switch used across settings and the security screens.
 export const Toggle = ({ on, onChange, disabled, accessibilityLabel }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; accessibilityLabel?: string }) => {
-  const { c } = useTheme();
+  const { c, theme } = useTheme();
   return (
     <Pressable
       onPress={disabled ? undefined : () => onChange(!on)}
@@ -343,7 +352,7 @@ export const Toggle = ({ on, onChange, disabled, accessibilityLabel }: { on: boo
       aria-disabled={!!disabled}
       style={{ width: 50, minHeight: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}
     >
-      <View style={{ width: 46, height: 28, borderRadius: 999, padding: 3, backgroundColor: on ? c.brand : c.surface3, justifyContent: 'center' }}>
+      <View style={{ width: 46, height: 28, borderRadius: 999, padding: 3, backgroundColor: on ? c.brand : theme === 'dark' ? 'rgba(234,251,247,0.24)' : '#BFD3CE', justifyContent: 'center' }}>
         <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', transform: [{ translateX: on ? 18 : 0 }] }} />
       </View>
     </Pressable>
@@ -484,6 +493,7 @@ export const Field = ({
   onFocus,
   onBlur,
   tint = false,
+  grouped,
 }: {
   label?: string;
   value?: string;
@@ -515,6 +525,8 @@ export const Field = ({
   /** No border: the field sits on the soft brand tint and gets a teal ring while
    *  focused (the bill screens, review Nov 2026). */
   tint?: boolean;
+  /** An amount of money: shown with commas until it is being typed. */
+  grouped?: boolean;
 }) => {
   const { c, theme } = useTheme();
   const [show, setShow] = useState(false);
@@ -542,7 +554,7 @@ export const Field = ({
     : { pointerEvents };
   return (
     <View>
-      {label && <Text style={{ fontSize: 13, fontFamily: font.semibold, color: c.ink2, letterSpacing: 0.2, marginBottom: 8 }}>{label}</Text>}
+      {label && <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginBottom: 10 }}>{label}</Text>}
       <Box
         {...boxProps}
         style={{
@@ -572,7 +584,7 @@ export const Field = ({
         <TextInput
           ref={setRef}
           editable={editable}
-          value={value}
+          value={grouped && !focused ? formatAmountInput(String(value ?? '')) : value}
           onChangeText={onChangeText}
           placeholder={placeholder}
           accessibilityLabel={accessibilityLabel || label || placeholder || 'Input'}
@@ -697,8 +709,8 @@ export const Sheet = ({
 
 // ---- PIN entry ----
 export const PinPad = ({ onComplete, length = TRANSACTION_PIN_LENGTH, busy = false, error, autoBiometric: autoBiometricProp = true }: { onComplete?: (pin: string, viaBiometric?: boolean) => void; length?: number; busy?: boolean; error?: string; autoBiometric?: boolean }) => {
-  const { c } = useTheme();
-  // "Use Payment PIN" on the confirm sheet (18 Nov 2026): this one pad opens on
+  const { c, theme } = useTheme();
+  // "Use payment PIN" on the confirm sheet (18 Nov 2026): this one pad opens on
   // the keypad, with the scan still a key away. Read once, as the pad opens.
   const [keypadFirst] = useState(takeKeypadFirst);
   const autoBiometric = autoBiometricProp && !keypadFirst;
@@ -934,9 +946,9 @@ export const PinPad = ({ onComplete, length = TRANSACTION_PIN_LENGTH, busy = fal
               width: 16,
               height: 16,
               borderRadius: 8,
-              backgroundColor: i < pin.length ? c.brand : c.surface3,
+              backgroundColor: i < pin.length ? c.brand : 'transparent',
               borderWidth: 2,
-              borderColor: error ? c.red : i < pin.length ? c.brand : c.line,
+              borderColor: error ? c.red : i < pin.length ? c.brand : softEdge(theme === 'dark'),
             }}
           />
         ))}
@@ -1118,25 +1130,27 @@ export const PillTabs = ({
           minWidth: 0,
           alignItems: 'center',
           justifyContent: 'center',
-          paddingHorizontal: check ? 10 : 16,
+          paddingHorizontal: check ? 6 : 16,
           paddingVertical: check ? 13 : 9,
           borderRadius: check ? 14 : 999,
           backgroundColor: on ? (check ? iconTint(c.brand, theme === 'dark') : c.brand) : c.surface3,
           borderWidth: check ? 1.5 : 0,
           borderColor: on ? c.brand : 'transparent',
-          overflow: 'hidden',
         }}
       >
         <Text
-          style={{ fontSize: 13.5, fontFamily: font.bold, textAlign: 'center', color: on ? (check ? c.brand : c.inkOnBrand) : c.ink3 }}
+          numberOfLines={check ? 1 : undefined}
+          adjustsFontSizeToFit={check}
+          minimumFontScale={0.8}
+          style={{ fontSize: check ? 13 : 13.5, fontFamily: font.bold, textAlign: 'center', color: on ? (check ? c.brand : c.inkOnBrand) : c.ink3 }}
         >
           {o.label}
         </Text>
         {check && on && (
-          // Notched into the corner the way a selected card is ticked elsewhere
-          // in the app (ProviderGrid), so "chosen" reads the same everywhere.
-          <View style={{ position: 'absolute', right: 0, bottom: 0, width: 22, height: 22, borderTopLeftRadius: 10, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center' }}>
-            <ZIcon name="check" size={11} color={c.inkOnBrand} stroke={3} />
+          // The round tick a selected card carries elsewhere in the app, on the
+          // corner and not over the label ("Last 30 days" ran under it).
+          <View style={{ position: 'absolute', right: -6, top: -6, width: 18, height: 18, borderRadius: 9, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center' }}>
+            <ZIcon name="check" size={10} color={c.inkOnBrand} stroke={3} />
           </View>
         )}
       </Pressable>
@@ -1173,7 +1187,7 @@ export const SelectRow = ({
   const filled = !!value;
   return (
     <View style={{ flex: compact ? 1 : undefined }}>
-      {label ? <Text style={{ fontSize: 13, fontFamily: font.semibold, color: c.ink2, marginBottom: 8 }}>{label}</Text> : null}
+      {label ? <Text style={{ fontSize: 13, fontFamily: font.bold, color: c.ink1, marginBottom: 10 }}>{label}</Text> : null}
       <Pressable
         onPress={onPress}
         accessibilityRole="button"

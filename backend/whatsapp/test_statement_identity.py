@@ -87,3 +87,39 @@ class WhatsAppStatementIdentityTests(TestCase):
         self._txn(1)
         call, _pdf, _filename = self._send_statement()
         self.assertEqual(call.kwargs["holder"], self.user.email)
+
+
+class StatementLayoutTests(TestCase):
+    """What the statement's one-line rows do with values that do not fit."""
+
+    def _drawn(self, **row):
+        base = {"date": "22 Dec 2026, 08:15 PM", "label": "Airtime", "amount": "₦500.00",
+                "sign": "－", "status": "success", "reference": "ZTC1"}
+        real, seen = receipt._draw_text, []
+
+        def spy(d, x, baseline, text, font, fill):
+            seen.append((x, text, receipt._text_width(text, font)))
+            return real(d, x, baseline, text, font, fill)
+
+        with patch.object(receipt, "_draw_text", spy):
+            receipt.render_statement_pdf([{**base, **row}], balance="₦0.00", generated="now")
+        return seen
+
+    def test_a_long_name_stops_before_the_amount(self):
+        seen = self._drawn(label="Transfer to IBRAHIM MUSA ABDULLAHI-SULEIMAN OF ALLEN AVENUE",
+                           amount="₦1,250,000.00")
+        label = next(s for s in seen if s[1].startswith("Transfer to"))
+        amount = next(s for s in seen if s[1] == "-₦1,250,000.00")
+        self.assertTrue(label[1].endswith("…"))
+        self.assertLess(label[0] + label[2], amount[0])
+
+    def test_the_status_and_the_reference_are_on_the_row(self):
+        for status, words in (("success", "Successful"), ("pending", "Pending"),
+                              ("failed", "Failed"), ("under_review", "Under review")):
+            texts = [s[1] for s in self._drawn(status=status)]
+            self.assertIn(words, texts)
+            self.assertIn("22 Dec 2026, 08:15 PM · ZTC1", texts)
+
+    def test_an_unknown_status_never_reads_as_successful(self):
+        texts = [s[1] for s in self._drawn(status="reversed")]
+        self.assertNotIn("Successful", texts)

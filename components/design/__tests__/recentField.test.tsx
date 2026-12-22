@@ -41,6 +41,14 @@ describe('RecentField (phone, meter and smartcard numbers)', () => {
     expect(input().props.spellCheck).toBe(false);
   });
 
+  it('puts the tag beside the label, so it never cuts the number off', () => {
+    const { tree } = mount();
+    const tag = tree.root.findAllByProps({ testID: 'recent-field-tag' })[0];
+    expect(tag).toBeTruthy();
+    const box = tree.root.findByProps({ testID: 'recent-field-box' });
+    expect(box.findAllByProps({ testID: 'recent-field-tag' })).toHaveLength(0);
+  });
+
   it('lets a number be typed straight in', () => {
     const { input, onChangeText } = mount();
     act(() => input().props.onChangeText('08035550192'));

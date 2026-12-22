@@ -174,7 +174,7 @@ export const ICON_COLORS: Record<string, string> = {
   card: '#7A5CFF',
   bank: '#0FA295',
   wallet: '#16A34A',
-  lock: '#475569',
+  lock: '#64748B', // #475569 could not be seen on the dark theme
   help: '#2D7FF9',
   gift: '#FF4D8D',
   settings: '#64748B',

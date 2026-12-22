@@ -13,6 +13,7 @@ import { useBillRecents, refreshBillRecents, shortDate, groupPhone } from '@/lib
 import { notify } from '@/components/design/Notify';
 import ExamPins from '@/components/design/ExamPins';
 import Receipt from '@/components/design/Receipt';
+import ZIcon from '@/components/design/ZIcon';
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
 import { purchasablePhoneNumber } from '@/lib/phone';
@@ -208,12 +209,31 @@ const Exams = () => {
     );
   }
 
+  // Nothing to choose from: say so on its own, not above a form that cannot be used.
+  if (!catalogueLoading && exams.length === 0) {
+    return (
+      <Screen>
+        <Header title="Exams · JAMB / WAEC" onBack={() => router.back()} />
+        <View style={{ alignItems: 'center', paddingHorizontal: 16, paddingTop: 46 }}>
+          <View style={{ width: 72, height: 72, borderRadius: 24, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}>
+            <ZIcon name="jamb" size={30} color={c.ink3} />
+          </View>
+          <Text style={{ fontSize: 18, fontFamily: font.bold, color: c.ink1, marginTop: 18, textAlign: 'center' }}>No exam PINs right now</Text>
+          <Text style={{ fontSize: 13.5, color: c.ink3, fontFamily: font.regular, lineHeight: 20, textAlign: 'center', marginTop: 8 }}>JAMB and WAEC PINs are not available at the moment. Please try again later.</Text>
+          <View style={{ width: '100%', marginTop: 22 }}>
+            <Btn label="Try again" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} />
+          </View>
+        </View>
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <Header title="Exams · JAMB / WAEC" onBack={() => router.back()} />
 
       <Label>Select exam</Label>
-      {catalogueLoading ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Loading available exam products…</Text> : exams.length === 0 ? <View style={{ marginBottom: 16 }}><Text style={{ color: c.ink3, fontFamily: font.regular }}>No exam products are available right now.</Text><Btn label="Try again" variant="outline" onPress={() => setQuoteRevision((value) => value + 1)} /></View> : null}
+      {catalogueLoading ? <Text style={{ color: c.ink3, fontFamily: font.regular, marginBottom: 12 }}>Loading available exam products…</Text> : null}
 
       <View style={{ gap: 10, marginBottom: 16 }}>
         {exams.map((e) => {

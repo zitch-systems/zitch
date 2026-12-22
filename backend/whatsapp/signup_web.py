@@ -1183,7 +1183,7 @@ def signup_page(request, code):
     except (RequestDataTooBig, SuspiciousOperation, ValueError):
         response = _json(400, ok=False, message="We could not read that. Please try again.")
     secure_camera_headers(response, request.signup_nonce)
-    # The page's own font and logo are served from this origin.
+    # The page's own logo is served from this origin.
     response["Content-Security-Policy"] = camera_csp(request.signup_nonce).replace(
-        "img-src data: blob:", "img-src 'self' data: blob:") + "; font-src 'self'"
+        "img-src data: blob:", "img-src 'self' data: blob:")
     return response
