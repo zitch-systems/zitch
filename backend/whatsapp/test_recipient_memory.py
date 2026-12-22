@@ -146,6 +146,57 @@ class RecipientMemoryTests(TestCase):
                     self.assertPaying("8100004410", "2000")
                     self.assertEqual("now belongs to CHUKWUDI OKORO, not " + mum.name in said, warned)
 
+    def test_a_named_bank_is_never_read_past(self):
+        # Each names a bank these people were never paid at, and each paid their one
+        # account on file, at GTBank: "opay" passed for the start of "Opayemi", and
+        # "uba" for the start of "Ubah".
+        opayemi = self.paid("0123456789", "GTBank", "058", name="ADA OPAYEMI")
+        self.paid("0123456780", "GTBank", "058", name="CHIDI UBAH")
+        self.paid("0123456781", "GTBank", "058", name="GRACE HOPE")
+        self.paid("0123456782", "AELLA MICROFINANCE BANK", "090614", name="BOLA AINA")
+        for code, name, bank_code in (("uba", "UBA", "033"), ("hope", "Hope PSB", "120002"),
+                                      ("nip090614", "AELLA MICROFINANCE BANK", "090614")):
+            Bank.objects.create(code=code, name=name, bank_code=bank_code, active=True)
+
+        def model(who, bank):
+            router.dispatch_intent(self.user, MSISDN, {"name": "transfer", "input": {
+                "amount": 3000, "beneficiary_ref": who, "bank_name": bank}})
+
+        def typed(text):
+            self.inbound(text, f"t{text}")
+
+        for send, said, told in (
+                (model, ("ada", "Paga"), "haven't paid them at Paga before"),
+                (typed, ("send 3k to ada opay",), "haven't paid them at OPay before"),
+                (typed, ("send 3k to chidi uba",), "haven't paid them at UBA before"),
+                (model, ("chidi uba", None), "haven't paid them at UBA before")):
+            with self.subTest(said=said):
+                router._clear_actions(MSISDN)
+                send(*said)
+                self.assertIsNone(self.armed())
+                self.assertIn(told, self.last_reply())
+        # A surname that is also a bank is a surname, and a bank said another way is
+        # still that bank.
+        for send, said, account in (
+                (typed, ("send 3k to grace hope",), "0123456781"),
+                (typed, ("send 3k to ada opayemi",), "0123456789"),
+                (typed, ("send 3k to ada opayemi gtb",), "0123456789"),
+                (model, ("ada", "GTBank Nigeria Plc"), "0123456789"),
+                (model, ("ada", "same bank"), "0123456789"),
+                (model, ("bola", "Aella"), "0123456782")):
+            with self.subTest(still=said):
+                router._clear_actions(MSISDN)
+                send(*said)
+                self.assertPaying(account, "3000")
+        # The other Ada is the one with an OPay account.
+        self.paid("8100004410", "OPay", "100004", name="ADA EZE")
+        for send, said in ((typed, ("send 3k  to ada opay",)), (model, ("ada opay", None)),
+                           (model, ("ada opay", "OPay"))):
+            with self.subTest(not_=opayemi.name, said=said):
+                router._clear_actions(MSISDN)
+                send(*said)
+                self.assertPaying("8100004410", "3000")
+
     # --- asking, and hearing the answer ------------------------------------ #
     def test_one_account_under_two_bank_spellings_is_listed_once(self):
         self.history()

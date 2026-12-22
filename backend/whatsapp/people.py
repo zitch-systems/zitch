@@ -193,6 +193,15 @@ _ANSWER_FILLER = re.compile(
     r"\b(?:the|one|please|pls|plz|abeg|use|send|pay|to|it|is|its|that|this|for|ok|okay|yes)\b", re.I)
 
 
+#: Given as a bank, these name none: "her bank", "same bank".
+_NO_BANK = frozenset({"null", "none", "unknown", "same", "usual", "my", "his", "her", "their"})
+
+
+def _is_called(words: str, row) -> bool:
+    """Whether each of these words is, in full, one of the names on a row."""
+    return set(name_tokens(words)) <= set(name_tokens(f"{row.nickname} {row.name}"))
+
+
 def _own_names(user) -> set:
     wallet = getattr(user, "wallet", None)
     names = (user.get_full_name() if hasattr(user, "get_full_name") else "",
@@ -243,7 +252,7 @@ def find_recipients(user, query, bank_name: str = "") -> Found:
     if not rows and not own_words:
         return Found()
     banks = _Banks()
-    bank_name = bank_name if name_tokens(bank_name) else ""      # "bank", "my bank"
+    bank_name = bank_name if set(name_tokens(bank_name)) - _NO_BANK else ""      # "bank", "her bank"
     wanted = banks.named(bank_name, is_bank=True) if bank_name else {}
     if own_words and person:
         named = banks.named(person)
@@ -259,18 +268,21 @@ def find_recipients(user, query, bank_name: str = "") -> Found:
     else:
         matched = _best([(s, r) for r in rows if (s := _person_score(person, r))])
         words = person.split()
-        if not matched:
-            # Nobody is called all of that, so the last words may be the
-            # bank: "adetayo opay", "ada first bank".
-            for n in range(min(4, len(words) - 1), 0, -1):
-                named = banks.named(" ".join(words[-n:]))
-                if not named:
-                    continue
-                split = _best([(s, r) for r in rows
-                               if (s := _person_score(" ".join(words[:-n]), r))])
-                if split:
-                    matched, wanted = split, named
-                    break
+        # The last words may be the bank: "adetayo opay", "ada first bank". They are
+        # part of the name only when somebody is really called that: "opay" is also
+        # how "Opayemi" starts, and "uba" how "Ubah" does.
+        for n in range(min(4, len(words) - 1), 0, -1):
+            last = " ".join(words[-n:])
+            if any(_is_called(last, r) for r in matched):
+                continue
+            named = banks.named(last)
+            if not named or (matched and wanted and not set(named) & set(wanted)):
+                continue
+            split = _best([(s, r) for r in rows
+                           if (s := _person_score(" ".join(words[:-n]), r))])
+            if split:
+                matched, wanted = split, named
+                break
     label = ""
     if wanted:
         from transfers.bank_resolver import rank
