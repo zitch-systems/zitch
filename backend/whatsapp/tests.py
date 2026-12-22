@@ -5540,6 +5540,17 @@ class ConversationReferentTests(TestCase):
                   "input": {"amount": 5000, "days_ago": 3, "kind": "transfer"}})
         self.assertEqual(Dispute.objects.get(user=self.user).reference, self.older.reference)
 
+    def test_todays_payment_is_not_the_one_just_discussed(self):
+        """"Today" is nought days ago, which is still something the customer said."""
+        from compliance.models import Dispute
+
+        self.say("what happened to my 5k transfer 3 days ago",
+                 {"name": "transaction_history",
+                  "input": {"amount": 5000, "days_ago": 3, "kind": "transfer"}})
+        self.say("report the one from today", {"name": "report_problem", "input": {"days_ago": 0}})
+        self.assertFalse(Dispute.objects.filter(reference=self.older.reference).exists())
+        self.assertIn("Electricity", self.last_reply())
+
 
 @override_settings(LLM={"API_KEY": "test-key", "MODEL": ""})
 class ProductDenialTests(TestCase):

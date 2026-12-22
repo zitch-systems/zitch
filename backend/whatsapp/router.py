@@ -3528,10 +3528,10 @@ def _do_report_problem(user, msisdn: str, *, amount=None, days_ago=None, kind=No
     # the customer has already told us which payment - by asking about it one
     # message ago. Asking them to describe it again is the channel forgetting a
     # conversation it was part of.
-    if not any((amount, days_ago, kind, recipient, reference)):
+    if not any((amount, days_ago is not None, kind, recipient, reference)):      # 0 is today
         reference = ConversationState.for_msisdn(msisdn).referenced_txn()
 
-    described = any((amount, days_ago, kind, recipient, reference))
+    described = any((amount, days_ago is not None, kind, recipient, reference))
     rows = _find_txns(user, amount=amount, days_ago=days_ago, kind=kind,
                       recipient=recipient, reference=reference, limit=4) if described else []
     if not rows:
