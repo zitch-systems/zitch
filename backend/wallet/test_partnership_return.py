@@ -131,17 +131,64 @@ class PartnershipReturnTests(TestCase):
         create.assert_called_once()
         face.assert_not_called()
 
-    def test_prior_bank_attempt_keeps_verified_identity_on_recovery_path(self):
+    def prior_attempt(self, **values):
         from wallet.models import WemaProvisioningAttempt
+        return WemaProvisioningAttempt.objects.create(**{
+            "user": self.user, "tracking_id": "prior", "identity_type": "bvn",
+            "identity_hash": self.user.bvn_hash,
+            "expires_at": timezone.now() - timedelta(minutes=1), **values})
+
+    def test_a_code_the_bank_accepted_keeps_verified_identity_on_recovery_path(self):
+        """The bank may hold an account for it: never ask for another one."""
         self.independent_identity()
-        WemaProvisioningAttempt.objects.create(user=self.user, tracking_id="prior-unknown",
-            identity_type="bvn", identity_hash=self.user.bvn_hash,
-            expires_at=timezone.now() - timedelta(minutes=1))
+        self.prior_attempt(status="verified", otp_verified_at=timezone.now() - timedelta(minutes=2))
         self.assertFalse(first_partnership_setup(self.user))
-        with patch("utility.wema.create_wallet_request") as create:
+        for path in ("/api/wallet/account/create/", "/api/wallet/wema/create/"):
+            with self.subTest(path=path), patch("utility.wema.create_wallet_request") as create, \
+                    patch("wallet.views._wema_funding_enabled", return_value=True):
+                result = self.client.post(path, json.dumps({
+                    "access_token": self.token, "bvn": "12345678901"}), content_type="application/json")
+                self.assertEqual(result.status_code, 409)
+                create.assert_not_called()
+
+    def test_a_code_that_ran_out_unused_does_not_close_the_sms_route(self):
+        """Nothing was opened for it, so the customer may ask for a new code. The
+        bank is still asked first, in case its answer to an earlier try was lost."""
+        self.independent_identity()
+        self.prior_attempt()
+        self.assertTrue(first_partnership_setup(self.user))
+        self.assertTrue(customer_funding_account(self.user)["partnership_setup_required"])
+        for path in ("/api/wallet/account/create/", "/api/wallet/wema/create/"):
+            with self.subTest(path=path), \
+                    patch("wallet.views._wema_funding_enabled", return_value=True), \
+                    patch("wallet.views.attach_existing_bank_account",
+                          return_value=(None, "not found")) as readback, \
+                    patch("utility.wema.create_wallet_request", return_value={
+                        "success": True, "tracking_id": "second-code"}) as create:
+                result = self.client.post(path, json.dumps({
+                    "access_token": self.token, "bvn": "12345678901"}), content_type="application/json")
+                self.assertEqual(result.status_code, 200, result.content)
+                self.assertTrue(result.json()["otp_required"])
+                readback.assert_called_once_with(self.user, using_bvn=True)
+                create.assert_called_once()
+            self.user.wema_provisioning_attempts.filter(tracking_id="second-code").delete()
+
+    def test_an_account_from_an_unfinished_try_is_attached_not_opened_twice(self):
+        self.independent_identity()
+        self.prior_attempt()
+
+        def found(user, *, using_bvn):
+            self.wallet.account_number = "0459999106"
+            self.wallet.save(update_fields=["account_number"])
+            return self.wallet, "found"
+
+        with patch("wallet.views.attach_existing_bank_account", side_effect=found), \
+                patch("utility.wema.create_wallet_request") as create:
             result = self.client.post("/api/wallet/account/create/", json.dumps({
                 "access_token": self.token, "bvn": "12345678901"}), content_type="application/json")
-        self.assertEqual(result.status_code, 409)
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertTrue(result.json()["already"])
+        self.assertEqual(result.json()["account_number"], "0459999106")
         create.assert_not_called()
 
     def test_bank_accepted_otp_remains_processing_despite_prior_independent_verification(self):

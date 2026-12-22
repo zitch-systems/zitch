@@ -1484,6 +1484,55 @@ _MONEY_FLOWS = frozenset((
 TIMEOUT_NOTICE_WINDOW = timedelta(hours=1)
 
 
+def _expired_actions(msisdn: str):
+    """Chat flows on this number that ran out of time and were not cleared yet.
+
+    An AUTHORISED payment is never one of them. "Nothing was charged" is the one
+    thing we cannot promise about a row whose money may already be moving in the
+    worker, and deleting it would erase the only record of a payment that has to
+    be reconciled rather than forgotten.
+    """
+    return PendingAction.objects.filter(
+        msisdn=msisdn, expires_at__lt=timezone.now()).exclude(
+            state=EXECUTING_STATE).exclude(action_type__in=_BROWSER_ACTIONS)
+
+
+#: What answers each choice in account setup. The same words
+#: _advance_add_account reads.
+_SETUP_ANSWERS = {
+    "id_type": ("1", "bvn", "2", "nin"),
+    "verification_method": ("1", "sms", "otp", "sms otp", "2", "face", "face verification"),
+}
+
+
+def _late_setup_answer(user, msisdn: str, text: str) -> bool:
+    """Take an answer to "BVN or NIN?" / "SMS or face?" that came after its five
+    minutes. Returns whether the message was used.
+
+    22 Dec 2026: a customer answered "1" (BVN) 28 minutes after the question, and
+    again 12 minutes after the next one. Both times "1" was read as the first menu
+    option, so they were asked for their PIN and shown a balance, and never got
+    past the question. Nothing is authorised by these choices: they only pick
+    which secure form opens, and account setup checks everything again.
+
+    Only the newest thing on this number counts, and only while its timeout would
+    still be announced: "1" after anything else is the menu.
+    """
+    late = _expired_actions(msisdn).exclude(action_type="clarify").order_by("-created").first()
+    if (late is None or late.user_id != user.pk or late.action_type != "add_account"
+            or late.expires_at < timezone.now() - TIMEOUT_NOTICE_WINDOW
+            or text.strip().lower() not in _SETUP_ANSWERS.get(late.state, ())):
+        return False
+    # Asked and answered: whatever happens next, a second "1" is the menu.
+    _expired_actions(msisdn).delete()
+    if get_or_create_wallet(user).account_number:
+        # The account arrived in the meantime, and the message that said so ends
+        # with "reply 1 to see your balance". The question is no longer open.
+        return False
+    _start_add_account(user, msisdn, late=(late, text))
+    return True
+
+
 def _announce_timeout(msisdn: str) -> bool:
     """Tell the customer their flow ran out of time, then clear it. Returns
     whether anything had in fact expired.
@@ -1492,13 +1541,7 @@ def _announce_timeout(msisdn: str) -> bool:
     customer who steps away mid-payment comes back to a thread that says what
     happened, rather than to silence and a payment of unknown status.
     """
-    # An AUTHORISED payment is never announced here. "Nothing was charged" is
-    # the one thing we cannot promise about a row whose money may already be
-    # moving in the worker, and deleting it would erase the only record of a
-    # payment that has to be reconciled rather than forgotten.
-    expired = PendingAction.objects.filter(
-        msisdn=msisdn, expires_at__lt=timezone.now()).exclude(
-            state=EXECUTING_STATE).exclude(action_type__in=_BROWSER_ACTIONS)
+    expired = _expired_actions(msisdn)
     # An unanswered question from the assistant is not a flow that timed out:
     # nothing was started, so there is nothing to report. It just goes.
     expired.filter(action_type="clarify").delete()
@@ -1843,6 +1886,8 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     pa = _current_action(msisdn)
     if pa is not None:
         return _advance(pa, user, msisdn, text)
+    if not list_reply and _late_setup_answer(user, msisdn, text):
+        return None
     # Nothing live - but if something just ran out, say so before treating this
     # message as the start of something new. The message itself is still handled
     # below, so "balance" after a timeout still answers with the balance.
@@ -2868,6 +2913,11 @@ def finish_onboarding_from_flow(ob: WaOnboarding, pin: str) -> str:
 # --------------------------------------------------------------------------- #
 def _funding_spending_notice(funding: dict) -> str:
     """Describe the funding account's current payment capabilities."""
+    if (funding.get("has_account") is False and not funding.get("account_setup_state")
+            and not funding.get("migration_message")):
+        # Bills need the account the money comes from. "Bill payments are currently
+        # unavailable" read as a fault, when the step left is the customer's.
+        return "\n\nYour account number isn't ready yet. Reply *6* to finish setting it up."
     legacy = funding.get("spending_available") is not False
     transfers = funding.get("transfers_available", legacy)
     bills = funding.get("bill_payments_available", legacy)
@@ -4072,8 +4122,11 @@ def _send_web_verification(user, msisdn: str, tier: int) -> None:
         if not tier2_face_available():
             return reply(msisdn, TIER2_FACE_UNAVAILABLE)
     if tier == 2 and not Wallet.objects.filter(user_id=user.pk).exclude(account_number="").exists():
-        return reply(msisdn, "Tier 2 upgrades your Zitch account, and your account number "
-                     "isn't ready yet. Reply 6 (Add money) to finish your account first.")
+        # Start that here. "Reply 6" sent the customer round in a circle: 6, a
+        # question that ran out, 8, Upgrade to Tier 2, "reply 6" (22 Dec 2026).
+        reply(msisdn, "Tier 2 upgrades your Zitch account, and your account number "
+              "isn't ready yet. Let's finish that first.")
+        return _start_add_account(user, msisdn)
     # The WhatsApp worker issues the PIN-gated link. The API that serves it
     # re-checks the link and the bank's availability before using the camera.
     if tier == 3:
@@ -5266,9 +5319,9 @@ def _existing_customer_setup_status(user) -> tuple[str, str] | None:
     from wallet.models import WemaFaceSession
 
     kind = review.after["identity_type"]
-    if WemaFaceSession.objects.filter(
+    if WemaFaceSession.completable().filter(
             user=user, identity_type=kind, created__gte=review.created,
-            status=WemaFaceSession.PENDING, expires_at__gt=timezone.now()).exists():
+            expires_at__gt=timezone.now()).exists():
         return "face", ("Our partner bank already has an account for these details. "
                         "Continue with the secure face verification link in this chat. "
                         "No SMS code is needed.")
@@ -5278,8 +5331,13 @@ def _existing_customer_setup_status(user) -> tuple[str, str] | None:
                     "Your case is saved for review.")
 
 
-def _start_add_account(user, msisdn: str, after_signup: bool = False) -> None:
-    from wallet.partnership import first_partnership_setup
+def _start_add_account(user, msisdn: str, after_signup: bool = False, *, late=None) -> None:
+    """Open the customer's bank account, or say where its setup stands.
+
+    ``late`` is (expired question, answer) from _late_setup_answer: where the
+    question would be asked, that answer is taken instead.
+    """
+    from wallet.partnership import bank_setup_tried, first_partnership_setup
     funding = customer_funding_account(user)
     if funding.get("account_setup_state") in {"partnership_review", "legacy_funding_review"}:
         return _send_account_details(msisdn, get_or_create_wallet(user))
@@ -5302,11 +5360,15 @@ def _start_add_account(user, msisdn: str, after_signup: bool = False) -> None:
                or wallet_views._active_wema_attempt(user, identity_type="nin"))
     if not kind and attempt is not None:
         return _resume_account_otp(user, msisdn, attempt)
-    if kind and not first_partnership_setup(user):
+    may_start = not kind or first_partnership_setup(user)
+    if kind and (not may_start or bank_setup_tried(user)):
+        # Ask the bank before starting anything again: it may have opened the
+        # account on an earlier try whose answer never reached us.
         recovered, _detail = attach_existing_bank_account(user, using_bvn=kind == "bvn")
         if recovered is not None and recovered.account_number:
             return _send_account_details(
                 msisdn, recovered, intro="✅ *Your verified bank account has been reconnected*")
+    if not may_start:
         # A completed face attempt must not send a verified customer through
         # the same creation/re-verification loop. Read-back above remains safe;
         # a missing NUBAN after that needs account recovery, not fresh identity.
@@ -5363,10 +5425,14 @@ def _start_add_account(user, msisdn: str, after_signup: bool = False) -> None:
         _clear_actions(msisdn)
         return reply(msisdn, f"Your {kind.upper()} remains verified, but the secure recovery form could "
                              "not open. Reply *6* again shortly to finish account setup.")
-    PendingAction.objects.create(
-        user=user, msisdn=msisdn, action_type="add_account", state="id_type",
-        payload={}, expires_at=_flow_deadline("id_type"),
+    question, answer = late or (None, "")
+    state = question.state if question else "id_type"
+    pa = PendingAction.objects.create(
+        user=user, msisdn=msisdn, action_type="add_account", state=state,
+        payload=question.payload if question else {}, expires_at=_flow_deadline(state),
     )
+    if question:
+        return _advance_add_account(pa, user, msisdn, answer)
     intro = ("🏦 Let's get you a *personal Zitch account number* so you can add money "
              "by bank transfer.\n\n" if not after_signup else
              "One more thing - let's mint your *personal Zitch account number* so you "
