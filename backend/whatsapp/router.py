@@ -34,7 +34,7 @@ from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit
                          velocity_exceeded)
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
-from common.ratelimit import opaque_cache_identifier
+from common.ratelimit import count_in_window, opaque_cache_identifier
 from transfers.bank_aliases import aliases_for, slug_for_alias
 from transfers.models import Bank
 from transfers.views import _names_match, clean_nickname
@@ -2870,12 +2870,7 @@ def _once_more_today(key: str, limit: int) -> bool:
     """Count one more `key`, and say whether today still allows it. 0 is no limit."""
     if limit <= 0 or not getattr(settings, "RATELIMIT_ENABLE", True):
         return True
-    cache.add(key, 0, 86400)
-    try:
-        return cache.incr(key) <= limit
-    except ValueError:      # evicted between add and incr
-        cache.set(key, 1, 86400)
-        return True
+    return count_in_window(key, 86400) <= limit
 
 
 def model_allowed(msisdn: str) -> bool:
