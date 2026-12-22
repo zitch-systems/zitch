@@ -2833,6 +2833,29 @@ def phone_code_locked(ob: WaOnboarding) -> bool:
         return False
 
 
+def _once_more_today(key: str, limit: int) -> bool:
+    """Count one more `key`, and say whether today still allows it. 0 is no limit."""
+    if limit <= 0 or not getattr(settings, "RATELIMIT_ENABLE", True):
+        return True
+    cache.add(key, 0, 86400)
+    try:
+        return cache.incr(key) <= limit
+    except ValueError:      # evicted between add and incr
+        cache.set(key, 1, 86400)
+        return True
+
+
+def bank_resend(user, tracking_id: str, *, bvn: bool) -> dict:
+    """wema_provider.resend_wallet_otp, as often in a day as the sign-up page allows.
+    Each is an SMS from the bank to the phone on that BVN or NIN, which need not be
+    the sender's own, and "resend" asked for one on every message."""
+    from .signup_web import LIMITS, OVER_LIMIT_TEXT
+
+    if not _once_more_today(f"wa:bank-resend-day:{user.pk}", LIMITS["resends"]):
+        return {"success": False, "message": OVER_LIMIT_TEXT}
+    return wema_provider.resend_wallet_otp(user.phone or "", tracking_id, bvn=bvn)
+
+
 def _phone_code_allowed(phone: str) -> bool:
     """Whether one more confirmation code may be sent to this number: the app's own
     two limits, OTP_DAILY_CODE_LIMIT a day for one number and SIGNUP_SMS_HOURLY_LIMIT
@@ -2843,18 +2866,9 @@ def _phone_code_allowed(phone: str) -> bool:
     pays for and three more guesses at a number the sender may not own."""
     from accounts.views import _signup_sms_budget_ok
 
-    limit = int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0)
-    if limit > 0 and getattr(settings, "RATELIMIT_ENABLE", True):
-        key = "wa:phone-code-day:" + hashlib.sha256(phone.encode()).hexdigest()[:32]
-        cache.add(key, 0, 86400)
-        try:
-            sent = cache.incr(key)
-        except ValueError:      # evicted between add and incr
-            cache.set(key, 1, 86400)
-            sent = 1
-        if sent > limit:
-            return False
-    return _signup_sms_budget_ok()
+    return (_once_more_today("wa:phone-code-day:" + hashlib.sha256(phone.encode()).hexdigest()[:32],
+                             int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0))
+            and _signup_sms_budget_ok())
 
 
 def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
@@ -5282,8 +5296,7 @@ def _do_account_details(user, msisdn: str) -> None:
 # --------------------------------------------------------------------------- #
 def _resume_account_otp(user, msisdn: str, attempt) -> None:
     using_bvn = attempt.identity_type == WemaProvisioningAttempt.BVN
-    resend = wema_provider.resend_wallet_otp(
-        user.phone or "", attempt.tracking_id, bvn=using_bvn)
+    resend = bank_resend(user, attempt.tracking_id, bvn=using_bvn)
     pa = PendingAction.objects.create(
         user=user, msisdn=msisdn, action_type="add_account", state="otp",
         payload={"tracking_id": attempt.tracking_id, "using_bvn": using_bvn,
@@ -5628,6 +5641,11 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
         reply(msisdn, "Face verification could not start. Reply *6* to try again or choose SMS OTP.")
         return "fail"
 
+    from .signup_web import LIMITS, OVER_LIMIT_TEXT
+    if not _once_more_today(f"wa:bank-start-day:{user.pk}", LIMITS["bvn_starts"]):
+        _clear_actions(msisdn)
+        reply(msisdn, f"⚠️ {OVER_LIMIT_TEXT}")
+        return "fail"
     res, identity_error = wallet_views._start_wema_attempt(
         user, digits if using_bvn else "", "" if using_bvn else digits)
     if identity_error:
@@ -5973,8 +5991,8 @@ def _advance_add_account(pa: PendingAction, user, msisdn: str, text: str) -> Non
                 return reply(msisdn, "⚠️ The secure face-verification form could not open. Reply *6* to try again in a moment.")
             return reply(msisdn, f"Enter your 11-digit {kind.upper()} again to use face verification instead of SMS.")
         if val.lower() == "resend":
-            res = wema_provider.resend_wallet_otp(user.phone or "", pa.payload.get("tracking_id", ""),
-                                                  bvn=bool(pa.payload.get("using_bvn")))
+            res = bank_resend(user, pa.payload.get("tracking_id", ""),
+                              bvn=bool(pa.payload.get("using_bvn")))
             if res.get("success"):
                 return reply(msisdn, "📲 Code re-sent - enter it here.")
             return reply(msisdn, "⚠️ " + (res.get("message") or "Couldn't resend the code - try again shortly."))
@@ -6665,9 +6683,8 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return _advance_add_account(pa, user, msisdn, text)
         if low == "resend":
             if kind == ACCOUNT_OTP:
-                res = wema_provider.resend_wallet_otp(
-                    user.phone or "", pa.payload.get("tracking_id", ""),
-                    bvn=bool(pa.payload.get("using_bvn")))
+                res = bank_resend(user, pa.payload.get("tracking_id", ""),
+                                  bvn=bool(pa.payload.get("using_bvn")))
                 if res.get("success"):
                     return reply(msisdn, "📲 Code re-sent - enter it on the secure screen.")
                 return reply(msisdn, "⚠️ " + (res.get("message")

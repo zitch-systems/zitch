@@ -7,6 +7,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User
+from wallet.models import WemaProvisioningAttempt
 from whatsapp import router
 from whatsapp.flows import (
     FLOW_PHONE_STATE,
@@ -96,6 +97,52 @@ class SignupCodeCapTests(TestCase):
         for said in ("8", "resend", "resend", "resend"):
             router.handle_inbound(MSISDN, said)
         self.assertEqual(self.sms.call_count, 2)
+
+
+@override_settings(RATELIMIT_ENABLE=True)
+class BankCodeCapTests(TestCase):
+    """The sign-up page asks the bank for 8 codes and 5 resends a day, so "a link cannot
+    be used to hammer the bank". Typing asked as often as it liked, and each is an SMS to
+    the phone on somebody's BVN."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.user = User.objects.create(username=LOCAL, phone=LOCAL, email="ngozi@example.com",
+                                        first_name="Ngozi", last_name="Ade")
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn=MSISDN, status=WhatsAppLink.ACTIVE)
+        for target in ("wallet.views._wema_funding_enabled",
+                       "wallet.views.partnership_new_business_allowed",
+                       "utility.providers.partnership_new_business_allowed"):
+            self.enterContext(patch(target, return_value=True))
+        self.starts = self.enterContext(patch.object(
+            router.wema_provider, "create_wallet_request",
+            side_effect=lambda *a, **k: {"success": True, "tracking_id": f"T-{self.starts.call_count}"}))
+        self.resends = self.enterContext(patch.object(
+            router.wema_provider, "resend_wallet_otp", return_value={"success": True}))
+        self.said = self.enterContext(patch.object(router, "reply"))
+
+    def say(self, *texts):
+        for text in texts:
+            router.handle_inbound(MSISDN, text)
+        return self.said.call_args.args[1]
+
+    def test_resend_and_asking_for_the_account_again(self):
+        self.say("6", "1", "1", "22345678901")
+        self.assertEqual(self.starts.call_count, 1)
+        last = self.say(*["resend"] * 8)
+        self.assertEqual(self.resends.call_count, 5)
+        self.assertIn("Too many tries for today", last)
+        last = self.say("cancel", "6")                  # resumes the same attempt, and resent it
+        self.assertEqual(self.resends.call_count, 5)
+        self.assertIn("Use the existing", last)
+
+    def test_one_bvn_after_another(self):
+        for index in range(12):
+            last = self.say("cancel", "6", "1", "1", f"223456789{index:02d}")
+            WemaProvisioningAttempt.objects.update(expires_at=timezone.now())
+        self.assertEqual(self.starts.call_count, 8)
+        self.assertIn("Too many tries for today", last)
 
 
 class WhatsAppSigninHardeningTests(TestCase):

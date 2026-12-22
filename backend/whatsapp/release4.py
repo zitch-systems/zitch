@@ -683,12 +683,12 @@ def _code_expired(ob, reason: str) -> dict:
 
 def _resend_bank_code(ob, user) -> dict:
     from .models import PendingAction
-    from .router import wema_provider
+    from .router import bank_resend
 
     pa = PendingAction.objects.filter(pk=ob.payload.get(_ACCOUNT_PA_KEY), user=user).first()
     if pa is None or not pa.payload.get("tracking_id"):
         return _stay(ob, error="Tap Next to send your BVN first.")
-    res = wema_provider.resend_wallet_otp(user.phone or "", pa.payload["tracking_id"], bvn=True)
+    res = bank_resend(user, pa.payload["tracking_id"], bvn=True)
     if res.get("success"):
         return _stay(ob, notice="✓ We asked your bank to send the code again.")
     return _stay(ob, error=res.get("message") or "Couldn't resend the code - try again shortly.")
