@@ -18,7 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 from accounts.models import IdentityProof, hash_identifier, record_identity_proof
 from common.http import (
     MIN_TRANSFER, api, check_daily_limit, check_send_limits, fail, idempotent_replay,
-    mask_pii, ok, parse_amount, require_user, spend_key, verify_transaction_pin,
+    mask_pii, ok, parse_amount, require_user, spend_key, text_field, verify_transaction_pin,
 )
 from common.ratelimit import count_in_window, ratelimit
 from utility.providers import (funding_initialize, funding_verify,
@@ -229,8 +229,8 @@ def wallet_account_create(request):
         return ok(success=False, pending=True, otp_required=False,
                   account_setup_state="processing",
                   message="Your bank accepted the code. Your identity check is still processing.")
-    bvn = "".join(ch for ch in (request.data.get("bvn") or "") if ch.isdigit())
-    nin = "".join(ch for ch in (request.data.get("nin") or "") if ch.isdigit())
+    bvn = "".join(ch for ch in text_field(request.data, "bvn") if ch.isdigit())
+    nin = "".join(ch for ch in text_field(request.data, "nin") if ch.isdigit())
 
     # Retain verified identity and existing bank recovery holds. An independently verified
     # customer may explicitly start their first Wema ownership/issuance challenge.

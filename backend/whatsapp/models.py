@@ -9,6 +9,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from common.text import storable
+
 
 class WhatsAppLink(models.Model):
     """Binds a WhatsApp number to a Zitch account.
@@ -421,11 +423,12 @@ class WebhookEvent(models.Model):
             out = {}
             for key, inner in value.items():
                 flat = str(key).lower().replace("_", "").replace("-", "")
-                out[key] = "[redacted]" if flat in cls.REDACT_KEYS else cls.redact(inner)
+                out[storable(key)] = ("[redacted]" if flat in cls.REDACT_KEYS
+                                      else cls.redact(inner))
             return out
         if isinstance(value, list):
             return [cls.redact(v) for v in value]
-        return value
+        return storable(value)
 
     def save(self, *args, **kwargs):
         if self.pk is not None:

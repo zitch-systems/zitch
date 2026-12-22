@@ -67,6 +67,29 @@ class WemaCallbackForensicsTests(TestCase):
         self.assertTrue(row.verified)   # transport auth DID pass; only the body failed
         self.assertEqual(res.status_code, 200)
 
+    def test_what_the_database_refuses_is_dropped_and_the_rest_is_acted_on(self):
+        """PostgreSQL holds neither a NUL nor half an emoji. The bank does not resend,
+        so a callback with one in it is cleaned, not lost."""
+        res = self.client.post(
+            _url("transaction"), content_type="application/json",
+            data='{"transactionReference": "ZTCH\\u0000-1", "narra\\ud83dtion": "paid \\ud83d"}')
+        self.assertEqual(res.status_code, 200)
+        row = WebhookEvent.objects.get()
+        self.assertEqual(row.outcome, WebhookEvent.ACCEPTED)
+        self.assertEqual(row.reference, "ZTCH-1")
+        self.assertEqual(row.payload,
+                         {"transactionReference": "ZTCH-1", "narration": "paid "})
+
+    def test_a_body_nested_past_reading_still_leaves_a_row(self):
+        # Anyone can post to the face address, so nothing in a body may decide
+        # whether the call is on record.
+        for depth in (100, 300, 400, 440, 450, 460, 470, 480, 490, 500, 700, 5000):
+            with self.subTest(depth=depth):
+                before = WebhookEvent.objects.count()
+                self.client.post("/webhooks/wema/face", content_type="application/json",
+                                 data='{"a": ' + "[" * depth + "]" * depth + "}")
+                self.assertEqual(WebhookEvent.objects.count(), before + 1)
+
     def test_a_raising_handler_still_leaves_evidence(self):
         # Recorded in `finally`, so the case where you most need to know a call arrived
         # is the case that still gets a row.

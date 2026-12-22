@@ -811,6 +811,10 @@ class KycTierTests(TestCase):
         self.assertEqual(u.bvn_hash, hash_identifier("12345678901"))
         self.assertNotIn("12345678901", u.bvn_hash)   # the plaintext isn't in the hash
         self.assertFalse(hasattr(u, "bvn"))            # the raw column no longer exists
+        # The same number in another script's digits is still the same number, so it
+        # cannot pass for one nobody has used yet.
+        self.assertEqual(hash_identifier("".join(chr(0x660 + int(d)) for d in "12345678901")),
+                         u.bvn_hash)
 
     def test_direct_kyc_rejects_identity_already_owned_by_another_user(self):
         other, _ = make_user("08020000002", "other@zitch.test")

@@ -3,6 +3,7 @@ import hmac
 import logging
 import re
 import secrets
+import unicodedata
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -101,6 +102,9 @@ def hash_identifier(value: str) -> str:
     becomes unverifiable since the raw value is not retained."""
     if not value:
         return ""
+    # A digit of another script ("\u0663") is the same digit: the same number typed
+    # that way must not pass for a different person's.
+    value = "".join(str(unicodedata.decimal(ch, ch)) for ch in value)
     key = getattr(settings, "KYC_HASH_KEY", "") or settings.SECRET_KEY
     return hmac.new(key.encode(), value.encode(), hashlib.sha256).hexdigest()
 

@@ -9,6 +9,7 @@ import functools
 import hashlib
 import json
 import logging
+import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -770,20 +771,28 @@ def text_field(data, key) -> str:
     return value if isinstance(value, str) else ""
 
 
+def whole_number(value):
+    """A JSON value as a whole number: an int, or a string of the digits 0 to 9, else None.
+
+    Not str.isdigit(): it accepts "\u00b2", which int() refuses, and int() also refuses
+    a string of more than 4,300 digits. Either was an HTML 500.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,18}", value.strip()):
+        return int(value.strip())
+    return None
+
+
 def id_field(data, key):
     """data[key] as a row id (an int, or a string of digits), else None.
 
     A list, dict, bool or float reaching .filter(id=...) raises TypeError (an
     HTML 500); a missing or malformed id is treated as "no such row".
     """
-    value = data.get(key) if hasattr(data, "get") else None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    return None
+    return whole_number(data.get(key) if hasattr(data, "get") else None)
 
 
 def check_confirmed_price(data, amount, *, field="expected_amount"):

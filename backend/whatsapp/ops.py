@@ -8,6 +8,8 @@ import re
 
 from django.db import transaction as db_transaction
 
+from common.text import storable
+
 from .models import AuditLog, Broadcast, BroadcastRecipient, WhatsAppLink
 
 _TEMPLATE_NAME_RE = re.compile(r"^[a-z0-9_]{1,120}$")
@@ -35,11 +37,15 @@ def record_webhook(source, *, outcome=None, verified=False, http_status=200,
     from whatsapp.models import WebhookEvent
 
     try:
+        try:
+            kept = WebhookEvent.redact(payload if isinstance(payload, (dict, list)) else {})
+        except RecursionError:  # nested too deep to walk: the call itself is still recorded
+            kept = {}
         WebhookEvent.objects.create(
             source=source, outcome=outcome or WebhookEvent.ACCEPTED, verified=verified,
             http_status=http_status, remote_ip=remote_ip or "",
-            reference=str(reference or "")[:120], action=str(action or "")[:80],
-            payload=WebhookEvent.redact(payload if isinstance(payload, (dict, list)) else {}),
+            reference=storable(str(reference or ""))[:120], action=str(action or "")[:80],
+            payload=kept,
         )
     except Exception:  # noqa: BLE001 — forensics must never break the callback
         logging.getLogger("zitch").exception("record_webhook_failed source=%s", source)
