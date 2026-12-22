@@ -176,6 +176,26 @@ class FrameDecodingTests(TestCase):
         res = self._post(b"x" * (3 * 1024 * 1024 + 1))
         self.assertEqual(res.status_code, 413)
 
+    def test_one_link_has_one_picture_read_at_a_time(self):
+        # The page waits for each answer. A script need not: eight frames sent together
+        # took all eight of the service's threads.
+        calls = []
+
+        def reading(data, **limits):
+            calls.append(data)
+            if len(calls) == 1:
+                second = self._post(b"second")
+                self.assertEqual((second.status_code, second.json()), (200, {"found": False}))
+                raise RuntimeError("reader crashed")
+            return None
+
+        with patch("whatsapp.scan_views.decode_image", side_effect=reading):
+            with self.assertRaises(RuntimeError):
+                self._post(b"first")
+            self.assertEqual(calls, [b"first"])
+            self.assertEqual(self._post(b"third").json(), {"found": False})
+        self.assertEqual(calls, [b"first", b"third"])       # and the link is free again
+
     def test_get_is_refused(self):
         self.assertEqual(
             self.client.get(f"/scan/{self.session.token}/frame").status_code, 405)

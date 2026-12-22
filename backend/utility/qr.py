@@ -27,6 +27,12 @@ import re
 
 log = logging.getLogger("zitch")
 
+#: Pictures are shrunk to this before they are read. The reader's time grows with the
+#: square of the number of code-like corners it finds: a 39 KB picture tiled with them,
+#: 4000 px a side, was not finished after a minute and a half, and takes at most about
+#: two seconds at this size. A code filling a tenth of a phone photo still reads.
+_READ_LONG_EDGE = 1600
+
 #: Decoded strings above this are not payment codes — they are payloads someone is
 #: probing us with. EMVCo caps a QR at 512 bytes; this leaves generous headroom.
 MAX_PAYLOAD = 4096
@@ -72,7 +78,10 @@ def decode_image(data: bytes, **limits):
         with open_photo(data, **limits) as img:
             # Greyscale: the decoder wants luminance, and converting here means a
             # PNG with an alpha channel (every screenshot) doesn't fail on format.
-            results = zxingcpp.read_barcodes(img.convert("L"))
+            img.draft("L", (_READ_LONG_EDGE, _READ_LONG_EDGE))
+            grey = img.convert("L")
+            grey.thumbnail((_READ_LONG_EDGE, _READ_LONG_EDGE))
+            results = zxingcpp.read_barcodes(grey)
     except (PhotoTooLarge, PhotosBusy) as exc:
         log.info("qr_decode_refused — %s", exc)
         return None

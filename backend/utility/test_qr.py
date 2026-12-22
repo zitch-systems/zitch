@@ -7,6 +7,7 @@ where it must REFUSE — a damaged payload, a code that is not a payment, a merc
 scheme we cannot settle — rather than on the happy path.
 """
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
@@ -140,3 +141,39 @@ class ImageDecodingTests(SimpleTestCase):
         qrcode.make(payload).convert("L").save(buf, format="PNG")
         self.assertEqual(parse_payment(decode_image(buf.getvalue()))["account"],
                          "0123456789")
+
+    def test_a_large_picture_is_shrunk_before_it_is_read(self):
+        # The reader's time grows with the square of the number of code-like corners in
+        # the picture. A 39 KB PNG tiled with them kept it busy for over 90 seconds.
+        import io
+
+        from PIL import Image, ImageOps
+
+        corner = Image.new("L", (9, 9), 255)
+        for inset, shade in ((1, 0), (2, 255), (3, 0)):
+            corner.paste(shade, (inset, inset, 9 - inset, 9 - inset))
+        page = Image.new("L", (3996, 3996), 255)
+        for x in range(0, 3996, 9):
+            page.paste(corner, (x, 0))
+        strip = page.crop((0, 0, 3996, 9))
+        for y in range(0, 3996, 9):
+            page.paste(strip, (0, y))
+        for picture, kind in ((page, "PNG"), (ImageOps.invert(page), "PNG"), (page, "JPEG")):
+            with self.subTest(kind=kind), patch("zxingcpp.read_barcodes", return_value=[]) as read:
+                data = io.BytesIO()
+                picture.save(data, format=kind)
+                self.assertIsNone(decode_image(data.getvalue()))
+                self.assertLessEqual(max(read.call_args.args[0].size), 1600)
+
+    def test_a_small_code_in_a_large_photo_still_reads(self):
+        import io
+
+        import qrcode
+        from PIL import Image
+
+        code = qrcode.make(emv()).convert("L").resize((400, 400))
+        photo = Image.new("L", (4000, 3000), 140)
+        photo.paste(code, (2900, 300))
+        data = io.BytesIO()
+        photo.save(data, format="JPEG", quality=80)
+        self.assertEqual(parse_payment(decode_image(data.getvalue()))["account"], "0123456789")

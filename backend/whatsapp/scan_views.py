@@ -26,6 +26,7 @@ import logging
 import secrets
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -105,7 +106,15 @@ def scan_frame(request, token: str):
     if len(data) > MAX_FRAME_BYTES:
         return JsonResponse({"found": False, "error": "too_large"}, status=413)
 
-    decoded = decode_image(data, max_pixels=MAX_FRAME_PIXELS, wait=FRAME_WAIT_SECONDS)
+    # One picture at a time per link. The page waits for each answer; a script sending
+    # eight together held every thread the service has.
+    reading = f"wa:scan-reading:{session.pk}"
+    if not cache.add(reading, 1, 30):
+        return JsonResponse({"found": False})
+    try:
+        decoded = decode_image(data, max_pixels=MAX_FRAME_PIXELS, wait=FRAME_WAIT_SECONDS)
+    finally:
+        cache.delete(reading)
     if not decoded:
         return JsonResponse({"found": False})
     intent = parse_payment(decoded)
