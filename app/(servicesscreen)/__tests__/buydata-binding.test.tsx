@@ -2,6 +2,7 @@ import React, { type ReactNode } from 'react';
 import { Text } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 import BuyData from '@/app/(servicesscreen)/buydata';
+import { PillTabs } from '@/components/design/billkit';
 
 const mockFetch = jest.fn();
 
@@ -148,5 +149,33 @@ describe('BuyData catalogue response binding', () => {
     expect(control(tree, 'Continue').props.disabled).toBe(false);
     expect(tree.root.findAllByType(Text).some((node) =>
       String(node.props.children).includes('Stale MTN Plan'))).toBe(false);
+  });
+
+  it('splits a long list by how long plans last, and drops a plan that goes out of sight', async () => {
+    const plan = (n: number, period: string, validity: string) => ({
+      plan_code: `${period}-${n}`, name: `${n}GB + 1GB YT Night`, size: `${n}GB`, extras: '1GB YT Night', validity, period, price: '1000',
+    });
+    const data_plans = [1, 2, 3, 4, 5, 6].map((n) => plan(n, 'monthly', '30 days')).concat([7, 8, 9, 10].map((n) => plan(n, 'weekly', '7 days')));
+    mockFetch.mockImplementation((url: string) => Promise.resolve({
+      json: async () => (url.includes('price') ? { price: '1000' } : { has_plan_types: false, data_plans }),
+    }));
+
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<BuyData />); });
+    await act(async () => { await Promise.resolve(); });
+    const shown = (label: string) => tree.root.findAllByProps({ accessibilityLabel: label }).length > 0;
+
+    expect(tree.root.findAllByType(PillTabs).map((n) => n.props.options.map((o: { label: string }) => o.label))).toEqual([['Monthly', 'Weekly']]);
+    expect([shown('1GB'), shown('7GB')]).toEqual([true, false]);
+    await act(async () => {
+      control(tree, 'Phone number').props.onChangeText('08012345678');
+      control(tree, '1GB').props.onPress();
+      await Promise.resolve();
+    });
+    expect(control(tree, 'Continue').props.disabled).toBe(false);
+
+    await act(async () => { tree.root.findByType(PillTabs).props.onChange('weekly'); await Promise.resolve(); });
+    expect([shown('1GB'), shown('7GB')]).toEqual([false, true]);
+    expect(control(tree, 'Continue').props.disabled).toBe(true);
   });
 });

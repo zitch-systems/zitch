@@ -8,7 +8,9 @@ optional optimisation. Electricity requires a distinct prepaid/postpaid package.
 Airtime needs no catalogue. Every live product still requires status-query access;
 catalogue mapping does not grant the bank subscription or settlement permission.
 
-A data plan is mapped only to the one package with its price, size and validity.
+Data plans ARE the bank's packages: each one whose size, validity and price are clear is
+put on sale under the bank's own terms, and the rest are listed with the reason
+(utility.data_bundles). Our older sample plans go off sale once a network is imported.
 A bouquet is mapped only to the one monthly package of its own provider with the
 same name; the price and charge come from the bank. A bouquet whose package the
 bank has dropped goes off sale. The report also lists every TV package the bank sells.
@@ -24,8 +26,8 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.management.base import BaseCommand
 
-from utility import vtpass, wema
-from utility.models import CABLE_PROVIDERS, CablePlan, DataPlan, WemaBiller
+from utility import data_bundles, vtpass, wema
+from utility.models import CABLE_PROVIDERS, NETWORKS, CablePlan, WemaBiller
 
 _NET = {"1": "mtn", "2": "glo", "3": "airtel", "4": "9mobile", "MTN": "mtn",
         "GLO": "glo", "AIRTEL": "airtel", "9MOBILE": "9mobile", "ETISALAT": "9mobile"}
@@ -74,8 +76,11 @@ _CABLE_WORDS = {"1": "gotv", "2": "dstv", "3": "startimes"}
 # Words that say nothing about WHICH bouquet it is. "weekly", "quarterly" and the
 # like are kept: they are a different product at a different price.
 _BOUQUET_NOISE = {"monthly", "month", "bouquet", "package", "plan", "subscription"}
-# StarTimes sells the same bouquet for antenna (DTT) and dish (DTH) decoders.
-_BOUQUET_SAME = {"dtt": "antenna", "dth": "dish"}
+# StarTimes sells the same bouquet for antenna (DTT) and dish (DTH) decoders. The bank
+# writes the November 2026 packages as "GOSELECT" (GOtv) and "SELECTE36" (DStv).
+_BOUQUET_SAME = {"dtt": "antenna", "dth": "dish",
+                 **{f"go{name}": name for name in ("easy", "starter", "select", "sports")},
+                 **{f"{name}e36": name for name in ("starter", "select", "sports", "premium")}}
 
 
 def _cable_bouquet(name, provider) -> tuple:
@@ -101,62 +106,6 @@ def _charge(value):
         return None
     return charge if charge.is_finite() and 0 <= charge < 100_000 else None
 
-_MB = {"mb": 1, "gb": 1000, "tb": 1_000_000}
-_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
-
-
-def _sizes(text) -> list:
-    """Every data size written in the text, in MB. '1.5GB' is 1500 and never 15GB."""
-    return [Decimal(n) * _MB[unit] for n, unit in
-            re.findall(r"(?<![\d.,])(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?![a-z])", str(text or "").lower())]
-
-
-def _days(text) -> set:
-    """Every validity written in the text, in days ('30 days', '1 Month', 'weekly')."""
-    text = str(text or "").lower()
-    found = {int(n) * _DAYS[unit] for n, unit in
-             re.findall(r"(?<![\d.,])(\d+)\s*-?\s*(day|week|month|year)", text)}
-    found |= {days for word, days in (("daily", 1), ("weekly", 7), ("monthly", 30)) if word in text}
-    return found
-
-
-def _package_size(row):
-    """The size of a bank package in MB, or None when it states none or several."""
-    sizes = _sizes(row.get("name")) or _sizes(row.get("description"))
-    return sizes[0] if len(sizes) == 1 else None
-
-
-def _package_days(row):
-    """How long a bank package lasts in days, or None when that is not clear."""
-    stated = str(row.get("validity") or "").strip()
-    if stated.isdecimal():
-        return int(stated)
-    days = _days(stated) if stated else _days(row.get("name")) or _days(row.get("description"))
-    return days.pop() if len(days) == 1 else None
-
-
-def _unique_data_match(plan, rows):
-    """The one bank package that is this plan (price, size and validity), or None."""
-    sizes, days = _sizes(plan.name), _days(plan.validity)
-    if len(sizes) != 1 or len(days) != 1:
-        return None
-    hits = [r for r in rows if _code(r) and _price(r) == plan.price
-            and _package_size(r) == sizes[0] and _package_days(r) in days]
-    return hits[0] if len(hits) == 1 else None
-
-
-def _describe(row) -> str:
-    """A bank package as a person needs to read it before trusting a match."""
-    return (f"{_code(row)} [{' '.join(_name(row).split())[:60]} | "
-            f"{str(row.get('validity') or 'validity not given')[:20]} | N{_price(row)}]")
-
-
-def _near(plan, rows) -> list:
-    """Bank packages at this plan's price or of its size, to map or reprice by hand."""
-    size = _sizes(plan.name)[:1]
-    return [r for r in rows if _code(r)
-            and (_price(r) == plan.price or (size and _package_size(r) == size[0]))]
-
 
 class Command(BaseCommand):
     help = "Map Wema catalogue package IDs onto data/cable plans and electricity meter variants."
@@ -180,49 +129,43 @@ class Command(BaseCommand):
         if only in (None, "billers"):
             self._sync_billers(dry)
 
+    @staticmethod
+    def _said(row) -> str:
+        """The bank's own words for a package: its name, then any other description."""
+        name, more = (" ".join(str(row.get(k) or "").split()) for k in ("name", "description"))
+        return name[:90] + (f" | {more[:60]}" if more and more != name else "")
+
     def _sync_data(self, dry):
-        # wema.get_data_plans() flattens ALAT's result[].dataPackages[] into
-        # {code, name, amount, network} rows (code = the dataPackage id); passing a
-        # network filters client-side.
-        #
-        # A plan is mapped only to the ONE package with its price, size and validity.
-        # Price alone is not enough: the customer reads "1.5GB, 30 days" and the bank
-        # delivers whatever the code says, so a lone package at the same price used
-        # to be sold under our name whatever it held. Anything else is left unmapped:
-        # a blank code keeps the plan off sale (DataPlan.available) instead of
-        # mis-delivering it, and a code that no longer matches is cleared. Every line
-        # names the bank's package, so the result can be read before it is trusted.
-        matched = off_sale = 0
-        by_net: dict[str, list] = {}
-        for net_key in ("1", "2", "3", "4"):
-            res = wema.get_data_plans(_NET.get(net_key, ""))
-            # An empty list is an answer that did not carry the catalogue, not a bank
-            # that stopped selling data: it must not take every plan off sale.
-            if res.get("success") and res.get("plans"):
-                by_net[net_key] = res["plans"]
-        for plan in DataPlan.objects.exclude(plan_code__startswith=vtpass.PLAN_PREFIX):
-            label = f"  data  {plan.get_network_display():8} {plan.name:12}"
-            if plan.network not in by_net:
-                # This network's catalogue did not load: change nothing.
-                self.stdout.write(self.style.WARNING(f"{label} unchanged; the bank's list did not load"))
-                continue
-            rows = by_net[plan.network]
-            hit = _unique_data_match(plan, rows)
-            code = _code(hit) if hit else ""
-            if hit:
-                matched += 1
-                self.stdout.write(f"{label} -> {_describe(hit)}")
-            else:
-                off_sale += 1
-                near = _near(plan, rows)
+        # Our own plan list never matched what the bank sells, so its list is ours: a
+        # customer reads "1.5GB, 7 days, N1,000" and gets exactly that package. Every
+        # line names the bank's package, so a dry run can be read before it is trusted.
+        offered = left_out = 0
+        for net, label in NETWORKS:
+            res = wema.get_data_plans(_NET[net])
+            rows = res.get("plans") if res.get("success") else None
+            if not rows:
+                # An empty list is an answer that did not carry the catalogue, not a
+                # bank that stopped selling data: it must not take plans off sale.
                 self.stdout.write(self.style.WARNING(
-                    f"{label} -> no package with this price, size and validity; off sale until "
-                    f"mapped by hand. Closest: {'; '.join(map(_describe, near[:6])) or 'none'}"))
-            if plan.wema_code != code and not dry:
-                plan.wema_code = code
-                plan.save(update_fields=["wema_code"])
+                    f"  data  {label:8} unchanged; the bank's list did not load"))
+                continue
+            said = {str(row.get("code") or "").strip(): self._said(row) for row in rows}
+            plans, skipped = data_bundles.import_network(net, label, rows, dry=dry)
+            for plan in sorted(plans, key=lambda p: p["price"]):
+                self.stdout.write(f"  data  {label:8} {plan['name']} | {plan['validity']} | N{plan['price']}"
+                                  f" <- {plan['wema_code']} [{said[plan['wema_code']]}]")
+            for row, why in skipped:
+                self.stdout.write(self.style.WARNING(
+                    f"  data  {label:8} not offered, {why}: {row.get('code')} "
+                    f"[{self._said(row)} | "
+                    f"{str(row.get('validity') or 'validity not given')[:20]} | N{row.get('amount')}]"))
+            if not plans:
+                self.stdout.write(self.style.WARNING(
+                    f"  data  {label:8} unchanged; no package on the bank's list could be read"))
+            offered += len(plans)
+            left_out += len(skipped)
         self.stdout.write(self.style.SUCCESS(
-            f"data: {matched} plan(s) mapped, {off_sale} off sale{' (dry-run)' if dry else ''}"))
+            f"data: {offered} bank plan(s) on sale, {left_out} not offered{' (dry-run)' if dry else ''}"))
 
     def _sync_cable(self, dry):
         from django.db import transaction

@@ -2596,11 +2596,12 @@ def _vtu_data_screen(net: str, net_name: str, error: str = "", phone: str = "") 
     that remembered to check means the INIT/BACK re-render and the error
     re-render cannot reintroduce it.
     """
+    from utility.data_bundles import short_list
     from utility.models import DataPlan
 
     from .router import _money
 
-    plans = list(DataPlan.available(network=net)[:20])
+    plans = short_list(DataPlan.available(network=net), 20)
     if not plans:
         log.warning("wa_vtu_data_no_plans net=%s", net)
         return _success_screen(
@@ -2608,7 +2609,7 @@ def _vtu_data_screen(net: str, net_name: str, error: str = "", phone: str = "") 
             status="failed")
     return {"screen": VTU_DATA,
             "data": {"plans": [{"id": p.plan_code,
-                                "title": f"{p.name} • {p.validity} • {_money(p.price)}"}
+                                "title": f"{p.size} • {p.validity} • {_money(p.price)}"}
                                for p in plans],
                      "summary": f"{net_name} data", "phone": phone or "",
                      "error": error or ""}}

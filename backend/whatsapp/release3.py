@@ -118,24 +118,26 @@ def vtu_plan_screen(pa, error: str = "") -> dict:
     Answers the terminal screen when the network has no plans: a RadioButtonsGroup
     bound to an empty array renders a blank page with no way forward.
     """
+    from utility.data_bundles import short_list
     from utility.models import DataPlan
 
-    from .router import NETWORK_NAMES, _money
+    from .router import NETWORK_NAMES, _plan_line
 
     net = pa.payload.get("net", "")
     net_name = NETWORK_NAMES.get(net, "")
-    plans = list(DataPlan.available(network=net)[:20])
+    plans = short_list(DataPlan.available(network=net), 20)
     if not plans:
         log.warning("wa_vtu_form_no_plans pa=%s", pa.pk)
         return F._success_screen(
             f"No {net_name} data plans are available right now. Please try again shortly.",
             status="failed")
     return {"screen": F.VTU_PLAN,
-            # As designed: "1.5GB · 30 days" with the price underneath.
+            # As designed: "1.5GB · 30 days" with the price underneath, then what
+            # comes with it, so two plans of one size can be told apart.
             "data": {"plans": [{"id": plan.plan_code,
-                                "title": (f"{plan.name} · {plan.validity}" if plan.validity
-                                          else plan.name)[:30],
-                                "description": _money(plan.price)}
+                                "title": (f"{plan.size} · {plan.validity}" if plan.validity
+                                          else plan.size)[:30],
+                                "description": _plan_line(plan)}
                                for plan in plans],
                      "summary": f"{net_name} data plans",
                      "error": _warn(error)}}

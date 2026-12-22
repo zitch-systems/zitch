@@ -45,20 +45,28 @@ DATA = {
     },
 }
 
+# DStv and GOtv replaced every package on 5 November 2026. The prices here only start
+# a new row: seed_wema_plans sets the bank's own price with its package number, and a
+# row the bank has no package for stays off sale.
 CABLE = {
-    "1": [("GOtv Smallie", "30 days", "gotv-smallie", 1575), ("GOtv Jolli", "30 days", "gotv-jolli", 3950),
-          ("GOtv Max", "30 days", "gotv-max", 5700)],
-    "2": [("DStv Padi", "30 days", "dstv-padi", 4400), ("DStv Yanga", "30 days", "dstv-yanga", 6000),
-          ("DStv Compact", "30 days", "dstv-compact", 19000)],
+    "1": [("GOtv Easy", "30 days", "gotv-easy", 4000), ("GOtv Starter", "30 days", "gotv-starter", 6000),
+          ("GOtv Select", "30 days", "gotv-select", 11000), ("GOtv Sports", "30 days", "gotv-sports", 21000)],
+    "2": [("DStv Starter", "30 days", "dstv-starter", 6000), ("DStv Select", "30 days", "dstv-select", 11000),
+          ("DStv Sports", "30 days", "dstv-sports", 21000), ("DStv Premium", "30 days", "dstv-premium", 44500)],
     # The bank sells StarTimes bouquets separately for antenna (DTT) and dish (DTH)
-    # decoders, so the customer has to be able to say which. A row the bank has no
-    # package for stays off sale.
-    "3": [("StarTimes Nova", "30 days", "startimes-nova", 1900), ("StarTimes Basic", "30 days", "startimes-basic", 4200),
-          ("StarTimes Nova (Antenna)", "30 days", "startimes-nova-antenna", 1900),
+    # decoders, so the customer has to be able to say which.
+    "3": [("StarTimes Nova (Antenna)", "30 days", "startimes-nova-antenna", 1900),
           ("StarTimes Nova (Dish)", "30 days", "startimes-nova-dish", 1900),
-          ("StarTimes Basic (Antenna)", "30 days", "startimes-basic-antenna", 4200),
-          ("StarTimes Basic (Dish)", "30 days", "startimes-basic-dish", 4200)],
+          ("StarTimes Basic (Antenna)", "30 days", "startimes-basic-antenna", 3700),
+          ("StarTimes Basic (Dish)", "30 days", "startimes-basic-dish", 5100),
+          ("StarTimes Classic (Antenna)", "30 days", "startimes-classic-antenna", 5500),
+          ("StarTimes Classic (Dish)", "30 days", "startimes-classic-dish", 6800),
+          ("StarTimes Super (Antenna)", "30 days", "startimes-super-antenna", 8800),
+          ("StarTimes Super (Dish)", "30 days", "startimes-super-dish", 9000)],
 }
+# Seeded before; no longer sold by the provider, or not a single package at the bank.
+RETIRED_CABLE = ["gotv-smallie", "gotv-jolli", "gotv-max", "dstv-padi", "dstv-yanga", "dstv-compact",
+                 "startimes-nova", "startimes-basic"]
 
 
 class Command(BaseCommand):
@@ -81,6 +89,10 @@ class Command(BaseCommand):
                               "price": price, "active": True},
                 )
                 c += 1
+
+        # Kept for past purchases. One that still has a package number is left for the
+        # catalogue sync, which clears the number only once the bank stops listing it.
+        CablePlan.objects.filter(cable_plan_code__in=RETIRED_CABLE, wema_code="", active=True).update(active=False)
 
         # Exam PIN products (WAEC / NECO / JAMB / NABTEB).
         from exams.models import ExamProduct

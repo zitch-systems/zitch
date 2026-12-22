@@ -163,9 +163,9 @@ settlement.
 **Sync the catalogue:** `manage.py seed_wema_plans` maps Wema's live `GetDataPlans` /
 `GetAllBills` onto `wema_code`. The client now flattens ALAT's nested catalogues
 (`get_data_plans` → `result[].dataPackages[]`, code = package `id`; `get_bills` →
-`result[] categories → billers[] → packages[]`, code = package `id`), and the seeder matches
-best-effort by price then normalised name (cable scoped to the provider's own billers;
-`--dry-run` available; preserves `wema_code` on re-seed). VERIFY-BEFORE-LIVE: the airtime
+`result[] categories → billers[] → packages[]`, code = package `id`), and the
+command lists the bank's data packages as our plans and matches each bouquet by name within
+its provider's own billers (`--dry-run` available). VERIFY-BEFORE-LIVE: the airtime
 network code (name vs code) and the `clientId` field value.
 
 ## Virtual cards (ALAT Card-Management)
