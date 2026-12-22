@@ -2895,7 +2895,7 @@ def _phone_code_allowed(phone: str) -> bool:
     pays for and three more guesses at a number the sender may not own."""
     from accounts.views import _signup_sms_budget_ok
 
-    return (_once_more_today("wa:phone-code-day:" + hashlib.sha256(phone.encode()).hexdigest()[:32],
+    return (_once_more_today("wa:phone-code-day:" + opaque_cache_identifier("wa-phone-code", phone),
                              int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0))
             and _signup_sms_budget_ok())
 
