@@ -804,9 +804,9 @@ def approve_preview(request):
     """POST /api/whatsapp/approve/preview/ {access_token, token}
     -> {success, summary, action_type} — what the customer is about to authorise.
 
-    The summary is the SAME text the Flow PIN screen shows, so what the person
-    approves in the app is verbatim what the chat armed — no re-derivation that
-    could disagree with it.
+    The summary is built by the same function as the card in the chat, from the
+    payment as it stands now. The copy kept from when the card was sent went on
+    naming the first recipient after the form had been filled in for another.
     """
     if not wa_enabled():
         return fail("WhatsApp banking is currently unavailable", status=503)
@@ -821,7 +821,7 @@ def approve_preview(request):
     # not configured, and the app falls back to opening WhatsApp itself.
     number = re.sub(r"\D", "", (settings.WHATSAPP or {}).get("BUSINESS_NUMBER", "") or "")
     return ok(success=True, action_type=pa.action_type,
-              summary=pa.payload.get("flow_summary") or _flow_summary(pa),
+              summary=_flow_summary(pa),
               return_to=f"https://wa.me/{number}" if number else "")
 
 

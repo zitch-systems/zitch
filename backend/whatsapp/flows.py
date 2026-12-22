@@ -277,6 +277,16 @@ def sign_identity_token(pa) -> str:
     return f"{_ID_PREFIX}{pa.id}.{_sig(f'{_ID_PREFIX}{pa.id}:{pa.msisdn}')}"
 
 
+def _approve_sig(pa) -> str:
+    """Signs what the payment IS as well as whose it is. The form that armed it can
+    be filled in again while the card and the app still show the first version, so
+    a hand-off is good only for the details it was opened with."""
+    from .router import _flow_summary
+
+    shown = hashlib.sha256(_flow_summary(pa).encode()).hexdigest()
+    return _sig(f"{_AP_PREFIX}{pa.id}:{pa.msisdn}:{pa.user_id}:{shown}")
+
+
 def sign_approve_token(pa) -> str:
     """Signed hand-off for approving a pending WhatsApp money action in the app.
 
@@ -287,8 +297,7 @@ def sign_approve_token(pa) -> str:
     match; the binding here makes the check tamper-evident rather than
     row-lookup-dependent).
     """
-    return (f"{_AP_PREFIX}{pa.id}."
-            f"{_sig(f'{_AP_PREFIX}{pa.id}:{pa.msisdn}:{pa.user_id}')}")
+    return f"{_AP_PREFIX}{pa.id}.{_approve_sig(pa)}"
 
 
 def resolve_approve_token(token: str):
@@ -305,7 +314,7 @@ def resolve_approve_token(token: str):
     pa = PendingAction.objects.filter(id=int(pid)).first()
     if pa is None or pa.state not in _APPROVABLE_STATES or pa.expired:
         return None
-    if not hmac.compare_digest(sig, _sig(f"{_AP_PREFIX}{pa.id}:{pa.msisdn}:{pa.user_id}")):
+    if not hmac.compare_digest(sig, _approve_sig(pa)):
         return None
     from .retired_setup import is_retired_setup
     if is_retired_setup(pa):

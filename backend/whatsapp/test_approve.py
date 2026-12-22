@@ -58,9 +58,7 @@ def _armed_transfer(user, state=FLOW_PIN_STATE):
     return PendingAction.objects.create(
         user=user, msisdn=MSISDN, action_type="transfer", state=state,
         payload={"amount": "5000", "account": "0123456789", "bank_code": "058",
-                 "bank_name": "GTBank", "name": "JOHN DOE",
-                 "flow_summary": "Send ₦5,000.00 to JOHN DOE · GTBank 0123456789",
-                 "pin_attempts": 0},
+                 "bank_name": "GTBank", "name": "JOHN DOE", "pin_attempts": 0},
         expires_at=timezone.now() + timedelta(minutes=5),
     )
 
@@ -126,7 +124,7 @@ class ApproveEndpointTests(TestCase):
         res, body = self.post("/api/whatsapp/approve/preview/",
                               {"access_token": self.token, "token": self.handoff})
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(body["summary"], "Send ₦5,000.00 to JOHN DOE · GTBank 0123456789")
+        self.assertEqual(body["summary"], "Send ₦5,000.00 to\nJOHN DOE\nGTBank 0123456789")
         self.assertEqual(body["action_type"], "transfer")
 
     def test_a_different_users_session_learns_nothing(self):

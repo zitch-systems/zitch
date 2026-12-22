@@ -5,13 +5,14 @@
 3. Exam/WAEC PINs and tokens in a receipt row never reach the support log.
 4. Flow and AI amounts go through the one money parser.
 """
+import json
 from datetime import datetime, timezone as dt_tz
 from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from accounts.models import User
+from accounts.models import AccessToken, User
 from transfers.models import Bank
 from wallet.models import Transaction
 
@@ -95,6 +96,45 @@ class SendMoneyResubmitFromPinTests(_SendBase):
         txn = Transaction.objects.filter(user=self.user, idempotency_key=f"wa-{pa.pk}").first()
         self.assertIsNotNone(txn)
         self.assertEqual(txn.amount, Decimal("4000"))
+
+
+    def test_the_app_never_approves_a_payment_it_did_not_show(self):
+        """The approve link names the action, and the form can change what the action
+        is: arm Ada, get the card and its link, then fill in the form again for
+        somebody else. The app went on showing Ada and paid the other person."""
+        key = AccessToken.issue(self.user).key
+        holders = {"0123456789": "ADA EZE", "0987654321": "MALLORY OBI"}
+
+        def holder(account, _bank, **_kw):
+            return {"success": True, "name": holders[account]}
+
+        def app(step, link, **extra):
+            return self.client.post(
+                f"/api/whatsapp/approve/{step}/", content_type="application/json",
+                data=json.dumps({"access_token": key, "token": link, **extra})).json()
+
+        with patch("utility.providers.payout_resolve_account", side_effect=holder), \
+                patch("whatsapp.router.payout_resolve_account", side_effect=holder), \
+                patch("transfers.services.payout_send",
+                      return_value={"success": True, "status": "success"}) as paid:
+            pa, _ = self.open()
+            self.submit(pa, amount="1000", account_number="0123456789", bank="gtbank")
+            self.say("send the money")
+            pa.refresh_from_db()
+            link = flows.sign_approve_token(pa)
+            self.assertIn("ADA EZE", app("preview", link)["summary"])
+
+            self.submit(pa, amount="15000", account_number="0987654321", bank="gtbank")
+            self.assertIn("expired", app("execute", link, transaction_pin="1234")["message"])
+            paid.assert_not_called()
+
+            # The link in the chat opens the payment as it now is.
+            pa.refresh_from_db()
+            link = flows.sign_approve_token(pa)
+            self.assertIn("Send ₦15,000.00 to\nMALLORY OBI\nGTBank 0987654321",
+                          app("preview", link)["summary"])
+            self.assertTrue(app("execute", link, transaction_pin="1234")["success"])
+        self.assertEqual(paid.call_args.args[4:], ("0987654321", "MALLORY OBI"))
 
 
 @override_settings(WHATSAPP_FLOW=VTU_ON)
