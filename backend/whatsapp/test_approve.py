@@ -249,6 +249,7 @@ class HandoffSurfaceTests(TestCase):
         self.assertIn("https://zitch.ng/app", html)
         self.assertIn("window.setTimeout", html)
         self.assertEqual(res.headers["Cache-Control"], "no-store")
+        self.assertEqual(res.headers["Referrer-Policy"], "no-referrer")
         self.assertNotIn("JOHN DOE", html)
         self.assertNotIn("5,000", html)
 

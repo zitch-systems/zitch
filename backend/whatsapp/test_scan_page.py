@@ -80,6 +80,13 @@ class ScannerPageTests(TestCase):
         # does not reliably allow a live preview.
         self.assertIn('capture="environment"', body)
 
+    def test_the_page_never_hands_its_own_address_on(self):
+        # The address IS the link. The browser sent it as Referer with the favicon
+        # request, and the access log prints that.
+        page = self.client.get(f"/scan/{new_scan_session(self.user, MSISDN).token}")
+        self.assertEqual(page["Referrer-Policy"], "no-referrer")
+        self.assertIn("no-store", page["Cache-Control"])
+
     def test_the_page_sets_its_token_before_the_scanner_reads_it(self):
         # It was set after: every frame went to /scan/undefined/frame, so a good
         # link told every customer it had expired.

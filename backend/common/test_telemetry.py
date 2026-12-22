@@ -46,6 +46,7 @@ class ScrubTests(SimpleTestCase):
 
     def test_the_access_log_and_the_app_log_hide_the_same_links(self):
         import importlib.util
+        import logging
 
         from django.conf import settings
 
@@ -58,6 +59,12 @@ class ScrubTests(SimpleTestCase):
             line = f"GET {path}{TOKEN} HTTP/1.1"
             self.assertNotIn(TOKEN, module._CREDENTIAL_PATH.sub(r"\1[redacted]", line), path)
             self.assertNotIn(TOKEN, scrub_text(line), path)
+            # The browser asks for the favicon of a link page with the link in Referer.
+            record = logging.LogRecord("gunicorn.access", logging.INFO, __file__, 1, "%s", (), None)
+            record.args = {"r": "GET /favicon.ico HTTP/1.1", "U": "/favicon.ico",
+                           "f": f"https://api.zitch.ng{path}{TOKEN}"}
+            module._RedactPathCredentials().filter(record)
+            self.assertEqual(record.args["f"], f"https://api.zitch.ng{path}[redacted]")
 
     def test_the_event_request_transaction_and_breadcrumbs_are_scrubbed(self):
         event = {

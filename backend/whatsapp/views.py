@@ -922,6 +922,7 @@ def _approve_page(body: str, status: int = 200):
         body = body.replace(f"<{tag}>", f'<{tag} nonce="{nonce}">')
     response = HttpResponse(body, content_type="text/html; charset=utf-8", status=status)
     response["Cache-Control"] = "no-store"
+    response["Referrer-Policy"] = "no-referrer"     # this page's address is the link
     response["Content-Security-Policy"] = (
         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")

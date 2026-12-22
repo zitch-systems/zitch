@@ -46,17 +46,18 @@ capture_output = True
 # prints the request line, so each of those reached the log stream and every drain
 # behind it. Keep the route, drop the last segment. The address callback carries
 # the same shared value as the others and was missing from this list, as were the
-# face-check link and the short approval and sign-up links.
+# face-check link and the short approval and sign-up links. The line also ends with
+# the Referer, and a browser fetching the favicon for a link page names that page.
 _CREDENTIAL_PATH = re.compile(
     r"(/webhooks/wema/(?:account|authorize|transaction|notification|address|face)/"
-    r"|/wa/(?:approve|verify|face)/|/scan/|(?<=\s)/[as]/)[^/\s?]+")
+    r"|/wa/(?:approve|verify|face)/|/scan/|(?:(?<=\s)|https?://[^/\s]+)/[as]/)[^/\s?]+")
 
 
 class _RedactPathCredentials(logging.Filter):
     def filter(self, record):
         atoms = record.args
         if isinstance(atoms, dict):
-            for key in ("r", "U"):
+            for key in ("r", "U", "f"):
                 value = atoms.get(key)
                 if isinstance(value, str):
                     atoms[key] = _CREDENTIAL_PATH.sub(r"\1[redacted]", value)
