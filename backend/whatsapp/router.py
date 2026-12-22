@@ -1891,7 +1891,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     # message as the start of something new. The message itself is still handled
     # below, so "balance" after a timeout still answers with the balance.
     timed_out = _announce_timeout(msisdn)
-    if timed_out and re.fullmatch(r"\d{4,6}", low.strip()):
+    if timed_out and ai.BARE_CODE.fullmatch(low):
         # ...except a PIN or code, which was plainly the answer to the flow that
         # just died. The stray-PIN warning below is true but not the point here,
         # and it would be the last thing they read.
@@ -1940,11 +1940,10 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     # typed out of habit. It is already masked in our log, but it is still in
     # the customer's own thread and only they can remove it - WhatsApp gives a
     # business no way to delete or expire a message it received.
-    # \d{4,6}, the same shape the webhook masks as [PIN] - it was \d{4}|\d{6},
-    # which let a stray 5-digit code fall past this branch into the AI layer
-    # while the log called it a PIN. The two rules should not disagree on what
-    # a PIN looks like.
-    if re.fullmatch(r"\d{4,6}", low):
+    # The same rule the webhook masks as [PIN] - it was \d{4}|\d{6} here, which
+    # let a stray 5-digit code fall past this branch into the AI layer while the
+    # log called it a PIN, and later "246 810" did the same.
+    if ai.BARE_CODE.fullmatch(low):
         # The disappearing-messages tip is WhatsApp's ONE real expiry lever, and
         # it is the customer's to pull, not ours: a business cannot enable it by
         # API, delete a received message, or send view-once text. Everything
@@ -2205,10 +2204,10 @@ def _answers_the_question(text: str, earlier_text: str, question: str) -> bool:
         shown = LISTED_ACCOUNTS.search(earlier_text or "")
         if not (shown and all(d in shown.group(1) for d in digits)):
             return False
-    # A bare 4-6 digit number only answers a question about an amount. Anything
-    # else it most often is, is a PIN, and that warning matters more.
-    if re.fullmatch(r"\d{4,6}", low) and not re.search(
-            r"how much|amount|naira|₦|price|cost", (question or "").lower()):
+    # A bare 4-6 digit number only answers a question about an amount or a date.
+    # Anything else it most often is, is a PIN, and that warning matters more.
+    if ai.BARE_CODE.fullmatch(low) and not re.search(
+            r"how much|amount|naira|₦|price|cost|\bdate\b|which day|\bwhen\b", (question or "").lower()):
         return False
     # A bare menu number answers a question that offered numbered options.
     if re.fullmatch(r"\d{1,2}", low) and not re.search(

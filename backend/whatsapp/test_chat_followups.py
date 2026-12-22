@@ -213,6 +213,10 @@ class ModelQuestionTests(ChatTestCase):
             self.say("send money to my landlord")
         self.assertIn("PIN or code", self.say("4821"))
 
+    def test_a_date_answers_a_question_about_one(self, _avail):
+        for asked, answers in (("Which date was it?", True), ("Which bank is it with?", False)):
+            self.assertEqual(router._answers_the_question("12-10-26", "find a payment", asked), answers)
+
     def test_an_unanswered_question_expires_without_a_timeout_notice(self, _avail):
         PendingAction.objects.create(
             user=self.user, msisdn=MSISDN, action_type="clarify", state="answer",

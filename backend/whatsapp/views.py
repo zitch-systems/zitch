@@ -23,6 +23,7 @@ from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 from common.text import storable
 
 from . import media
+from .ai import _SHORT_CODE, BARE_CODE
 from .flows import resolve_approve_token
 from .linking import LINK_CODE_TTL
 from .models import Broadcast, BroadcastRecipient, ConversationState, WhatsAppLink
@@ -438,12 +439,12 @@ def _apply_status(st: dict) -> None:
 # from the log regardless of flow state (an out-of-band or mistimed PIN would
 # otherwise be persisted in clear and shown in the agent monitor).
 # "123 456" too: a six-digit code read off an SMS is often typed in two halves.
-_PIN_RE = re.compile(r"^\s*(?:\d{4,6}|\d{3}[ -]\d{3})\s*$")
+_PIN_RE = BARE_CODE
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
 _LOG_EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 _LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
-_LOG_SHORT_CODE_RE = re.compile(r"(?<!\d)\d{3,6}(?!\d)")
+_LOG_SHORT_CODE_RE = _SHORT_CODE
 
 
 def _redact_chat_log(text: str) -> str:
@@ -545,7 +546,7 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     body, media_caption = storable(body), storable(media_caption)
     # Mask a PIN before it ever touches the log/monitor — by flow state AND by
     # shape, so a PIN typed out-of-band is never stored in clear.
-    looks_like_pin = bool(is_text and _PIN_RE.match(body or ""))
+    looks_like_pin = bool(is_text and _PIN_RE.fullmatch(body or ""))
     if is_flow_reply:
         logged = "[flow completed]"
     elif is_awaiting_pin(frm) or looks_like_pin:

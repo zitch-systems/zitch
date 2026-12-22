@@ -513,7 +513,14 @@ _CARD_SHAPE = re.compile(r"(?<!\d)\d{4}(?:[ -]?\d{2,6}){2,4}(?!\d)")
 # "my pin is 1234" vs "send 1234". Amounts and PINs share a shape; the words
 # around them are the discriminator.
 _SECRET_CONTEXT = re.compile(r"(?i)\b(pin|otp|password|passcode|passwd|cvv|cvc|secret)\b")
-_SHORT_CODE = re.compile(r"(?<!\d)\d{3,6}(?!\d)")
+# One code, however it is typed or said: "246810", "246 810", "24 68 10", "2-4-6-8", and
+# "2, 4, 6, 8" from a voice note. A comma before more than one digit is an amount: "4,500".
+_CODE_DIGITS = r"\d(?:(?:[ -]|, ?(?=\d(?!\d)))?\d)"
+_SHORT_CODE = re.compile(rf"(?<![\d_]){_CODE_DIGITS}{{2,5}}(?!\d)")      # "_": num_ref_1 is a token
+#: A message that is nothing but a PIN or code, give or take punctuation. The support log,
+#: the model and the chat's own "that looks like a PIN" all read this one rule: "246 810"
+#: was a PIN to the log and a sentence for the model to everything else.
+BARE_CODE = re.compile(rf"[\s*_~`'\".,!?()-]*{_CODE_DIGITS}{{3,5}}[\s*_~`'\".,!?()-]*")
 
 TOKEN_PREFIX = "num_ref_"
 _TOKEN = re.compile(rf"{TOKEN_PREFIX}\d+")
@@ -613,6 +620,8 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
     Returns (masked_text, mapping) where mapping is token -> raw string.
     """
     safe = str(text or "")
+    if BARE_CODE.fullmatch(safe):
+        return "[code removed]", {}
 
     def _card(m):
         digits = re.sub(r"\D", "", m.group(0))
