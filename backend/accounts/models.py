@@ -418,6 +418,11 @@ class User(AbstractUser):
     def set_address(self, raw: str) -> None:
         self.address = (raw or "").strip()[:255]
 
+    def end_sessions(self) -> None:
+        """Sign this account out of every phone and console now."""
+        self.tokens.all().delete()
+        self.refresh_tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+
     class Meta(AbstractUser.Meta):
         indexes = [
             # sign-in matches email case-insensitively (Q(email__iexact=...)); a

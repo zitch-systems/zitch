@@ -4,6 +4,7 @@ import logging
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.forms import AdminPasswordChangeForm
 from django.utils import timezone
 from django.utils.html import escape
 
@@ -12,8 +13,19 @@ from .models import OTP, AccessToken, User
 log = logging.getLogger("zitch.security")
 
 
+class SetPasswordForm(AdminPasswordChangeForm):
+    """A password set for somebody here signs them out everywhere, as a reset in
+    the app does: otherwise whoever stole the account stays in it."""
+
+    def save(self, commit=True):
+        user = super().save(commit)
+        user.end_sessions()
+        return user
+
+
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
+    change_password_form = SetPasswordForm
     list_display = ("id", "phone", "email", "first_name", "last_name", "is_active", "date_joined")
     search_fields = ("phone", "email", "first_name", "last_name", "username")
     ordering = ("-date_joined",)
@@ -30,6 +42,13 @@ class UserAdmin(BaseUserAdmin):
         while retaining the records Zitch is required to keep.
         """
         return False
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # As the portal's freeze does. Left live, a stolen refresh token worked
+        # again the moment the account was switched back on.
+        if "is_active" in form.changed_data and not obj.is_active:
+            obj.end_sessions()
 
     # NDPR/GDPR data-subject requests. `manage.py data_subject_request` is the original
     # and stays the reference implementation; these exist because it needs a production

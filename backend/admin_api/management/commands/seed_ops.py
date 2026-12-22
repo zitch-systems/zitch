@@ -128,9 +128,12 @@ class Command(BaseCommand):
         # this, downgrading a super-admin left is_superuser=True and moving an
         # operator between groups kept the old role's capabilities.
         user.is_superuser = role == "super_admin"
-        if created or not preserve_existing_password:
+        reset = created or not preserve_existing_password
+        if reset:
             user.set_password(password)
         user.save()
+        if reset:
+            user.end_sessions()
         user.groups.clear()
         if role != "super_admin":
             group, _ = Group.objects.get_or_create(name=role)
