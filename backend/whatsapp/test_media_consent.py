@@ -91,3 +91,39 @@ class MediaConsentTests(TestCase):
         download.assert_not_called()
         self.assert_no_model(describe, transcribe)
         self.assertEqual(reply.call_args.args[1], media.UNLINKED)
+
+
+@override_settings(RATELIMIT_ENABLE=True, WHATSAPP_AI_DAILY_LIMIT=3, WHATSAPP_PROCESS_INLINE=False)
+class ModelDailyLimitTests(TestCase):
+    """Every message the model reads is a paid call, and nothing counted them: one
+    number could make 30 a minute, all day."""
+
+    run_media = MediaConsentTests.run_media
+    assert_no_model = MediaConsentTests.assert_no_model
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        MediaConsentTests.setUp(self)
+
+    def test_typed_messages_stop_reaching_the_model_for_the_day(self):
+        from whatsapp import ai, router
+
+        with patch("whatsapp.ai.llm_available", return_value=True), \
+                patch.object(ai, "extract_intent", return_value=None) as model, \
+                patch.object(router, "reply") as reply:
+            for index in range(6):
+                router.handle_inbound(MSISDN, f"what is the capital of state number {index}?")
+        self.assertEqual(model.call_count, 3)
+        self.assertIn("Check balance", reply.call_args.args[1])      # still answered, by the menu
+
+    def test_pictures_and_typed_messages_share_the_limit(self):
+        from whatsapp import router
+
+        for _ in range(3):
+            self.assertTrue(router.model_allowed(MSISDN))
+        _d, describe, transcribe, reply, _route = self.run_media("image")
+        self.assert_no_model(describe, transcribe)
+        self.assertEqual(reply.call_args.args[1], media.MODEL_LIMIT)

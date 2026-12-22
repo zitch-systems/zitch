@@ -58,6 +58,9 @@ MODEL_OFF = {
     "image": ("🖼️ Photos are only read while smart replies are on. "
               "Please type the details, or reply *ai on* to turn smart replies on."),
 }
+#: Said when this number has had its share of the model for today (router.model_allowed).
+MODEL_LIMIT = ("I've read as many photos and voice notes as I can for you today. "
+               "Please type your request instead.")
 
 
 def can_interpret(kind: str) -> bool:

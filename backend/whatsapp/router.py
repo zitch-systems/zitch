@@ -2138,7 +2138,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
         return
     # Free-form text: let the AI route it (when active) - but the deterministic
     # paths above always win, so core flows never depend on the AI being up.
-    if ai_active(link, convo):
+    if ai_active(link, convo) and model_allowed(msisdn):
         typing_while_waiting()
         intent = ai.extract_intent(text, context=earlier)
         if intent:
@@ -2872,6 +2872,13 @@ def _once_more_today(key: str, limit: int) -> bool:
     except ValueError:      # evicted between add and incr
         cache.set(key, 1, 86400)
         return True
+
+
+def model_allowed(msisdn: str) -> bool:
+    """Count one message for the model to read. Each is a paid call to its provider,
+    and the 30 messages a minute a number may send could each be one, all day."""
+    return _once_more_today("wa:model-day:" + opaque_cache_identifier("wa-model", msisdn),
+                            settings.WHATSAPP_AI_DAILY_LIMIT)
 
 
 def bank_resend(user, tracking_id: str, *, bvn: bool) -> dict:
