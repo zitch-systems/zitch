@@ -15,7 +15,7 @@ from django.utils import timezone
 from accounts.models import AccessToken, User, hash_identifier
 from wallet.models import CustomerNotice, WemaFaceSession
 from wallet.services import attach_existing_bank_account, get_or_create_wallet
-from whatsapp.models import PendingAction, WaMessageLog, WhatsAppLink
+from whatsapp.models import PendingAction, WaMessageLog, WebhookEvent, WhatsAppLink
 
 BVN = "22222222222"
 MSISDN = "2348070000001"
@@ -130,8 +130,8 @@ class SameLinkTests(FailedTryTestCase):
 
 
     def test_the_same_pass_posted_twice_does_not_reopen_an_older_failed_link(self):
-        """The page posts a result on every tap. The second post of a pass must not
-        find the customer's earlier failed link and ask the bank for an account again."""
+        """A result can arrive twice. The second post of a pass must not find the
+        customer's earlier failed link and ask the bank for an account again."""
         self.result(FAILED)
         latest = self.open_session("second-link")
         self.result(PASSED)
@@ -215,6 +215,31 @@ class TellTheCustomerTests(FailedTryTestCase):
         self.assertIn("*6*", text)
         self.assertIn("SMS", text)
         self.assertNotIn(BVN, text)
+
+    def test_when_the_banks_page_broke_it_does_not_blame_the_photo(self):
+        """What the page posts on Close is what the customer saw. These four are what
+        its code shows for its own server, connection and unknown errors (22 Dec 2026)."""
+        for number, message in enumerate((
+                "Oops! Something went wrong. Please try again.",
+                "There seems to be a network error, please try again.",
+                "There seems to be a connection timeout, please try again.",
+                "An error occurred. Please try again.")):
+            with self.subTest(message=message):
+                self.reply.reset_mock()
+                self.session = self.open_session(f"link-{number}")
+                self.result({**FAILED, "error": message, "message": message})
+                self.reply.assert_called_once()
+                text = self.reply.call_args.args[1]
+                self.assertIn("partner bank's face check page", text)
+                self.assertIn("not your photo", text)
+                self.assertNotIn("light", text)
+                self.assertIn("*6*", text)
+                self.assertIn("SMS OTP", text)
+
+    def test_when_the_face_did_not_match_it_says_how_to_do_better(self):
+        self.result({**FAILED, "message": "Your facial recognition has failed. We will get "
+                                          "in touch with you as soon as possible."})
+        self.assertIn("good light", self.reply.call_args.args[1])
 
     def test_eight_failures_in_a_minute_are_one_message(self):
         for _ in range(8):
@@ -309,6 +334,17 @@ class EvidenceTests(FailedTryTestCase):
         self.assertNotIn("\n", line)
         self.assertNotIn("success=True", line)
         self.assertLess(len(line), 1500)
+
+    def test_where_the_customer_was_is_not_kept(self):
+        """The bank's page adds the customer's exact position to every result. The
+        callback log is permanent and has no use for it."""
+        self.result({**FAILED, "metadata": {
+            "location": {"latitude": 6.4281, "longitude": 3.4219, "city": "Lagos"},
+            "device": {"platform": "iPhone"}}})
+        kept = WebhookEvent.objects.get(source="wema.face").payload["metadata"]
+        self.assertEqual(kept["location"]["latitude"], "[redacted]")
+        self.assertEqual(kept["location"]["longitude"], "[redacted]")
+        self.assertEqual(kept["device"]["platform"], "iPhone")
 
     def test_a_failed_try_does_not_page_the_team_every_hour(self):
         """Only the customer can redo a face check: there is nothing to review."""

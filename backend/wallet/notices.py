@@ -259,7 +259,9 @@ def _send_chat(notice, msisdn):
         # The "Enter address" button opens a fresh 15-minute page.
         return send_address_page_result(notice.user, msisdn, TIER3_REFUSED_TEXT)
     if notice.context.get("reason"):
-        return reply(msisdn, face_failed_text(notice.user, notice.context.get("kind", "")))
+        return reply(msisdn, face_failed_text(
+            notice.user, notice.context.get("kind", ""),
+            page_fault=bool(notice.context.get("page_fault"))))
     return reply(msisdn, face_retry_text(notice.context.get("kind", "")))
 
 
@@ -343,14 +345,20 @@ def _sms_code_offered(user) -> bool:
         action=_EXISTING_CUSTOMER_REVIEW, target=f"user:{user.pk}").exists()
 
 
-def face_failed_text(user, kind: str) -> str:
+def face_failed_text(user, kind: str, *, page_fault: bool = False) -> str:
+    """``page_fault``: the bank's page broke, so better light would not have helped."""
+    kind = kind.upper()
     if _funding(user).get("has_account"):
         otherwise = "If the link has expired, reply *verify* for a new one."
     elif _sms_code_offered(user):
         otherwise = "Or reply *6* and choose SMS OTP to get a code instead."
     else:
         otherwise = "If the link has expired, reply *6*."
-    return (f"⚠️ Your {kind.upper()} face check didn't go through on our partner bank's page. "
+    if page_fault:
+        return (f"⚠️ Our partner bank's face check page had a problem, so your {kind} check didn't "
+                "go through. It's not your photo, and nothing on your account has changed.\n\n"
+                "Open the same link again in a few minutes. " + otherwise)
+    return (f"⚠️ Your {kind} face check didn't go through on our partner bank's page. "
             "Nothing on your account has changed.\n\n"
             "Open the same link to try again, in good light and with your whole face showing. "
             + otherwise)
@@ -386,7 +394,7 @@ def _template_text(notice):
         return TIER3_REFUSED_SUMMARY, _mask_account(number) if number else "Tier 3"
     kind = str(notice.context.get("kind", "")).upper()
     if notice.context.get("reason"):
-        text = face_failed_text(notice.user, kind)
+        text = face_failed_text(notice.user, kind, page_fault=bool(notice.context.get("page_fault")))
         return " ".join(text.replace("*", "").split()), f"{kind} face check".strip()
     return (f"Our partner bank could not confirm your {kind} face check just now. Nothing was "
             "lost: open the same face check link again in a few minutes, or reply verify in "
@@ -449,10 +457,10 @@ def queue_face_retry(user, kind: str, *, correlation: str = "", session_id=None)
                         context={"kind": kind, "session": session_id})
 
 
-def queue_face_failed(user, kind: str, session_id) -> list:
+def queue_face_failed(user, kind: str, session_id, *, page_fault: bool = False) -> list:
     """Tell the customer their face check did not pass on the bank's page, once per link."""
     from .models import CustomerNotice, WemaFaceSession
 
     return queue_notice(user, CustomerNotice.FACE_RETRY, f"{kind}:not-passed:{session_id}",
-                        context={"kind": kind, "session": session_id,
+                        context={"kind": kind, "session": session_id, "page_fault": page_fault,
                                  "reason": WemaFaceSession.NOT_PASSED})

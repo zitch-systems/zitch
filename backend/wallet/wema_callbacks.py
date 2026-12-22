@@ -1090,6 +1090,13 @@ def _record_face_account_outcome(session, result):
     session.save(update_fields=["account_state", "account_failure_category", "account_http_status", "updated"])
 
 
+#: What the bank's page shows, and then posts, when its own server or connection
+#: failed, as opposed to a face it looked at and refused. Read from the page's code on
+#: 22 Dec 2026: "Something went wrong" is its text for any answer of 500 and above.
+_FACE_PAGE_FAULT = re.compile(
+    r"something went wrong|network error|connection timeout|an error occurred", re.I)
+
+
 def _face_result_shape(body) -> tuple[str, str]:
     """(field names, reason) of a face result, for one log line.
 
@@ -1241,8 +1248,9 @@ def wema_face_callback(request, state=""):
                 session.account_failure_category = WemaFaceSession.NOT_PASSED
                 session.save(update_fields=["status", "account_failure_category", "updated"])
                 user_id, failed_kind, session_id = session.user_id, session.identity_type, session.pk
+                page_fault = bool(_FACE_PAGE_FAULT.search(said))
                 db_transaction.on_commit(lambda: _tell_whatsapp_face_failed(
-                    user_id, failed_kind, session_id))
+                    user_id, failed_kind, session_id, page_fault=page_fault))
             # Otherwise the bank was asked about an earlier pass on this link and has
             # not answered yet. That record and the open link stay as they are.
             return JsonResponse({"status": True}, status=200)
@@ -1495,7 +1503,7 @@ def _tell_whatsapp_face_retry(user_id: int, kind: str, *, correlation: str = "",
         log.warning("wa_face_retry_notify_failed user=%s", user_id, exc_info=True)
 
 
-def _tell_whatsapp_face_failed(user_id: int, kind: str, session_id) -> None:
+def _tell_whatsapp_face_failed(user_id: int, kind: str, session_id, *, page_fault: bool) -> None:
     """A try did not pass on the bank's own page. The customer sees only the page's
     "Something went wrong", so say what it means here and what they can do next.
     Once per link: the page reports every failed try."""
@@ -1504,7 +1512,7 @@ def _tell_whatsapp_face_failed(user_id: int, kind: str, session_id) -> None:
     from .notices import queue_face_failed
 
     try:
-        queue_face_failed(User.objects.get(pk=user_id), kind, session_id)
+        queue_face_failed(User.objects.get(pk=user_id), kind, session_id, page_fault=page_fault)
     except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
         log.warning("wa_face_failed_notify_failed user=%s", user_id, exc_info=True)
 

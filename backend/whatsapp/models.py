@@ -388,6 +388,8 @@ class WebhookEvent(models.Model):
         # wallet.wema_callbacks.wema_face_callback), which is the only place the key
         # carries an identity number.
         "identityvalue", "identifiervalue", "bvnornin",
+        # The bank's face page adds the customer's exact position to every result.
+        "latitude", "longitude",
     })
 
     source = models.CharField(max_length=40)          # wema.account | whatsapp | mono …
