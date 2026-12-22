@@ -87,7 +87,7 @@ class UserAdmin(BaseUserAdmin):
                     f"email failed ({sent.get('message', 'unknown error')}). Fix delivery "
                     f"and re-run; do not treat this as delivered.", messages.ERROR)
 
-    @admin.action(description="NDPR: request erasure (step 1 of 2)")
+    @admin.action(permissions=["change"], description="NDPR: request erasure (step 1 of 2)")
     def dsr_request_erasure(self, request, queryset):
         """Record the erasure request without performing it.
 
@@ -115,7 +115,7 @@ class UserAdmin(BaseUserAdmin):
                 f"{req.due:%Y-%m-%d}). A DIFFERENT operator must now run step 2.",
                 messages.SUCCESS)
 
-    @admin.action(description="NDPR: carry out a requested erasure (step 2 of 2)")
+    @admin.action(permissions=["change"], description="NDPR: carry out a requested erasure (step 2 of 2)")
     def dsr_carry_out_erasure(self, request, queryset):
         """Perform an erasure that someone else requested.
 
