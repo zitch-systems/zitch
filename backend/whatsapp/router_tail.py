@@ -168,6 +168,7 @@ def listed_accounts(text: str, reply_text: str = ""):
             listed.append((m[1], m[2].strip(), (m[3] or "").strip()))
     if not listed:
         return re.sub(r"\s+", " ", LISTED_ACCOUNTS.sub(" ", text)).strip(), []
+
     def without_lead(words):
         return " ".join(re.sub(re.escape(LISTED_LEAD), " ", words, flags=re.I).split())
 
@@ -186,6 +187,12 @@ def listed_accounts(text: str, reply_text: str = ""):
     latest = " ".join((reply_text or after).split())
     place = list_position(latest, len(listed))
     if place is not None:
+        # On its own "first" is also how people say First Bank. When one is
+        # further down the list, ask again rather than choose.
+        if latest.lower() == "first" and any(
+                {"first", "fbn", "fcmb"} & set(bank_resolver.tokens(bank))
+                for _account, bank, _name in listed[1:]):
+            return None, listed
         earlier = after[:-len(latest)] if after.endswith(latest) else ""
         return chosen([listed[place]], f"{before} {earlier}".strip()), listed
     # A number is matched as it was typed: joined up, "5000 0123456789" is one

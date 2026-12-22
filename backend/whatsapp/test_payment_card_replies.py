@@ -352,6 +352,22 @@ class PickingFromThePictureTests(TestCase):
             picked, _rows = router.listed_accounts(f"{listed} the blue one 2", "2")
             self.assertEqual(picked, f"{start}the blue one 7258846202 Nombank MFB")
 
+    def test_first_alone_is_asked_about_when_first_bank_is_further_down(self):
+        from transfers.models import Bank
+
+        Bank.objects.create(code="firstbank", name="First Bank", bank_code="011", active=True)
+        listed, _ = media.payment_request(
+            "PAYMENT: account=several amount=5000\n"
+            "ACCOUNT: account=8012345678 bank=OPay name=none\n"
+            "ACCOUNT: account=3012345678 bank=First Bank name=none\nA page.")
+        for answer, account in (("first", None), ("the first one", "8012345678 OPay"),
+                                ("1", "8012345678 OPay"), ("first bank", "3012345678 First Bank")):
+            picked, _rows = router.listed_accounts(f"{listed} {answer}", answer)
+            if account is None:
+                self.assertFalse(picked, answer)
+            else:
+                self.assertTrue(picked.endswith(account), (answer, picked))
+
     def test_an_account_number_beside_an_amount_is_read_whole(self):
         listed, _ = media.payment_request(CARDTONIC.replace("amount=none", "amount=5,000", 1))
         picked, _rows = router.listed_accounts(f"{listed} 7258846202", "7258846202")
