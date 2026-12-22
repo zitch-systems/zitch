@@ -147,7 +147,7 @@ class UserAdmin(BaseUserAdmin):
             # from, and the request has to stay traceable to the person it concerned.
             label = user.email or user.phone or user.username or f"u_{user.pk}"
             try:
-                outcome = erase_user_data(user)
+                outcome = erase_user_data(user, actor=request.user)
             except ErasureBlocked as exc:
                 # Nothing changed; the request stays open until these are settled.
                 self.message_user(request, f"{user}: {exc}", messages.ERROR)
