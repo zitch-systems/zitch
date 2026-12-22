@@ -63,7 +63,7 @@ class UserAdmin(BaseUserAdmin):
     # a fixed address from the environment that the operator running the action cannot
     # choose. With that address unset the action refuses rather than falling back.
 
-    @admin.action(description="NDPR: email this subject's data export to compliance")
+    @admin.action(permissions=["change"], description="NDPR: email this subject's data export to compliance")
     def dsr_export(self, request, queryset):
         from compliance.models import DataSubjectRequest
         from compliance.services import export_user_data, record_request

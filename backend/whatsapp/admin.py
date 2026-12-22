@@ -38,7 +38,7 @@ class WaMessageLogAdmin(admin.ModelAdmin):
             return "✓ processed"
         return f"⏳ waiting (attempt {obj.processing_attempts})"
 
-    @admin.action(description="Process now (run the queued message through the bot)")
+    @admin.action(permissions=["change"], description="Process now (run the queued message through the bot)")
     def process_now(self, request, queryset):
         """Drain selected inbound messages in-process.
 
@@ -103,7 +103,7 @@ class ConversationStateAdmin(admin.ModelAdmin):
     raw_id_fields = ("assigned_agent",)
     actions = ["return_to_bot"]
 
-    @admin.action(description="Return to bot (un-mute the automated replies)")
+    @admin.action(permissions=["change"], description="Return to bot (un-mute the automated replies)")
     def return_to_bot(self, request, queryset):
         """`status=human` silences the bot on purpose so an agent can take over. If
         the handover is never closed the conversation stays silent forever and looks
