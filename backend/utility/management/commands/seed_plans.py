@@ -50,7 +50,14 @@ CABLE = {
           ("GOtv Max", "30 days", "gotv-max", 5700)],
     "2": [("DStv Padi", "30 days", "dstv-padi", 4400), ("DStv Yanga", "30 days", "dstv-yanga", 6000),
           ("DStv Compact", "30 days", "dstv-compact", 19000)],
-    "3": [("StarTimes Nova", "30 days", "startimes-nova", 1900), ("StarTimes Basic", "30 days", "startimes-basic", 4200)],
+    # The bank sells StarTimes bouquets separately for antenna (DTT) and dish (DTH)
+    # decoders, so the customer has to be able to say which. A row the bank has no
+    # package for stays off sale.
+    "3": [("StarTimes Nova", "30 days", "startimes-nova", 1900), ("StarTimes Basic", "30 days", "startimes-basic", 4200),
+          ("StarTimes Nova (Antenna)", "30 days", "startimes-nova-antenna", 1900),
+          ("StarTimes Nova (Dish)", "30 days", "startimes-nova-dish", 1900),
+          ("StarTimes Basic (Antenna)", "30 days", "startimes-basic-antenna", 4200),
+          ("StarTimes Basic (Dish)", "30 days", "startimes-basic-dish", 4200)],
 }
 
 
