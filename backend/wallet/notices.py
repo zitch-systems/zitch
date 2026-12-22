@@ -183,9 +183,31 @@ def _face_retry_owed(row, notice) -> str:
     from .models import WemaFaceSession
 
     session_id = notice.context.get("session")
+    if notice.context.get("reason") == WemaFaceSession.NOT_PASSED:
+        return _face_failed_owed(notice, session_id)
     if session_id and not WemaFaceSession.objects.filter(
             pk=session_id, status=WemaFaceSession.PENDING).exists():
         # The bank answered on a later try: the check is no longer waiting.
+        return "no_longer_owed"
+    return ""
+
+
+def _face_failed_owed(notice, session_id) -> str:
+    from whatsapp.models import PendingAction
+
+    from .models import WemaFaceSession
+
+    session = WemaFaceSession.objects.filter(
+        pk=session_id, status=WemaFaceSession.FAILED,
+        account_failure_category=WemaFaceSession.NOT_PASSED).first()
+    if session is None or WemaFaceSession.objects.filter(
+            user=notice.user, pk__gt=session.pk).exists():
+        # Passed on a later try, or already on a new link.
+        return "no_longer_owed"
+    if PendingAction.objects.filter(
+            user=notice.user, action_type="signup_web", expires_at__gt=timezone.now(),
+            payload__face_session=session.state).exists():
+        # Opened from the sign-up page, which says so itself.
         return "no_longer_owed"
     return ""
 
@@ -236,6 +258,8 @@ def _send_chat(notice, msisdn):
 
         # The "Enter address" button opens a fresh 15-minute page.
         return send_address_page_result(notice.user, msisdn, TIER3_REFUSED_TEXT)
+    if notice.context.get("reason"):
+        return reply(msisdn, face_failed_text(notice.user, notice.context.get("kind", "")))
     return reply(msisdn, face_retry_text(notice.context.get("kind", "")))
 
 
@@ -305,6 +329,33 @@ def face_retry_text(kind: str) -> str:
             "If the link has expired, reply *verify* for a new one.")
 
 
+def _sms_code_offered(user) -> bool:
+    """Whether replying 6 offers the bank's SMS code (whatsapp.router._start_add_account)."""
+    from whatsapp.models import AuditLog
+    from whatsapp.router import _EXISTING_CUSTOMER_REVIEW
+
+    from .partnership import first_partnership_setup
+
+    if user.bvn_verified or user.nin_verified:
+        return first_partnership_setup(user)
+    # The bank refuses a code to a customer it already has an account for.
+    return not AuditLog.objects.filter(
+        action=_EXISTING_CUSTOMER_REVIEW, target=f"user:{user.pk}").exists()
+
+
+def face_failed_text(user, kind: str) -> str:
+    if _funding(user).get("has_account"):
+        otherwise = "If the link has expired, reply *verify* for a new one."
+    elif _sms_code_offered(user):
+        otherwise = "Or reply *6* and choose SMS OTP to get a code instead."
+    else:
+        otherwise = "If the link has expired, reply *6*."
+    return (f"⚠️ Your {kind.upper()} face check didn't go through on our partner bank's page. "
+            "Nothing on your account has changed.\n\n"
+            "Open the same link to try again, in good light and with your whole face showing. "
+            + otherwise)
+
+
 def _template_text(notice):
     """``{{1}}`` and ``{{2}}`` of the alert template: one line each."""
     from .alerts import _mask_account
@@ -334,6 +385,9 @@ def _template_text(notice):
                   .values_list("account_number", flat=True).first() or "")
         return TIER3_REFUSED_SUMMARY, _mask_account(number) if number else "Tier 3"
     kind = str(notice.context.get("kind", "")).upper()
+    if notice.context.get("reason"):
+        text = face_failed_text(notice.user, kind)
+        return " ".join(text.replace("*", "").split()), f"{kind} face check".strip()
     return (f"Our partner bank could not confirm your {kind} face check just now. Nothing was "
             "lost: open the same face check link again in a few minutes, or reply verify in "
             "this chat for a new one."), f"{kind} face check".strip()
@@ -393,3 +447,12 @@ def queue_face_retry(user, kind: str, *, correlation: str = "", session_id=None)
               else timezone.now().isoformat())
     return queue_notice(user, CustomerNotice.FACE_RETRY, f"{kind}:{marker}",
                         context={"kind": kind, "session": session_id})
+
+
+def queue_face_failed(user, kind: str, session_id) -> list:
+    """Tell the customer their face check did not pass on the bank's page, once per link."""
+    from .models import CustomerNotice, WemaFaceSession
+
+    return queue_notice(user, CustomerNotice.FACE_RETRY, f"{kind}:not-passed:{session_id}",
+                        context={"kind": kind, "session": session_id,
+                                 "reason": WemaFaceSession.NOT_PASSED})

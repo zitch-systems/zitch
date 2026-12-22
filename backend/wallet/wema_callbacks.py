@@ -1090,6 +1090,27 @@ def _record_face_account_outcome(session, result):
     session.save(update_fields=["account_state", "account_failure_category", "account_http_status", "updated"])
 
 
+def _face_result_shape(body) -> tuple[str, str]:
+    """(field names, reason) of a face result, for one log line.
+
+    Looks one level down too, where some of the bank's answers keep their error. The
+    body can come from the customer's browser, so nothing in it is trusted to be
+    short, on one line, or free of personal numbers: field names keep letters only
+    and the reason has its digits and addresses masked."""
+    fields = []
+    for key, value in list(body.items())[:12]:
+        fields.append((str(key), value))
+        if isinstance(value, dict):
+            fields += [(f"{key}.{inner}", item) for inner, item in list(value.items())[:12]]
+    fields = fields[:24]
+    names = [re.sub(r"[^A-Za-z_.]", "", key)[:32] for key, _value in fields]
+    said = next((value for key, value in fields
+                 if isinstance(value, str) and value.strip()
+                 and re.search(r"message|reason|error|description|title", key, re.I)), "")
+    return (",".join(name for name in names if name) or "-",
+            wema_provider._safe_bank_text(" ".join(said.split())) or "-")
+
+
 @wema_callback("face", token_required=False)
 def wema_face_callback(request, state=""):
     """The bank reports the outcome of a face-biometric check.
@@ -1103,9 +1124,11 @@ def wema_face_callback(request, state=""):
     lift the tier of whichever customer holds that BVN. So the decision rests on the
     session we minted instead:
 
-      * `state` must match a PENDING session we opened for one specific user;
+      * `state` must match a session we opened for one specific user and that is still
+        waiting for its result;
       * the returned identity must hash to the one that session was opened with;
-      * the session must not have expired, and is consumed either way.
+      * the session must not have expired. A pass consumes it. A try that did not pass
+        does not: the customer may use the same link again until it expires.
 
     UNLESS the deployment runs the default "registered" callback mode, where the URL
     the bank holds is one exact whitelisted string and there is no state to carry —
@@ -1157,11 +1180,13 @@ def wema_face_callback(request, state=""):
     # Log key names and outcomes only — never the identity number itself. `mode` says
     # which shape the bank used, because "no state" is a legitimate registered callback
     # on one deployment and a call from nowhere on another, and the two look identical
-    # in a log that omits it.
-    log.info("wema_face_cb state=%s mode=%s success=%s has_cid=%s ip=%s browser=%s",
+    # in a log that omits it. `keys` and `said` are the only record of WHY a check
+    # failed on a page we do not run.
+    keys, said = _face_result_shape(body)
+    log.info("wema_face_cb state=%s mode=%s success=%s has_cid=%s ip=%s browser=%s keys=%s said=%s",
              (state or "")[:8], wema_provider.face_cb_mode(), claimed,
              bool(correlation), request.wema_ip,
-             bool(getattr(request, "wema_face_browser_origin", "")))
+             bool(getattr(request, "wema_face_browser_origin", "")), keys, said)
 
     # Set only when a browser-delivered result has been proven by Wema's
     # authenticated API. Reused after commit so account creation is not submitted
@@ -1169,10 +1194,7 @@ def wema_face_callback(request, state=""):
     provider_validated_account = None
 
     with db_transaction.atomic():
-        pending = (WemaFaceSession.objects
-                   .select_for_update()
-                   .filter(status=WemaFaceSession.PENDING)
-                   .select_related("user"))
+        pending = WemaFaceSession.completable().select_for_update().select_related("user")
         if state:
             session = pending.filter(state=state).first()
         elif identity and wema_provider.face_cb_mode() == "registered":
@@ -1213,10 +1235,23 @@ def wema_face_callback(request, state=""):
             request.wema_action = "denied:expired"
             return JsonResponse({"status": True}, status=200)
         if not claimed or not correlation:
-            session.status = WemaFaceSession.FAILED
-            session.save(update_fields=["status", "updated"])
             request.wema_action = "denied:not_verified"
+            if session.account_failure_category in ("", WemaFaceSession.NOT_PASSED):
+                session.status = WemaFaceSession.FAILED
+                session.account_failure_category = WemaFaceSession.NOT_PASSED
+                session.save(update_fields=["status", "account_failure_category", "updated"])
+                user_id, failed_kind, session_id = session.user_id, session.identity_type, session.pk
+                db_transaction.on_commit(lambda: _tell_whatsapp_face_failed(
+                    user_id, failed_kind, session_id))
+            # Otherwise the bank was asked about an earlier pass on this link and has
+            # not answered yet. That record and the open link stay as they are.
             return JsonResponse({"status": True}, status=200)
+        if session.status == WemaFaceSession.FAILED:
+            # A pass after a failed try on the same link. Everything below applies to
+            # it as to a first try, and saves its own result.
+            session.status = WemaFaceSession.PENDING
+            session.account_failure_category = ""
+            session.save(update_fields=["status", "account_failure_category", "updated"])
         if not hmac.compare_digest(hash_identifier(identity), session.identity_hash):
             # The bank verified a face against a DIFFERENT identity than the one this
             # session was opened with. Never lift a tier on that.
@@ -1458,6 +1493,20 @@ def _tell_whatsapp_face_retry(user_id: int, kind: str, *, correlation: str = "",
         queue_face_retry(user, kind, correlation=correlation, session_id=session_id)
     except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
         log.warning("wa_face_retry_notify_failed user=%s", user_id, exc_info=True)
+
+
+def _tell_whatsapp_face_failed(user_id: int, kind: str, session_id) -> None:
+    """A try did not pass on the bank's own page. The customer sees only the page's
+    "Something went wrong", so say what it means here and what they can do next.
+    Once per link: the page reports every failed try."""
+    from accounts.models import User
+
+    from .notices import queue_face_failed
+
+    try:
+        queue_face_failed(User.objects.get(pk=user_id), kind, session_id)
+    except Exception:  # noqa: BLE001 - a messaging hiccup must not fail the callback
+        log.warning("wa_face_failed_notify_failed user=%s", user_id, exc_info=True)
 
 
 def _tell_whatsapp_face_passed(user, identity_type: str,

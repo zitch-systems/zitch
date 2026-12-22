@@ -1015,8 +1015,11 @@ def attach_existing_bank_account(user, *, using_bvn: bool | None = None) -> tupl
         return None, "Account creation was accepted; awaiting the bank's account callback."
     # Legacy verified sessions have UNKNOWN issuance, not evidence of acceptance.
     # Alert even for that branch, which previously bypassed the WhatsApp alert and
-    # silently looped every fifteen minutes forever.
-    if session and (session.status != WemaFaceSession.PENDING or session.expired):
+    # silently looped every fifteen minutes forever. Not for a check that ended on
+    # the bank's page: only the customer can do that again, so there is nothing for
+    # a person to review, and it was paging every hour (22 Dec 2026).
+    if (session and not session.opened_nothing
+            and (session.status != WemaFaceSession.PENDING or session.expired)):
         try:
             first_report = cache.add(f"wema-account-review:{user.pk}", True, timeout=60 * 60)
         except Exception:  # noqa: BLE001 - a cache outage must not stop the cron
