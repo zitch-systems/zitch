@@ -1523,6 +1523,11 @@ def avatar_url(request, user) -> str:
     return request.build_absolute_uri(default_storage.url(user.avatar))
 
 
+# One photo at a time: a 16-megapixel PNG takes about 80 MB to decode and a WebP
+# about 250, and the server has 512 MB for all of its threads together.
+_PHOTO_DECODE = threading.Lock()
+
+
 @api
 @ratelimit("avatar_upload", limit=10, window=600)
 @require_user
@@ -1562,12 +1567,16 @@ def avatar_upload(request):
     # Decode the image rather than trusting a caller-controlled data-URL MIME or
     # filename. Re-encoding removes EXIF/GPS metadata, bounds decompression cost
     # and ensures object storage never serves arbitrary bytes as an image.
+    # Only formats whose size can be read before anything is decoded: opening an
+    # .ico decodes it, and its header need not match the picture inside.
     try:
-        with Image.open(BytesIO(blob)) as source:
+        with (_PHOTO_DECODE,
+              Image.open(BytesIO(blob), formats=("JPEG", "PNG", "WEBP", "GIF")) as source):
             if source.width * source.height > 16_000_000:
                 return fail("Image dimensions are too large")
+            # Shrunk first, because turning it upright makes a second copy.
+            source.thumbnail((1024, 1024))
             image = ImageOps.exif_transpose(source)
-            image.thumbnail((1024, 1024))
             if image.mode in ("RGBA", "LA"):
                 rgba = image.convert("RGBA")
                 flattened = Image.new("RGB", rgba.size, "white")
