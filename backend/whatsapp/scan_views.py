@@ -42,6 +42,12 @@ SCAN_TTL_MINUTES = 15
 #: without being anywhere near a real photo.
 MAX_FRAME_BYTES = 3 * 1024 * 1024
 
+#: The page sends a 720 x 720 frame, or a photo of at most 1600 px. A bigger
+#: picture full of noise kept the QR reader busy for seconds.
+MAX_FRAME_PIXELS = 4_000_000
+#: A frame that finds the reader busy is dropped, not queued: the next one comes
+#: within a second, and a queue would fill the web process.
+FRAME_WAIT_SECONDS = 0.5
 
 def new_scan_session(user, msisdn: str) -> ScanSession:
     """Mint a scanner link for one customer. Any earlier unused one is retired so a
@@ -96,7 +102,7 @@ def scan_frame(request, token: str):
     if len(data) > MAX_FRAME_BYTES:
         return JsonResponse({"found": False, "error": "too_large"}, status=413)
 
-    decoded = decode_image(data)
+    decoded = decode_image(data, max_pixels=MAX_FRAME_PIXELS, wait=FRAME_WAIT_SECONDS)
     if not decoded:
         return JsonResponse({"found": False})
     intent = parse_payment(decoded)

@@ -19,6 +19,7 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
 from common.phones import normalize_nigerian_mobile
+from common.photos import PhotosBusy, PhotoTooLarge, open_photo
 from common.http import (api, fail, mask_pii, ok, require_user, resolve_token, text_field,
                          verify_transaction_pin)
 from common.ratelimit import (
@@ -1524,11 +1525,6 @@ def avatar_url(request, user) -> str:
     return request.build_absolute_uri(default_storage.url(user.avatar))
 
 
-# One photo at a time: a 16-megapixel PNG takes about 80 MB to decode and a WebP
-# about 250, and the server has 512 MB for all of its threads together.
-_PHOTO_DECODE = threading.Lock()
-
-
 @api
 @ratelimit("avatar_upload", limit=10, window=600)
 @require_user
@@ -1544,7 +1540,7 @@ def avatar_upload(request):
 
     from django.core.files.base import ContentFile
     from django.core.files.storage import default_storage
-    from PIL import Image, ImageOps, UnidentifiedImageError
+    from PIL import Image, ImageOps
 
     user = request.user_obj
     raw = (text_field(request.data, "image") or text_field(request.data, "avatar")).strip()
@@ -1568,13 +1564,8 @@ def avatar_upload(request):
     # Decode the image rather than trusting a caller-controlled data-URL MIME or
     # filename. Re-encoding removes EXIF/GPS metadata, bounds decompression cost
     # and ensures object storage never serves arbitrary bytes as an image.
-    # Only formats whose size can be read before anything is decoded: opening an
-    # .ico decodes it, and its header need not match the picture inside.
     try:
-        with (_PHOTO_DECODE,
-              Image.open(BytesIO(blob), formats=("JPEG", "PNG", "WEBP", "GIF")) as source):
-            if source.width * source.height > 16_000_000:
-                return fail("Image dimensions are too large")
+        with open_photo(blob) as source:
             # Shrunk first, because turning it upright makes a second copy.
             source.thumbnail((1024, 1024))
             image = ImageOps.exif_transpose(source)
@@ -1588,8 +1579,11 @@ def avatar_upload(request):
             output = BytesIO()
             image.save(output, format="JPEG", quality=88, optimize=True)
             blob = output.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
-        # DecompressionBombError: a 69-byte file whose header claims 30000x30000.
+    except PhotoTooLarge:       # a 69-byte file can claim to be 30000x30000
+        return fail("Image dimensions are too large")
+    except PhotosBusy:
+        return fail("We're busy with other photos. Try again in a moment.", status=503)
+    except (OSError, SyntaxError, ValueError):
         return fail("Invalid image data")
 
     # Store and persist the replacement before deleting the previous object. A

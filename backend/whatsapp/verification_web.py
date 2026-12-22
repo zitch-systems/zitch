@@ -17,12 +17,10 @@ submission, raises the tier. No third-party liveness vendor is involved.
 import base64
 import hashlib
 import hmac
-import io
 import json
 import logging
 import re
 import secrets
-import warnings
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -39,9 +37,9 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
-from PIL import Image, UnidentifiedImageError
 
 from common.http import evaluate_transaction_pin
+from common.photos import open_photo
 from common.ratelimit import ratelimit
 from utility.providers import partnership_new_business_allowed
 
@@ -310,16 +308,13 @@ def _address_data(request):
         return None, values, "Choose a JPEG or PNG photo under 2 MB."
     raw = upload.read(MAX_IMAGE_BYTES + 1)
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(raw)) as proof:
-                if (proof.format not in ("JPEG", "PNG") or len(raw) > MAX_IMAGE_BYTES
-                        or proof.width * proof.height > 20_000_000
-                        or getattr(proof, "n_frames", 1) != 1):
-                    raise ValueError("Invalid image")
-                proof.verify()
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
-            Image.DecompressionBombWarning, Image.DecompressionBombError):
+        # Checked but never decoded, so it may be larger than a photo we read.
+        with open_photo(raw, max_pixels=20_000_000) as proof:
+            if (proof.format not in ("JPEG", "PNG") or len(raw) > MAX_IMAGE_BYTES
+                    or getattr(proof, "n_frames", 1) != 1):
+                raise ValueError("Invalid image")
+            proof.verify()
+    except (OSError, ValueError, SyntaxError):
         return None, values, "Choose a readable JPEG or PNG photo under 2 MB."
     # Explicit fields only. Never forward account ids, client verification flags,
     # URLs, bearer credentials, or an arbitrary operation from the request.

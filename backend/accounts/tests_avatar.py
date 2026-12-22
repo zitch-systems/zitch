@@ -9,7 +9,7 @@ from django.test import Client, TestCase, override_settings
 from PIL import Image
 from PIL.PngImagePlugin import PngImageFile
 
-from accounts import views
+from common import photos
 from wallet.tests import make_user
 
 # A 1x1 transparent PNG.
@@ -86,13 +86,13 @@ class AvatarUploadTests(TestCase):
         taking_turns, real = [], Image.open
 
         def opened(*args, **kwargs):
-            taking_turns.append(views._PHOTO_DECODE.locked())
+            taking_turns.append(photos._turn.locked())
             return real(*args, **kwargs)
 
         with mock.patch("PIL.Image.open", side_effect=opened):
             res, _ = self.upload(Image.new("RGB", (64, 64)), format="PNG")
         self.assertEqual((res.status_code, taking_turns), (200, [True]))
-        self.assertFalse(views._PHOTO_DECODE.locked())
+        self.assertFalse(photos._turn.locked())
 
     def test_the_photos_phones_send_are_shrunk_and_upright(self):
         for fmt in ("JPEG", "PNG", "WEBP"):

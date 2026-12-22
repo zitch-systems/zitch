@@ -27,9 +27,6 @@ import re
 
 log = logging.getLogger("zitch")
 
-# Largest image we decode (~ a 4000x4000 photo).
-_MAX_QR_PIXELS = 16_000_000
-
 #: Decoded strings above this are not payment codes — they are payloads someone is
 #: probing us with. EMVCo caps a QR at 512 bytes; this leaves generous headroom.
 MAX_PAYLOAD = 4096
@@ -54,8 +51,9 @@ _MERCHANT_TEMPLATES = tuple(f"{n:02d}" for n in range(2, 52))
 _CURRENCIES = {"566": "NGN", "840": "USD", "826": "GBP", "978": "EUR"}
 
 
-def decode_image(data: bytes):
-    """Photo bytes -> the string the QR encodes, or None.
+def decode_image(data: bytes, **limits):
+    """Photo bytes -> the string the QR encodes, or None. ``limits`` are those of
+    common.photos.open_photo.
 
     None means "no readable QR in this image" and nothing more. It is deliberately
     not an exception: a customer photographing a poster in bad light is the normal
@@ -64,25 +62,20 @@ def decode_image(data: bytes):
     if not data:
         return None
     try:
-        import io
-
         import zxingcpp
-        from PIL import Image
+
+        from common.photos import PhotosBusy, PhotoTooLarge, open_photo
     except ImportError:  # pragma: no cover - dependency missing on this deploy
         log.warning("qr_decoder_unavailable — install zxing-cpp to read payment QRs")
         return None
     try:
-        with Image.open(io.BytesIO(data)) as img:
-            # A small, highly compressible upload can declare a huge canvas;
-            # refuse it before convert() allocates the full bitmap. A phone
-            # screenshot or camera frame is well under this.
-            width, height = img.size
-            if width * height > _MAX_QR_PIXELS:
-                log.info("qr_decode_refused — image too large (%sx%s)", width, height)
-                return None
+        with open_photo(data, **limits) as img:
             # Greyscale: the decoder wants luminance, and converting here means a
             # PNG with an alpha channel (every screenshot) doesn't fail on format.
             results = zxingcpp.read_barcodes(img.convert("L"))
+    except (PhotoTooLarge, PhotosBusy) as exc:
+        log.info("qr_decode_refused — %s", exc)
+        return None
     except Exception:  # noqa: BLE001 — a corrupt upload must not raise into the channel
         log.info("qr_decode_failed — unreadable image")
         return None

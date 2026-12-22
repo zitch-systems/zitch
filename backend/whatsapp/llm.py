@@ -21,6 +21,8 @@ import threading
 
 from django.conf import settings
 
+from common.photos import PhotoTooLarge as ImageTooLarge, open_photo
+
 log = logging.getLogger("whatsapp")
 
 # wire: which request/response shape to speak.
@@ -582,15 +584,9 @@ _IMAGE_MAX_BYTES = 3_500_000  # stays under 5 MB once base64-encoded
 #: 12000 x 12000, and decoding it took over 700 MB, enough to kill the worker
 #: that also runs other customers' payments.
 _IMAGE_MAX_PIXELS = 50_000_000
-#: The same limit for pictures that are not JPEG. Only a JPEG can be decoded at
-#: reduced size (PIL's draft mode scales in the DCT), so a 49 Mpx PNG still costs
-#: its full bitmap, about 380 MB, on a 512 MB worker. Screenshots and stickers
-#: are far smaller than this; phone camera photos are JPEG.
-_IMAGE_MAX_PIXELS_FULL_DECODE = 16_000_000
-
-
-class ImageTooLarge(ValueError):
-    """An image that declares more pixels than we are willing to decode."""
+#: Only an ordinary camera JPEG may declare that many: it can be decoded at reduced
+#: size (PIL's draft mode scales in the DCT). A 49 Mpx PNG still costs its full
+#: bitmap, about 380 MB, so everything else keeps the limits in common.photos.
 
 
 def fit_image(data: bytes, mime: str) -> tuple:
@@ -603,25 +599,17 @@ def fit_image(data: bytes, mime: str) -> tuple:
     try:
         import io
 
-        from PIL import Image
-
-        img = Image.open(io.BytesIO(data))
-        # Image.open reads only the header, so this costs nothing; the pixels are
-        # decoded by convert() below.
-        pixels = img.width * img.height
-        if pixels > _IMAGE_MAX_PIXELS or (
-                img.format != "JPEG" and pixels > _IMAGE_MAX_PIXELS_FULL_DECODE):
-            raise ImageTooLarge(f"{img.width}x{img.height}")
-        if supported and len(data) <= _IMAGE_MAX_BYTES and max(img.size) <= _IMAGE_LONG_EDGE:
-            return data, mime
-        if img.format == "JPEG":
-            # Decode at a reduced DCT scale (1/2, 1/4 or 1/8) that still covers
-            # the target size: a 50 Mpx photo then costs tens of MB, not ~380.
-            img.draft("RGB", (_IMAGE_LONG_EDGE, _IMAGE_LONG_EDGE))
-        img.thumbnail((_IMAGE_LONG_EDGE, _IMAGE_LONG_EDGE))
-        img = img.convert("RGB")
+        with open_photo(data, max_camera_pixels=_IMAGE_MAX_PIXELS) as img:
+            if supported and len(data) <= _IMAGE_MAX_BYTES and max(img.size) <= _IMAGE_LONG_EDGE:
+                return data, mime
+            if img.format == "JPEG":
+                # Decode at a reduced DCT scale (1/2, 1/4 or 1/8) that still covers
+                # the target size: a 50 Mpx photo then costs tens of MB, not ~380.
+                img.draft("RGB", (_IMAGE_LONG_EDGE, _IMAGE_LONG_EDGE))
+            img.thumbnail((_IMAGE_LONG_EDGE, _IMAGE_LONG_EDGE))
+            small = img.convert("RGB")
         out = io.BytesIO()
-        img.save(out, format="JPEG", quality=85)
+        small.save(out, format="JPEG", quality=85)
         return out.getvalue(), "image/jpeg"
     except ImageTooLarge:
         raise
