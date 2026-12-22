@@ -151,10 +151,14 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
             if caption.strip() else described), "", None
 
 
-_PAYMENT_LINE = re.compile(r"^\s*\**\s*PAYMENT\s*:?\**\s*:?\s*(.*)$", re.I | re.M)
+# The "+" after each repeat keeps what it took: without them the parts share out one run
+# of blanks in every possible way before giving up.
+_PAYMENT_LINE = re.compile(
+    r"^[ \t]*+\**+[ \t]*+PAYMENT\s*+:?+\**+\s*+:?+\s*+(.*)$", re.I | re.M)
 #: One line per account when the picture shows more than one (see IMAGE_PROMPT).
 _ACCOUNT_LINE = re.compile(
-    r"^[ \t]*(?:[-*]|\d+[.)])?[ \t]*\**[ \t]*ACCOUNT[ \t]*\**[ \t]*:\**[ \t]*(.*)$", re.I | re.M)
+    r"^[ \t]*+(?:[-*]|\d++[.)])?+[ \t]*+\**+[ \t]*+ACCOUNT[ \t]*+\**+[ \t]*+:\**+[ \t]*+(.*)$",
+    re.I | re.M)
 #: How a picture with several accounts is routed: the request, then the
 #: accounts it showed, for the chat to pick from once the customer names one
 #: (router_tail.listed_accounts). Plain words, so a model reading it as part of
@@ -200,12 +204,15 @@ def payment_request(described: str) -> tuple:
     confirm card and the PIN. A line with too little to act on leaves the
     description to be read as before.
     """
-    listed, unread = _listed_accounts(described or "")
+    # One space for a run of them: several parts of the patterns above can take the
+    # same run, and a long one took minutes to refuse.
+    described = re.sub(r"[ \t]+", " ", described or "")
+    listed, unread = _listed_accounts(described)
     if listed:
         described = _ACCOUNT_LINE.sub("", described).strip()
     # Two accounts shown and one of them unreadable is still a choice.
     ask = len(listed) > 1 or bool(listed and unread)
-    match = _PAYMENT_LINE.search(described or "")
+    match = _PAYMENT_LINE.search(described)
     if not match:
         if ask:
             return _several(listed, ""), described

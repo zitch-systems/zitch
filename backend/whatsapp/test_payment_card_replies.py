@@ -10,6 +10,7 @@
    answered "you've shared a screenshot description rather than a request", and
    nothing happened twice. A picture of payment details is the request.
 """
+import time
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -306,6 +307,15 @@ class SeveralAccountsInOnePictureTests(SimpleTestCase):
             "ACCOUNT: account=8012345678 bank=OPay name=none\n"
             "ACCOUNT: account=8012345678 bank=none name=none\nA page.")
         self.assertEqual(said, "send 5000 to 8012345678 OPay")
+
+    def test_a_wall_of_blanks_is_refused_at_once(self):
+        # What the reader returns is steered by whatever the picture says. 1,600
+        # blanks took seconds to refuse, with the whole process waiting.
+        for blank in (" ", "\n"):
+            with self.subTest(blank=blank):
+                started = time.process_time()
+                self.assertEqual(media.payment_request(blank * 1600 + "x")[0], "")
+                self.assertLess(time.process_time() - started, 0.5)
 
     def test_a_sentence_starting_with_account_is_not_an_account_line(self):
         said, rest = media.payment_request(

@@ -5,6 +5,7 @@
 name... say the full name and the bank", though it named the bank, and listed one
 account twice. "Opay" in reply was then read as a new message about nothing.
 """
+import time
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -73,6 +74,20 @@ class RecipientMemoryTests(TestCase):
                 self.inbound("cancel", f"c{i}")
                 self.inbound(text, f"m{i}")
                 self.assertPaying("8100004410", "2000")
+
+    def test_a_wall_of_spaces_does_not_hold_up_everyone_else(self):
+        # Several parts of the pattern could take the same spaces: this message held
+        # the process, and every customer it serves, for over two seconds, and one of
+        # WhatsApp's full length for hours.
+        for text in ("send ada" + " " * 100 + "1" + " " * 100 + "x",
+                     "send 1" + " \n" * 600 + "to ada" + "\t" * 1200 + "!x"):
+            with self.subTest(text=text[:8]):
+                started = time.process_time()
+                self.assertFalse(router._start_transfer_to_saved(self.user, MSISDN, text))
+                self.assertLess(time.process_time() - started, 0.5)
+        self.history()
+        self.inbound("send   2k \n to  adetayo\topay", "s1")    # untidy, not hostile
+        self.assertPaying("8100004410", "2000")
 
     def test_the_models_bank_is_used_with_the_models_name(self):
         self.history()

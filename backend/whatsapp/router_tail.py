@@ -816,6 +816,22 @@ _SEND_TO_NAME = re.compile(
 _SEND_NAME_AMOUNT = re.compile(
     _ASK + r"(?:send|pay|transfer|trf)\s+(?!me\b|money\b)" + _WHO + r"\s+" + _AMOUNT_WORD
     + r"(?:\s+(?:please|pls|plz|abeg))?[.!]*$", re.I)
+#: Longer than anything the two can match: a name is 60 characters at most.
+_NAMED_SEND_MAX = 200
+
+
+def _named_send(text: str):
+    """The match when `text` pays someone by name ("send 5k to mum"), else None.
+
+    Only ever run on single-spaced, short text. Several parts of these patterns
+    can take the same run of spaces, so "send ada", 100 spaces, "1", 100 spaces and
+    an "x" took seconds to refuse and a full-length message hours, with every other
+    customer of the process waiting behind it.
+    """
+    clean = " ".join(text.split())
+    if len(clean) > _NAMED_SEND_MAX:
+        return None
+    return _SEND_TO_NAME.match(clean) or _SEND_NAME_AMOUNT.match(clean)
 
 
 def _decline_key(pk: int) -> str:
@@ -1026,7 +1042,7 @@ def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
     through the bank's own name check and the confirm card with PIN or
     fingerprint, so the customer sees exactly who is being paid before it moves.
     """
-    m = _SEND_TO_NAME.match(text.strip()) or _SEND_NAME_AMOUNT.match(text.strip())
+    m = _named_send(text)
     if not m:
         return False
     # Anything carrying an account number is a paste, not a name.
@@ -1151,8 +1167,7 @@ def _ask_which_recipient(user, msisdn: str, amount, rows, lead: str = "") -> Non
 def _answer_which_recipient(pa: PendingAction, user, msisdn: str, text: str) -> None:
     from .people import narrow_recipients
 
-    if re.search(r"\d{10,}", text) or _SEND_TO_NAME.match(text.strip()) \
-            or _SEND_NAME_AMOUNT.match(text.strip()):
+    if re.search(r"\d{10,}", text) or _named_send(text):
         _clear_actions(msisdn)          # a whole new instruction
         return handle_inbound(msisdn, text)
     order = {pk: i for i, pk in enumerate(pa.payload.get("ids") or [])}
