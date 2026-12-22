@@ -22,13 +22,27 @@ as diverging, so it no-ops there instead of flooding false positives. Schedule i
 less often than the funding sweep (e.g. hourly/daily). ``--fail-nonzero`` exits 1
 on ANY divergence beyond ``--tolerance`` or incomplete bank reads for cron/CI alerting.
 """
+import logging
 from decimal import Decimal, InvalidOperation
+from time import monotonic
 
+from django.core.cache import cache
 from django.core.management.base import BaseCommand, CommandError
 
 from utility import wema
+from utility.management.commands.reconcile_wema import rotate_wallets
 from wallet.services import wallet_expected_balance, wema_provisioned_wallets
 from wallet.funding_holds import reconciliation_scope
+
+log = logging.getLogger("wallet")
+
+#: Seconds a run keeps asking the bank for balances. utility/schedule.py kills the job at
+#: 900, and a killed run reports nothing it found: at a second and a half a balance, that
+#: would be every run from about 600 customers on.
+BUDGET_SECONDS = 720
+#: The pk of the last wallet a run read before its time was up. The next run starts with
+#: the wallet after it.
+CURSOR_KEY = "wema:reconcile-balances:cursor"
 
 
 class Command(BaseCommand):
@@ -49,6 +63,10 @@ class Command(BaseCommand):
             help="Legacy alias for the non-zero reconciliation gate: exit 1 on either "
                  "discrepancy direction or an incomplete bank read. It never changes a "
                  "customer balance or payment outcome.")
+        parser.add_argument(
+            "--budget-seconds", type=float, default=BUDGET_SECONDS,
+            help=f"Stop reading balances after this many seconds and start the next run "
+                 f"with the wallets left (default: {BUDGET_SECONDS}; 0 reads every wallet).")
 
     def handle(self, *args, **options):
         from utility.alerts import alert
@@ -90,7 +108,17 @@ class Command(BaseCommand):
         # Preserve the independent legacy history sweep; this comparison must
         # fail as incomplete rather than invent a ledger-over-bank discrepancy.
         from wallet.partnership import legacy_funding_blockers
-        for w in wema_provisioned_wallets().select_related("user"):
+        budget, started, deferred, last = options["budget_seconds"], monotonic(), 0, None
+        try:
+            resume_after = cache.get(CURSOR_KEY)
+        except Exception:  # noqa: BLE001 - without the cache, start from the first wallet
+            resume_after = None
+        wallets = rotate_wallets(wema_provisioned_wallets().select_related("user"), resume_after)
+        for position, w in enumerate(wallets):
+            if position and budget and monotonic() - started >= budget:
+                deferred = len(wallets) - position
+                break
+            last = w.pk
             if legacy_funding_blockers(w.user):
                 continue
             checked += 1
@@ -109,9 +137,18 @@ class Command(BaseCommand):
             elif -delta > tolerance:
                 under.append(row)
 
+        try:
+            if deferred:
+                cache.set(CURSOR_KEY, last, timeout=None)
+            else:
+                cache.delete(CURSOR_KEY)
+        except Exception:  # noqa: BLE001
+            log.warning("reconcile_balances_cursor_unavailable")
+
         from whatsapp.ops import record_audit
         record_audit("recon.balance_check", actor_type="system",
                      after={**legacy_scope, "wallets": checked, "unreachable": unreachable,
+                            "deferred": deferred,
                             "tolerance": str(tolerance),
                             "ledger_over_bank": len(over), "bank_over_ledger": len(under),
                             "over_sample": over[:25], "under_sample": under[:25]})
@@ -177,7 +214,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             f"Balance recon: {checked} wallet(s), {len(over)} over / {len(under)} under / "
-            f"{unreachable} unreachable (tolerance {tolerance})")
+            f"{unreachable} unreachable (tolerance {tolerance})"
+            + (f"; time was up, {deferred} left for the next run" if deferred else ""))
         incomplete = unreachable > 0 or legacy_scope["legacy_funding_required"]
         if ((incomplete or over or under)
                 and (options["fail_over"] or options["fail_nonzero"])):

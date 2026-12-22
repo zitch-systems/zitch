@@ -77,6 +77,37 @@ class ReconcileBalancesTests(TestCase):
         alert_mock.assert_not_called()
         self.assertEqual(code, 0)
 
+    def test_a_run_that_is_out_of_time_reports_and_the_next_one_goes_on_from_there(self):
+        """At 900 seconds the scheduler kills the job, and with it everything it found."""
+        numbers = ["0123456789", "0450000002", "0450000003"]
+        for n in (2, 3):
+            user, _ = make_user(f"0803333000{n}", f"rb{n}@zitch.app", balance="5000")
+            _provision(user, numbers[n - 1])
+        clock, read = [0], []
+
+        def balance(number):
+            read.append(number)
+            clock[0] += 400
+            return _bank("4000" if number == numbers[0] else "5000")
+
+        with mock.patch("utility.wema.get_balance", side_effect=balance), \
+                mock.patch("wallet.management.commands.reconcile_balances.monotonic", lambda: clock[0]):
+            out, _err, alert_mock, code = self._run()
+            self.assertEqual((read, code), (numbers[:2], 0))
+            self.assertIn("1 over", out)
+            self.assertIn("1 left for the next run", out)
+            alert_mock.assert_called_once()
+            read.clear()
+            self._run()
+            self.assertEqual(read, [numbers[2], numbers[0]])
+            read.clear()
+            out = self._run("--budget-seconds", "0")[0]
+            self.assertEqual(read, [numbers[1], numbers[2], numbers[0]])
+            self.assertNotIn("next run", out)
+            read.clear()
+            self._run("--budget-seconds", "0")
+            self.assertEqual(read, numbers)
+
     def test_ledger_over_bank_pages(self):
         # Bank holds LESS than our ledger — dangerous (float leak / double-credit).
         with mock.patch("utility.wema.get_balance", return_value=_bank("4000")):
