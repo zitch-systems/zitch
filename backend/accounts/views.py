@@ -887,8 +887,7 @@ def password_reset(request):
         user.save(update_fields=["password"])
         # Reset and session revocation share the challenge's transaction, so a
         # duplicate request cannot change the password or revoke the winner.
-        user.tokens.all().delete()
-        user.refresh_tokens.all().update(revoked_at=timezone.now())
+        user.end_sessions()
         # The new-device rule covers recovery too: a reset code alone must not
         # open a session on a phone this account has never used. The password
         # is changed either way; only the session waits for the face check.
@@ -1130,6 +1129,8 @@ def set_password(request):
         user.save(update_fields=["password"])
         user.tokens.exclude(key=AccessToken._hash(resolve_token(request))).delete()
         user.refresh_tokens.all().update(revoked_at=timezone.now())
+        # The phones just signed out stop getting this account's alerts too.
+        user.push_devices.exclude(device_id=_session_device_id(request)).update(enabled=False)
         fresh = RefreshToken.issue(user, device_id=_session_device_id(request))
     return ok(message="Password set", refresh_token=fresh.key)
 

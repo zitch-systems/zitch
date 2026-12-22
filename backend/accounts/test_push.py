@@ -1,12 +1,16 @@
 import json
 from datetime import timedelta
 from inspect import unwrap
+from unittest import mock
 
 from django.test import Client, RequestFactory, TestCase
 from django.utils import timezone
 
+from wallet.alerts import push_to_user
+from wallet.tests import make_user
+
 from . import views
-from .models import AccessToken, PushDevice, RefreshToken, User
+from .models import OTP, AccessToken, PushDevice, RefreshToken, User
 
 
 class PushRegistrationTests(TestCase):
@@ -165,3 +169,67 @@ class PushRegistrationTests(TestCase):
                 response = self.post("/api/push/register/", {"token": token, "platform": platform})
                 self.assertEqual(response.status_code, 400)
         self.assertFalse(PushDevice.objects.exists())
+
+
+class StolenPhoneAlertsTests(TestCase):
+    """A phone signed out from somewhere else gets no more alerts, just as one
+    signed out by hand does. Every alert's title is the amount that moved."""
+
+    STOLEN, OWN = "ExpoPushToken[stolen]", "ExpoPushToken[own]"
+    OLD_PASSWORD, NEW_PASSWORD = "Before#theft1", "After#theft22"
+
+    def setUp(self):
+        self.user, _ = make_user("08088880081", "robbed@zitch.test")
+        self.user.set_password(self.OLD_PASSWORD)
+        self.user.save()
+        self.own = AccessToken.issue(self.user, device_id="own-phone").key
+        for token, device in ((self.STOLEN, "stolen-phone"), (self.OWN, "own-phone")):
+            PushDevice.objects.create(user=self.user, token=token, device_id=device,
+                                      platform="android", session_started_at=timezone.now())
+        self.owner = User.objects.create_superuser(username="owner", password="x" * 16)
+        self.console = AccessToken.issue(self.owner, scope=AccessToken.ADMIN).key
+
+    def post(self, path, body, token=None):
+        headers = {"HTTP_X_ZITCH_DEVICE": "own-phone"}
+        if token:
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        response = Client().post(path, json.dumps(body), content_type="application/json", **headers)
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def alerted(self):
+        with mock.patch("requests.post") as sent:
+            push_to_user(self.user, "Credit alert: N5,000.00", "Tap to view", {})
+        return [message["to"] for message in sent.call_args.kwargs["json"]] if sent.called else []
+
+    def test_both_phones_get_them_until_then(self):
+        self.assertCountEqual(self.alerted(), [self.STOLEN, self.OWN])
+
+    def test_after_a_password_reset(self):
+        OTP.issue(phone=self.user.phone, code="121212", email=self.user.email, purpose=OTP.RESET)
+        session = self.post("/api/password/reset/", {
+            "email_or_phone": self.user.phone, "otp": "121212", "password": self.NEW_PASSWORD})
+        self.assertEqual(self.alerted(), [])
+        # The app registers again as soon as it is signed in.
+        self.post("/api/push/register/", {"token": self.OWN, "platform": "android"}, session["access_token"])
+        self.assertEqual(self.alerted(), [self.OWN])
+
+    def test_after_a_password_change_in_the_app(self):
+        self.post("/api/set-password/", {"password": self.NEW_PASSWORD, "current_password": self.OLD_PASSWORD}, self.own)
+        self.assertEqual(self.alerted(), [self.OWN])
+
+    def test_after_a_freeze(self):
+        for path, body in (("/api/ops/user-action/", {"action": "freeze", "user_id": self.user.pk}),
+                           ("/api/admin/users/status", {"uid": self.user.pk, "status": "frozen"})):
+            with self.subTest(path=path):
+                PushDevice.objects.update(enabled=True)
+                self.post(path, body, self.console)
+                self.assertEqual(self.alerted(), [])
+
+    def test_after_a_password_set_in_django_admin(self):
+        admin = Client()
+        admin.force_login(self.owner)
+        response = admin.post(f"/admin/accounts/user/{self.user.pk}/password/", {
+            "password1": self.NEW_PASSWORD, "password2": self.NEW_PASSWORD, "usable_password": "true"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.alerted(), [])

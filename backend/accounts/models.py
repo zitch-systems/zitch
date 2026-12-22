@@ -418,10 +418,14 @@ class User(AbstractUser):
     def set_address(self, raw: str) -> None:
         self.address = (raw or "").strip()[:255]
 
-    def end_sessions(self) -> None:
-        """Sign this account out of every phone and console now."""
-        self.tokens.all().delete()
+    def end_sessions(self) -> int:
+        """Sign this account out of every phone and console now, and stop its
+        alerts going to those phones (the app registers again at sign-in).
+        Returns how many sessions were open."""
+        ended = self.tokens.all().delete()[0]
         self.refresh_tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+        self.push_devices.filter(enabled=True).update(enabled=False)
+        return ended
 
     class Meta(AbstractUser.Meta):
         indexes = [
