@@ -541,13 +541,14 @@ def open_dispute(user, *, reference, reason, detail=""):
     if not customer_visible_transactions(
             Transaction.objects.filter(user=user, reference=reference)).exists():
         raise ValueError("We can't find that transaction on your account")
-    existing = Dispute.objects.filter(
-        user=user, reference=reference,
-        status__in=(Dispute.OPEN, Dispute.INVESTIGATING)).first()
-    if existing is not None:
-        return existing   # idempotent: a second tap must not open a second case
-    dispute = Dispute.objects.create(user=user, reference=reference, reason=reason,
-                                     detail=(detail or "")[:500])
+    # Idempotent: a second tap must not open a second case. Two taps that arrive
+    # together both find none; the loser of that race is given the winner's case
+    # rather than an error for a dispute that was logged.
+    dispute, opened = Dispute.objects.get_or_create(
+        user=user, reference=reference, status__in=(Dispute.OPEN, Dispute.INVESTIGATING),
+        defaults={"reason": reason, "detail": (detail or "")[:500]})
+    if not opened:
+        return dispute
     record_audit("dispute.opened", actor_type="user", target=reference,
                  after={"dispute": dispute.pk, "reason": reason, "due": dispute.due.isoformat()})
     return dispute
