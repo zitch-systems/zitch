@@ -2834,16 +2834,44 @@ def phone_code_locked(ob: WaOnboarding) -> bool:
         return False
 
 
+def _phone_code_allowed(phone: str) -> bool:
+    """Whether one more confirmation code may be sent to this number: the app's own
+    two limits, OTP_DAILY_CODE_LIMIT a day for one number and SIGNUP_SMS_HOURLY_LIMIT
+    an hour across everyone.
+
+    Nothing kept on the sign-up can bound this. "Cancel" and "Create account" start
+    it afresh, with its lock and its resends forgotten, and each code is an SMS Zitch
+    pays for and three more guesses at a number the sender may not own."""
+    from accounts.views import _signup_sms_budget_ok
+
+    limit = int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0)
+    if limit > 0 and getattr(settings, "RATELIMIT_ENABLE", True):
+        key = "wa:phone-code-day:" + hashlib.sha256(phone.encode()).hexdigest()[:32]
+        cache.add(key, 0, 86400)
+        try:
+            sent = cache.incr(key)
+        except ValueError:      # evicted between add and incr
+            cache.set(key, 1, 86400)
+            sent = 1
+        if sent > limit:
+            return False
+    return _signup_sms_budget_ok()
+
+
 def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
     """Mint, arm and SMS the phone confirmation code to the typed number -
     every sign-up, including the number they are chatting from. False when
-    this deploy cannot deliver an SMS, or while the 10-minute lock is on."""
+    this deploy cannot deliver an SMS, while the 10-minute lock is on, or when
+    this number or the platform has had its share (_phone_code_allowed)."""
     if phone_code_locked(ob):
         return False
     typed = ob.payload.get("phone", "")
     test_code = (settings.TEST_OTP_CODE
                  if getattr(settings, "TEST_OTP_PHONE", "") == typed else "")
     if not sms_live() and not test_code:
+        return False
+    if not test_code and not _phone_code_allowed(typed):
+        log.warning("wa_phone_code_capped phone=%s", mask_pii(typed))
         return False
     code = test_code or f"{secrets.randbelow(10**6):06d}"
     if not test_code:
@@ -4275,7 +4303,8 @@ def _kyc_send_phone_code(pa: PendingAction, user, msisdn: str) -> None:
         return reply(msisdn, "⚠️ We can't send SMS codes at the moment, so phone verification "
                              "is unavailable. Please contact support - this is on our side, not yours.")
     code = _kyc_test_code(user) or f"{secrets.randbelow(10**6):06d}"
-    sent = send_sms(user.phone or "", f"Zitch: {code} is your verification code. It expires in 10 minutes.")
+    sent = (send_sms(user.phone or "", f"Zitch: {code} is your verification code. It expires in 10 minutes.")
+            if _phone_code_allowed(user.phone or "") else {})
     if not sent.get("success"):
         _clear_actions(msisdn)
         return reply(msisdn, "⚠️ We couldn't send the SMS just now. Please try again shortly.")
