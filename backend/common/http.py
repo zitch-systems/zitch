@@ -53,8 +53,7 @@ def send_limit_error(user, amount, *, biller=False) -> str | None:
     per-request flag, which a caller hitting the API directly could just assert.
     """
     if amount > user.transaction_limit:
-        return (f"This exceeds your Tier {user.tier} limit of ₦{user.transaction_limit:,.0f}. "
-                "Upgrade your KYC to send more.")
+        return _over_limit_message(user, biller=biller)
     from accounts.models import User
     if amount >= User.LARGE_TXN_THRESHOLD and not user.face_verified:
         return "Face verification required for this amount."
@@ -71,6 +70,27 @@ def send_limit_error(user, amount, *, biller=False) -> str | None:
     # payout that has to be reversed. Silent until the account's bank tier is known.
     from wallet.services import bank_spend_error
     return bank_spend_error(user, amount, biller=biller)
+
+
+def _over_limit_message(user, *, biller=False) -> str:
+    """Quote the most this customer can really send, as their limits screen does.
+
+    The day's total can be lower than the limit for one payment: Tier 1 was told
+    "limit of ₦50,000", tried ₦45,000, and was refused again because the bank
+    allows ₦30,000 a day.
+    """
+    from accounts.views import _limit_state
+
+    limits = _limit_state(user)
+    most = Decimal(limits["tier_transaction_limit"])
+    if biller:
+        most = min(most, user.daily_bill_limit)
+    own = user.self_txn_limit
+    if own is not None and own < most:
+        return (f"This is above your own limit of ₦{own:,.0f} for one payment. "
+                "You can change it in the Zitch app: Me → Account limits.")
+    more = "" if user.tier >= 3 else " Upgrade your KYC to send more."
+    return f"This exceeds your Tier {user.tier} limit of ₦{most:,.0f}.{more}"
 
 
 def velocity_exceeded(user) -> bool:
