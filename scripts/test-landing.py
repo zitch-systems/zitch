@@ -771,11 +771,27 @@ def motion(browser):
     close(page)
 
 
+def swipe(page, strip, way):
+    """The visitor's own hand on the app's screens, on (1) or back (-1): a finger on a phone, else a touchpad."""
+    box = strip.bounding_box()
+    x, y = box["x"] + box["width"] / 2, (max(box["y"], 80) + min(box["y"] + box["height"], page.viewport_size["height"])) / 2
+    if not page.evaluate("navigator.maxTouchPoints"):
+        page.mouse.move(x, y)
+        return page.mouse.wheel(way * 5000, 0)
+    finger = page.context.new_cdp_session(page)
+    for step in range(9):
+        finger.send("Input.dispatchTouchEvent", {"type": "touchMove" if step else "touchStart",
+                                                 "touchPoints": [{"x": x - way * (40 * step - 160), "y": y}]})
+        page.wait_for_timeout(16)
+    finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    finger.detach()
+
+
 @group
 def app(browser):
     """The app's own screens: every step of every payment, by tap, button, swipe and keyboard."""
     for width, height in ((390, 844), (1280, 900)):
-        page = visit(browser, "/", width, height, device_scale_factor=2)
+        page = visit(browser, "/", width, height, device_scale_factor=2, has_touch=width < 700)
         page.locator("#app").scroll_into_view_if_needed()
         for tab in ("send", "airtime", "light"):
             page.locator(f"#tab-{tab}").click()
@@ -805,10 +821,30 @@ def app(browser):
         until("Next moves on", lambda: current() == 1)
         back.click()
         until("Previous goes back", lambda: current() == 0)
-        page.wait_for_timeout(800)
-        strip = panel.locator(".strip")
-        strip.evaluate("e => e.scrollTo({ left: e.scrollWidth, behavior: 'instant' })")
-        until("a swipe moves the step", lambda: current() > 0)
+        # Whatever moves the strip, and whatever cuts a move short, the lit step is the one in view.
+        strip, last = panel.locator(".strip"), panel.locator(".shot").last
+        # True once the strip stands still with its lit step whole on the screen.
+        settled = lambda: strip.evaluate("""e => new Promise(done => { const x = e.scrollLeft; setTimeout(() => {
+          const r = e.querySelector('.on').getBoundingClientRect();
+          done(x === e.scrollLeft && r.left >= -1 && r.right <= innerWidth + 1); }, 150); })""")  # noqa: E731
+        until("the strip comes to rest", settled)
+        swipe(page, strip, 1)
+        until("a swipe moves the step", lambda: current() > 0 and settled())
+        last.dispatch_event("click")
+        strip.evaluate("e => new Promise(r => setTimeout(() => { e.scrollTo({ left: e.scrollLeft, behavior: 'instant' }); r(); }, 120))")
+        until("a move that was stopped is finished", lambda: current() == steps - 1 and settled())
+        for _ in range(2 * steps):
+            if current() == 0:
+                break
+            swipe(page, strip, -1)
+            until("each swipe ends on a step", settled)
+        assert current() == 0, "swiping back never reached the first step"
+        # A swipe right after a move, before the page has checked that the move arrived, is not undone.
+        last.evaluate("""e => new Promise(r => { e.parentElement.addEventListener('scrollend', () => r(), { once: true }); e.click(); })""")
+        swipe(page, strip, -1)
+        page.wait_for_timeout(1000)
+        until("the strip comes to rest again", settled)
+        assert current() < steps - 1, "the page took the strip back from the visitor"
         page.locator("#tab-light").focus()
         page.keyboard.press("ArrowRight")
         assert page.evaluate("document.activeElement.id") == "tab-send"

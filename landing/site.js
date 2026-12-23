@@ -69,7 +69,7 @@
     var panels = tabs.map(function (t) { return document.getElementById(t.getAttribute('aria-controls')); });
     var steppers = $$('[data-step]', app);
     var at = panels.map(function () { return 0; });
-    var which = 0, steering = 0;
+    var which = 0, steering = 0, arrive;
 
     var shots = function (i) { return $$('.shot', panels[i]); };
     var strip = function (i) { return $('.strip', panels[i]); };
@@ -90,13 +90,30 @@
       if (window.innerWidth < 700) x = shot.offsetLeft - s.offsetLeft - (s.clientWidth - shot.offsetWidth) / 2;
       return Math.max(0, Math.min(x, s.scrollWidth - s.clientWidth));
     };
+    // Light the step nearest to where the strip stands.
+    var settle = function (i) {
+      if (i !== which || Date.now() < steering) return;
+      var s = strip(i), best = 0, gap = Infinity;
+      shots(i).forEach(function (_, k) { var d = Math.abs(target(k) - s.scrollLeft); if (d < gap - 1) { gap = d; best = k; } });
+      if (best !== at[i] && !(at[i] > best && target(at[i]) === target(best))) { at[i] = best; paint(); }
+    };
+    // Bring the lit step into view. A move that is cut short is finished, unless the visitor took hold of the strip.
+    var steer = function (tries) {
+      var i = which, s = strip(i);
+      steering = Date.now() + (calm.matches ? 60 : 700);
+      s.scrollTo({ left: target(at[i]), behavior: calm.matches ? 'auto' : 'smooth' });
+      clearTimeout(arrive);
+      arrive = setTimeout(function () {
+        if (i !== which || Math.abs(s.scrollLeft - target(at[i])) <= 2) return;
+        if (steering && tries) steer(tries - 1); else { steering = 0; settle(i); }
+      }, calm.matches ? 80 : 750);
+    };
     var go = function (i, focus) {
       var list = shots(which);
       if (i < 0 || i >= list.length) return;
       at[which] = i;
       paint();
-      steering = Date.now() + (calm.matches ? 60 : 700);
-      strip(which).scrollTo({ left: target(i), behavior: calm.matches ? 'auto' : 'smooth' });
+      steer(3);
       if (focus) { var hot = $('.hot', list[i]); if (hot) hot.focus({ preventScroll: true }); }
     };
     var choose = function (i, focus) {
@@ -131,16 +148,13 @@
         else if (n !== at[i]) go(n);
       });
       // Swiping the strip moves the step too.
-      var tick;
+      var tick, hold = function (e) { if (e.type !== 'wheel' || e.deltaX) steering = 0; };
+      strip(i).addEventListener('pointerdown', hold, { passive: true });
+      strip(i).addEventListener('wheel', hold, { passive: true });
       strip(i).addEventListener('scroll', function () {
         if (i !== which || Date.now() < steering) return;
         clearTimeout(tick);
-        tick = setTimeout(function () {
-          if (Date.now() < steering) return;
-          var s = strip(i), best = 0, gap = Infinity;
-          shots(i).forEach(function (_, k) { var d = Math.abs(target(k) - s.scrollLeft); if (d < gap - 1) { gap = d; best = k; } });
-          if (best !== at[i] && !(at[i] > best && target(at[i]) === target(best))) { at[i] = best; paint(); }
-        }, 90);
+        tick = setTimeout(settle, 90, i);
       }, { passive: true });
       strip(i).addEventListener('keydown', function (e) {
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); go(at[i] + (e.key === 'ArrowRight' ? 1 : -1), document.activeElement.classList.contains('hot')); }
