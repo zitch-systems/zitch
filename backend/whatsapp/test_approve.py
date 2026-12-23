@@ -267,11 +267,9 @@ class HandoffSurfaceTests(TestCase):
                    ZITCH_LINKS={"WEBSITE": "https://zitch.ng", "APP": "https://zitch.ng/app",
                                 "SUPPORT_WA": "", "SUPPORT_EMAIL": "",
                                 "API_BASE": "https://api.zitch.test"})
-class BiometricPrimaryTests(TestCase):
-    """Biometric approval is the PREFERRED confirmation for anyone who has the
-    app — it proves the owner's finger or face, which a shoulder-surfed PIN
-    cannot. `known_devices` (written only on app sign-in) picks the framing; a
-    WhatsApp-only customer is not led to a door they can't open."""
+class PaymentCardTests(TestCase):
+    """The payment card names the payment and offers one way to confirm it: the
+    PIN form. Everyone gets the same card, whether or not they have the app."""
 
     def setUp(self):
         self.user, _ = _user()
@@ -281,50 +279,46 @@ class BiometricPrimaryTests(TestCase):
 
         KnownDevice.objects.create(user=self.user, device_id="dev-1", model="Pixel 7")
 
-    def test_an_app_customer_gets_biometric_first_and_pin_as_fallback(self):
+    def _card(self) -> dict:
         from unittest.mock import patch
 
         from whatsapp import router
 
-        self._give_app()
         pa = _armed_transfer(self.user, state="bank")
         with patch.object(router, "flows_live", return_value=True), \
              patch.object(router, "send_flow", return_value={"success": True}) as sent:
             router._arm_confirm(pa, self.user)  # noqa: SLF001
-        kwargs = sent.call_args.kwargs
-        body = kwargs.get("body") or sent.call_args.args[3]
-        # The message LEADS with the biometric approval…
-        self.assertLess(body.find("fingerprint or Face ID"), body.find("api.zitch.test"))
-        self.assertIn("Approve with your fingerprint", body)
-        # …and the Flow button is the PIN alternative, worded the same as for
-        # every other confirm card.
-        self.assertEqual(kwargs.get("cta"), "Use PIN")
+        return sent.call_args.kwargs
+
+    def _assert_plain(self, card: dict) -> None:
+        self.assertEqual(card["header"], "Confirm payment")
+        self.assertTrue(card["body"].startswith("Send ₦5,000.00"))
+        for wording in ("fingerprint", "Face ID", "Zitch app", "http", "📲"):
+            self.assertNotIn(wording, card["body"])
+        self.assertEqual(card["body"], card["body"].strip())
+        self.assertEqual(card["cta"], "Use PIN")
         # The available balance rides in the card's footer, not the body.
-        self.assertTrue(kwargs.get("footer", "").startswith("Available balance"))
-        self.assertNotIn("Available balance", body)
+        self.assertTrue(card["footer"].startswith("Available balance"))
+        self.assertNotIn("Available balance", card["body"])
 
-    def test_a_whatsapp_only_customer_keeps_pin_first(self):
-        from unittest.mock import patch
+    def test_the_card_offers_only_the_pin(self):
+        self._assert_plain(self._card())
 
-        from whatsapp import router
+    def test_a_customer_with_the_app_gets_the_same_card(self):
+        self._give_app()
+        self._assert_plain(self._card())
 
-        pa = _armed_transfer(self.user, state="bank")   # no KnownDevice rows
-        with patch.object(router, "flows_live", return_value=True), \
-             patch.object(router, "send_flow", return_value={"success": True}) as sent:
-            router._arm_confirm(pa, self.user)  # noqa: SLF001
-        kwargs = sent.call_args.kwargs
-        body = kwargs.get("body") or sent.call_args.args[3]
-        # Summary first, the app offer second — and the PIN CTA stands.
-        self.assertTrue(body.startswith("Send ₦5,000.00"))
-        self.assertIn("Have the Zitch app?", body)
-        self.assertEqual(kwargs.get("cta"), "Use PIN")
-        self.assertTrue(kwargs.get("footer", "").startswith("Available balance"))
-        self.assertNotIn("Available balance", body)
+    @override_settings(ZITCH_LINKS={"WEBSITE": "", "APP": "", "SUPPORT_WA": "", "SUPPORT_EMAIL": "",
+                                    "API_BASE": "https://api.zitch.test",
+                                    "SHORT_BASE": "https://zitch.test"})
+    def test_the_card_makes_no_approval_link(self):
+        """A link nobody is shown would still be a live way to approve the payment."""
+        self._card()
+        self.assertIsNone(PendingAction.objects.get(user=self.user).approve_code)
 
     def test_app_only_fallback_prompts_for_secure_approval(self):
         from whatsapp.router import _confirm_prompt
 
-        self._give_app()
         pa = _armed_transfer(self.user, state="pin")
         pa.payload["app_approval_only"] = True
         prompt = _confirm_prompt(pa)

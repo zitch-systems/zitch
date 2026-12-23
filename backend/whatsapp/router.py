@@ -1018,26 +1018,14 @@ def _send_pin_flow(pa: PendingAction, user) -> bool:
     pa.payload["flow_screen"] = PIN_SCREEN
     pa.payload["flow_pin_tries"] = 0        # a fresh send is a fresh budget
     _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)  # persist so the token resolves
-    # Hierarchy, not availability: a customer with the app is led to the
-    # biometric approval and the Flow's own button becomes the fallback ("Use
-    # PIN instead"). Both remain live either way - this only decides which one
-    # the message presents as the way to confirm.
+    # The card names the payment and offers one way to confirm it: the PIN form.
+    # Approving in the app is only for when this card can't be sent (_arm_confirm).
     # The available balance rides in the card's small grey footer, under the
     # payment it is weighed against, rather than as another body line.
-    footer = fields.get("balance", "")
+    body, cta, footer = summary, "Use PIN", fields.get("balance", "")
     if pa.action_type == "unlock":
         body = "Enter your existing PIN privately to continue using your account here."
-        cta = "Verify identity"
-        footer = ""
-    elif pa.action_type in ("savings_create", "loan_repay"):
-        body = summary
-        cta = "Use PIN"
-    elif _has_app_session(user):
-        body = f"{summary}\n\n{_approve_link_line(pa, primary=True)}"
-        cta = "Use PIN"
-    else:
-        body = summary + _approve_link_line(pa, primary=False)
-        cta = "Use PIN"
+        cta, footer = "Verify identity", ""
     # "unlock" re-verifies the owner after a lull - no money moves, so the
     # card should never claim to be a payment.
     header = "Confirm identity" if pa.action_type == "unlock" else "Confirm payment"
@@ -1202,33 +1190,6 @@ def _approve_code(pa: PendingAction) -> str:
     return ""
 
 
-def _has_app_session(user) -> bool:
-    """Has this account ever authenticated from the app? KnownDevice rows are
-    written on app sign-in and nowhere else, so their existence separates "has
-    the app" from a WhatsApp-only customer. Used ONLY to pick which confirmation
-    to lead with - it grants nothing."""
-    return user.known_devices.exists()
-
-
-def _approve_link_line(pa: PendingAction, *, primary: bool) -> str:
-    """The biometric-approval line for a confirm message.
-
-    `primary` flips the framing, not the mechanics. Biometric approval is the
-    PREFERRED confirmation for anyone who has the app - it proves the account
-    owner's finger or face, which a shoulder-surfed PIN cannot - so for them the
-    line leads the message and the PIN is offered as the fallback. A customer
-    who has never signed into the app is not led to a door they can't open: for
-    them the line stays an offer under the PIN instructions, and the bounce
-    page's store links do the recruiting.
-    """
-    url = _approve_url(pa)
-    if not url:
-        return ""
-    if primary:
-        return f"📲 *Approve with your fingerprint or Face ID*: {url}"
-    return f"\n\n📲 Have the Zitch app? Approve with your fingerprint or Face ID: {url}"
-
-
 def _pending_spend_amount(pa: PendingAction) -> Decimal | None:
     """The live amount this pending action will debit from the NGN wallet.
 
@@ -1361,8 +1322,7 @@ def _confirm_prompt(pa: PendingAction) -> str:
     # anyway, so the one prompt that can put a PIN in a thread also says how to
     # get it out: WhatsApp lets the sender delete, and nobody else.
     return ("Reply with your PIN to confirm, or \"cancel\".\n"
-            "_Delete your PIN message afterwards (press and hold -> Delete -> Delete for everyone)._"
-            + _approve_link_line(pa, primary=False))
+            "_Delete your PIN message afterwards (press and hold -> Delete -> Delete for everyone)._")
 
 
 def _send_confirm(pa: PendingAction, msisdn: str, body: str, logo: str = "") -> None:
@@ -2370,9 +2330,9 @@ def _send_unlock(user, msisdn: str, resume: str, intent: dict | None = None) -> 
     """Ask the customer to prove it is them before revealing anything, then run
     what they originally asked for.
 
-    Reuses the confirm machinery unchanged, so unlocking offers the same
-    biometric-first hand-off into the app with the encrypted PIN Flow behind it -
-    the two things we can actually prove happened.
+    Reuses the confirm machinery unchanged: the encrypted PIN Flow, or the
+    hand-off into the app when the Flow can't be sent - the two things we can
+    actually prove happened.
 
     `intent` is a read the model already parsed. It is resumed as parsed rather
     than by replaying the text: the text is cut to 64 characters, and asking the

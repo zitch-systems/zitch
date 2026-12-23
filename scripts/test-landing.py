@@ -481,16 +481,13 @@ def chat(browser):
     c.go()
     assert c.last().startswith("💰 Your Zitch balance is now " + naira(money))
 
-    # Pay with a fingerprint in the app.
+    # Somebody else, with one way to approve it, as in the real chat.
     c.say("send 1k to Kemi Balogun", "KEMI BALOGUN", "Zenith Bank")
-    page.locator(".wa-thread button.lnk").last.click()
-    app = page.locator(".zapp")
-    until("the app checks the face", lambda: app.locator(".faceid").count() == 1)
-    icons_fit(page, "the app")
-    until("the app approves it", lambda: "Payment approved" in app.inner_text())
-    icons_fit(page, "the app, approved")
-    app.locator(".zapp-btn").click()
-    until("the app closes", lambda: app.count() == 0)
+    assert "fingerprint" not in c.last(), c.last()
+    c.button("Use PIN")
+    c.form("KEMI BALOGUN")
+    c.go("✅ Successful")
+    c.go()
     money -= Decimal("1010.75")
     c.balance(money)
 
@@ -667,7 +664,7 @@ def plans(browser):
     c.form("Choose a plan")
     c.pick("3GB · 30 days")
     c.go()
-    c.hears("Confirm payment", "3GB · 30 days (MTN)", "08030000000 (you)", "₦2,000.00", "Approve with your fingerprint or Face ID", "Use PIN")
+    c.hears("Confirm payment", "3GB · 30 days (MTN)", "08030000000 (you)", "₦2,000.00", "Use PIN")
     assert "3GB · 30 days\n₦2,000.00" in c.thread.locator(".msg.out").last.inner_text()
     c.say(ask, "Which plan?")
     assert "Okay - leaving that purchase." in c.thread.inner_text()
@@ -776,17 +773,17 @@ def motion(browser):
     c.hears("💰 Your Zitch balance is ₦342,808.62.")
     assert page.locator(".wa-thread .msg.out").count() == 1, "the film left its messages behind"
 
-    # The parts of the chat that move: the form and its PIN, Face ID and the receipt.
+    # The parts of the chat that move: the form and its PIN, and the receipt.
     c.say("2k airtime", "Use PIN")
     c.button("Use PIN")
     c.form("Airtime: MTN")
     c.go("✅ Successful")
     c.go()
     c.say("send 5k to Ada", "Use PIN")
-    page.locator(".wa-thread button.lnk").last.click()
-    until("the app approves it", lambda: "Payment approved" in page.locator(".zapp").inner_text())
-    page.locator(".zapp-btn").click()
-    until("the app slides away", lambda: page.locator(".zapp").count() == 0)
+    c.button("Use PIN")
+    c.form("ADA OBI")
+    c.go("✅ Successful")
+    c.go()
     page.locator(".wa-thread .pic").last.click()
     until("the receipt grows as it opens", lambda: page.evaluate("ran.has('grow')"))
     page.keyboard.press("Escape")

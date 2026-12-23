@@ -8,6 +8,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from accounts.models import KnownDevice
 from loans.models import Loan
 from loans.services import repay
 from savings.models import FixedSave
@@ -104,8 +105,8 @@ class SavingsLoanFlowTests(FlowContractMixin, TestCase):
         self.assertEqual((plan.principal, plan.duration_days, plan.rate), (Decimal("5000"), 30, Decimal("0.12")))
 
     def test_product_confirmation_does_not_require_an_app_even_for_app_users(self):
-        with patch.object(router, "_has_app_session", return_value=True):
-            self.savings()
+        KnownDevice.objects.create(user=self.user, device_id="dev-1", model="Pixel 7")
+        self.savings()
         card = self.send_flow.call_args.kwargs
         self.assertEqual(card["screen"], flows.PIN_SCREEN)
         self.assertEqual(card["cta"], "Use PIN")
