@@ -1,5 +1,5 @@
 /* Makes the two pictures that need a browser:
- *   share.png             what WhatsApp, X and others show when someone shares zitch.ng (1200 x 630)
+ *   share-pin.png         what WhatsApp, X and others show when someone shares zitch.ng (1200 x 630)
  *   receipt-example.webp  the finished receipt for visitors without JavaScript
  * Serve the landing folder first (python3 -m http.server 8765 --directory landing), then:
  *   node scripts/build-landing-images.cjs http://127.0.0.1:8765
@@ -36,6 +36,6 @@ const base = process.argv[2] || 'http://127.0.0.1:8765', out = path.join(__dirna
     .phone-chat { --pw: 388px; margin-top: 46px; }` });
   await page.evaluate(() => { document.querySelector('.lede').textContent = 'Transfers, airtime and bills on WhatsApp.'; document.querySelector('.wa-thread').scrollTop = 0; });
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: out + 'share.png' });
+  await page.screenshot({ path: out + 'share-pin.png' });
   await browser.close();
 })();

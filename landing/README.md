@@ -56,7 +56,7 @@ bot's own pictures, with the changing parts drawn over them by `chat.js`.
 
 | Script | Makes |
 | --- | --- |
-| `scripts/build-landing-images.cjs` | `share.png` (what WhatsApp and X show for a link to the site), the QR code and the ribbon |
+| `scripts/build-landing-images.cjs` | `share-pin.png` (what WhatsApp and X show for a link to the site), the QR code and the ribbon |
 | `scripts/build-landing-receipts.py` | The blank receipts that `chat.js` fills in |
 
 ## Facts the page has to get right

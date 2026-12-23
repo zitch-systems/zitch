@@ -18,7 +18,7 @@ Zitch does not do saving, borrowing or currency exchange yet.
 1. Send "Hi" to +234 906 283 1750 on WhatsApp: https://wa.me/2349062831750?text=Hi
 2. Open your account on a private form that asks for your BVN or NIN.
 3. Text what you want, for example "send 5k to Ada", "2k airtime" or "bill".
-4. Check the details, then approve with your PIN on a private form, or with your fingerprint or Face ID in the Zitch app. The PIN never goes in the chat.
+4. Check the details, then approve with your PIN on a private form. The PIN never goes in the chat.
 
 ## Fees
 - Transfers to another bank, VAT included: ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000, ₦53.75 above that.

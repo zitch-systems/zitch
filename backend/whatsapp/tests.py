@@ -3810,7 +3810,7 @@ class ChatLockTipTests(TestCase):
         self.link()
         self.inbound("biometric", "cl-1")
         r = self.last_reply()
-        self.assertIn("Payments still need your PIN", r)
+        self.assertIn("Payments still need your PIN.", r)
 
     def test_linking_surfaces_the_tip_then_the_menu(self):
         """The moment the thread becomes a banking channel is when this is worth

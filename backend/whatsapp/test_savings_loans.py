@@ -103,9 +103,8 @@ class SavingsLoanFlowTests(FlowContractMixin, TestCase):
         plan = FixedSave.objects.get()
         self.assertEqual((plan.principal, plan.duration_days, plan.rate), (Decimal("5000"), 30, Decimal("0.12")))
 
-    def test_product_confirmation_does_not_require_an_app_even_for_app_users(self):
-        with patch.object(router, "_has_app_session", return_value=True):
-            self.savings()
+    def test_product_confirmation_does_not_require_an_app(self):
+        self.savings()
         card = self.send_flow.call_args.kwargs
         self.assertEqual(card["screen"], flows.PIN_SCREEN)
         self.assertEqual(card["cta"], "Use PIN")

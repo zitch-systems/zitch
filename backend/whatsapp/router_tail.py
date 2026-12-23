@@ -1063,8 +1063,8 @@ def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
     account opens a transfer; two or more are listed and the customer is asked to
     say which, because the one safe answer about where money goes when a name
     fits two accounts is to stop and ask. Either way the payment still goes
-    through the bank's own name check and the confirm card with PIN or
-    fingerprint, so the customer sees exactly who is being paid before it moves.
+    through the bank's own name check and the PIN on the confirm card, so the
+    customer sees exactly who is being paid before it moves.
     """
     m = _named_send(text)
     if not m:
@@ -1141,7 +1141,7 @@ def _bank_on_file(row):
 
 def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     """The transfer to one known account. The bank still names the account holder
-    and the customer still confirms with PIN or fingerprint.
+    and the customer still confirms with their PIN.
 
     The confirm card shows the holder's name, so it is the only message sent,
     unless the customer calls them something else: the card says "JOHN DOE", and
