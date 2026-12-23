@@ -127,7 +127,7 @@
     return b;
   };
   // WhatsApp's own formatting: *bold*, _italic_, links.
-  function rich(text, approve) {
+  function rich(text) {
     const out = document.createDocumentFragment();
     text.split(/(\*[^*\n]+\*|_[^_\n]+_|https:\/\/[^\s]+|\n)/).forEach(p => {
       if (!p) return;
@@ -135,11 +135,7 @@
       else if (/^\*.+\*$/.test(p)) out.append(el('b', '', p.slice(1, -1)));
       else if (/^_.+_$/.test(p)) out.append(el('i', '', rich(p.slice(1, -1))));
       else if (!p.startsWith('https://')) out.append(p);
-      else if (p.includes('/a/')) {
-        const b = button('lnk', 'Approve with your fingerprint or Face ID', p);
-        b.addEventListener('click', () => approve(b));
-        out.append(b);
-      } else {
+      else {
         const a = el('a', 'lnk', p);
         a.href = p === 'https://zitch.ng' ? '#top' : p === 'https://zitch.ng/app' ? '#app' : p;
         out.append(a);
@@ -192,7 +188,7 @@
   function clear() {
     if (sheet) sheet.close(true);
     $$('.msg, .wa-note.tip', thread).forEach(n => n.remove());
-    $$('.zapp, .viewer, .finger', screen).forEach(n => n.remove());
+    $$('.viewer, .finger', screen).forEach(n => n.remove());
     screen.classList.remove('on-dark');
     shut(false);
     box.value = '';
@@ -211,7 +207,7 @@
     if (m.pic) b.append(m.pic);
     if (m.doc) b.append(el('div', 'doc', el('span', 'doc-ic', 'PDF'), el('span', 'doc-n', el('span', '', m.doc), el('small', '', 'PDF'))));
     if (m.head) b.append(el('b', 'bub-h', m.head));
-    b.append(el('span', m.doc ? 'rows' : '', rich(m.text, m.approve)));
+    b.append(el('span', m.doc ? 'rows' : '', rich(m.text)));
     if (m.foot) b.append(el('span', 'bub-f', m.foot));
     b.append(clock());
     const node = el('div', 'msg in', b);
@@ -397,11 +393,9 @@
     const no = stop(p);
     if (no) return reply(f, `${no}\n\n${UPGRADE}`);
     waiting = p;
-    const code = Array.from({ length: 6 }, () => 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 55)]).join('');
     blank(p.kind).catch(() => {});
     return reply(f, {
-      head: 'Confirm payment', text: `${p.text}\n\n📲 *Approve with your fingerprint or Face ID*: https://zitch.ng/a/${code}`, foot: available(),
-      approve: from => visitor(g => openApp(g, p, from)),
+      head: 'Confirm payment', text: p.text, foot: available(),
       buttons: [{ label: 'Use PIN', icon: 'i-form', tap: from => visitor(g => openSheet(g, pinForm(p), from)) }]
     }, 1100);
   }
@@ -658,61 +652,6 @@
   });
   const DETAILS = `👤 William Adeyemi\n🔢 *0123456789*\n🏛️ Wema Bank\n📱 ${MY_PHONE}\n📧 william@example.com\n\n📌 _To keep this handy, press and hold this message and tap *Pin*._`;
 
-  /* ---- approving in the Zitch app instead ---- */
-  function faceId() {
-    const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': '3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
-    const d = el('div', 'faceid', shape('svg', { viewBox: '0 0 64 64', 'aria-hidden': 'true' },
-      shape('path', Object.assign({ d: 'M4 18V12a8 8 0 0 1 8-8h6M46 4h6a8 8 0 0 1 8 8v6M60 46v6a8 8 0 0 1-8 8h-6M18 60h-6a8 8 0 0 1-8-8v-6' }, line)),
-      shape('g', { class: 'face' }, shape('path', Object.assign({ d: 'M21 23v5M43 23v5M33 23v12h-3M22 42c5 5.500 15 5.500 20 0' }, line))),
-      shape('path', Object.assign({ class: 'ok', d: 'm20 33 8.500 9L45 24' }, line))));
-    d.setAttribute('role', 'img');
-    d.setAttribute('aria-label', 'Checking your face');
-    return d;
-  }
-  async function openApp(f, p, from) {
-    if (p.paid) return openSheet(f, pinForm(p), from);
-    const back = button('', 'Back to WhatsApp', icon('i-back'));
-    const app = el('div', 'zapp', el('div', 'zapp-top', back, el('div', '', el('b', '', 'Approve payment'), el('small', '', 'Started in WhatsApp'))),
-      el('div', 'zapp-card', p.text), el('p', 'zapp-note', 'Check the recipient and amount before approving. We’ll show the result here and send an update to your WhatsApp chat.'));
-    app.setAttribute('role', 'dialog');
-    app.setAttribute('aria-label', 'Approve payment in the Zitch app');
-    app.tabIndex = -1;
-    let open = true;
-    const close = () => {
-      if (!open) return;
-      open = false;
-      shut(false);
-      app.classList.add('bye');
-      setTimeout(() => app.remove(), calm.matches ? 0 : 300);
-      if (from.isConnected) from.focus({ preventScroll: true });
-      toEnd();
-    };
-    back.addEventListener('click', close);
-    app.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
-    shut(true);
-    screen.append(app);
-    app.focus({ preventScroll: true });
-    await wait(f, 900);
-    if (!open) return;
-    const face = faceId();
-    app.append(face);
-    await wait(f, 1250);
-    face.classList.add('done');
-    face.setAttribute('aria-label', 'Face recognised');
-    await wait(f, 750);
-    if (!open) return;
-    const no = stop(p);
-    if (!no) settle(p);
-    const go = button('zapp-btn', '', icon('i-wa'), 'Back to WhatsApp');
-    go.addEventListener('click', close);
-    const tick = shape('svg', { class: 'big', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, shape('path', { d: no ? 'm5 5 14 14M19 5 5 19' : 'm4 12.500 5.500 5.500L20 7', fill: 'none', stroke: 'currentColor', 'stroke-width': '3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-    if (no) tick.style.background = '#c33';
-    const end = el('div', 'zapp-end', tick, el('b', '', no ? 'Payment not completed' : 'Payment approved'), el('p', '', no || p.result), go);
-    end.setAttribute('role', 'status');
-    app.replaceChildren(end);
-    go.focus({ preventScroll: true });
-  }
-
   /* ---- understanding a message ---- */
   const PHONE = /(?:\+?234|0)([789][01]\d{8})(?!\d)/;
   function phoneIn(t) { const m = String(t).replace(/[\s-]/g, '').match(PHONE); return m ? '0' + m[1] : ''; }
@@ -864,7 +803,7 @@
     thread.setAttribute('aria-live', 'polite');
     paused = false;
     if (sheet) sheet.close(true);
-    $$('.zapp, .viewer', screen).forEach(n => n.remove());
+    $$('.viewer', screen).forEach(n => n.remove());
     screen.classList.remove('on-dark');
     shut(false);
     return run(f => answer(f, text), { fresh: true });
@@ -932,7 +871,7 @@
     clear();
     put(outgoing('send 5k to Ada')).read();
     waiting = p;
-    put(incoming({ head: 'Confirm payment', text: `${p.text}\n\n📲 *Approve with your fingerprint or Face ID*: https://zitch.ng/a/gLRAaz`, foot: available(), approve: from => visitor(g => openApp(g, p, from)), buttons: [{ label: 'Use PIN', icon: 'i-form', tap: from => visitor(g => openSheet(g, pinForm(p), from)) }] }));
+    put(incoming({ head: 'Confirm payment', text: p.text, foot: available(), buttons: [{ label: 'Use PIN', icon: 'i-form', tap: from => visitor(g => openSheet(g, pinForm(p), from)) }] }));
     settle(p);
   } else if (still) {
     clear();

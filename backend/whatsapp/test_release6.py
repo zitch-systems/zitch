@@ -37,13 +37,11 @@ class ShortApproveLinkTests(TestCase):
     def setUp(self):
         self.user, _ = make_user()
 
-    def test_the_confirm_card_carries_the_short_link(self):
+    def test_the_app_link_is_short_and_minted_once(self):
         pa = _pending(self.user)
         url = router._approve_url(pa)  # noqa: SLF001
         self.assertRegex(url, r"^https://zitch\.test/a/[2-9a-km-zA-HJ-NP-Z]{6}$")
-        self.assertEqual(router._approve_url(pa), url)  # noqa: SLF001 - minted once
-        line = router._approve_link_line(pa, primary=True)  # noqa: SLF001
-        self.assertEqual(line, f"📲 *Approve with your fingerprint or Face ID*: {url}")
+        self.assertEqual(router._approve_url(pa), url)  # noqa: SLF001
 
     def test_the_short_link_serves_the_same_bounce_page(self):
         pa = _pending(self.user)

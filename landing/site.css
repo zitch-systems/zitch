@@ -310,38 +310,12 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 .sheet-by { margin-top: .6em; text-align: center; font-size: .74em; color: #5b6664; }
 .sheet.plain .sheet-by { display: none; }
 
-/* The Zitch app, opened by the fingerprint link */
-.zapp { position: absolute; z-index: 5; inset: 0; padding: 3.55em 1.25em 2em; background: linear-gradient(#dff3ef, #f3faf8 34%); font-family: Figtree, "Figtree Naira", "Figtree Fallback", "Figtree Android", sans-serif; letter-spacing: -.01em; animation: slidein .38s var(--ease) both; display: flex; flex-direction: column; outline: 0; }
-@keyframes slidein { from { transform: translateX(100%); } }
-.zapp.bye { animation: slideout .3s ease-in both; }
-@keyframes slideout { to { transform: translateX(100%); } }
-.zapp-top { display: flex; align-items: center; gap: .85em; margin-bottom: 1.4em; }
-.zapp-top button { width: 2.7em; height: 2.7em; padding: .7em; border-radius: .85em; background: #fff; }
-.zapp-top svg, .viewer-top svg { display: block; width: 100%; height: 100%; }
-.zapp-top b { display: block; font-size: 1.2em; font-weight: 700; line-height: 1.2; }
-.zapp-top small { font-size: .84em; color: var(--ink-3); }
-.zapp-card { padding: 1.1em; border-radius: 1.1em; background: #fff; box-shadow: inset 0 0 0 .09em #d6e3e1; font-weight: 600; font-size: .96em; line-height: 1.45; white-space: pre-line; }
-.zapp-note { margin-top: 1.1em; font-size: .84em; line-height: 1.5; color: var(--ink-3); }
-.faceid { width: 7.6em; height: 7.6em; margin: 2.6em auto auto; border-radius: 1.5em; background: rgba(4, 34, 31, .9); color: #fff; padding: 1.55em; animation: pop .3s var(--ease); }
-.faceid svg { width: 100%; height: 100%; overflow: visible; }
-.faceid .face { animation: look 1.1s ease-in-out both; transform-origin: 50% 50%; }
-@keyframes look { 30% { transform: rotateY(38deg); } 65% { transform: rotateY(-38deg); } }
-.faceid .ok { stroke-dasharray: 60; stroke-dashoffset: 60; }
-.faceid.done .face { opacity: 0; transition: opacity .15s; }
-.faceid.done .ok { animation: draw .4s .1s ease-out forwards; }
-@keyframes draw { to { stroke-dashoffset: 0; } }
-.zapp-end { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-.zapp-end .big { width: 5.25em; height: 5.25em; padding: 1.4em; margin-bottom: 1.25em; border-radius: 50%; background: #12a150; color: #fff; animation: pop .35s var(--ease); }
-.zapp-end b { font-size: 1.2em; font-weight: 800; }
-.zapp-end p { margin-top: .6em; color: var(--ink-3); font-size: .9em; }
-.zapp-btn { width: 100%; height: 3.35em; margin-top: 1.7em; border-radius: 1.7em; background: var(--teal); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: .5em; }
-.zapp-btn svg { width: 1.25em; height: 1.25em; }
-
 /* A picture opened from the chat */
 /* The radius is the screen's own. Without it, Chrome leaves the phone's frame unpainted behind two corners. */
 .viewer { position: absolute; z-index: 5; inset: 0; border-radius: inherit; background: #0b1513; color: #fff; display: flex; flex-direction: column; padding: 3.1em 0 2em; animation: fade .2s both; outline: 0; }
 .viewer-top { display: flex; align-items: center; gap: .4em; padding: 0 .6em .5em; }
 .viewer-top button { width: 2.6em; height: 2.6em; padding: .6em; }
+.viewer-top svg { display: block; width: 100%; height: 100%; }
 .viewer-top b { font-weight: 600; }
 .viewer .pic { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 .6em; }
 .viewer canvas, .viewer img { max-width: 100%; max-height: 100%; width: auto; height: auto; animation: grow .32s var(--ease); }
