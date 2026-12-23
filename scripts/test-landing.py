@@ -84,6 +84,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         url = urlsplit(self.path)
         path, query = url.path, f"?{url.query}" if url.query else ""
+        if path.endswith(self.headers.get("X-Late") or "\n"):  # a slow line: see steady()
+            time.sleep(0.4)
         for pattern, (target, code) in _rules("_redirects"):
             hit = pattern.match(path)
             if hit:
@@ -129,6 +131,9 @@ def visit(browser, path, width=1440, height=900, wait="load", **options):
       for (const e of ['animationstart', 'transitionrun'])
         addEventListener(e, x => ran.add(x.animationName || x.propertyName), true);
       addEventListener('securitypolicyviolation', x => console.error('policy: ' + x.violatedDirective + ' ' + x.blockedURI));
+      window.jumps = [];
+      new PerformanceObserver(l => jumps.push(...l.getEntries().filter(e => !e.hadRecentInput).map(e => [e.value, Math.round(e.startTime),
+        ...e.sources.map(s => s.node && (s.node.id || s.node.className || s.node.nodeName))]))).observe({ type: 'layout-shift', buffered: true });
     """)
     page = context.new_page()
     page.problems, page.strangers = [], []
@@ -298,6 +303,21 @@ def desktops(browser):
     page = visit(browser, "/prototype")
     until("the old demo opens", lambda: page.locator("#root *").count() > 20)
     close(page)
+
+
+@group
+def steady(browser):
+    """Nothing jumps while a page opens, even when its scripts or its fonts arrive late."""
+    # What moved, as a share of the screen. Up to 0.1 is what Google calls good.
+    for late, most in ((".js", 0.01), (".woff2", 0.05)):
+        for width, height in ((390, 844), (1366, 768), (1440, 900)):
+            opened = [visit(browser, path, width, height, wait="commit", extra_http_headers={"X-Late": late}) for path in PAGES]
+            for path, page in zip(PAGES, opened):
+                page.wait_for_load_state()
+                page.evaluate("document.fonts.ready.then(() => new Promise(r => setTimeout(r, 300)))")
+                jumps = page.evaluate("jumps")
+                assert sum(j[0] for j in jumps) < most, (path, width, f"{late} files late", jumps)
+                close(page, expected=("404 (Not Found)",) if path == "/not-a-page" else ())
 
 
 def every_page(browser, *sizes):

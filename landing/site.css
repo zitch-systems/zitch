@@ -9,9 +9,11 @@
 @font-face { font-family: "Figtree Naira"; src: url(assets/fonts-v2/figtree-naira-500.woff2) format("woff2"); font-weight: 500; font-display: swap; unicode-range: U+20A6; }
 @font-face { font-family: "Figtree Naira"; src: url(assets/fonts-v2/figtree-naira-600.woff2) format("woff2"); font-weight: 600; font-display: swap; unicode-range: U+20A6; }
 @font-face { font-family: "Figtree Naira"; src: url(assets/fonts-v2/figtree-naira-700.woff2) format("woff2"); font-weight: 700; font-display: swap; unicode-range: U+20A6; }
-/* Same width as Figtree, so nothing jumps when the real font arrives. */
+/* Same width as Figtree, so nothing jumps when the real font arrives. Android phones have Roboto and no Arial. */
 @font-face { font-family: "Figtree Fallback"; src: local("Arial"), local("Liberation Sans"); font-weight: 300 599; size-adjust: 100.9%; ascent-override: 94.2%; descent-override: 24.8%; line-gap-override: 0%; }
 @font-face { font-family: "Figtree Fallback"; src: local("Arial Bold"), local("Liberation Sans Bold"); font-weight: 600 900; size-adjust: 96.9%; ascent-override: 98.1%; descent-override: 25.8%; line-gap-override: 0%; }
+@font-face { font-family: "Figtree Android"; src: local("Roboto"), local("Roboto-Regular"); font-weight: 300 599; size-adjust: 101.3%; ascent-override: 93.8%; descent-override: 24.7%; line-gap-override: 0%; }
+@font-face { font-family: "Figtree Android"; src: local("Roboto Bold"), local("Roboto-Bold"); font-weight: 600 900; size-adjust: 101.9%; ascent-override: 93.3%; descent-override: 24.5%; line-gap-override: 0%; }
 /* Receipts are set in Manrope, as the real ones are. */
 @font-face { font-family: "Zitch Receipt"; src: url(assets/fonts-v1/manrope-latin-wght.woff2) format("woff2"); font-weight: 200 800; font-display: block; }
 
@@ -44,7 +46,7 @@
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: var(--top); }
 body {
   margin: 0; background: #fff; color: var(--ink);
-  font: 400 1.0625rem/1.55 Figtree, "Figtree Naira", "Figtree Fallback", system-ui, sans-serif;
+  font: 400 1.0625rem/1.55 Figtree, "Figtree Naira", "Figtree Fallback", "Figtree Android", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
@@ -309,7 +311,7 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 .sheet.plain .sheet-by { display: none; }
 
 /* The Zitch app, opened by the fingerprint link */
-.zapp { position: absolute; z-index: 5; inset: 0; padding: 3.55em 1.25em 2em; background: linear-gradient(#dff3ef, #f3faf8 34%); font-family: Figtree, "Figtree Naira", "Figtree Fallback", sans-serif; letter-spacing: -.01em; animation: slidein .38s var(--ease) both; display: flex; flex-direction: column; outline: 0; }
+.zapp { position: absolute; z-index: 5; inset: 0; padding: 3.55em 1.25em 2em; background: linear-gradient(#dff3ef, #f3faf8 34%); font-family: Figtree, "Figtree Naira", "Figtree Fallback", "Figtree Android", sans-serif; letter-spacing: -.01em; animation: slidein .38s var(--ease) both; display: flex; flex-direction: column; outline: 0; }
 @keyframes slidein { from { transform: translateX(100%); } }
 .zapp.bye { animation: slideout .3s ease-in both; }
 @keyframes slideout { to { transform: translateX(100%); } }
@@ -356,6 +358,7 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
   .wa-thread:not(.live) .msg { animation: late 0s 5s both; }
   @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
+  .ctl-btn[hidden] { display: inline-flex !important; visibility: hidden; } /* keeps its place, so the phone stays put when chat.js shows it */
 }
 
 /* ---------- the app ---------- */
