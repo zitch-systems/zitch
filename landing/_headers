@@ -8,6 +8,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin
+  ! Access-Control-Allow-Origin
 
 # The old app demo has inline code. Its script is allowed by fingerprint: change the script,
 # and scripts/test-landing.py prints the new one.

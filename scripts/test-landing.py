@@ -6,6 +6,7 @@
 
 Needs Python Playwright and Chrome. CHROMIUM_PATH names another browser, LANDING_URL tests a
 site that is already running (a preview, or https://zitch.ng), and SHOTS is a folder for pictures.
+Check out the version that site runs: its prices and pictures are compared with this folder's.
 """
 import base64
 import datetime
@@ -56,21 +57,27 @@ def _rules(name):
     return [(re.compile(re.escape(p).replace(r"\*", "(.*)") + r"\Z"), rest) for p, rest in found]
 
 
+#: Cloudflare Pages sends these by itself, unless _headers replaces or removes them.
+USUAL = {"access-control-allow-origin": "*", "referrer-policy": "strict-origin-when-cross-origin",
+         "x-content-type-options": "nosniff"}
+
+
 def headers_for(path):
-    sent = {}
+    usual, sent = dict(USUAL), {}
     for pattern, lines in _rules("_headers"):
         if not pattern.match(path):
             continue
         new = {}
         for line in lines:
             if line.startswith("! "):
+                usual.pop(line[2:].lower(), None)
                 sent.pop(line[2:].lower(), None)
             else:
                 name, value = line.split(":", 1)
                 new[name.lower()] = value.strip()
         for name, value in new.items():
             sent[name] = f"{sent[name]}, {value}" if name in sent else value
-    return sent
+    return {**usual, **sent}
 
 
 #: Every file of the site by its address. A request is looked up here; it never becomes a path.
@@ -130,27 +137,34 @@ def visit(browser, path, width=1440, height=900, wait="load", **options):
       window.ran = new Set();
       for (const e of ['animationstart', 'transitionrun'])
         addEventListener(e, x => ran.add(x.animationName || x.propertyName), true);
-      addEventListener('securitypolicyviolation', x => console.error('policy: ' + x.violatedDirective + ' ' + x.blockedURI));
+      addEventListener('securitypolicyviolation', x => console.error('policy: ' + x.violatedDirective + ' ' + x.blockedURI
+        + (x.blockedURI === 'inline' ? ' ' + (x.target.textContent || '').slice(0, 900) : '')));
       window.jumps = [];
       new PerformanceObserver(l => jumps.push(...l.getEntries().filter(e => !e.hadRecentInput).map(e => [e.value, Math.round(e.startTime),
         ...e.sources.map(s => s.node && (s.node.id || s.node.className || s.node.nodeName))]))).observe({ type: 'layout-shift', buffered: true });
     """)
     page = context.new_page()
     page.problems, page.strangers = [], []
-    page.on("console", lambda m: page.problems.append(m.text) if m.type == "error" else None)
+    page.on("console", lambda m: page.problems.append(f"{m.text} {m.location.get('url', '')}") if m.type == "error" else None)
     page.on("pageerror", lambda e: page.problems.append(str(e)))
     page.on("requestfailed", lambda r: page.problems.append(f"failed: {r.url} {r.failure}"))
     page.on("request", lambda r: page.strangers.append(r.url)
             if not r.url.startswith((BASE, "data:", "blob:")) else None)
-    page.goto(BASE + path, wait_until=wait)
+    page.answer = page.goto(BASE + path, wait_until=wait)
     page.evaluate("document.fonts.ready.then(() => 0)")
     return page
 
 
+# On the real site Cloudflare adds a visitor counter, and a bot check that our policy refuses.
+CLOUDFLARE = ("https://static.cloudflareinsights.com/beacon", "/cdn-cgi/")
+
+
 def close(page, expected=()):
+    # Chrome's own line about a refused inline script doesn't say which one. Our "policy:" line does.
+    expected = (*expected, *CLOUDFLARE, "Executing inline script violates")
     problems = [p for p in page.problems if not any(e in p for e in expected)]
     assert not problems, problems
-    strangers = [u for u in page.strangers if "cloudflareinsights.com" not in u and "/cdn-cgi/" not in u]
+    strangers = [u for u in page.strangers if not any(c in u for c in CLOUDFLARE)]
     assert not strangers, f"asked another site for {strangers}"
     page.context.close()
 
@@ -317,7 +331,7 @@ def steady(browser):
                 page.evaluate("document.fonts.ready.then(() => new Promise(r => setTimeout(r, 300)))")
                 jumps = page.evaluate("jumps")
                 assert sum(j[0] for j in jumps) < most, (path, width, f"{late} files late", jumps)
-                close(page, expected=("404 (Not Found)",) if path == "/not-a-page" else ())
+                close(page, expected=("status of 404",) if path == "/not-a-page" else ())
 
 
 def every_page(browser, *sizes):
@@ -330,6 +344,9 @@ def every_page(browser, *sizes):
               await Promise.all([...document.images].map(i => { i.loading = 'eager'; return i.decode().catch(() => 0); }));
             }""")
             where = f"{path} at {width}px"
+            sent, due = page.answer.all_headers(), headers_for(path)
+            assert due.items() <= sent.items(), (where, "should send", due.items() - sent.items())
+            assert not (USUAL.keys() - due.keys()) & sent.keys(), (where, "should not send", sent)
             broken = page.evaluate("[...document.images].filter(i => !i.naturalWidth).map(i => i.src)")
             assert not broken, (where, broken)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"{where} scrolls sideways"
@@ -362,7 +379,7 @@ def every_page(browser, *sizes):
                 menu.click()
                 page.locator("#menu a").first.click()
                 until(f"{where}: the menu closes", lambda: page.locator("#menu").is_hidden())
-            close(page, expected=("404 (Not Found)",) if path == "/not-a-page" else ())
+            close(page, expected=("status of 404",) if path == "/not-a-page" else ())
 
 
 class Chat:
