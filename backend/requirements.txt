@@ -391,7 +391,6 @@ django==5.2.20 \
     #   dj-database-url
     #   django-cors-headers
     #   django-storages
-    #   sentry-sdk
 django-cors-headers==4.9.0 \
     --hash=sha256:15c7f20727f90044dcee2216a9fd7303741a864865f0c3657e28b7056f61b449 \
     --hash=sha256:fe5d7cb59fdc2c8c646ce84b727ac2bca8912a247e6e68e1fb507372178e59e8
@@ -959,9 +958,9 @@ s3transfer==0.19.5 \
     --hash=sha256:0b4f8516a5dda809eba31d0838da0222a267363f9d7666fb7f8e03aeed69790f \
     --hash=sha256:7678443a7355e24cf8ccd23626211aa95080518465c5a89e8b2e74e3989e40bb
     # via boto3
-sentry-sdk==2.78.0 \
-    --hash=sha256:225c677475350236a42a8ba4207b9635728ced91030fb3becfdc111dfbd1db97 \
-    --hash=sha256:721a5163207c012748aae4f6fd6a176f52ac4d7aab049d34847722ee339b2a37
+sentry-sdk==3.1.0 \
+    --hash=sha256:9fb72ef170a4f59c82e7f4ff01232beefc0160c1cd0eca713c4dac4e0d2a0687 \
+    --hash=sha256:f1c58b825e0399a75b79b624011ad68df74569c4da6b7095d938d5b04639668b
     # via -r requirements.in
 sniffio==1.3.1 \
     --hash=sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2 \
