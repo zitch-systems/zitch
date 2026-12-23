@@ -1,11 +1,13 @@
 import React from 'react';
 import { Stack } from 'expo-router';
 import { useTheme } from '@/lib/theme';
+import { useStackMotion } from '@/lib/pageMotion';
 
 const AuthLayout = () => {
   const { c } = useTheme();
+  const motion = useStackMotion();
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg }, ...motion }}>
       <Stack.Screen name="signin" />
       <Stack.Screen name="newdevice" />
       <Stack.Screen name="forgotpassword" />

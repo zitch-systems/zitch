@@ -2,12 +2,14 @@ import React from 'react';
 import { Stack } from 'expo-router';
 import AuthGuard from '@/components/AuthGuard';
 import { useTheme } from '@/lib/theme';
+import { useStackMotion } from '@/lib/pageMotion';
 
 const ServicesScreenLayout = () => {
   const { c } = useTheme();
+  const motion = useStackMotion();
   return (
     <AuthGuard>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg }, ...motion }}>
         <Stack.Screen name="buydata" />
         <Stack.Screen name="buyairtime" />
         <Stack.Screen name="buycable" />

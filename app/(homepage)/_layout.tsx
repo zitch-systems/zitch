@@ -4,10 +4,12 @@ import AuthGuard from '@/components/AuthGuard';
 import BottomNav from '@/components/design/BottomNav';
 import Sidebar from '@/components/design/Sidebar';
 import { useIsWide, useRailWidth } from '@/lib/device';
+import { TAB_PAGES, useTabMotion } from '@/lib/pageMotion';
 
 const HomeLayout = () => {
   const wide = useIsWide();
   const railW = useRailWidth();
+  const motion = useTabMotion();
   return (
     <AuthGuard>
       <Tabs
@@ -18,19 +20,18 @@ const HomeLayout = () => {
         tabBar={(props) => (wide ? <Sidebar {...props} width={railW} /> : <BottomNav {...props} />)}
         screenOptions={{
           headerShown: false,
+          ...motion.tab,
           sceneStyle: wide ? { paddingLeft: railW } : undefined,
         }}
       >
         <Tabs.Screen name="home" />
         <Tabs.Screen name="wallet" />
-        <Tabs.Screen name="convert" options={{ href: null }} />
-        <Tabs.Screen name="loan" options={{ href: null }} />
         <Tabs.Screen name="cards" />
         <Tabs.Screen name="me" />
-        <Tabs.Screen name="history" options={{ href: null }} />
-        <Tabs.Screen name="analysis" options={{ href: null }} />
-        <Tabs.Screen name="notifications" options={{ href: null }} />
-        <Tabs.Screen name="txndetail" options={{ href: null }} />
+        {/* Opened like pages, not tabs: they slide, and come after the tabs. */}
+        {TAB_PAGES.map((name) => (
+          <Tabs.Screen key={name} name={name} options={{ href: null, ...motion.page }} />
+        ))}
       </Tabs>
     </AuthGuard>
   );

@@ -7,6 +7,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { router, SplashScreen, Stack, useNavigationContainerRef, usePathname } from "expo-router";
 import { ThemeProvider, appFonts, font, useTheme } from "@/lib/theme";
+import { useStackMotion } from "@/lib/pageMotion";
 import { WalletProvider } from "@/lib/wallet";
 import { NotifyHost } from "@/components/design/Notify";
 import { enforceHardExpiry, enforceIdleTimeout, isSessionLocked, lockSession, lockIfAwayTooLong, markBackgrounded, isExternalActivityActive } from "@/lib/session";
@@ -42,10 +43,11 @@ const OPEN_WITHOUT_SESSION = new Set(['/signin', '/newdevice', '/register', '/ot
 
 const RootStack = () => {
   const { theme, c } = useTheme();
+  const motion = useStackMotion();
   return (
     <>
       <StatusBar style={theme === "dark" ? "light" : "dark"} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg }, ...motion }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(homepage)" />
