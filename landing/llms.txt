@@ -24,7 +24,8 @@ Zitch does not do saving, borrowing or currency exchange yet.
 - Transfers to another bank, VAT included: ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000, ₦53.75 above that.
 - Transfers of ₦10,000 or more to another bank also carry ₦50 stamp duty.
 - Transfers to Wema Bank, ALAT or another Zitch account: no fee.
-- Airtime, data, electricity and cable TV: no added fee.
+- Electricity and cable TV: ₦100 bank fee on each payment.
+- Airtime and data: no fee.
 
 ## Contact
 - Support on WhatsApp: https://wa.me/2348166938327

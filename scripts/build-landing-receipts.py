@@ -21,6 +21,8 @@ import sys
 
 sys.path.insert(0, os.getcwd())
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "zitch_api.settings")
+# Without the bot's number the backend leaves the code to scan off the receipt.
+os.environ.setdefault("WHATSAPP_BUSINESS_NUMBER", "2349062831750")
 
 import django  # noqa: E402
 
@@ -40,19 +42,23 @@ RECEIPTS = {
     "airtime": ("Airtime receipt", [
         ("Amount", "₦2,000.00"), *PARTIES, ("Network", "MTN"), ("Phone", "08030000000")]),
     "data": ("Data receipt", [
-        ("Amount", "₦1,500.00"), *PARTIES, ("Network", "MTN"), ("Plan", "3GB · 30 days"),
+        ("Amount", "₦2,000.00"), *PARTIES, ("Network", "MTN"), ("Plan", "3GB · 30 days"),
         ("Phone", "08030000000")]),
+    # A plan's name can be long enough to need a second line.
+    "data2": ("Data receipt", [
+        ("Amount", "₦1,500.00"), *PARTIES, ("Network", "MTN"),
+        ("Plan", "2GB + 2mins + 2GB Night Streaming + 200MB YTMusic · 30 days"), ("Phone", "08030000000")]),
     "cable": ("Cable receipt", [
-        ("Amount", "₦4,400.00"), *PARTIES, ("Provider", "DSTV"), ("Package", "DStv Padi"),
-        ("Smartcard", "7012345678")]),
+        ("Amount", "₦6,000.00"), *PARTIES, ("Provider", "DStv"), ("Package", "DStv Starter"),
+        ("Smartcard", "7012345678"), ("Bank fee", "₦100.00"), ("Total", "₦6,100.00")]),
     "electricity": ("Electricity receipt", [
         ("Amount", "₦5,000.00"), *PARTIES, ("Token", "4821 0937 5520 1846 7713"),
         ("Disco", "Ikeja"), ("Meter", "04123456789 (prepaid)"), ("Customer", "ADEYEMI WILLIAM"),
-        ("Address", "12 Marina Road, Lagos")]),
+        ("Address", "12 Marina Road, Lagos"), ("Bank fee", "₦100.00"), ("Total", "₦5,100.00")]),
     "postpaid": ("Electricity receipt", [
         ("Amount", "₦5,000.00"), *PARTIES,
         ("Disco", "Ikeja"), ("Meter", "04123456789 (postpaid)"), ("Customer", "ADEYEMI WILLIAM"),
-        ("Address", "12 Marina Road, Lagos")]),
+        ("Address", "12 Marina Road, Lagos"), ("Bank fee", "₦100.00"), ("Total", "₦5,100.00")]),
 }
 
 #: Words that are the same on every receipt stay in the artwork.

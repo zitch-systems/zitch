@@ -34,6 +34,15 @@ new name, or a new folder, and point the page at that.
 fees and Tier 1 limits. When the bot's wording changes, change it here too. The people, accounts and
 balances are made up, and nothing typed there leaves the page.
 
+The data plans are the bank's own list on 22 December 2026, and the TV packages are the ones in
+`backend/utility/management/commands/seed_plans.py`. The page says which month the prices are from. To bring the data
+plans up to date, run this in the API's Render shell, paste what it prints into `PLANS` in `chat.js`, and change the month
+in `index.html`:
+
+```bash
+python manage.py landing_data_plans
+```
+
 The app screens in `assets/landing-v3/app/` are pictures of the real app with a made-up account. The receipts are the
 bot's own pictures, with the changing parts drawn over them by `chat.js`.
 
@@ -46,7 +55,9 @@ bot's own pictures, with the changing parts drawn over them by `chat.js`.
 
 - **WhatsApp:** every "Start a chat" button opens the bot, `https://wa.me/2349062831750?text=Hi` (`BANK_WHATSAPP` in
   `components/configFiles/links.ts`). People answer on +234 816 693 8327 (`SUPPORT_WHATSAPP`).
-- **Fees:** the table and the calculator are checked against `backend/wallet/transfer_fees.py`.
+- **Fees:** the table and the calculator are checked against `backend/wallet/transfer_fees.py`. The ₦100 on electricity and
+  TV is the bank's charge on each bill. The bot and the app read it from the bank's list (`charge` in the deploy log), so if
+  the bank changes it, change `BILL_FEE` in `chat.js`, the wording in `index.html` and `llms.txt`, and the app's pictures.
 - **Claims:** `backend/portal/test_landing_claims.py` stops user counts, ratings and services that aren't live from
   coming back. Add a store badge only once there is a verified link to the listing.
 - **Legal:** Zitch Technologies Ltd (RC 6920451), 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel

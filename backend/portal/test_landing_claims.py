@@ -19,9 +19,13 @@ and `llms.txt`, which is what an AI assistant repeats about Zitch.
 """
 import json
 import re
+from io import StringIO
 from pathlib import Path
 
+from django.core.management import call_command
 from django.test import TestCase
+
+from utility.models import DataPlan
 
 REPO = Path(__file__).resolve().parent.parent.parent
 #: The app demo behind /prototype is not part of the site: nothing links to it.
@@ -78,3 +82,20 @@ class LandingClaimsTests(TestCase):
         for needle in ("multi-currency", "dollar card"):
             self.assertNotIn(needle, description.lower(),
                              f"app.json description still claims {needle!r}")
+
+    def test_the_example_chat_lists_data_plans_as_the_bot_does(self):
+        """landing/chat.js has the plans in the bot's order, with a long name broken where
+        the bot's receipt breaks it: what `landing_data_plans` prints for those plans."""
+        script = (REPO / "landing" / "chat.js").read_text(encoding="utf-8")
+        listed = re.search(r"const PLANS = \{\n(.*?)\n  \};", script, re.S)[1]
+        DataPlan.objects.all().delete()
+        for network, rows in re.findall(r"^    (\d): '(.*)'", listed, re.M):
+            for i, row in enumerate(rows.split(";")):
+                name, days, price = row.split("|")[:3]
+                DataPlan.objects.create(
+                    network=network, plan_type="1", name=name, price=price, wema_code=str(i + 1),
+                    validity=f"{days} day{'' if days == '1' else 's'}", plan_code=f"wema:{network}:{i}")
+        self.assertGreater(DataPlan.objects.count(), 60)
+        printed = StringIO()
+        call_command("landing_data_plans", stdout=printed)
+        self.assertEqual(printed.getvalue().rstrip("\n"), listed)

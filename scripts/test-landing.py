@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import traceback
+import types
 from decimal import ROUND_HALF_UP, Decimal
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -266,11 +267,20 @@ def files(_):
     for text in (home, (SITE / "llms.txt").read_text(encoding="utf-8")):
         assert f"₦{threshold:,.0f} or more" in text and f"₦{duty:,.0f} stamp duty" in text
 
-    # The plans in the chat are the ones on sale, at the same prices.
+    # The TV packages in the chat are the ones on sale, at the same prices.
     seeds = (REPO / "backend/utility/management/commands/seed_plans.py").read_text(encoding="utf-8")
-    on_sale = set(re.findall(r'\("([^"]+)", "[^"]*", "[^"]*", (\d+)\)', seeds))
+    on_sale = set(re.findall(r'\("([^"]+)", "[^"]*", "[^"]*", (\d+)\)', seeds[seeds.index("\nCABLE = "):seeds.index("\nRETIRED_CABLE")]))
     in_chat = set(re.findall(r"\['([^']+)', (\d+)\]", (SITE / "chat.js").read_text(encoding="utf-8")))
-    assert len(in_chat) > 15 and in_chat <= on_sale, f"not on sale at this price: {in_chat - on_sale}"
+    assert len(in_chat) > 12 and in_chat <= on_sale, f"not on sale at this price: {in_chat - on_sale}"
+
+
+def icons_fit(page, where):
+    """An icon with no size of its own is drawn 150px tall, over whatever is below it."""
+    big = page.evaluate("""[...document.querySelectorAll('svg')].filter(s => {
+        const r = s.getBoundingClientRect(), b = s.parentElement.getBoundingClientRect();
+        return r.width && getComputedStyle(s).position !== 'absolute' && (r.width > b.width + 1.5 || r.height > b.height + 1.5); })
+      .map(s => s.parentElement.outerHTML.slice(0, 90))""")
+    assert not big, (where, "an icon is larger than its button", big)
 
 
 @group
@@ -316,6 +326,7 @@ def every_page(browser, *sizes):
                 return r.right > b.right + 1.5 || r.left < b.left - 1.5; })
               .map(e => e.outerHTML.slice(0, 90))""")
             assert not spilled, (where, "sticks out of its box", spilled)
+            icons_fit(page, where)
             page.evaluate("scrollTo(0, 0)")
             shot(page, f"page{path.replace('/', '-').rstrip('-') or '-home'}-{width}", full_page=True)
             menu = page.locator(".menu-btn")
@@ -342,7 +353,7 @@ class Chat:
 
     def last(self):
         return self.page.evaluate("""() => { const m = [...document.querySelectorAll('.wa-thread .msg, .wa-thread .tip')].pop();
-          return m.matches('.dots, .out') ? '' : m.innerText; }""")
+          return !m || m.matches('.dots, .out') ? '' : m.innerText; }""")
 
     def hears(self, *wanted):
         try:
@@ -374,9 +385,20 @@ class Chat:
         else:
             until("the form closes", lambda: self.page.locator(".sheet").count() == 0)
 
+    def pick(self, title):
+        self.sheet.locator(".opt", has_text=title).first.locator("input").check()
+
     def balance(self, amount):
         self.hears(f"Your Zitch balance is now {naira(amount)}.")
         until("the receipt is drawn", lambda: self.thread.locator("canvas").last.get_attribute("data-ready") == "1")
+
+    def inked(self, height, *rows):
+        """The last receipt has this height, and a value drawn on each of these rows."""
+        drawn = self.page.evaluate("""rows => { const c = [...document.querySelectorAll('.wa-thread canvas')].pop(), g = c.getContext('2d');
+          const dark = y => { const d = g.getImageData(700, y - 26, 302, 42).data; let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 330) n++; return n; };
+          return [c.height, ...rows.map(dark)]; }""", rows)
+        assert drawn[0] == height and min(drawn[1:]) > 150, f"receipt height and ink on rows {rows}: {drawn}"
 
 
 @group
@@ -389,7 +411,7 @@ def chat(browser):
     rows = {
         "send 5k to Ada": ("Confirm payment", "Send ₦5,000.00 to", "ADA OBI", "Bank fee ₦10.75", f"Available balance {naira(money)}"),
         "2k airtime": ("₦2,000.00 MTN airtime", "08030000000 (you)"),
-        "data for 08030000000": ("MTN · 08030000000", "Which plan?", "Choose a plan"),
+        "data for 08030000000": ("MTN · 08030000000", "Which plan? For more, type a size, for example 3GB.", "Choose a plan"),
         "bill": ("Pay a bill", "electricity", "cable"),
         "balance": (f"💰 Your Zitch balance is {naira(money)}.",),
         "history": ("Your last 7 transactions", "Zitch-Statement-", "Transfer to ADA OBI", f"Balance: {naira(money)}"),
@@ -424,7 +446,10 @@ def chat(browser):
     c.say("send 1k to Kemi Balogun", "KEMI BALOGUN", "Zenith Bank")
     page.locator(".wa-thread button.lnk").last.click()
     app = page.locator(".zapp")
+    until("the app checks the face", lambda: app.locator(".faceid").count() == 1)
+    icons_fit(page, "the app")
     until("the app approves it", lambda: "Payment approved" in app.inner_text())
+    icons_fit(page, "the app, approved")
     app.locator(".zapp-btn").click()
     until("the app closes", lambda: app.count() == 0)
     money -= Decimal("1010.75")
@@ -433,6 +458,8 @@ def chat(browser):
     # Open the receipt, and close it with the keyboard.
     page.locator(".wa-thread .pic").last.click()
     until("the picture opens", lambda: page.locator('.viewer canvas[data-ready="1"]').count() == 1)
+    icons_fit(page, "the receipt")
+    shot(page, "chat-receipt-open")
     page.keyboard.press("Escape")
     assert page.locator(".viewer").count() == 0
     assert page.evaluate("document.activeElement.classList.contains('pic')"), "focus is lost after the picture"
@@ -445,41 +472,53 @@ def chat(browser):
     c.go()
     money -= 2000
     c.balance(money)
-    c.say("data for 0805 123 4567", "GLO · 08051234567")
-    c.button("Choose a plan")
-    c.form("GLO data plans", "2GB · 30 days", "₦1,000.00")
-    c.go("Plan: 2GB · 30 days", "Network: GLO", "Total (no fee): ₦1,000.00")
-    c.go("✅ Successful")
+    c.say("data", "Airtime / Data")
+    c.button("Buy airtime or data")
+    c.form("Airtime or data?", "Phone number")
+    c.sheet.locator("[name=phone]").fill("0805 123 4567")
+    c.sheet.locator("[name=net]").select_option("2")
+    c.go("GLO data plans", "10GB · 30 days", "₦3,000.00 · 8GB + 2GB Night")
+    c.pick("10GB · 30 days")
+    c.go("₦3,000.00", "Plan: 10GB (8GB + 2GB Night) · 30 days", "Network: GLO", "Phone: 08051234567", "Total (no fee): ₦3,000.00")
+    c.go("✅ Successful", "Data - GLO 10GB (8GB + 2GB Night) successful")
     c.go()
-    money -= 1000
+    money -= 3000
     c.balance(money)
+    c.inked(1456, 621, 697, 773, 849, 925)
     c.say("bill", "Pay a bill")
     c.button("Pay a bill")
     c.form("Which bill?")
     c.go("Your meter", "Ikeja Electric (IKEDC)")
     c.go("✓ Meter verified · ADEYEMI WILLIAM", "How much?")
-    c.go("Biller: Ikeja Electric · Prepaid", "Meter: 04123456789", "Total (no fee): ₦5,000.00")
+    c.go("₦5,000.00", "Biller: Ikeja Electric · Prepaid", "Meter: 04123456789", "Bank fee: ₦100.00 Total: ₦5,100.00")
     c.go("✅ Successful", "Electricity - Ikeja successful")
     c.go()
-    money -= 5000
+    money -= 5100
     c.balance(money)
+    c.inked(1834, 733, 847, 923, 999, 1075, 1151, 1227, 1303)
     assert "🔑 Token: 4821 0937 5520 1846 7713" in c.thread.inner_text()
-    c.say("dstv", "Pay a bill")
+    c.say("dstv", "This example carries on in the form. Tap Pay a bill.")
     c.button("Pay a bill")
     c.sheet.locator("[name=bill][value=cable]").check()
     c.go("Your decoder")
-    c.go("✓ Smartcard verified · ADEYEMI WILLIAM", "DStv · Smartcard 7012345678", "DStv Padi")
-    c.go("Package: DStv Padi", "Total (no fee): ₦4,400.00")
-    c.go("✅ Successful", "Cable - DStv Padi successful")
+    c.go("✓ Smartcard verified · ADEYEMI WILLIAM", "DStv · Smartcard 7012345678", "DStv Starter", "₦6,000.00")
+    c.go("Package: DStv Starter", "Bank fee: ₦100.00 Total: ₦6,100.00")
+    c.go("✅ Successful", "Cable - DStv Starter successful")
     c.go()
-    money -= 4400
+    money -= 6100
     c.balance(money)
+    c.inked(1608, 697, 773, 849, 925, 1001, 1077)
+    c.say("history", "－₦5,100.00  ·  Electricity - Ikeja", "－₦6,100.00  ·  Cable - DStv Starter", f"Balance: {naira(money)}")
     c.say("send money", "Send money", "secure form")
     c.button("Send money")
     c.form("Account number", "Bank", "Amount (₦)", "Note")
     c.sheet.locator("[name=account]").fill("123")
-    c.go("Enter the 10-digit account number.")
+    c.go("⚠️ The account number should be exactly 10 digits.")
     c.sheet.locator("[name=account]").fill("0123456789")
+    c.sheet.locator("[name=amount]").fill("20")
+    c.go("⚠️ Minimum transfer is NGN 50.")
+    c.sheet.locator("[name=amount]").fill("60000")
+    c.go("⚠️ This exceeds your Tier 1 limit of ₦30,000. Upgrade your KYC to send more.")
     c.sheet.locator("[name=amount]").fill("500")
     c.sheet.locator("[name=note]").fill("<b>Lunch</b>")
     c.go("Note: <b>Lunch</b>", "Total: ₦510.75")
@@ -494,12 +533,14 @@ def chat(browser):
     c.say("menu", "what would you like to do?")
     c.button("Menu")
     c.form("What would you like to do?", "My saved people")
+    icons_fit(page, "a form")
     c.sheet.locator("[name=item][value='7']").check()
     c.go("👤 William Adeyemi", "🔢 0123456789")
     c.go()
 
-    # Limits, mistakes and odd input. ₦18,400 has left the account today, ₦12,400 of it on bills.
-    c.say("send 15k to Tunde", "This would pass your bank account's daily limit of ₦30,000 — ₦6,600 left today.", "Reply 8")
+    # Limits, mistakes and odd input. ₦27,200 has left the account today.
+    c.say("send 15k to Tunde", "This would pass your bank account's daily limit of ₦30,000 — ₦2,800 left today.", "Reply 8")
+    c.say("5k airtime", "This would pass your bank account's daily limit of ₦30,000 — ₦2,800 left today.")
     c.say("send 60k to Ada", "This exceeds your Tier 1 limit of ₦30,000.")
     c.say("send 20 to Ada", "Minimum transfer is ₦50.")
     c.say("482615", "That looks like a PIN or code")
@@ -523,6 +564,121 @@ def chat(browser):
     assert box["y"] > -60 and box["y"] + box["height"] < 844 + 60, box
     size = page.locator(".wa-bar input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
     assert size >= 16, f"typing would zoom the page ({size}px text)"
+    close(page)
+
+
+@group
+def plans(browser):
+    """Every list of data plans is the one the bot would show, and every way to choose from it works."""
+    # The bot's own rule for what a short list shows. It only imports Django, so a stand-in will do.
+    sys.modules.setdefault("django", types.ModuleType("django"))
+    sys.modules.setdefault("django.db", types.SimpleNamespace(transaction=None))
+    sys.path.insert(0, str(REPO / "backend/utility"))
+    from data_bundles import short_list
+
+    sold = {}
+    for net, rows in re.findall(r"^    (\d): '(.*)'", (SITE / "chat.js").read_text(encoding="utf-8"), re.M):
+        for i, row in enumerate(rows.split(";")):
+            name, days, price, *_ = row.split("|")
+            size = re.split(r" \+ | \(", name, maxsplit=1)[0]
+            more = name[len(size):].strip()
+            more = "plus " + more[1:].strip() if more.startswith("+") else more.replace("(", "").replace(")", "")
+            lasts = f"{days} day{'' if days == '1' else 's'}"
+            sold.setdefault(net, []).append(types.SimpleNamespace(
+                pk=i, name=name, validity=lasts, price=Decimal(price),
+                shown=[f"{size} · {lasts}", naira(price) + (f" · {more}" if more else "")]))
+    assert [len(p) > 10 for p in sold.values()] == [True] * 4, sold.keys()
+
+    page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
+    c, money = Chat(page), Decimal("337797.87")
+    c.balance(money)
+    listed = lambda: [o.splitlines() for o in c.sheet.locator(".opt").all_inner_texts()]  # noqa: E731
+    for net, (label, phone) in {"1": ("MTN", "08030000000"), "2": ("GLO", "08050000000"),
+                                "3": ("Airtel", "08020000000"), "4": ("9mobile", "08090000000")}.items():
+        c.say(f"data for {phone}", f"{label} · {phone}", "Which plan?")
+        c.button("Choose a plan")
+        c.form("Choose a plan")
+        assert listed() == [p.shown for p in short_list(sold[net], 8)], (label, listed())
+        assert c.sheet.locator(".sheet-logo").count() == 0 and c.sheet.locator(".sheet-by").is_hidden(), "a list is not a Zitch form"
+        if net == "1":
+            shot(page, "chat-plans")
+        page.keyboard.press("Escape")
+        c.say("data", "Airtime / Data")
+        c.button("Buy airtime or data")
+        c.form("Airtime or data?")
+        assert c.sheet.locator("[name=kind][value=data]").is_checked()
+        c.sheet.locator("[name=net]").select_option(net)
+        c.go(f"{label} data plans")
+        assert listed() == [p.shown for p in short_list(sold[net], 20)], (label, listed())
+        page.keyboard.press("Escape")
+        until("the form closes", lambda: page.locator(".sheet").count() == 0)
+
+    # A long name goes over two lines of the receipt, and no line is wider than its place.
+    wide = page.evaluate("""async plans => { await document.fonts.load('700 29.5px "Zitch Receipt"', 'Aa1 +()');
+      const g = document.createElement('canvas').getContext('2d'); g.font = '700 29.5px "Zitch Receipt"';
+      return plans.filter(lines => lines.some(l => g.measureText(l).width > 614)); }""",
+      [[f"{name} · {days} days"[:int(cut)], f"{name} · {days} days"[int(cut) + 1:]] if cut else [f"{name} · {days} days"]
+       for name, days, cut in re.findall(r"(?:'|;)([^|;']+)\|(\d+)\|\d+(?:\|(\d+))?(?=[;'])", (SITE / "chat.js").read_text(encoding="utf-8"))])
+    assert not wide, f"too wide for the receipt: {wide}"
+
+    # Tapped in the list, typed as a size, typed as a number, and typed as something else.
+    ask = "data for 08030000000"
+    c.say(ask, "Which plan?")
+    c.button("Choose a plan")
+    c.form("Choose a plan")
+    c.pick("3GB · 30 days")
+    c.go()
+    c.hears("Confirm payment", "3GB · 30 days (MTN)", "08030000000 (you)", "₦2,000.00", "Approve with your fingerprint or Face ID", "Use PIN")
+    assert "3GB · 30 days\n₦2,000.00" in c.thread.locator(".msg.out").last.inner_text()
+    c.say(ask, "Which plan?")
+    assert "Okay - leaving that purchase." in c.thread.inner_text()
+    c.say("1gb", "Which of these?", "1GB · 30 days - ₦1,000.00", "1GB · 1 day - ₦500.00")
+    c.button("1GB · 1 day")
+    c.hears("1GB · 1 day (MTN)", "₦500.00", "Use PIN")
+    c.say(ask, "Which plan?")
+    c.say("1gb for 30 days", "1GB · 30 days (MTN)", "₦1,000.00", "Use PIN")
+    c.say(ask, "Which plan?")
+    c.say("4", "3.5GB + 5mins + 2GB Night Streaming + 200MB YTMusic · 30 days (MTN)", "₦2,500.00")
+    c.say(ask, "Which plan?")
+    for odd in ("9", "77gb", "the good one"):
+        c.say(odd, 'Reply with a plan number from the list, or "cancel".')
+    c.say("balance", "Your Zitch balance is")
+    assert "Okay - leaving that. Starting the new one." in c.thread.inner_text()
+    c.say(ask, "Which plan?")
+    c.say("cancel", "Okay, cancelled.")
+    c.say("3", "Airtime / Data")
+
+    # The receipt of a plan whose name takes two lines.
+    c.say(ask, "Which plan?")
+    c.say("2gb", "2GB + 2mins + 2GB Night Streaming + 200MB YTMusic · 30 days (MTN)", "₦1,500.00")
+    c.button("Use PIN")
+    c.form("Plan: 2GB + 2mins + 2GB Night Streaming + 200MB YTMusic · 30 days", "Total (no fee): ₦1,500.00")
+    c.go("✅ Successful")
+    c.go()
+    c.balance(money - 1500)
+    c.inked(1498, 697, 773, 815, 891, 967)
+    shot(page, "chat-plan-receipt")
+
+    # Bills have limits of their own. The chat says so before asking for a PIN, and the form ends there.
+    once, today = "This exceeds your Tier 1 limit of ₦20,000.", "This would pass your daily bill payment limit of ₦20,000 (₦18,500 left today)."
+    c.say(ask, "Which plan?")
+    c.say("480gb", once, "Reply 8 to review your verification status.")
+    c.say("data for 08050000000", "Which plan?")
+    c.say("107gb", today)
+    c.say("60k airtime", once)
+    c.say("bill", "Pay a bill")
+    c.button("Pay a bill")
+    c.form("Which bill?")
+    c.go("Your meter")
+    c.sheet.locator("[name=meter]").fill("0412")
+    c.go("⚠️ Enter a valid meter number.")
+    c.sheet.locator("[name=meter]").fill("04123456789")
+    c.go("How much?")
+    c.sheet.locator("[name=amount]").fill("500")
+    c.go("⚠️ Enter a valid amount, at least ₦1,000.")
+    c.sheet.locator("[name=amount]").fill("18450")
+    c.go("❌ Not completed", today)
+    c.go()
     close(page)
 
 
@@ -593,7 +749,7 @@ def motion(browser):
     page.locator(".zapp-btn").click()
     until("the app slides away", lambda: page.locator(".zapp").count() == 0)
     page.locator(".wa-thread .pic").last.click()
-    page.wait_for_selector(".viewer canvas")
+    until("the receipt grows as it opens", lambda: page.evaluate("ran.has('grow')"))
     page.keyboard.press("Escape")
 
     page.locator("#app").scroll_into_view_if_needed()

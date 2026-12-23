@@ -148,9 +148,10 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .say-fee { font-weight: 600; white-space: nowrap; color: var(--teal); }
 .nets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .nets img { width: 28px; height: 28px; object-fit: cover; border-radius: 50%; box-shadow: 0 0 0 1px rgba(4, 32, 28, .1); background: #fff; }
-.nets img[src$=".svg"] { object-fit: contain; padding: 6px; }
+/* A rounded corner would also cut the logo inside its padding, so these get their disc as a background. */
+.nets img[src$=".svg"] { width: 30px; height: 30px; margin: -1px; padding: 6px; object-fit: contain; border-radius: 0; box-shadow: none; background: radial-gradient(closest-side, #fff calc(100% - 1px), rgba(4, 32, 28, .1) calc(100% - .8px) 99.500%, transparent); }
 .nets-wide { gap: 18px; }
-.nets.nets-wide img { width: auto; height: 17px; padding: 0; border-radius: 0; box-shadow: none; }
+.nets.nets-wide img { width: auto; height: 17px; margin: 0; padding: 0; border-radius: 0; box-shadow: none; background: none; }
 .say-end { margin-top: 26px; color: var(--ink-2); }
 .say-hi { padding: .12em .6em; background: var(--bub); border-radius: .75em .75em .2em .75em; font-family: var(--chat-font); color: var(--ink); }
 .say-hi:hover { background: #c4f6bb; }
@@ -305,6 +306,7 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 .cta.busy::after { content: ""; position: absolute; left: 50%; top: 50%; width: 1.4em; height: 1.4em; margin: -.7em; border-radius: 50%; border: .16em solid rgba(255, 255, 255, .4); border-top-color: #fff; animation: turn .7s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 .sheet-by { margin-top: .6em; text-align: center; font-size: .74em; color: #5b6664; }
+.sheet.plain .sheet-by { display: none; }
 
 /* The Zitch app, opened by the fingerprint link */
 .zapp { position: absolute; z-index: 5; inset: 0; padding: 3.55em 1.25em 2em; background: linear-gradient(#dff3ef, #f3faf8 34%); font-family: Figtree, "Figtree Naira", "Figtree Fallback", sans-serif; letter-spacing: -.01em; animation: slidein .38s var(--ease) both; display: flex; flex-direction: column; outline: 0; }
@@ -313,6 +315,7 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 @keyframes slideout { to { transform: translateX(100%); } }
 .zapp-top { display: flex; align-items: center; gap: .85em; margin-bottom: 1.4em; }
 .zapp-top button { width: 2.7em; height: 2.7em; padding: .7em; border-radius: .85em; background: #fff; }
+.zapp-top svg, .viewer-top svg { display: block; width: 100%; height: 100%; }
 .zapp-top b { display: block; font-size: 1.2em; font-weight: 700; line-height: 1.2; }
 .zapp-top small { font-size: .84em; color: var(--ink-3); }
 .zapp-card { padding: 1.1em; border-radius: 1.1em; background: #fff; box-shadow: inset 0 0 0 .09em #d6e3e1; font-weight: 600; font-size: .96em; line-height: 1.45; white-space: pre-line; }
@@ -333,7 +336,8 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 .zapp-btn svg { width: 1.25em; height: 1.25em; }
 
 /* A picture opened from the chat */
-.viewer { position: absolute; z-index: 5; inset: 0; background: #0b1513; color: #fff; display: flex; flex-direction: column; padding: 3.1em 0 2em; animation: fade .2s both; outline: 0; }
+/* The radius is the screen's own. Without it, Chrome leaves the phone's frame unpainted behind two corners. */
+.viewer { position: absolute; z-index: 5; inset: 0; border-radius: inherit; background: #0b1513; color: #fff; display: flex; flex-direction: column; padding: 3.1em 0 2em; animation: fade .2s both; outline: 0; }
 .viewer-top { display: flex; align-items: center; gap: .4em; padding: 0 .6em .5em; }
 .viewer-top button { width: 2.6em; height: 2.6em; padding: .6em; }
 .viewer-top b { font-weight: 600; }
@@ -391,7 +395,7 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 .hot-amount { left: 35.6%; top: 52.9%; width: 28.4%; height: 6.8%; }
 .hot-air-go { left: 5.1%; top: 76%; width: 89.8%; height: 6.8%; border-radius: 2em; }
 .hot-meter { left: 5.1%; top: 41.1%; width: 89.8%; height: 7%; }
-.hot-light-go { left: 5.1%; top: 78.6%; width: 89.8%; height: 6.8%; border-radius: 2em; }
+.hot-light-go { left: 5.1%; top: 80.9%; width: 89.8%; height: 6.8%; border-radius: 2em; }
 .strip-ctl { display: flex; gap: 12px; margin-top: 20px; }
 .round { width: 52px; height: 52px; padding: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .34); transition: background-color .15s, opacity .2s; }
 .round:hover { background: rgba(255, 255, 255, .12); }

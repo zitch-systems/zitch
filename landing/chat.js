@@ -4,7 +4,8 @@
  *
  * The wording is the real thing. Every reply, form, field and receipt here was
  * recorded from the bot (backend/whatsapp) and must keep matching it. The
- * people, numbers and balance are made up. Nothing typed here leaves the page,
+ * people, numbers and balance are made up. The plans, prices and the fee on a
+ * bill are the bank's own (see README.md). Nothing typed here leaves the page,
  * and the PIN fills itself: this page never asks anyone for a real PIN.
  */
 (function () {
@@ -31,18 +32,44 @@
     kemi: { name: 'KEMI BALOGUN', bank: 'Zenith Bank', acct: '0123456772' },
     tunde: { name: 'TUNDE BELLO', bank: 'UBA', acct: '0123456763' }
   };
+  // The bank's data packages on 22 December 2026, in the bot's order: name|days|price, then where the receipt breaks a long name.
+  // To update them: manage.py landing_data_plans (see README.md).
+  const PLANS = {
+    1: '1GB|30|1000;2GB + 2mins + 2GB Night Streaming + 200MB YTMusic|30|1500|35;2.7GB + 2mins + 2GB Night Streaming + 200MB YTMusic|30|2000|37;3GB|30|2000;3.5GB + 5mins + 2GB Night Streaming + 200MB YTMusic|30|2500|37;6.75GB|30|3000;7GB + 2GB All Night Streaming|30|3500;10GB + 10Mins + 2GB All Night Streaming + 200MB YT Music|30|4500|41;14.5GB|30|5000;36GB|30|11000;65GB|30|16000;75GB|30|18000;150GB + 2GB a day upon exhausting main bundle|30|30000|38;165GB|30|35000;200GB + 5GB YT/MSTeams/Zoom|30|37500;260GB + 2GB a day upon exhausting main bundle|30|45000|38;500MB + 1GB YT Night + 100MB YT Music|7|500|41;500MB|7|500;1.5GB + 1GB YT Night + 100MB YT Music|7|1000|41;3.5GB|7|1500;5GB|7|2000;11GB|7|3500;110MB|1|100;1GB|1|500;2.5GB|1|750;2.5GB|2|900;3.2GB|2|1000;3.5GB|1|1000;7GB|2|1800;150GB|60|40000;480GB|90|90000;1.5TB|365|225000',
+    2: '5GB (2GB + 3GB Night)|30|1500;6.15GB (3.15GB + 3GB Night)|30|2000;7.25GB (4.25GB + 3GB Night)|30|2500;10GB (8GB + 2GB Night)|30|3000;12.5GB (10.5GB + 2GB Night)|30|4000;16GB (13.5GB + 2.5GB Night)|30|5000;28GB (26GB + 2GB Night)|30|8000;38GB (36GB + 2GB Night)|30|10000;64GB (62GB + 2GB Night)|30|15000;107GB (105GB + 2GB Night)|30|20000;165GB (Mega Plan)|30|30000;220GB (Mega Plan)|30|40000;1.5GB (500MB + 1GB Night)|7|500;1.1GB|14|750;105MB (100MB + 5MB Night)|1|100;200MB|1|100;235MB (210MB + 25MB Night)|2|200;475GB (Mega Plan)|90|75000',
+    3: '3GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|30|2000|36;4GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|30|2500|36;10GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|30|4000|37;13GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|30|5000|37;35GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|30|10000|37;60GB + 2GB YT Night + 200MB (IG & Tiktok)|30|15000|41;100GB + 2GB YT Night + 200MB (IG & Tiktok)|30|20000|34;160GB|30|30000;210GB|30|40000;500MB|7|500;6GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|7|2000|36;75MB|1|75;100MB|1|100;5GB + 2GB YT Night + 200MB (YT, IG & Tiktok)|2|1500|36;350GB|120|60000;650GB|365|100000',
+    4: '2GB|30|1000;2.3GB|30|1200;4.5GB|30|2000;5.2GB|30|2500;6.2GB|30|3000;8.4GB|30|4000;11.4GB|30|5000;650MB + 100MB Socials|7|500;3.4GB (Special)|7|1500;40MB|1|50;83MB + 50MB|1|100;150MB + 100MB Night data|1|150;250MB|1|200'
+  };
+  const inMb = s => { const m = s.match(/([\d.]+)\s*([mgt])b\b/i); return m ? parseFloat(m[1]) * { m: 1, g: 1e3, t: 1e6 }[m[2].toLowerCase()] : 0; };
+  const plansOf = net => PLANS[net].split(';').map(row => {
+    const [name, days, price, cut] = row.split('|'), size = name.split(/ \+ | \(/)[0], rest = name.slice(size.length).trim();
+    const lasts = `${days} day${days === '1' ? '' : 's'}`, more = rest.startsWith('+') ? `plus ${rest.slice(1).trim()}` : rest.replace(/[()]/g, '');
+    return { name, days: Number(days), price: Number(price), cut: Number(cut) || 0, mb: inMb(size), full: `${name} · ${lasts}`, title: `${size} · ${lasts}`, line: money(Number(price)) + (more ? ` · ${more}` : '') };
+  });
+  // The few a list has room for: half of them for 30 days, then weekly and daily ones, the cheapest first and one for each price.
+  function shortList(plans, room) {
+    if (plans.length <= room) return plans;
+    const groups = [[], [], [], []], share = [room / 2, room / 4, room / 4, 0];
+    plans.forEach(p => {
+      const g = groups[p.days > 31 ? 3 : p.days > 14 ? 0 : p.days > 3 ? 1 : 2], i = g.findIndex(o => o.price === p.price);
+      if (i < 0) g.push(p); else if (p.mb > g[i].mb) g[i] = p;
+    });
+    const chosen = groups.flatMap((g, i) => g.slice(0, share[i])).concat(groups.flatMap((g, i) => g.slice(share[i]))).slice(0, room);
+    return plans.filter(p => chosen.includes(p));
+  }
   const NETS = {
-    1: { name: 'MTN', at: '0803 0806 0703 0706 0813 0816 0810 0814 0903 0906 0913 0916', plans: [['1.5GB', 1000], ['3GB', 1500], ['6GB', 2500], ['11GB', 4500], ['2GB', 1400], ['40GB', 11000]] },
-    2: { name: 'GLO', at: '0805 0807 0705 0815 0811 0905 0915', plans: [['2GB', 1000], ['5.8GB', 2000]] },
-    3: { name: 'Airtel', at: '0802 0808 0708 0812 0701 0902 0901 0904 0907 0912', plans: [['1.5GB', 1000], ['10GB', 4000]] },
-    4: { name: '9mobile', at: '0809 0817 0818 0908 0909', plans: [['1GB', 1000], ['11GB', 5000]] }
+    1: { name: 'MTN', at: '0803 0806 0703 0706 0813 0816 0810 0814 0903 0906 0913 0916' },
+    2: { name: 'GLO', at: '0805 0807 0705 0815 0811 0905 0915' },
+    3: { name: 'Airtel', at: '0802 0808 0708 0812 0701 0902 0901 0904 0907 0912' },
+    4: { name: '9mobile', at: '0809 0817 0818 0908 0909' }
   };
   const DISCOS = ['Ikeja Electric (IKEDC)', 'Eko Electric (EKEDC)', 'Abuja Electric (AEDC)', 'Kano Electric (KEDCO)', 'Port Harcourt Electric (PHED)', 'Jos Electric (JED)', 'Kaduna Electric (KAEDCO)', 'Enugu Electric (EEDC)', 'Ibadan Electric (IBEDC)', 'Aba Electric (APLE)', 'Benin Electric (BEDC)', 'Yola Electric (YEDC)'];
   const TV = {
-    1: { name: 'GOtv', packs: [['GOtv Smallie', 1575], ['GOtv Jolli', 3950], ['GOtv Max', 5700]] },
-    2: { name: 'DStv', packs: [['DStv Padi', 4400], ['DStv Yanga', 6000], ['DStv Compact', 19000]] },
-    3: { name: 'StarTimes', packs: [['StarTimes Nova (Antenna)', 1900], ['StarTimes Nova (Dish)', 1900], ['StarTimes Basic (Antenna)', 4200], ['StarTimes Basic (Dish)', 4200]] }
+    1: { name: 'GOtv', packs: [['GOtv Easy', 4000], ['GOtv Starter', 6000], ['GOtv Select', 11000], ['GOtv Sports', 21000]] },
+    2: { name: 'DStv', packs: [['DStv Starter', 6000], ['DStv Select', 11000], ['DStv Sports', 21000], ['DStv Premium', 44500]] },
+    3: { name: 'StarTimes', packs: [['StarTimes Nova (Antenna)', 1900], ['StarTimes Nova (Dish)', 1900], ['StarTimes Basic (Antenna)', 3700], ['StarTimes Basic (Dish)', 5100], ['StarTimes Classic (Antenna)', 5500], ['StarTimes Classic (Dish)', 6800], ['StarTimes Super (Antenna)', 8800], ['StarTimes Super (Dish)', 9000]] }
   };
+  const BILL_FEE = 100; // the bank's charge on every electricity and TV payment
   const MENU = [
     ['💰', 'Check balance', 'Your Zitch balance'], ['💸', 'Send money', 'Opens the send form'], ['📱', 'Airtime / Data', 'Opens the airtime and data form'],
     ['💡', 'Pay a bill', 'Electricity and cable TV'], ['🎓', 'Exam PIN', 'WAEC, NECO, JAMB'], ['🏦', 'Add money', 'Your account number'],
@@ -64,15 +91,15 @@
   const netOf = n => Object.keys(NETS).find(k => NETS[k].at.includes(n.slice(0, 4))) || '1';
 
   // A Tier 1 account: ₦30,000 a day in all (the bank's rule), ₦20,000 of it on bills.
-  const TIER1 = 'This exceeds your Tier 1 limit of ₦30,000. Upgrade your KYC to send more.', DAY = 30000, BILLS = 20000;
-  let balance, past, waiting, sent, bills;
+  const ONCE = 50000, DAY = 30000, BILLS = 20000;
+  let balance, past, waiting, picking, sent, bills;
   function reset() {
     balance = START;
-    waiting = null;
+    waiting = picking = null;
     sent = bills = 0;
     past = [
-      ['－', 1000, 'Airtime - GLO', short(day(1)) + ', 01:45 PM'], ['－', 2500, 'Data - MTN 6GB', short(day(1)) + ', 08:03 AM'],
-      ['＋', 35000, 'Wallet funding', short(day(2)) + ', 11:26 AM'], ['－', 10000, 'Electricity - Ikeja', short(day(4)) + ', 08:11 PM'],
+      ['－', 1000, 'Airtime - GLO', short(day(1)) + ', 01:45 PM'], ['－', 2000, 'Data - MTN 3GB', short(day(1)) + ', 08:03 AM'],
+      ['＋', 35000, 'Wallet funding', short(day(2)) + ', 11:26 AM'], ['－', 10100, 'Electricity - Ikeja', short(day(4)) + ', 08:11 PM'],
       ['－', 30000, 'Transfer to ADA OBI', short(day(7)) + ', 04:47 PM']
     ];
   }
@@ -212,9 +239,10 @@
     transfer: [1494, BIG, WHEN, row(583), sub(621), row(697), sub(735), row(811), row(887), row(963)],
     airtime: [1380, BIG, WHEN, row(583), sub(621), row(697), row(773), row(849)],
     data: [1456, BIG, WHEN, row(583), sub(621), row(697), row(773), row(849), row(925)],
-    cable: [1456, BIG, WHEN, row(583), sub(621), row(697), row(773), row(849), row(925)],
-    electricity: [1682, BIG, WHEN, [135, 654.5, 40.5, 800, '#000', 'left'], row(733), sub(771), row(847), row(923), row(999), row(1075), row(1151)],
-    postpaid: [1532, BIG, WHEN, row(583), sub(621), row(697), row(773), row(849), row(925), row(1001)]
+    data2: [1498, BIG, WHEN, row(583), sub(621), row(697), row(773), row(815), row(891), row(967)],
+    cable: [1608, BIG, WHEN, row(583), sub(621), row(697), row(773), row(849), row(925), row(1001), row(1077)],
+    electricity: [1834, BIG, WHEN, [135, 654.5, 40.5, 800, '#000', 'left'], row(733), sub(771), row(847), row(923), row(999), row(1075), row(1151), row(1227), row(1303)],
+    postpaid: [1684, BIG, WHEN, row(583), sub(621), row(697), row(773), row(849), row(925), row(1001), row(1077), row(1153)]
   };
   const art = {};
   function blank(kind) {
@@ -311,42 +339,45 @@
     };
   }
   function data(plan, to, net) {
-    const n = NETS[net].name, size = `${plan[0]} · 30 days`;
+    const n = NETS[net].name, full = plan.full, on = plan.cut ? [full.slice(0, plan.cut), full.slice(plan.cut + 1)] : [full];
     return {
-      kind: 'data', title: 'Data receipt', leave: 'purchase', amount: plan[1], total: plan[1], text: `${size} (${n})\n${mine(to)}\n${money(plan[1])}`,
-      who: `Plan: ${size}`, details: `Network: ${n}\nPhone: ${mine(to)}\nTotal (no fee): ${money(plan[1])}`, cta: 'Pay',
-      result: `Data - ${n} ${plan[0]} successful. Receipt sent to your chat.`, caption: `*Data receipt*\n${size} (${n})`,
-      after: `✅ *Data sent*\n\n${size} (${n}) to ${to} · ${money(plan[1])}`, receipt: [money(plan[1]), stamp(), ME, MY_BANK, n, size, to, ref()], lines: [['－', plan[1], `Data - ${n} ${plan[0]}`]]
+      kind: plan.cut ? 'data2' : 'data', title: 'Data receipt', leave: 'purchase', amount: plan.price, total: plan.price, text: `${full} (${n})\n${mine(to)}\n${money(plan.price)}`,
+      who: `Plan: ${full}`, details: `Network: ${n}\nPhone: ${mine(to)}\nTotal (no fee): ${money(plan.price)}`, cta: 'Pay',
+      result: `Data - ${n} ${plan.name} successful. Receipt sent to your chat.`, caption: `*Data receipt*\n${full} (${n})`,
+      after: `✅ *Data sent*\n\n${full} (${n}) to ${to} · ${money(plan.price)}`, receipt: [money(plan.price), stamp(), ME, MY_BANK, n, ...on, to, ref()], lines: [['－', plan.price, `Data - ${n} ${plan.name}`]]
     };
   }
+  const withFee = total => `Bank fee: ${money(BILL_FEE)}\nTotal: ${money(total)}`;
   function electricity(amount, disco, meter, prepaid) {
     const long = disco.replace(/ \(.+\)$/, ''), brief = long.replace(/ Electric$/, ''), type = prepaid ? 'Prepaid' : 'Postpaid';
-    const who = ['ADEYEMI WILLIAM', '12 Marina Road, Lagos'];
+    const who = ['ADEYEMI WILLIAM', '12 Marina Road, Lagos'], total = amount + BILL_FEE;
     return {
-      kind: prepaid ? 'electricity' : 'postpaid', title: 'Electricity receipt', leave: 'purchase', amount, total: amount,
-      who: `Biller: ${long} · ${type}`, details: `Meter: ${meter} · ${who[0]}\nAddress: ${who[1]}\nTotal (no fee): ${money(amount)}`, cta: 'Pay',
+      kind: prepaid ? 'electricity' : 'postpaid', title: 'Electricity receipt', leave: 'purchase', amount, total,
+      who: `Biller: ${long} · ${type}`, details: `Meter: ${meter} · ${who[0]}\nAddress: ${who[1]}\n${withFee(total)}`, cta: 'Pay',
       result: `Electricity - ${brief} successful. Receipt sent to your chat.`, caption: `*Electricity receipt*\n${money(amount)} · ${long}`,
       after: `✅ *Electricity paid*\n\n${money(amount)} · ${long} · Meter ${meter}${prepaid ? `\n\n🔑 *Token:* ${TOKEN}` : ''}`,
-      receipt: [money(amount), stamp()].concat(prepaid ? [TOKEN] : [], [ME, MY_BANK, brief, `${meter} (${type.toLowerCase()})`, who[0], who[1], ref()]), lines: [['－', amount, `Electricity - ${brief}`]]
+      receipt: [money(amount), stamp()].concat(prepaid ? [TOKEN] : [], [ME, MY_BANK, brief, `${meter} (${type.toLowerCase()})`, who[0], who[1], money(BILL_FEE), money(total), ref()]), lines: [['－', total, `Electricity - ${brief}`]]
     };
   }
   function cable(tv, pack, card) {
+    const total = pack[1] + BILL_FEE;
     return {
-      kind: 'cable', title: 'Cable receipt', leave: 'purchase', amount: pack[1], total: pack[1],
-      who: `Package: ${pack[0]}`, details: `Smartcard: ${card} · ADEYEMI WILLIAM\nTotal (no fee): ${money(pack[1])}`, cta: 'Pay',
+      kind: 'cable', title: 'Cable receipt', leave: 'purchase', amount: pack[1], total,
+      who: `Package: ${pack[0]}`, details: `Smartcard: ${card} · ADEYEMI WILLIAM\n${withFee(total)}`, cta: 'Pay',
       result: `Cable - ${pack[0]} successful. Receipt sent to your chat.`, caption: `*Cable receipt*\n${money(pack[1])} · ${pack[0]}`,
-      after: `✅ *Subscription paid*\n\n${money(pack[1])} · ${pack[0]} · Smartcard ${card}`, receipt: [money(pack[1]), stamp(), ME, MY_BANK, tv, pack[0], card, ref()], lines: [['－', pack[1], `Cable - ${pack[0]}`]]
+      after: `✅ *Subscription paid*\n\n${money(pack[1])} · ${pack[0]} · Smartcard ${card}`, receipt: [money(pack[1]), stamp(), ME, MY_BANK, tv, pack[0], card, money(BILL_FEE), money(total), ref()], lines: [['－', total, `Cable - ${pack[0]}`]]
     };
   }
   const available = () => `Available balance ${money(balance)}`;
   const whole = n => '₦' + n.toLocaleString('en-NG');
+  // What counts towards the limits: a bill with its fee, a transfer without.
+  const counted = p => (p.kind === 'transfer' ? p.amount : p.total);
   // Why this payment cannot go through, or ''. The same checks, in the same order and words, as the bot.
   function stop(p) {
-    const bill = p.kind !== 'transfer', left = DAY - sent;
-    if (p.amount > 50000) return TIER1;
-    if (p.amount > left) return `${left > 0 ? `This would pass your bank account's daily limit of ${whole(DAY)} — ${whole(left)} left today.` : `You've reached your bank account's daily limit of ${whole(DAY)}.`} Upgrade to Tier 2 to raise it.`;
-    if (bill && bills + p.amount > BILLS) return `This would pass your daily bill payment limit of ${whole(BILLS)} (${whole(BILLS - bills)} left today). Upgrade your KYC in the app to raise it.`;
-    return p.total > balance ? `Insufficient balance. You have ${money(balance)} available.` : '';
+    const bill = p.kind !== 'transfer', left = DAY - sent, amount = counted(p);
+    if (amount > ONCE) return `This exceeds your Tier 1 limit of ${whole(bill ? BILLS : DAY)}. Upgrade your KYC to send more.`;
+    if (amount > left) return `${left > 0 ? `This would pass your bank account's daily limit of ${whole(DAY)} — ${whole(left)} left today.` : `You've reached your bank account's daily limit of ${whole(DAY)}.`} Upgrade to Tier 2 to raise it.`;
+    return bill && bills + amount > BILLS ? `This would pass your daily bill payment limit of ${whole(BILLS)} (${whole(BILLS - bills)} left today). Upgrade your KYC in the app to raise it.` : '';
   }
 
   function settle(p) {
@@ -354,8 +385,8 @@
     p.paid = true;
     if (waiting === p) waiting = null;
     balance = round2(balance - p.total);
-    sent += p.amount;
-    if (p.kind !== 'transfer') bills += p.amount;
+    sent += counted(p);
+    if (p.kind !== 'transfer') bills += counted(p);
     past.unshift(...p.lines.map(l => [...l, short(day(0)) + ', 09:41 AM']).reverse());
     put(incoming({ pic: picture(p), text: p.caption }));
     if (p.after) put(incoming({ text: p.after }));
@@ -364,7 +395,7 @@
   // The confirm card. Resolves to the message, whose first button is "Use PIN".
   async function offer(f, p) {
     const no = stop(p);
-    if (no) return reply(f, /limit/.test(no) ? `${no}\n\n${UPGRADE}` : no);
+    if (no) return reply(f, `${no}\n\n${UPGRADE}`);
     waiting = p;
     const code = Array.from({ length: 6 }, () => 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 55)]).join('');
     blank(p.kind).catch(() => {});
@@ -455,7 +486,8 @@
       s.def = d;
       title.textContent = d.title;
       form.setAttribute('aria-label', d.title);
-      const fresh = el('div', 'sheet-body' + (swap ? ' swap' : ''), part.logo(), ...d.parts.filter(Boolean).map(([k, v]) => part[k](v)));
+      form.classList.toggle('plain', !!d.plain);
+      const fresh = el('div', 'sheet-body' + (swap ? ' swap' : ''), d.plain ? null : part.logo(), ...d.parts.filter(Boolean).map(([k, v]) => part[k](v)));
       body.replaceWith(fresh);
       body = fresh;
       cta.textContent = d.cta;
@@ -501,9 +533,12 @@
     return {
       title: 'Confirm payment', cta: p.cta,
       parts: [['cap', available()], ['h', money(p.amount)], ['txt', p.who], ['txt', p.details], p.note ? ['txt', `Note: ${p.note}`] : null, ['pin']],
-      submit: () => { const no = stop(p); if (no) return result('❌ Not completed', no); settle(p); return result('✅ Successful', p.result); }
+      submit: () => { const no = stop(p); if (no) return refused(no); settle(p); return result('✅ Successful', p.result); }
     };
   }
+  const refused = why => result('❌ Not completed', why);
+  // A bill over a limit ends the form. A transfer over one can be corrected in it.
+  const payBill = p => { const no = stop(p); return no ? refused(no) : pinForm(p); };
   const digits = v => String(v || '').replace(/\D/g, '');
   const sendForm = () => ({
     title: 'Send money', cta: 'Continue',
@@ -512,16 +547,17 @@
       ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: true, max: 9 }], ['text', { name: 'note', label: 'Note', help: 'Shows on your receipt', max: 60 }]],
     submit: v => {
       const to = Object.values(PEOPLE).find(p => p.acct === digits(v.account)), n = Number(digits(v.amount));
-      if (digits(v.account).length !== 10) return 'Enter the 10-digit account number.';
+      if (!n) return '⚠️ Enter the amount as a number, e.g. 5000.';
+      if (digits(v.account).length !== 10) return '⚠️ The account number should be exactly 10 digits.';
+      if (n < 50) return '⚠️ Minimum transfer is NGN 50.';
       if (!to) return 'This example only knows Ada’s account, 0123456789.';
-      if (n < 50) return 'Minimum transfer is ₦50.';
-      const p = transfer(to, n, v.note.trim());
-      return stop(p) || pinForm(p);
+      const p = transfer(to, n, v.note.trim()), no = stop(p);
+      return no ? `⚠️ ${no}` : pinForm(p);
     }
   });
-  const airtimeForm = () => ({
+  const airtimeForm = kind => ({
     title: 'Airtime / Data', cta: 'Continue',
-    parts: [['h', 'Airtime or data?'], ['radio', { name: 'kind', label: 'Choose one', options: [['airtime', 'Airtime'], ['data', 'Data']] }],
+    parts: [['h', 'Airtime or data?'], ['radio', { name: 'kind', label: 'Choose one', options: [['airtime', 'Airtime'], ['data', 'Data']], value: kind }],
       ['text', { name: 'phone', label: 'Phone number', help: 'Change it to buy for someone else', value: MY_PHONE, digits: true, max: 14 }],
       ['pick', { name: 'net', label: 'Network', options: Object.keys(NETS).map(k => [k, NETS[k].name]), value: '1', help: 'Detected from the number' }],
       ['text', { name: 'amount', label: 'Enter amount (₦)', help: `${available()} · Minimum ₦50`, digits: true, max: 6 }],
@@ -529,18 +565,50 @@
       ['cap', 'For data, leave the amount blank - you\'ll choose a plan next.']],
     submit: v => {
       const to = phoneIn(v.phone), n = Number(digits(v.amount));
-      if (!to) return 'Enter a Nigerian phone number, like 08030000000.';
+      if (!to) return '⚠️ Enter a valid phone number, e.g. 08031234567.';
       if (v.kind === 'data') return planForm(to, v.net);
-      if (n < 50) return 'Enter an amount of ₦50 or more.';
-      const p = airtime(n, to, v.net);
-      return stop(p) || pinForm(p);
+      if (n < 50) return n ? '⚠️ Minimum airtime is NGN 50.' : '⚠️ Enter the airtime amount, e.g. 500.';
+      return payBill(airtime(n, to, v.net));
     }
   });
-  const planForm = (to, net) => ({
-    title: 'Choose a plan', cta: 'Continue',
-    parts: [['h', `${NETS[net].name} data plans`], ['radio', { name: 'plan', label: 'Plan', options: NETS[net].plans.map((p, i) => [String(i), `${p[0]} · 30 days`, money(p[1])]) }]],
-    submit: v => { const p = data(NETS[net].plans[Number(v.plan)], to, net); return stop(p) || pinForm(p); }
-  });
+  const planRows = plans => ['radio', { name: 'plan', label: 'Plan', options: plans.map((p, i) => [String(i), p.title, p.line]) }];
+  function planForm(to, net) {
+    const plans = shortList(plansOf(net), 20);
+    return {
+      title: 'Choose a plan', cta: 'Continue', parts: [['h', `${NETS[net].name} data plans`], planRows(plans)],
+      submit: v => payBill(data(plans[Number(v.plan)], to, net))
+    };
+  }
+
+  /* ---- choosing a data plan in the chat ---- */
+  // Up to three plans come as buttons, more as a list. A typed size finds the ones the list has no room for.
+  function offerPlans(f, to, net, plans, ask) {
+    const text = `${NETS[net].name} · ${to}\n${ask}`;
+    const tapped = (p, said) => async g => {
+      const m = put(outgoing(rich(said)));
+      await wait(g, 420);
+      m.read();
+      return takePlan(g, p, to, net);
+    };
+    picking = { to, net, plans };
+    if (plans.length < 4) return reply(f, { text: `${text}\n\n${plans.map(p => `${p.title} - ${p.line}`).join('\n')}`, buttons: plans.map(p => ({ label: p.title, tap: () => visitor(tapped(p, p.title)) })) });
+    const list = { title: 'Choose a plan', cta: 'Send', plain: true, parts: [planRows(plans)], submit: v => { const p = plans[Number(v.plan)]; return tapped(p, `${p.title}\n${p.line}`); } };
+    return reply(f, { text, buttons: [{ label: 'Choose a plan', icon: 'i-list', tap: from => visitor(g => openSheet(g, list, from)) }] });
+  }
+  function takePlan(f, plan, to, net) {
+    picking = null;
+    return offer(f, data(plan, to, net));
+  }
+  // While a list is open: a number from it, or a size ("3GB", "1GB for 30 days"). Anything else gives null.
+  function typedPlan(f, low) {
+    const { to, net, plans } = picking, mb = inMb(low);
+    if (/^\d$/.test(low) && plans[low - 1]) return takePlan(f, plans[low - 1], to, net);
+    if (!mb) return null;
+    const m = low.match(/(\d+)\s*(day|week|month)/), days = m ? m[1] * { day: 1, week: 7, month: 30 }[m[2]] : 0;
+    const size = plansOf(net).filter(p => p.mb === mb), exact = size.filter(p => p.days === days), found = exact.length ? exact : size;
+    if (!found.length) return null;
+    return found.length === 1 && (!days || exact.length) ? takePlan(f, found[0], to, net) : offerPlans(f, to, net, found, 'Which of these?');
+  }
   const billForm = () => ({
     title: 'Pay a bill', cta: 'Continue',
     parts: [['h', 'Which bill?'], ['radio', { name: 'bill', label: 'Choose the bill', options: [['electricity', 'Electricity', 'Prepaid or postpaid meter'], ['cable', 'Cable TV', 'DStv, GOtv, StarTimes']] }]],
@@ -553,16 +621,14 @@
       ['text', { name: 'meter', label: 'Meter number', help: '11–13 digits', value: '04123456789', digits: true, max: 13 }]],
     submit: v => {
       const m = digits(v.meter);
-      if (m.length < 11) return 'Enter the 11–13 digit meter number.';
+      if (m.length < 11) return '⚠️ Enter a valid meter number.';
       if (m !== '04123456789') return 'This example only knows the meter 04123456789.';
       return {
         title: 'Electricity', cta: 'Continue',
         parts: [['txt', '✓ Meter verified · ADEYEMI WILLIAM'], ['txt', '12 Marina Road, Lagos'], ['h', 'How much?'], ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: true, max: 6 }]],
         submit: a => {
           const n = Number(digits(a.amount));
-          if (n < 1000) return 'Enter an amount of ₦1,000 or more.';
-          const p = electricity(n, v.disco, m, v.type === 'prepaid');
-          return stop(p) || pinForm(p);
+          return n < 1000 ? '⚠️ Enter a valid amount, at least ₦1,000.' : payBill(electricity(n, v.disco, m, v.type === 'prepaid'));
         }
       };
     }
@@ -573,12 +639,12 @@
       ['text', { name: 'card', label: 'Smartcard / IUC number', help: 'On your decoder or the back of the smartcard', value: '7012345678', digits: true, max: 12 }]],
     submit: v => {
       const c = digits(v.card), tv = TV[v.tv];
-      if (c.length < 6) return 'Enter the number on your decoder.';
+      if (c.length < 6) return '⚠️ Enter a valid smartcard / IUC number.';
       if (c !== '7012345678') return 'This example only knows the smartcard 7012345678.';
       return {
         title: 'Cable TV', cta: 'Continue',
         parts: [['h', '✓ Smartcard verified · ADEYEMI WILLIAM'], ['txt', `${tv.name} · Smartcard ${c}`], ['cap', available()], ['radio', { name: 'pack', label: 'Package', options: tv.packs.map((p, i) => [String(i), p[0], money(p[1])]) }]],
-        submit: a => { const p = cable(tv.name, tv.packs[Number(a.pack)], c); return stop(p) || pinForm(p); }
+        submit: a => payBill(cable(tv.name, tv.packs[Number(a.pack)], c))
       };
     }
   });
@@ -661,11 +727,11 @@
   const lost = f => reply(f, `Sorry, I didn't get that.\n\n${MENU_TEXT}`);
   const demoOnly = text => () => visitor(async () => { tip(text); });
 
-  function choose(f, item) {
+  function choose(f, item, kind) {
     switch (String(item)) {
       case '1': return reply(f, `💰 Your Zitch balance is ${money(balance)}.`, 600);
       case '2': return reply(f, formCard('💸 *Send money*\n\nTap *Send money* to use the secure form, or type it here - "send 5k to Ada" or "3k to opay 8166938327".', 'Send money', sendForm));
-      case '3': return reply(f, formCard('📱 *Airtime / Data*\n\nTap *Buy airtime or data* to use the secure form, or type it here - "1k airtime" or "data for 08166938327".', 'Buy airtime or data', airtimeForm));
+      case '3': return reply(f, formCard('📱 *Airtime / Data*\n\nTap *Buy airtime or data* to use the secure form, or type it here - "1k airtime" or "data for 08166938327".', 'Buy airtime or data', () => airtimeForm(kind)));
       case '4': return reply(f, formCard('💡 *Pay a bill*\n\nTap *Pay a bill* to use the secure form, or type *electricity* or *cable* to carry on here in the chat.', 'Pay a bill', billForm));
       case '5': return tip('This example leaves out exam PINs. Start a real chat to ask about them.');
       case '6': return reply(f, `🏦 *Add money to your wallet*\n\nTransfer to your dedicated Zitch account from any bank. Your wallet is credited automatically once the transfer arrives.\n\n🔢 *0123456789*\n🏛️ Wema Bank\n👤 ${ME}\n\nSend money to it whenever you're ready, then reply *1* to see your balance.`);
@@ -691,49 +757,59 @@
     const mineMsg = put(outgoing(raw));
     await wait(f, 420);
     mineMsg.read();
-    const low = raw.toLowerCase().replace(/\s+/g, ' ').trim(), n = amountIn(low), to = phoneIn(low);
-    if (/^\d{4,6}$/.test(low) && !(Number(low) >= 1 && Number(low) <= 11)) {
+    const low = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (/^\d{4,6}$/.test(low)) {
       return reply(f, '⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\nWe never ask for your PIN in this chat - please delete that message (press and hold -> Delete -> *Delete for everyone*).\n\n💡 Tip: turn on *disappearing messages* for this chat (tap our name -> Disappearing messages -> 24 hours) so anything sent here expires on its own.\n\nReply "menu" for options.');
     }
-    if (/^(cancel|stop)\b/.test(low)) { waiting = null; return reply(f, 'Okay, cancelled. Reply "menu" for options.', 600); }
+    if (/^(cancel|stop)\b/.test(low)) { waiting = picking = null; return reply(f, 'Okay, cancelled. Reply "menu" for options.', 600); }
     if (/^(thanks|thank you|thank u|ok|okay|nice|great)\b/.test(low)) return reply(f, '👍 Reply "menu" whenever you need anything.', 600);
+    const plan = picking && typedPlan(f, low);
+    if (plan) return plan;
     if (/^help\b|\b(support|customer care|human|agent)\b/.test(low)) return reply(f, SUPPORT);
-    if (/^(hi+|hello|hey+|menu|start|good (morning|afternoon|evening))\b/.test(low)) return reply(f, menuCard());
+    if (/^(hi+|hello|hey+|menu|start|good (morning|afternoon|evening))\b/.test(low)) { picking = null; return reply(f, menuCard()); }
 
+    const ask = picking && /^\d+$/.test(low) ? null : asks(f, low);
+    if (!ask) return picking ? reply(f, 'Reply with a plan number from the list, or "cancel".') : lost(f);
+    if (picking) { picking = null; await reply(f, 'Okay - leaving that. Starting the new one.', 500); }
+    if (waiting && ask.pays) { await reply(f, `Okay - leaving that ${waiting.leave}.`, 500); waiting = null; }
+    return ask.run();
+  }
+  // What a message asks for: something to run, and whether it starts a payment. Null when it isn't clear.
+  function asks(f, low) {
+    const show = item => ({ run: () => choose(f, item) }), pay = run => ({ run, pays: true });
+    const n = amountIn(low), to = phoneIn(low);
     const isSend = /\b(send|transfer|pay)\b/.test(low), isAir = /airtime|recharge/.test(low), isData = /\bdata\b/.test(low);
-    const isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low), isBill = /\bbills?\b/.test(low);
-    const item = /^(\d|10|11)$/.test(low) && low !== '0' ? low : '';
-    const starts = isAir || isData || isLight || isTv || isBill || (isSend && (n || /money$/.test(low))) || /^[234]$/.test(item);
-    if (waiting && starts) { await reply(f, `Okay - leaving that ${waiting.leave}.`, 500); waiting = null; }
+    const isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
 
-    if (item) return choose(f, item);
-    if (/balance|how much do i have/.test(low)) return choose(f, 1);
-    if (/history|transactions?|statement/.test(low)) return choose(f, 9);
-    if (/^(add money|add cash|fund|top ?up|deposit)\b/.test(low) && !isAir) return choose(f, 6);
-    if (/saved people|beneficiar|my people/.test(low)) return choose(f, 11);
-    if (/account (details|number)|my account/.test(low)) return choose(f, 7);
-    if (/verif|\btier\b|\bkyc\b|\blimits?\b/.test(low)) return choose(f, 8);
-    if (/\bscan\b|qr/.test(low)) return choose(f, 10);
-    if (/\bexam|waec|neco|jamb/.test(low)) return choose(f, 5);
+    if (/^([1-9]|10|11)$/.test(low)) return Object.assign(show(low), { pays: /^[234]$/.test(low) });
+    if (/balance|how much do i have/.test(low)) return show(1);
+    if (/history|transactions?|statement/.test(low)) return show(9);
+    if (/^(add money|add cash|fund|top ?up|deposit)\b/.test(low) && !isAir) return show(6);
+    if (/saved people|beneficiar|my people/.test(low)) return show(11);
+    if (/account (details|number)|my account/.test(low)) return show(7);
+    if (/verif|\btier\b|\bkyc\b|\blimits?\b/.test(low)) return show(8);
+    if (/\bscan\b|qr/.test(low)) return show(10);
+    if (/\bexam|waec|neco|jamb/.test(low)) return show(5);
+    if (low === 'data') return pay(() => choose(f, 3, 'data'));
     if (isData) {
       const num = to || MY_PHONE, net = netOf(num);
-      return reply(f, { text: `${NETS[net].name} · ${num}\nWhich plan?`, buttons: [{ label: 'Choose a plan', icon: 'i-list', tap: from => visitor(g => openSheet(g, planForm(num, net), from)) }] });
+      return pay(() => offerPlans(f, num, net, shortList(plansOf(net), 8), 'Which plan? For more, type a size, for example *3GB*.'));
     }
     if (isAir) {
-      if (!n) return choose(f, 3);
-      if (n < 50) return reply(f, 'Minimum airtime is ₦50.');
-      return offer(f, airtime(n, to || MY_PHONE, netOf(to || MY_PHONE)));
+      if (!n) return pay(() => choose(f, 3));
+      if (n < 50) return pay(() => reply(f, 'Minimum airtime is ₦50.'));
+      return pay(() => offer(f, airtime(n, to || MY_PHONE, netOf(to || MY_PHONE))));
     }
-    if (isLight || isTv || isBill) return choose(f, 4);
+    if (isLight || isTv) return pay(async () => { await choose(f, 4); tip('This example carries on in the form. Tap Pay a bill.'); });
+    if (/\bbills?\b/.test(low)) return pay(() => choose(f, 4));
     if (isSend || /\bto [a-z]/.test(low)) {
       const who = Object.keys(PEOPLE).find(k => PEOPLE[k].name.toLowerCase().split(' ').some(w => low.split(/[^a-z\d]+/).includes(w)) || low.includes(PEOPLE[k].acct));
-      if (!n && !who) return choose(f, 2);
-      if (!who) { tip('This example knows four people: Ada, Chinedu, Kemi and Tunde.'); return null; }
-      if (!n) return choose(f, 2);
-      if (n < 50) return reply(f, 'Minimum transfer is ₦50.');
-      return offer(f, transfer(PEOPLE[who], n));
+      if (!n) return pay(() => choose(f, 2));
+      if (!who) return pay(async () => { tip('This example knows four people: Ada, Chinedu, Kemi and Tunde.'); });
+      if (n < 50) return pay(() => reply(f, 'Minimum transfer is ₦50.'));
+      return pay(() => offer(f, transfer(PEOPLE[who], n)));
     }
-    return lost(f);
+    return null;
   }
 
   /* ---- playing by itself ---- */
