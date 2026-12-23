@@ -23,7 +23,7 @@ from common.phones import whatsapp_number
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 from common.text import mask_emails, storable
 
-from . import media
+from . import media, usernames
 from .ai import _SHORT_CODE, BARE_CODE
 from .flows import resolve_approve_token
 from .linking import LINK_CODE_TTL
@@ -140,6 +140,8 @@ def webhook(request):
     # development loop.
     messages = list(_iter_messages(event))
     statuses = list(_iter_statuses(event))
+    hidden = [msg for value in _channel_values(event) for msg in _rows(value.get("messages"))
+              if usernames.without_number(msg)]
     # A DESCRIPTOR, not the envelope. Unlike a bank callback, a WhatsApp body carries
     # the customer's message text — and the router accepts a PIN reply in chat, so the
     # raw body can contain a transaction PIN before we refuse it. Persisting that to a
@@ -152,7 +154,8 @@ def webhook(request):
                                          for m in messages],
                             "statuses": [{"id": s.get("id", ""), "status": s.get("status", "")}
                                          for s in statuses]},
-                   action=f"messages:{len(messages)} statuses:{len(statuses)}")
+                   action=f"messages:{len(messages)} statuses:{len(statuses)}"
+                          + (f" without_number:{len(hidden)}" if hidden else ""))
     # Each message is queued on its own. One that cannot be must not cost the rest
     # of the batch theirs: its error is raised once they are safe (Meta then
     # redelivers, and the ones already queued are dropped as duplicates).
@@ -164,6 +167,7 @@ def webhook(request):
             failure = failure or exc
     for status in statuses:
         _apply_status(status)
+    usernames.answer(hidden)
     if messages and not getattr(settings, "WHATSAPP_PROCESS_INLINE", False):
         # Safety net for a worker that isn't running. Off the request thread, so
         # the acknowledgement below is not delayed by it, and a no-op whenever the

@@ -238,15 +238,25 @@ def _log_if_rejected(response, msisdn: str) -> dict:
     return result
 
 
-def _send_payload(msisdn: str, payload: dict, mock_note: str) -> dict:
+def _send_payload(msisdn: str, payload: dict, mock_note: str, *, address: str = "to") -> dict:
     """POST an arbitrary message payload to the Cloud API (shared by the
-    interactive senders). MOCK mode logs and returns success."""
+    interactive senders). MOCK mode logs and returns success. ``address`` is the
+    field that says who it is for: "to" takes a number, "recipient" a user ID."""
     if not wa_live():
         return _offline_result(str(payload.get("type") or "interactive"), msisdn)
     url = f"{_cfg()['BASE_URL']}/{_cfg()['PHONE_NUMBER_ID']}/messages"
     headers = {"Authorization": f"Bearer {_cfg()['TOKEN']}", "Content-Type": "application/json"}
-    return _send_chat(url, {"messaging_product": "whatsapp", "to": msisdn, **payload},
+    return _send_chat(url, {"messaging_product": "whatsapp", address: msisdn, **payload},
                       headers, msisdn)
+
+
+def ask_for_number(user_id: str, body: str) -> dict:
+    """A message with WhatsApp's own "share my phone number" button, for a customer
+    WhatsApp names only by a user ID (see usernames.py)."""
+    return _send_payload(user_id, {
+        "recipient_type": "individual", "type": "interactive", "interactive": {
+            "type": "request_contact_info", "body": {"text": body[:1024]},
+            "action": {"name": "request_contact_info"}}}, "[ask for number]", address="recipient")
 
 
 def send_buttons(msisdn: str, body: str, buttons: list, tag: str = "") -> dict:
