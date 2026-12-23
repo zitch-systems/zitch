@@ -12,8 +12,8 @@ from utility.models import DataPlan
 CMD = "utility.management.commands.seed_wema_plans"
 
 
-def _row(code, name, amount, validity=""):
-    return {"code": str(code), "name": name, "amount": amount, "validity": validity}
+def _row(code, name, amount, validity="", description=""):
+    return {"code": str(code), "name": name, "amount": amount, "validity": validity, "description": description}
 
 
 # Packages as the bank's list really words them (deploy report, 22 Dec 2026).
@@ -57,6 +57,16 @@ class ReadPackageTests(SimpleTestCase):
              "10GB + 2GB YT Night + 200MB (YT, IG & Tiktok)", "30 days"),
             (_row(41, "11.4GB - N5000 -30Days", 5000, "30 Days"), "11.4GB", "30 days"),
             (_row(9, "Binge 1.5gb - N500 - 24hrs", 500, "24 hrs"), "1.5GB (Binge)", "1 day"),
+            (_row(181, "150GB + 2GB daily upon exhausting main bundle - N30000 - 30days", 30000, "30 Days"),
+             "150GB + 2GB a day upon exhausting main bundle", "30 days"),
+            (_row(183, "260GB + 2GB daily upon exhausting main bundle", 45000, "30DAYS",
+                  "MTN - 260GB + 2GB daily upon exhausting main bundle - NGN 45000"),
+             "260GB + 2GB a day upon exhausting main bundle", "30 days"),
+            (_row(175, "200GB + 5GB YT/MSTeams/Zoom - 37500 - 30days", 37500, "30 Days"), "200GB + 5GB YT/MSTeams/Zoom", "30 days"),
+            (_row(37, "3.4GB (Special) - 1500 - 7days", 1500, "7 Days"), "3.4GB (Special)", "7 days"),
+            (_row(38, "5.2GB- 2500 - 30days", 2500, "30 Days"), "5.2GB", "30 days"),
+            (_row(98, "500MB - N500 - 7Days", 500, "7 Days", "AIRTEL - 500MB 7 days NGN 500"), "500MB", "7 days"),
+            (_row(3, "1GB Daily - 24,000", 24000, "1 Day"), "1GB", "1 day"),
         ):
             with self.subTest(name=row["name"]):
                 plan, why = read_package(row, "MTN")
@@ -72,6 +82,13 @@ class ReadPackageTests(SimpleTestCase):
             (_row(4, "1GB or 2GB - N500 - 7days", 500, "7 Days"), "size is not clear"),
             (_row(5, "1GB - N500 - 7days", 500, "30 Days"), "its name gives another validity"),
             (_row(6, "1GB - N500 - 7days", 800, "7 Days"), "its name gives another price"),
+            (_row(147, "445MB(420MB + 25MB Night) N200 - 2days", 200, "2 Days", "GLO - 445MB (420MB + 25MB Night) NGN 100"),
+             "its description gives another price"),
+            (_row(69, "2GB + 200MB (IG) - N750 - 2days", 750, "2 Days", "2GB + 200MB (IG) - 30 days"),
+             "its description gives another validity"),
+            (_row(156, "30GB (27GB + 3GB Night) Campus BoosterNGN 5000", 5000, "30 Days"), "only for campuses or routers"),
+            (_row(182, "120GB + 5GB YT/MS Teams/Zoom (Broadband) - 24000 - 30days", 24000, "30 Days"),
+             "only for campuses or routers"),
             (_row(7, "1GB - N500", 500), "validity is not clear"),
             (_row(8, "1GB - 7days", None, "7 Days"), "no price"),
             (_row(8, "1GB - 7days", 0, "7 Days"), "no usable price"),

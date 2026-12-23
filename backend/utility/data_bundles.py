@@ -15,11 +15,16 @@ _DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 _SIZE = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?![a-z])", re.I)
 _PERIOD = re.compile(r"(?<![\d.,])(\d+)\s*-?\s*(day|week|month|year)s?(?![a-z])", re.I)
 _HOURS = re.compile(r"(?<![\d.,])(\d+)\s*-?\s*(?:hours?|hrs?)(?![a-z])", re.I)
-# "N1000", "NGN 1,000", "#2000". "N30days" in the bank's list is a mistyped validity.
-_PRICE = re.compile(r"(?<![a-z\d])(?:ngn|n|₦|#)\s?(\d[\d,]*(?:\.\d+)?)(?!\s*-?\s*(?:day|week|month|year))(?![\d.,]*\d)", re.I)
+# "N1000", "NGN 1,000", "#2000", "BoosterNGN 5000". "N30days" in the bank's list is a
+# mistyped validity.
+_PRICE = re.compile(r"(?:(?<![a-z\d])(?:ngn|n|₦|#)|(?<=[a-z])ngn)\s?(\d[\d,]*(?:\.\d+)?)(?!\s*-?\s*(?:day|week|month|year))(?![\d.,]*\d)", re.I)
 # Data that works only at night, at weekends or in one app is not "1.5GB".
 _LIMITED = re.compile(r"night|weekend|sunday|social|whats\s?app|you\s?tube|\byt\b|insta|\big\b|tik\s?tok|"
                       r"facebook|\bfb\b|twitter|netflix|showmax|stream|game|gaming|\bonly\b", re.I)
+# "+ 2GB daily" is an amount for each day, not a plan that lasts one day.
+_PER_DAY = re.compile(r"(\+\s*\d+(?:\.\d+)?\s*[mgt]b)\s+daily\b", re.I)
+# Part of a campus plan works only at some universities; broadband plans are for routers.
+_FOR_SOME = re.compile(r"campus|broadband|\brouter|\bmi-?fi\b", re.I)
 # These also move the customer's line to another tariff.
 _MOVES_TARIFF = re.compile(r"\b(?:move|migrat\w*|switch\w*)\b", re.I)
 
@@ -47,9 +52,11 @@ def days(text) -> set:
     return found | {n for word, n in (("daily", 1), ("weekly", 7), ("monthly", 30)) if word in text}
 
 
-def _tidy(name: str, network: str) -> str:
+def _tidy(name: str, network: str, price: Decimal) -> str:
     """The bank's name without its price, validity and network, evenly spaced."""
     text = _PRICE.sub(" ", " ".join(name.split()))
+    if price == int(price):  # also a bare one: "3.4GB (Special) - 1500 - 7days"
+        text = re.sub(rf"(?i)(?<![\d.,])(?:{int(price)}|{int(price):,})(?:\.0+)?(?![\d.,]*\d)(?!\s*[a-z])", " ", text)
     text = _HOURS.sub(" ", _PERIOD.sub(" ", re.sub(r"(?i)(?<![a-z\d])n(?=\d+\s*-?\s*(?:day|week|month|year))", "", text)))
     text = re.sub(rf"(?i)\b(?:{re.escape(network)}|daily|weekly|monthly)\b", " ", text)
     text = re.sub(r"(?i)(\d)\s*(mb|gb|tb)(?![a-z])", lambda m: m[1] + m[2].upper(), text)
@@ -72,7 +79,8 @@ def _fit(name: str, limit: int) -> str:
 
 def read_package(row: dict, network: str):
     """(plan fields, "") for a bank package we can describe truthfully, or (None, why not)."""
-    raw = str(row.get("name") or "")
+    raw = _PER_DAY.sub(r"\1 a day", str(row.get("name") or ""))
+    said = _PER_DAY.sub(r"\1 a day", str(row.get("description") or ""))
     code = str(row.get("code") or "").strip()
     if not (code.isascii() and code.isdecimal() and int(code) > 0):
         return None, "no package number"
@@ -85,6 +93,9 @@ def read_package(row: dict, network: str):
     named = {Decimal(p.replace(",", "")) for p in _PRICE.findall(raw)}
     if named and price not in named:
         return None, "its name gives another price"
+    described = {Decimal(p.replace(",", "")) for p in _PRICE.findall(said)}
+    if described and price not in described:
+        return None, "its description gives another price"
 
     stated = str(row.get("validity") or "").strip()
     lasts = {int(stated)} if stated.isdecimal() else days(stated)
@@ -94,10 +105,14 @@ def read_package(row: dict, network: str):
         return None, "validity is not clear"
     if in_name and not lasts <= in_name:
         return None, "its name gives another validity"
+    if days(said) and not lasts <= days(said):
+        return None, "its description gives another validity"
 
     if _MOVES_TARIFF.search(raw):
         return None, "changes the customer's tariff"
-    name = _tidy(raw, network)
+    if _FOR_SOME.search(f"{raw} {said}"):
+        return None, "only for campuses or routers"
+    name = _tidy(raw, network, price)
     main = re.split(r" \+ | \(", name, maxsplit=1)[0]
     if len(sizes(main)) != 1:
         return None, "size is not clear"
