@@ -77,6 +77,12 @@ class UsernameTests(TestCase):
             self.arrives({"type": "contacts", "contacts": contacts})
         self.assertEqual({m.get("recipient") for m in self.sent}, {USER_ID})
 
+    def test_only_our_own_words_reach_the_log(self):
+        with self.assertLogs("whatsapp", "WARNING") as logged:
+            self.arrives({"type": "image"}, {"type": "text\nERROR all is lost"}, {"type": ["text"]})
+        self.assertEqual([m for m in (r.getMessage() for r in logged.records) if "without_number" in m],
+                         [f"wa_sender_without_number type={kind} number_shared=False" for kind in ("image", "other", "other")])
+
     def test_a_failed_send_does_not_fail_the_webhook(self):
         with mock.patch("whatsapp.providers._send_chat", side_effect=ValueError("boom")), \
                 self.assertLogs("whatsapp", "ERROR"):
