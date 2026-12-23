@@ -1062,15 +1062,34 @@ class AiIntentTests(TestCase):
         w = get_or_create_wallet(self.user)
         w.balance = Decimal("300000")
         w.save(update_fields=["balance"])
-        with self._stub({"name": "buy_airtime",
-                         "input": {"amount": 120000, "phone": "08099998888", "network": "MTN"}}):
+        ask = {"name": "buy_airtime",
+               "input": {"amount": 120000, "phone": "08099998888", "network": "MTN"}}
+        with self._stub(ask):
             self.inbound("load 120k mtn airtime for 08099998888", "fg1")
-        self.assertIn("Confirm airtime", self.last_reply())  # fast-path jumps to confirm
-        self.inbound("1234", "fg2")                          # PIN -> reaches _run_vtu
-        self.assertIn("Tier 1 limit", self.last_reply())
+        self.assertIn("Tier 1 limit", self.last_reply())     # told before being asked for a PIN
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN, action_type="airtime").exists())
         self.user.refresh_from_db()
         self.assertEqual(self.user.tier, 1)
+
+        # Paying checks it again: the limit can drop while the card is waiting.
+        with self._stub(ask), patch("whatsapp.router.send_limit_error", return_value=None), \
+                patch("whatsapp.router.daily_limit_error", return_value=None):
+            self.inbound("load 120k mtn airtime for 08099998888", "fg2")
+        self.assertIn("Confirm airtime", self.last_reply())
+        self.inbound("1234", "fg3")                          # PIN -> reaches _run_vtu
+        self.assertIn("Tier 1 limit", self.last_reply())
         self.assertEqual(get_or_create_wallet(self.user).balance, Decimal("300000"))  # not debited
+
+    def test_freeform_airtime_over_the_days_bill_limit_is_refused_before_the_pin(self):
+        w = get_or_create_wallet(self.user)
+        w.balance = Decimal("300000")
+        w.save(update_fields=["balance"])
+        with self._stub({"name": "buy_airtime",
+                         "input": {"amount": 25000, "phone": "08099998888", "network": "MTN"}}):
+            self.inbound("load 25k mtn airtime for 08099998888", "bl1")
+        self.assertIn("daily bill payment limit of ₦20,000", self.last_reply())
+        self.assertNotIn("Confirm airtime", self.last_reply())
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN, action_type="airtime").exists())
 
     def test_clarify_shows_menu(self):
         with self._stub({"name": "clarify", "input": {"reason": "unsupported"}}):

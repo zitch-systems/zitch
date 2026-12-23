@@ -86,8 +86,8 @@ class ParsesWhatCustomersActuallyTypeTests(SimpleTestCase):
         self.assertEqual(router.lookup_hints("i sent 10,000naira yesterday"), {
             "days_ago": 1, "amount": 10000.0, "kind": "transfer"})
         self.assertEqual(router.lookup_hints("i sent 10,000, my phone is off")["amount"], 10000.0)
-        plans = [SimpleNamespace(name=name, price=price) for name, price in
-                 (("1GB daily", 10), ("20GB monthly", 10000), ("2.5GB weekly", 1000))]
+        plans = [SimpleNamespace(name=name, validity=validity, price=price) for name, validity, price in
+                 (("1GB", "1 day", 10), ("20GB", "30 days", 10000), ("2.5GB", "7 days", 1000))]
         for text, chosen in (("the 10,000naira one", 1), ("10,000", 1), ("1k own", 2), ("the 2.5 gb", 2),
                              ("10,000km", None)):
             with self.subTest(text=text):
@@ -99,7 +99,7 @@ class ParsesWhatCustomersActuallyTypeTests(SimpleTestCase):
         for text in ("0" * 4095 + "_", "0" * 4095 + "x", "5" + " " * 4094 + "!", "0,," * 1365, "a." * 2048,
                      "[accounts in the picture: 0123456789" + "\t" * 4000 + "(]"):
             for read in (router.lookup_hints, router.parse_amount, router.listed_accounts, _redact_chat_log,
-                         lambda text: router._pick_described(text, [SimpleNamespace(name="1GB", price=500)])):
+                         lambda text: router._pick_described(text, [SimpleNamespace(name="1GB", validity="30 days", price=500)])):
                 started = time.process_time()
                 read(text)
                 self.assertLess(time.process_time() - started, 0.25, (read, text[:40]))

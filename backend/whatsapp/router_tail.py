@@ -3323,6 +3323,10 @@ def _begin_airtime(user, msisdn: str, amount, phone, network, recipient_ref=None
         if _insufficient(user, amt):
             reply(msisdn, f"Insufficient balance ({_money(_fresh_wallet_balance(user))}).")
             return True
+        limit_msg = send_limit_error(user, amt, biller=True) or daily_limit_error(user, amt, "bill")
+        if limit_msg:   # said now, not after they have entered their PIN
+            _limit_reply(msisdn, user, limit_msg)
+            return True
         net = NETWORK_NAMES[netid]
         pa = _new_flow(user, msisdn, "airtime", "pin",
                        {"pin_attempts": 0, "net": netid, "phone": ph, "amount": str(amt.quantize(Decimal("0.01"))),
