@@ -73,6 +73,10 @@ def headers_for(path):
     return sent
 
 
+#: Every file of the site by its address. A request is looked up here; it never becomes a path.
+FILES = {"/" + file.relative_to(SITE).as_posix(): file for file in SITE.rglob("*") if file.is_file()}
+
+
 class Pages(http.server.BaseHTTPRequestHandler):
     """The parts of Cloudflare Pages this site uses: _headers, _redirects, /x for x.html and 404.html."""
     protocol_version = "HTTP/1.1"
@@ -84,13 +88,11 @@ class Pages(http.server.BaseHTTPRequestHandler):
             hit = pattern.match(path)
             if hit:
                 return self.answer(int(code), location=target.replace(":splat", hit.group(1) if hit.groups() else ""))
-        if path.endswith(".html"):
+        if path.endswith(".html") and path in FILES:
             return self.answer(308, location=(path[:-5] if path != "/index.html" else "/") + query)
-        file = SITE / path.lstrip("/") if path != "/" else SITE / "index.html"
-        if not file.is_file():
-            file = SITE / (path.lstrip("/") + ".html")
-        if SITE not in file.resolve().parents or not file.is_file():
-            return self.answer(404, (SITE / "404.html").read_bytes(), "text/html; charset=utf-8")
+        file = FILES.get("/index.html" if path == "/" else path) or FILES.get(path + ".html")
+        if not file:
+            return self.answer(404, FILES["/404.html"].read_bytes(), "text/html; charset=utf-8")
         kind = {".avif": "image/avif", ".webp": "image/webp", ".woff2": "font/woff2",
                 ".js": "text/javascript"}.get(file.suffix) or mimetypes.guess_type(file.name)[0] or "text/plain"
         return self.answer(200, file.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") else ""))
@@ -100,7 +102,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
         for name, value in headers_for(urlsplit(self.path).path).items():
             self.send_header(name, value)
         if location:
-            self.send_header("Location", location)
+            self.send_header("Location", location.replace("\r", "").replace("\n", ""))
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -257,7 +259,7 @@ def files(_):
     if left.days < 60:
         print(f"  note: landing/.well-known/security.txt runs out in {left.days} days. Give it a new date.")
 
-    inline = re.search(r"<script>(.*?)</script>", sources["prototype.html"], re.S).group(1)
+    inline = re.search(r"(?is)<script>(.*?)</script>", sources["prototype.html"]).group(1)
     mark = base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode()
     assert mark in headers_for("/prototype")["content-security-policy"], f"_headers needs 'sha256-{mark}'"
 

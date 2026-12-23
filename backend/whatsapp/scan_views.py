@@ -72,7 +72,7 @@ def scan_page(request, token: str):
     """The scanner itself. Served to the customer's browser from a WhatsApp button."""
     session = ScanSession.objects.filter(token=token).first()
     usable = session is not None and session.usable
-    page = _SHELL.format(body=_SCANNER, token=token) if usable else _SHELL.format(body=_EXPIRED, token="")
+    page = _SHELL.format(body=_SCANNER, token=session.token) if usable else _SHELL.format(body=_EXPIRED, token="")
     nonce = secrets.token_urlsafe(24)
     for tag in ("script", "style"):
         page = page.replace(f"<{tag}>", f'<{tag} nonce="{nonce}">')

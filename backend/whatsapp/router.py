@@ -3748,9 +3748,9 @@ def _kyc_test_code(user) -> str:
     phone, code = (test.get("PHONE") or "").strip(), (test.get("CODE") or "").strip()
     if not (phone and code) or (user.phone or "").strip() != phone:
         return ""
-    fingerprint = hashlib.sha256((user.phone or "").encode()).hexdigest()[:12]
-    log.warning("wa_test_otp_used phone_sha256=%s - TEST_OTP is set; "
-                "REMOVE TEST_OTP_PHONE/TEST_OTP_CODE before go-live", fingerprint)
+    # No hash of the number: with so few numbers in Nigeria, a hash of one gives it away.
+    log.warning("wa_test_otp_used user=%s - TEST_OTP is set; "
+                "REMOVE TEST_OTP_PHONE/TEST_OTP_CODE before go-live", user.pk)
     return code
 
 

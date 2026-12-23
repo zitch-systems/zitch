@@ -988,7 +988,7 @@ def approve_handoff(request, token: str):
     # only the alphabet our tokens are made of so this page cannot be used to
     # smuggle arbitrary content into an app link.
     safe = re.sub(r"[^A-Za-z0-9._-]", "", token or "")[:128]
-    app_url = f"zitch://waapprove?token={safe}"
+    app_url = html.escape(f"zitch://waapprove?token={safe}")
     links = getattr(settings, "ZITCH_LINKS", {}) or {}
     store = html.escape(links.get("APP") or "https://zitch.ng/app")
     body = f"""<!doctype html><html><head><meta charset="utf-8">
@@ -1015,7 +1015,7 @@ def approve_handoff(request, token: str):
   // Paint the fallback before asking the in-app browser to hand off. An
   // immediate custom-scheme navigation left WhatsApp's webview on a blank
   // spinner on devices that block non-user-initiated app launches.
-  window.setTimeout(function () {{ window.location.href={json.dumps(app_url)}; }}, 650);
+  window.setTimeout(function () {{ window.location.href = document.querySelector("a.btn").href; }}, 650);
 </script>
 </body></html>"""
     return _approve_page(body)

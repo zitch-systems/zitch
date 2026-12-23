@@ -27,7 +27,7 @@ class BrowserPolicyTests(TestCase):
         for unsafe in ("unsafe-inline", "'unsafe-eval'", "http:", "https:", "*"):
             self.assertNotIn(unsafe, policy)
         nonce = re.search(r"script-src 'nonce-([^']{20,})'", policy).group(1)
-        tags = re.findall(r"<(?:script|style)\b[^>]*>", body)
+        tags = re.findall(r"(?i)<(?:script|style)\b[^>]*>", body)
         self.assertTrue(tags)
         for tag in tags:
             self.assertIn(f'nonce="{nonce}"', tag)
