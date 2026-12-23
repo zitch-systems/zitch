@@ -17,6 +17,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from common.http import fail, id_field, ok, parse_json_object, resolve_token, text_field
+from common.phones import whatsapp_number
 from common.ratelimit import ratelimit
 
 from .auth import ROLES, staff_endpoint, staff_role, audit, CAN
@@ -839,8 +840,10 @@ def wa_handover(request):
     """POST {msisdn, mode: human|bot} — take over / return a WhatsApp conversation."""
     from whatsapp.models import ConversationState
 
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     mode = text_field(request.data, "mode").strip()
+    if not msisdn:
+        return fail("msisdn required")
     if mode not in ("human", "bot"):
         return fail("mode must be human or bot")
     cs = ConversationState.for_msisdn(msisdn)
@@ -1009,7 +1012,7 @@ def wa_conv_ai(request):
     """POST {msisdn, enabled} — toggle the AI layer for one conversation."""
     from whatsapp.models import ConversationState
 
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     cs = ConversationState.for_msisdn(msisdn)
@@ -1026,7 +1029,7 @@ def wa_reply(request):
     """POST {msisdn, text} — send an agent reply into a WhatsApp conversation."""
     from whatsapp.router import reply as wa_send
 
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")

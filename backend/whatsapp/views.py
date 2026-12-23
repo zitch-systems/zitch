@@ -19,6 +19,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
+from common.phones import whatsapp_number
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 from common.text import mask_emails, storable
 
@@ -722,7 +723,7 @@ from portal.roles import require_cap
 @require_cap("wa")
 def ops_handover(request):
     """POST /api/whatsapp/ops/handover/ {msisdn} — pause the bot, assign to agent."""
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -740,7 +741,7 @@ def ops_handover(request):
 @require_cap("wa")
 def ops_return_to_bot(request):
     """POST /api/whatsapp/ops/return-to-bot/ {msisdn} — re-enable the bot + AI."""
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -756,7 +757,7 @@ def ops_return_to_bot(request):
 @require_cap("wa")
 def ops_reply(request):
     """POST /api/whatsapp/ops/reply/ {msisdn, text} — agent message to the user."""
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")

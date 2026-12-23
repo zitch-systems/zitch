@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from accounts.models import AccessToken, User, user_by_unique_email
 from common.http import api, fail, id_field, ok, text_field
+from common.phones import whatsapp_number
 from common.ratelimit import ratelimit
 from loans.models import Loan
 from cards.models import VirtualCard
@@ -779,7 +780,7 @@ def inbox(request):
 @api
 @require_cap()
 def thread(request):
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     # LATEST 200, oldest-first for display. Slicing the ascending queryset (as
@@ -803,7 +804,7 @@ def thread(request):
 @api
 @require_cap("wa")
 def conv_ai(request):
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
