@@ -80,6 +80,13 @@ class ScannerPageTests(TestCase):
         # does not reliably allow a live preview.
         self.assertIn('capture="environment"', body)
 
+    def test_the_page_never_hands_its_own_address_on(self):
+        # The address IS the link. The browser sent it as Referer with the favicon
+        # request, and the access log prints that.
+        page = self.client.get(f"/scan/{new_scan_session(self.user, MSISDN).token}")
+        self.assertEqual(page["Referrer-Policy"], "no-referrer")
+        self.assertIn("no-store", page["Cache-Control"])
+
     def test_the_page_sets_its_token_before_the_scanner_reads_it(self):
         # It was set after: every frame went to /scan/undefined/frame, so a good
         # link told every customer it had expired.
@@ -168,6 +175,26 @@ class FrameDecodingTests(TestCase):
     def test_an_oversized_upload_is_refused_before_decoding(self):
         res = self._post(b"x" * (3 * 1024 * 1024 + 1))
         self.assertEqual(res.status_code, 413)
+
+    def test_one_link_has_one_picture_read_at_a_time(self):
+        # The page waits for each answer. A script need not: eight frames sent together
+        # took all eight of the service's threads.
+        calls = []
+
+        def reading(data, **limits):
+            calls.append(data)
+            if len(calls) == 1:
+                second = self._post(b"second")
+                self.assertEqual((second.status_code, second.json()), (200, {"found": False}))
+                raise RuntimeError("reader crashed")
+            return None
+
+        with patch("whatsapp.scan_views.decode_image", side_effect=reading):
+            with self.assertRaises(RuntimeError):
+                self._post(b"first")
+            self.assertEqual(calls, [b"first"])
+            self.assertEqual(self._post(b"third").json(), {"found": False})
+        self.assertEqual(calls, [b"first", b"third"])       # and the link is free again
 
     def test_get_is_refused(self):
         self.assertEqual(

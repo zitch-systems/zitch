@@ -26,6 +26,7 @@ import logging
 import secrets
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -33,6 +34,7 @@ from django.views.decorators.csrf import csrf_exempt
 from common.ratelimit import ratelimit
 from utility.qr import decode_image, parse_payment
 
+from .liveness import secure_camera_headers
 from .models import ScanSession
 
 log = logging.getLogger("whatsapp")
@@ -41,6 +43,12 @@ SCAN_TTL_MINUTES = 15
 #: A downscaled camera frame is tens of kilobytes. This bounds a hostile upload
 #: without being anywhere near a real photo.
 MAX_FRAME_BYTES = 3 * 1024 * 1024
+#: The page sends a 720 x 720 frame, or a photo of at most 1600 px. A bigger
+#: picture full of noise kept the QR reader busy for seconds.
+MAX_FRAME_PIXELS = 4_000_000
+#: A frame that finds the reader busy is dropped, not queued: the next one comes
+#: within a second, and a queue would fill the web process.
+FRAME_WAIT_SECONDS = 0.5
 
 
 def new_scan_session(user, msisdn: str) -> ScanSession:
@@ -63,11 +71,13 @@ def scan_url(session: ScanSession) -> str:
 def scan_page(request, token: str):
     """The scanner itself. Served to the customer's browser from a WhatsApp button."""
     session = ScanSession.objects.filter(token=token).first()
-    if session is None or not session.usable:
-        return HttpResponse(_SHELL.format(body=_EXPIRED, token=""),
-                            content_type="text/html; charset=utf-8", status=410)
-    return HttpResponse(_SHELL.format(body=_SCANNER, token=token),
-                        content_type="text/html; charset=utf-8")
+    usable = session is not None and session.usable
+    page = _SHELL.format(body=_SCANNER, token=session.token) if usable else _SHELL.format(body=_EXPIRED, token="")
+    nonce = secrets.token_urlsafe(24)
+    for tag in ("script", "style"):
+        page = page.replace(f"<{tag}>", f'<{tag} nonce="{nonce}">')
+    return secure_camera_headers(
+        HttpResponse(page, content_type="text/html; charset=utf-8", status=200 if usable else 410), nonce)
 
 
 @csrf_exempt
@@ -96,7 +106,15 @@ def scan_frame(request, token: str):
     if len(data) > MAX_FRAME_BYTES:
         return JsonResponse({"found": False, "error": "too_large"}, status=413)
 
-    decoded = decode_image(data)
+    # One picture at a time per link. The page waits for each answer; a script sending
+    # eight together held every thread the service has.
+    reading = f"wa:scan-reading:{session.pk}"
+    if not cache.add(reading, 1, 30):
+        return JsonResponse({"found": False})
+    try:
+        decoded = decode_image(data, max_pixels=MAX_FRAME_PIXELS, wait=FRAME_WAIT_SECONDS)
+    finally:
+        cache.delete(reading)
     if not decoded:
         return JsonResponse({"found": False})
     intent = parse_payment(decoded)

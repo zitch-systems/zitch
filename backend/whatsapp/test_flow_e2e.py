@@ -274,7 +274,7 @@ class PaymentFlowE2ETests(FlowContractMixin, TestCase):
         wallet.balance = Decimal("12.25")
         wallet.save(update_fields=["balance"])
         pa = self._armed("airtime", {"amount": "120", "net": "1",
-                                     "phone": "09037980992", "pin_attempts": 0,
+                                     "phone": "09030000123", "pin_attempts": 0,
                                      "flow_screen": flows.PIN_SCREEN})
         resp = self._init(pa)
 

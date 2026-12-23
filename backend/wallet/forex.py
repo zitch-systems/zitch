@@ -7,7 +7,7 @@ Wallet; other currencies in CurrencyWallet. Conversion is atomic and the quote
 is time-boxed, so a stale rate is never settled.
 """
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from common.http import (FX_NGN_VALUE_KEY, daily_limit_error, send_limit_error, unverified_error,
                          velocity_exceeded)
@@ -132,6 +132,7 @@ def create_fx_quote(user, frm: str, to: str, sell_amount) -> FxQuote:
         raise FxError("Enter a valid amount.")
     if currency_balance(user, frm) < sell:
         raise FxError(f"Insufficient {frm} balance.")
+    sell = sell.quantize(Decimal("0.01"), rounding=ROUND_DOWN)   # what is debited is what is priced
 
     _assert_conversion_allowed(user, frm, sell)
 
@@ -140,12 +141,13 @@ def create_fx_quote(user, frm: str, to: str, sell_amount) -> FxQuote:
         raise FxError(q.get("message", "Couldn't get a rate right now. Try again shortly."))
     # Our spread over the provider's mid-rate (we credit the user the lower amount).
     rate = Decimal(str(q["rate"])) * (Decimal("1") - _fx_margin() / Decimal("10000"))
-    receive = (sell * rate).quantize(Decimal("0.01"))
+    # Rounded down: half a cent rounded up was worth twice what it cost.
+    receive = (sell * rate).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
     if receive <= 0:
         raise FxError("Amount too small to convert.")
     return FxQuote.objects.create(
         user=user, quote_ref=q["quote_ref"], from_currency=frm, to_currency=to,
-        sell_amount=sell.quantize(Decimal("0.01")), receive_amount=receive, rate=rate,
+        sell_amount=sell, receive_amount=receive, rate=rate,
         expires_at=timezone.now() + timedelta(seconds=int(q.get("ttl_seconds", 90))),
     )
 

@@ -33,7 +33,6 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.core.exceptions import RequestDataTooBig, SuspiciousOperation
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
@@ -44,7 +43,7 @@ from django.utils.crypto import salted_hmac
 from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
-from common.ratelimit import opaque_cache_identifier, ratelimit
+from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 
 from .liveness import camera_csp, liveness_context, secure_camera_headers
 from .models import PendingAction, WhatsAppLink
@@ -1052,12 +1051,7 @@ def _link_over_limit(pa) -> bool:
     if not getattr(settings, "RATELIMIT_ENABLE", True):
         return False
     key = "rl:wa_signup_link:" + opaque_cache_identifier("wa_signup_link", str(pa.pk))
-    cache.add(key, 0, LINK_WINDOW)
-    try:
-        return cache.incr(key) > LINK_REQUESTS
-    except ValueError:
-        cache.set(key, 1, LINK_WINDOW)
-        return False
+    return count_in_window(key, LINK_WINDOW) > LINK_REQUESTS
 
 
 def _first_name(user) -> str:

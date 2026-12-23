@@ -405,6 +405,18 @@ class CodesTheRailCarriesTests(TestCase):
         self.assertEqual(Bank.objects.get(code="jl").bank_code, "090003")
         self.assertEqual(code, 0)
 
+    def test_a_three_digit_code_is_not_another_banks_nip_code(self):
+        # 011 is First Bank's sort code and 000011 is Unity's NIP code: two
+        # numberings, not one number. A list without First Bank on it (a rail
+        # outage) must not send First Bank's transfers to Unity.
+        self._bank("firstbank", "First Bank", "011", popular=True)
+        self._bank("citi", "Citibank Nigeria", "023")
+        out, _ = _run([{"bank_name": "UNITY BANK", "bank_code": "000011"},
+                       {"bank_name": "PROVIDUS BANK", "bank_code": "000023"}], "--apply")
+        self.assertEqual(Bank.objects.get(code="firstbank").bank_code, "011")
+        self.assertEqual(Bank.objects.get(code="citi").bank_code, "023")
+        self.assertEqual(out.count("  MISS  "), 2)
+
     def test_retire_needs_apply_and_never_takes_a_popular_bank(self):
         self._bank("heritage", "Heritage", "030")
         self._bank("gtb", "GTBank", "058", popular=True)

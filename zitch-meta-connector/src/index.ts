@@ -4,8 +4,8 @@
  *   GET  /rest/*      — a plain REST mirror of the same tools (for a future GPT Action)
  *   GET  /healthz     — unauthenticated liveness probe (no config/secrets in the response)
  *
- * Every request to /mcp and /rest/* passes through, in order: JSON body
- * limits -> per-IP rate limiting (pre-auth) -> API key auth -> per-key rate
+ * Every request to /mcp and /rest/* passes through, in order: per-IP rate
+ * limiting (pre-auth) -> JSON body limits -> API key auth -> per-key rate
  * limiting (post-auth) -> audit-logged tool execution. The IP-keyed stage
  * runs BEFORE auth specifically so a flood of wrong/missing-key requests
  * gets throttled too, not just successfully authenticated traffic — see the
@@ -59,10 +59,6 @@ app.use((_req, res, next) => {
   );
   next();
 });
-// Bounded but large enough for update_whatsapp_flow_json: the Flow carries its
-// logo inline and its JSON-RPC envelope is currently >256 KB. Keep this limit
-// paired with MAX_FLOW_JSON_CHARS and its regression test in httpLimits.ts.
-app.use(express.json({ limit: JSON_BODY_LIMIT_BYTES }));
 
 app.get('/healthz', (_req, res) => {
   res.status(200).json({
@@ -84,6 +80,14 @@ startRateLimiterSweep(limiter);
 const ipLimiter = new RateLimiter(config.rateLimitWindowMs, config.ipRateLimitMaxRequests);
 startRateLimiterSweep(ipLimiter);
 
+// Counted before the body is read: reading a megabyte of JSON costs far more than
+// refusing the request, and nobody needs a key to send one.
+app.use(ipRateLimitMiddleware(ipLimiter));
+// Bounded but large enough for update_whatsapp_flow_json: the Flow carries its
+// logo inline and its JSON-RPC envelope is currently >256 KB. Keep this limit
+// paired with MAX_FLOW_JSON_CHARS and its regression test in httpLimits.ts.
+app.use(express.json({ limit: JSON_BODY_LIMIT_BYTES }));
+
 // The OAuth endpoints sit BEFORE the authentication middleware, because
 // authenticating is what they are for — a client with no token has to be able
 // to reach /oauth/authorize and /oauth/token to get one, and an MCP client
@@ -91,10 +95,9 @@ startRateLimiterSweep(ipLimiter);
 // metadata to discover them. They are still behind the per-IP rate limiter:
 // unauthenticated by design is not the same as unmetered, and /oauth/authorize
 // takes a passphrase, so it is exactly the endpoint worth throttling.
-app.use(ipRateLimitMiddleware(ipLimiter), buildOAuthRouter(config));
+app.use(buildOAuthRouter(config));
 
 const authenticated = [
-  ipRateLimitMiddleware(ipLimiter),
   requireApiKey(config),
   rateLimitMiddleware(config, limiter),
 ];

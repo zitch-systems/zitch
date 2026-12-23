@@ -1,21 +1,34 @@
-"""The public web surfaces: marketing landing, interactive prototype, and the
-operator portal SPA. All three are the design-handoff references served from
-templates/static (no build step) — the portal swaps the handoff's mock data
-layer for the live /api/ops/ endpoints."""
-from django.shortcuts import render
+"""The operator portal, and the addresses that used to show a copy of the public site.
+
+The public site is zitch.ng (landing/, on Cloudflare Pages). This host kept two old
+copies of it and two app demos that ran React and Babel from unpkg.com, on the
+origin where the operator console stores its login token. They redirect now.
+"""
+from django.conf import settings
+from django.shortcuts import redirect, render
 from django.views.decorators.http import require_safe
+
+
+def _public_site() -> str:
+    return (settings.ZITCH_LINKS.get("WEBSITE") or "https://zitch.ng").rstrip("/")
 
 
 # GET and HEAD: uptime monitors (and curl -I) check a page with HEAD, and a 405
 # there reads as "down" though the page is fine.
 @require_safe
 def landing(request):
-    return render(request, "portal/landing.html")
+    return redirect(_public_site())
 
 
 @require_safe
 def prototype(request):
-    return render(request, "portal/prototype.html")
+    return redirect(_public_site() + "/prototype")
+
+
+@require_safe
+def security_txt(request):
+    """Where to report a security problem (RFC 9116). One file, on the public site."""
+    return redirect(_public_site() + "/.well-known/security.txt")
 
 
 # The operator portal ships two data layers: the live one over /api/ops/, and the

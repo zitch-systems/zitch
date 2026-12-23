@@ -26,17 +26,12 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from transfers.models import Bank
-from transfers.services import bank_name_keys
+from transfers.services import bank_name_keys, nip_code
 from utility import wema
 
 NAME_MAX = Bank._meta.get_field("name").max_length
 CODE_MAX = Bank._meta.get_field("bank_code").max_length
 SLUG_MAX = Bank._meta.get_field("code").max_length
-
-
-def nip_code(code):
-    """The six-digit NIP code a rail code stands for: "90832" is "090832"."""
-    return code.zfill(6) if len(code) == 5 else code
 
 
 class Command(BaseCommand):

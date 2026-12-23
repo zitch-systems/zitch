@@ -57,6 +57,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from common.http import mask_pii
 from common.ratelimit import rightmost_public_ip
+from common.text import storable
 from utility import wema as wema_provider
 from utility.alerts import alert
 
@@ -307,7 +308,7 @@ def wema_callback(kind: str, token_required: bool = True):
                     record_webhook(source, outcome=WebhookEvent.BAD_BODY, verified=True,
                                    http_status=413, remote_ip=ip, action="body_too_large")
                     return JsonResponse({"message": "Payload too large"}, status=413)
-                body = json.loads(raw_body)
+                body = storable(json.loads(raw_body))
                 if not isinstance(body, dict):
                     body = {}
                 parsed = True

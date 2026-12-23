@@ -13,6 +13,8 @@ import re
 
 from django.conf import settings
 
+from common.text import mask_emails
+
 log = logging.getLogger("whatsapp")
 
 SUPPORTED_LANGUAGES = (
@@ -504,7 +506,6 @@ def llm_available() -> bool:
 # account number, and a contiguous-run-only pattern misses both — which meant
 # the identifier reached the provider and the support log in clear.
 _LONG_IDENTIFIER = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
-_EMAIL = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 # A payment card typed the way people type them: 13-19 digits in groups joined
 # by spaces or dashes. Confirmed by Luhn before removal, so an 11-digit meter
 # number or a 10-digit NUBAN is never mistaken for one.
@@ -513,7 +514,14 @@ _CARD_SHAPE = re.compile(r"(?<!\d)\d{4}(?:[ -]?\d{2,6}){2,4}(?!\d)")
 # "my pin is 1234" vs "send 1234". Amounts and PINs share a shape; the words
 # around them are the discriminator.
 _SECRET_CONTEXT = re.compile(r"(?i)\b(pin|otp|password|passcode|passwd|cvv|cvc|secret)\b")
-_SHORT_CODE = re.compile(r"(?<!\d)\d{3,6}(?!\d)")
+# One code, however it is typed or said: "246810", "246 810", "24 68 10", "2-4-6-8", and
+# "2, 4, 6, 8" from a voice note. A comma before more than one digit is an amount: "4,500".
+_CODE_DIGITS = r"\d(?:(?:[ -]|, ?(?=\d(?!\d)))?\d)"
+_SHORT_CODE = re.compile(rf"(?<![\d_]){_CODE_DIGITS}{{2,5}}(?!\d)")      # "_": num_ref_1 is a token
+#: A message that is nothing but a PIN or code, give or take punctuation. The support log,
+#: the model and the chat's own "that looks like a PIN" all read this one rule: "246 810"
+#: was a PIN to the log and a sentence for the model to everything else.
+BARE_CODE = re.compile(rf"[\s*_~`'\".,!?()-]*{_CODE_DIGITS}{{3,5}}[\s*_~`'\".,!?()-]*")
 
 TOKEN_PREFIX = "num_ref_"
 _TOKEN = re.compile(rf"{TOKEN_PREFIX}\d+")
@@ -544,8 +552,8 @@ class _Run:
 def _split_run(groups: list) -> tuple:
     """(before, identifier, after) group lists for a run of short digit groups.
 
-    "0803 721 7665 200" is a phone number typed in groups AND an amount, and
-    joining every group made "08037217665200": the amount vanished and the model
+    "0803 000 0123 200" is a phone number typed in groups AND an amount, and
+    joining every group made "08030000123200": the amount vanished and the model
     asked how much, for a number that does not exist (16 Nov 2026). The groups
     that make a phone (11, starting 0) or an account (10) are the identifier;
     groups left over are the amount. Tried from both ends, phone shape first.
@@ -588,7 +596,7 @@ def _tokenize_run(run: str, tokenize) -> str:
         return " ".join(tokenize(_Run(g)) if len(g) >= 7 else g for g in groups)
     total = sum(len(g) for g in groups)
     if total <= 11:
-        return tokenize(_Run(run))            # "0803 721 7665": one number
+        return tokenize(_Run(run))            # "0803 000 0123": one number
     before, ident, after = _split_run(groups)
     if not before and not after:
         return tokenize(_Run(run))            # a long number typed in groups (a meter)
@@ -613,13 +621,15 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
     Returns (masked_text, mapping) where mapping is token -> raw string.
     """
     safe = str(text or "")
+    if BARE_CODE.fullmatch(safe):
+        return "[code removed]", {}
 
     def _card(m):
         digits = re.sub(r"\D", "", m.group(0))
         return "[card removed]" if 13 <= len(digits) <= 19 and _luhn_ok(digits) else m.group(0)
 
     safe = _CARD_SHAPE.sub(_card, safe)
-    safe = _EMAIL.sub("[email removed]", safe)
+    safe = mask_emails(safe, lambda *_: "[email removed]")
 
     mapping: dict = {}
 

@@ -503,6 +503,32 @@ class AdminApiTests(TestCase):
         self.assertEqual(res.status_code, 400)
 
 
+class BootstrapReadsOnlyWhatItShowsTests(TestCase):
+    def test_no_table_is_read_from_end_to_end(self):
+        """It loaded every customer, wallet and WhatsApp link to name a few
+        hundred rows: 116 MB for one call at 40,000 customers, by any operator."""
+        import re
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        customer = User.objects.create_user(username="08088880091", phone="08088880091",
+                                            first_name="Ada", last_name="Eze")
+        WhatsAppLink.objects.create(user=customer, wa_msisdn="2348088880091", status=WhatsAppLink.ACTIVE)
+        ConversationState.objects.create(msisdn="2348088880091")
+        viewer = User.objects.create_user(username="viewer", password="x" * 16, is_staff=True)
+        token = AccessToken.issue(viewer, scope=AccessToken.ADMIN).key
+        with CaptureQueriesContext(connection) as captured:
+            res = self.client.get("/api/admin/bootstrap", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(res.status_code, 200)
+        whole = {re.search(r'FROM "(\w+)"', q["sql"]).group(1) for q in captured
+                 if q["sql"].startswith("SELECT") and " WHERE " not in q["sql"] and " LIMIT " not in q["sql"]
+                 and not re.match(r"SELECT \(*(CAST\()?(COUNT|SUM)\(", q["sql"])}
+        self.assertEqual(whole, set())
+        # The rows still carry the customer's name.
+        self.assertEqual([c["user"] for c in res.json()["convos"]], ["Ada Eze"])
+
+
 class AdminApiFeatureTests(TestCase):
     """The deeper-read + manual-credit endpoints: customer 360, server-side
     search, broadcast delivery detail, webhook/recon history, wallet credit."""
@@ -819,6 +845,39 @@ class SeedOpsCommandTests(TestCase):
         user = User.objects.get(username="zoe")
         self.assertTrue(user.check_password("First#pass1"))
         self.assertFalse(user.check_password("Stale#bootstrap2"))
+
+    def test_a_deploy_does_not_undo_what_an_owner_changed(self):
+        """Every deploy runs this for the bootstrap operator. It switched the
+        account back on and made it a super admin again, with its old password."""
+        from django.core.management import call_command
+
+        def deploy(**flags):
+            call_command("seed_ops", username="zoe", role="super_admin", password="First#pass1", **flags)
+            return User.objects.get(username="zoe")
+
+        zoe = deploy(preserve_existing_password=True)          # the first one creates it
+        self.assertTrue(zoe.is_active and zoe.is_staff and zoe.is_superuser)
+        User.objects.filter(pk=zoe.pk).update(is_active=False, is_superuser=False)
+        zoe = deploy(preserve_existing_password=True)
+        self.assertEqual((zoe.is_active, zoe.is_superuser), (False, False))
+        zoe = deploy()                                         # DJANGO_SUPERUSER_RESET_PASSWORD=true
+        self.assertEqual((zoe.is_active, zoe.is_superuser), (True, True))
+
+    def test_a_first_deploy_that_dies_halfway_is_finished_by_the_next(self):
+        """An operator that exists is left as it is, so one created without its
+        role or password would have stayed that way."""
+        from unittest.mock import patch
+
+        from django.core.management import call_command
+
+        first = dict(username="zoe", role="super_admin", password="First#pass1",
+                     preserve_existing_password=True)
+        with patch.object(User, "set_password", side_effect=OSError("the database went away")):
+            with self.assertRaises(OSError):
+                call_command("seed_ops", **first)
+        call_command("seed_ops", **first)
+        zoe = User.objects.get(username="zoe")
+        self.assertTrue(zoe.is_staff and zoe.is_superuser and zoe.check_password("First#pass1"))
 
     def test_operator_gets_no_fabricated_phone(self):
         """The operator's phone must stay NULL. It used to be derived from

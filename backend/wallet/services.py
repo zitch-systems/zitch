@@ -94,6 +94,8 @@ def existing_for_key(user, key: str) -> Transaction | None:
         prior = Transaction.objects.filter(user=user, idempotency_key=previous).first()
     if prior is not None:
         prior._requested_idempotency_fingerprint = getattr(key, "fingerprint", "")
+        if hasattr(key, "seen"):
+            key.seen = True
     return prior
 
 
@@ -363,6 +365,12 @@ def debit(user, amount, service: str, meta: dict | None = None, reference: str |
     """
     amount = Decimal(str(amount))
     wallet = Wallet.objects.select_for_update().get(user=user)
+    if existing_for_key(user, idempotency_key) is not None:
+        # A retry that overlapped its first request. The first is already off the
+        # balance and in today's total, so the checks below would refuse a payment
+        # that went through. Answered here, it also never waits on the first row
+        # while holding this lock.
+        raise DuplicateTransaction(idempotency_key)
     bill_source = None
     if enforce_limits:
         if is_biller_service(service):
@@ -1825,6 +1833,12 @@ def wema_provisioned_wallets():
             .exclude(bank_name__icontains=DEMO_ACCOUNT_MARKER))
 
 
+def _reversal_lookback_start():
+    """How far back a returned credit is matched to a payout without an exact index."""
+    days = int(getattr(settings, "WEMA_REVERSAL_LOOKBACK_DAYS", 30) or 30)
+    return timezone.now() - timedelta(days=days)
+
+
 def self_payout_references(user) -> list[str]:
     """Recent references of this user's outbound bank-transfer payouts.
 
@@ -1841,11 +1855,9 @@ def self_payout_references(user) -> list[str]:
     a bounded, indexed exact lookup for reference-shaped values in a row when the
     recent set misses, so a late reversal remains safe without loading all payout
     references for every account."""
-    days = int(getattr(settings, "WEMA_REVERSAL_LOOKBACK_DAYS", 30) or 30)
-    since = timezone.now() - timedelta(days=days)
     payouts = (Transaction.objects
                .filter(BANK_PAYOUT_META_FILTER, user=user,
-                       direction=Transaction.OUT, created__gte=since)
+                       direction=Transaction.OUT, created__gte=_reversal_lookback_start())
                .only("reference", "meta"))
     return [txn.reference for txn in payouts
             if txn.reference and is_bank_payout(txn)]
@@ -1978,7 +1990,31 @@ def _historical_reversal_reference(user, tx: dict) -> str | None:
     for payout in payouts:
         if payout.reference and is_bank_payout(payout):
             return payout.reference
-    return None
+    # The bank also gives each transfer a reference of its own. It is kept on the
+    # payout, and the bank has indexed some transfers under it alone (see
+    # wema.confirm_transfer_status). A return naming only that one was credited as
+    # a new deposit while the failed transfer was refunded as well. Labels glued to
+    # it ("REV-<reference>") are split off. No index covers this key, so the search
+    # keeps to the reversal lookback.
+    parts = {part for name in candidates for part in re.split(r"[-_]", name) if len(part) >= 10}
+    payout = (Transaction.objects
+              .filter(user=user, direction=Transaction.OUT, created__gte=_reversal_lookback_start(),
+                      meta__wema_transfer__platform_reference__in=[*candidates, *parts])
+              .only("reference").first())
+    return payout.reference if payout is not None else None
+
+
+def _is_returned_transfer_fee(user, payout_reference: str, amount: Decimal) -> bool:
+    """Whether a credit naming this transfer is its fee coming back, not its money.
+
+    The bank takes the NIP fee and the stamp duty as postings of their own, so it
+    can return them that way. ``meta.transfer_fee`` holds the two together.
+    """
+    payout = (Transaction.objects
+              .filter(user=user, direction=Transaction.OUT, reference=payout_reference)
+              .only("amount", "meta").first())
+    fee = _reversal_amount((payout.meta or {}).get("transfer_fee")) if payout else None
+    return fee is not None and amount <= fee and amount != payout.amount
 
 
 def _own_bank_debit_purchase_reference(user, tx: dict) -> str | None:
@@ -2020,7 +2056,7 @@ PURCHASE_RETURN_META_KEY = "wema_purchase_return"
 
 
 def _purchase_debited_bank_account(row, *, account: str, funded: dict) -> bool:
-    """Whether ``row`` is a bill/VAS purchase the bank took from ``account``.
+    """Whether ``row`` is a transfer or bill/VAS purchase the bank took from ``account``.
 
     Evidence that the money actually left the customer's account at the bank is
     required: the bank asked us to authorize the debit (``_authorize_payout``
@@ -2031,10 +2067,11 @@ def _purchase_debited_bank_account(row, *, account: str, funded: dict) -> bool:
     meta = row.meta if isinstance(row.meta, dict) else {}
     if meta.get(INTERNAL_EVIDENCE_META_KEY) or meta.get("internal_movement"):
         return False
-    if is_bank_payout(row) or meta.get("vas_rail") == "vtpass":
+    if meta.get("vas_rail") == "vtpass" or not meta.get("wema_auth"):
         return False
-    if not meta.get("wema_auth"):
-        return False
+    if is_bank_payout(row):
+        # Its money may already have come back quoting it (_apply_matched_reversal).
+        return not ReversalEvidence.objects.filter(payout=row, amount=row.amount).exists()
     if row.pk in funded:
         source = str(funded[row.pk] or "")
         return not source or not account or source == account
@@ -2074,14 +2111,14 @@ def _claim_referenced_purchase_return(user, purchase_reference: str, *,
 
 def _hold_unreferenced_purchase_return(wallet, *, inbound_reference: str,
                                        amount: Decimal):
-    """Hold a credit that is most likely the bank returning a failed bill/VAS debit.
+    """Hold a credit that is most likely the bank returning a failed debit.
 
-    The bank does not always quote the purchase reference when it returns a
-    failed bill or airtime/data debit, and its narration need not say "reversal".
-    The ledger refunds the purchase itself (``settle_or_refund``), so crediting
-    that row as funding paid the same money twice. A credit is held here when its
-    amount equals a bill/VAS purchase this customer's account paid at the bank
-    (the bank asked to authorize it) within ``WEMA_PURCHASE_RETURN_LOOKBACK_DAYS``,
+    The bank does not always quote the reference when it returns a failed
+    transfer, bill or airtime/data debit, and its narration need not say
+    "reversal". The ledger refunds the debit itself (``settle_or_refund``), so
+    crediting that row as funding paid the same money twice. A credit is held when
+    its amount equals a transfer or purchase this customer's account paid at the
+    bank (the bank asked to authorize it) within ``WEMA_PURCHASE_RETURN_LOOKBACK_DAYS``,
     that is refunded on the ledger (or still pending: the bank can return the
     money before our requery refunds it) and has not already had a return held.
     The purchase is marked, so it holds one credit at most; a deposit of any
@@ -2097,7 +2134,6 @@ def _hold_unreferenced_purchase_return(wallet, *, inbound_reference: str,
         .filter(user=wallet.user, direction=Transaction.OUT, currency="NGN",
                 amount=amount, created__gte=since,
                 transaction_status__in=(Transaction.FAILED, Transaction.PENDING))
-        .exclude(BANK_PAYOUT_META_FILTER)
         .order_by("created", "pk")
         .only("pk", "reference", "meta", "service")[:20])
     if not candidates:
@@ -3165,6 +3201,26 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
     refs = self_payout_references(wallet.user) if self_refs is None else self_refs
     matched = (_reversal_reference(tx, refs)
                or _historical_reversal_reference(wallet.user, tx))
+    if matched and _is_returned_transfer_fee(wallet.user, matched, norm["amount_naira"]):
+        # Claimed for an operator, but not against the transfer: a hold there would
+        # keep the customer's own refund back until two operators cleared it. A
+        # refunded transfer gives its fee back too, so nothing more is due then.
+        case, changed = _record_unmatched_reversal(
+            wallet,
+            inbound_reference=norm["reference"],
+            received_amount=norm["amount_naira"],
+            purchase_reference=matched,
+        )
+        if changed:
+            from utility.alerts import alert
+
+            alert("wema_credit_transfer_fee_return_held: the bank gave back a transfer's fee; "
+                  "dismiss it if the transfer was refunded (its fee went back with it), "
+                  "credit it if the transfer was delivered", level="error",
+                  reference=norm["reference"], payout=matched,
+                  account=_masked_account(wallet.account_number),
+                  amount=str(norm["amount_naira"]), evidence_id=case.pk)
+        return None
     if matched:
         # Matching on the reference alone says "this row RELATES to that payout".
         # It does not say the payout came back whole, and reverse_transfer refunds
@@ -3266,16 +3322,16 @@ def apply_wema_credit(wallet, tx: dict, self_refs: list[str] | None = None) -> T
     held = _hold_unreferenced_purchase_return(
         wallet, inbound_reference=norm["reference"], amount=norm["amount_naira"])
     if held:
-        # The bank returning a failed bill/VAS debit without quoting it. Both the
-        # notification callback and the statement sweep arrive here, so neither
-        # can pay the purchase's ledger refund a second time.
+        # The bank returning a failed transfer or bill/VAS debit without quoting it.
+        # Both the notification callback and the statement sweep arrive here, so
+        # neither can pay the ledger's own refund a second time.
         purchase, case, changed = held
         if changed:
             from utility.alerts import alert
 
             alert("wema_credit_purchase_return_held: a credit matching the amount of this "
-                  "customer's failed bill or VAS purchase was held, not credited; the "
-                  "purchase refunds itself once - reconcile by provenance and credit it "
+                  "customer's failed transfer, bill or VAS purchase was held, not credited; "
+                  "that refunds itself once - reconcile by provenance and credit it "
                   "if it is a genuine deposit", level="error",
                   reference=norm["reference"], purchase=purchase, basis="amount",
                   account=_masked_account(wallet.account_number),

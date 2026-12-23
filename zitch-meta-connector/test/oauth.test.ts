@@ -456,6 +456,39 @@ describe('OAuth 2.1 authorization-code + PKCE flow over HTTP', () => {
     expect(res.headers.get('location')).toBeNull();
   });
 
+  it('stops checking passphrases after ten wrong ones from one caller', async () => {
+    const app = express();
+    let caller = '203.0.113.7';
+    Object.defineProperty(app.request, 'ip', { get: () => caller });
+    app.use(buildOAuthRouter(config));
+    const own = app.listen(0);
+    try {
+      const at = `http://127.0.0.1:${(own.address() as AddressInfo).port}/oauth/authorize`;
+      const request = sign({ typ: 'authz', cid: 'c', ru: REDIRECT, cc: 'x', sc: 'mcp:read' }, KEY);
+      const attempt = async (password: string) =>
+        (await fetch(at, { method: 'POST', body: new URLSearchParams({ request, password }) })).status;
+
+      expect(await attempt(PASSWORD)).toBe(200); // a right one costs nothing
+      for (let i = 0; i < 10; i += 1) expect(await attempt(`guess-${i}`)).toBe(401);
+      expect(await attempt('guess-10')).toBe(429);
+      expect(await attempt(PASSWORD)).toBe(429);
+      caller = '203.0.113.8';
+      expect(await attempt(PASSWORD)).toBe(200);
+    } finally {
+      own.close();
+    }
+  });
+
+  it('answers a damaged Authorization header as a failed sign-in', async () => {
+    const res = await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: { authorization: `Basic ${Buffer.from('%zz:secret').toString('base64')}` },
+      body: new URLSearchParams({ grant_type: 'refresh_token' }),
+    });
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { error: string }).error).toBe('invalid_client');
+  });
+
   it('refuses code_challenge_method=plain', async () => {
     const client = await register();
     const url = new URL(`${base}/oauth/authorize`);

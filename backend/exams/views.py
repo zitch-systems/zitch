@@ -5,7 +5,7 @@ call the aggregator -> settle the ledger (refund on failure).
 """
 from common.http import (
     api, check_confirmed_price, check_daily_limit, check_send_limits, fail, idempotent_replay, ok,
-    provider_purchase_response, require_user, spend_key, verify_transaction_pin,
+    provider_purchase_response, require_user, spend_key, verify_transaction_pin, whole_number,
 )
 from common.phones import normalize_nigerian_mobile
 from common.ratelimit import ratelimit
@@ -99,10 +99,8 @@ def buy_exam(request):
 
     # A quantity the server quietly rewrites is still charged: "50" bought ten
     # and "abc" bought one. Refuse anything that is not a whole number 1 to 10.
-    quantity = data.get("quantity", 1)
-    if isinstance(quantity, str) and quantity.strip().isdigit():
-        quantity = int(quantity.strip())
-    if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= 10:
+    quantity = whole_number(data.get("quantity", 1))
+    if quantity is None or not 1 <= quantity <= 10:
         return fail("Choose a quantity from 1 to 10", code="quantity_not_allowed")
     if quantity > _max_quantity(product):
         return fail(f"{product.name} PINs are bought one per candidate", code="quantity_not_allowed")

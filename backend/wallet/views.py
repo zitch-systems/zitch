@@ -18,9 +18,9 @@ from django.views.decorators.csrf import csrf_exempt
 from accounts.models import IdentityProof, hash_identifier, record_identity_proof
 from common.http import (
     MIN_TRANSFER, api, check_daily_limit, check_send_limits, fail, idempotent_replay,
-    mask_pii, ok, parse_amount, require_user, spend_key, verify_transaction_pin,
+    mask_pii, ok, parse_amount, require_user, spend_key, text_field, verify_transaction_pin,
 )
-from common.ratelimit import ratelimit
+from common.ratelimit import count_in_window, ratelimit
 from utility.providers import (funding_initialize, funding_verify,
                                payment_provider, partnership_new_business_allowed)
 from utility import wema as wema_provider
@@ -229,8 +229,8 @@ def wallet_account_create(request):
         return ok(success=False, pending=True, otp_required=False,
                   account_setup_state="processing",
                   message="Your bank accepted the code. Your identity check is still processing.")
-    bvn = "".join(ch for ch in (request.data.get("bvn") or "") if ch.isdigit())
-    nin = "".join(ch for ch in (request.data.get("nin") or "") if ch.isdigit())
+    bvn = "".join(ch for ch in text_field(request.data, "bvn") if ch.isdigit())
+    nin = "".join(ch for ch in text_field(request.data, "nin") if ch.isdigit())
 
     # Retain verified identity and existing bank recovery holds. An independently verified
     # customer may explicitly start their first Wema ownership/issuance challenge.
@@ -732,16 +732,8 @@ def _bank_otp_rejections(attempt) -> int:
     The key carries the attempt's expiry so a restart that the bank answers with
     the same tracking id (update_or_create keeps the row) starts a fresh count.
     """
-    from django.core.cache import cache
-
     key = f"wema-otp-reject:{attempt.pk}:{int(attempt.expires_at.timestamp())}"
-    ttl = int(WEMA_ATTEMPT_TTL.total_seconds()) + 3600
-    cache.add(key, 0, ttl)
-    try:
-        return cache.incr(key)
-    except ValueError:  # evicted between add and incr
-        cache.set(key, 1, ttl)
-        return 1
+    return count_in_window(key, int(WEMA_ATTEMPT_TTL.total_seconds()) + 3600)
 
 
 def complete_wema_provisioning(user, otp: str, tracking_id: str,
@@ -2046,7 +2038,7 @@ def statement_request(request):
     # address (an accountant, a landlord's agent), so an explicit `email` wins —
     # but it is only ever a destination, never a change to the account.
     email = str(request.data.get("email") or user.email or "").strip()
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", email):
+    if len(email) > 254 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", email):
         return fail("Add a valid email address to send the statement to", status=400)
 
     # Inclusive of the end DAY, not the end instant: "to 14 Aug" that silently
@@ -2197,8 +2189,8 @@ def resolve_recipient(request):
 
 
 @api
-@ratelimit("transfer_send", limit=12, window=60)
 @require_user
+@ratelimit("transfer_send", limit=12, window=60)
 def transfer_send(request):
     """POST /api/transfer/send/ {access_token, identifier, amount, transaction_pin, note?}
     -> {success, wallet, reference}

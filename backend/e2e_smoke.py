@@ -577,8 +577,12 @@ def main():
 
     # =================================================================== E
     print("\n[E] Web surfaces")
-    for path, marker in (("/", "Zitch"), ("/portal/", "html"), ("/prototype/", "html"),
-                         ("/console/", "Zitch"), ("/console/app/", "html"), ("/console/portal/", "root"),
+    for path, target in (("/", "zitch.ng"), ("/console/", "zitch.ng"),
+                         ("/prototype/", "zitch.ng/prototype"), ("/console/app/", "zitch.ng/prototype")):
+        r = requests.get(BASE + path, timeout=30, allow_redirects=False)
+        check(f"GET {path} opens the public site",
+              r.status_code == 302 and r.headers.get("Location", "").endswith(target), f"{r.status_code}")
+    for path, marker in (("/portal/", "html"), ("/console/portal/", "root"),
                          ("/healthz", "zitch-api"), ("/readyz", "db")):
         r = get(path)
         check(f"GET {path}", r.status_code == 200 and marker.lower() in r.text.lower(),

@@ -4,6 +4,7 @@ import hmac
 import logging
 import re
 import secrets
+import threading
 import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -18,11 +19,13 @@ from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 
 from common.phones import normalize_nigerian_mobile
+from common.photos import PhotosBusy, PhotoTooLarge, open_photo
 from common.http import (api, fail, mask_pii, ok, require_user, resolve_token, text_field,
                          verify_transaction_pin)
 from common.ratelimit import (
     clear_login_failures,
     client_ip,
+    count_in_window,
     login_locked,
     note_login_failure,
     note_operator_login_failure,
@@ -134,14 +137,7 @@ def _signup_sms_budget_ok() -> bool:
     limit = int(getattr(settings, "SIGNUP_SMS_HOURLY_LIMIT", 300) or 0)
     if limit <= 0:
         return True
-    key = f"signup_sms_budget:{timezone.now():%Y%m%d%H}"
-    cache.add(key, 0, 3700)
-    try:
-        sent = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, 3700)
-        sent = 1
-    return sent <= limit
+    return count_in_window(f"signup_sms_budget:{timezone.now():%Y%m%d%H}", 3700) <= limit
 
 
 REMINDER_COOLDOWN_SECONDS = 600
@@ -154,14 +150,7 @@ def _reminder_allowed(phone: str) -> bool:
     digest = hashlib.sha256(phone.encode()).hexdigest()[:32]
     if not cache.add(f"signup_reminder:recent:{digest}", 1, REMINDER_COOLDOWN_SECONDS):
         return False
-    day_key = f"signup_reminder:day:{digest}"
-    cache.add(day_key, 0, 24 * 3600)
-    try:
-        sent = cache.incr(day_key)
-    except ValueError:
-        cache.set(day_key, 1, 24 * 3600)
-        sent = 1
-    return sent <= REMINDER_DAILY_LIMIT
+    return count_in_window(f"signup_reminder:day:{digest}", 24 * 3600) <= REMINDER_DAILY_LIMIT
 
 
 def _otp_on_cooldown(phone: str, purpose: str = OTP.SIGNUP) -> bool:
@@ -182,6 +171,43 @@ def _otp_on_cooldown(phone: str, purpose: str = OTP.SIGNUP) -> bool:
     limit = int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0)
     return limit > 0 and issued.filter(
         purpose=purpose, created__gte=now - timedelta(hours=24)).count() >= limit
+
+
+def _signup_on_cooldown(phone: str, existing) -> bool:
+    """_otp_on_cooldown for a sign-up request, the same whether or not the number
+    has an account (`existing`).
+
+    A number with an account is sent no sign-up code, so no OTP row starts its
+    cooldown or counts towards its day: a request and a resend straight after got
+    200 and 429 for a new number but 200 and 200 for a customer's. A reset code,
+    which only a customer's number is sent, did start it. So its requests are
+    noted in the cache (_take_signup_send) and held to the same two limits. An
+    account with no password yet is sent real codes on a resend; those rows
+    still count, because they bound the guesses.
+    """
+    if existing is None:
+        return _otp_on_cooldown(phone)
+    if cache.get(f"signup_resend_wait:{phone}"):
+        return True
+    limit = int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0)
+    sent = OTP.objects.filter(phone=phone, purpose=OTP.SIGNUP,
+                              created__gte=timezone.now() - timedelta(hours=24)).count()
+    return 0 < limit <= max(sent, cache.get(f"signup_resend_day:{phone}") or 0)
+
+
+def _take_signup_send(phone: str, existing) -> bool:
+    """Spend one of this hour's sign-up sends; False once they are gone.
+
+    Every number spends one, with an account or without: when only new numbers
+    did, a spent hour refused a new number and answered a customer's as usual.
+    """
+    if not _signup_sms_budget_ok():
+        log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
+        return False
+    if existing is not None:
+        cache.set(f"signup_resend_wait:{phone}", 1, OTP.RESEND_COOLDOWN_SECONDS)
+        count_in_window(f"signup_resend_day:{phone}", 24 * 3600)
+    return True
 
 
 def _is_operator(user) -> bool:
@@ -475,7 +501,9 @@ def signin(request):
         return fail("Too many failed attempts. Please wait before trying again.", status=429)
     if user is None:
         make_password(password)  # same hashing cost as a real check: no timing oracle
-    if user is None or not user.is_active or not user.check_password(password):
+    # The password before the account's state, for the same reason: a frozen
+    # account that skipped the hashing answered at once, which said it is frozen.
+    if user is None or not user.check_password(password) or not user.is_active:
         # Security event: surfaces credential-stuffing / targeted brute force in
         # the logs (the per-IP rate limiter caps it; this makes it observable).
         for bucket in {ident} | account_idents:
@@ -522,8 +550,12 @@ def phone_verification(request):
     if _otp_undeliverable(phone):
         return fail("SMS verification is temporarily unavailable. Please try again later.",
                     status=503)
-    if not _otp_on_cooldown(phone):
-        existing = User.objects.filter(phone=phone).first()
+    existing = User.objects.filter(phone=phone).first()
+    if not _signup_on_cooldown(phone, existing):
+        if not _take_signup_send(phone, existing):
+            # SMS pumping: many different numbers, each under its own daily cap.
+            return fail("SMS verification is temporarily unavailable. Please try again later.",
+                        status=503)
         if existing is not None and not _reminder_allowed(phone):
             # Already reminded recently. No OTP row is written for this branch, so
             # without this an IP-rotating caller could SMS/email the owner forever.
@@ -536,11 +568,6 @@ def phone_verification(request):
             send_email(existing.email or "", "Zitch sign-in reminder", reminder,
                        html=_branded_email("You already have a Zitch account", reminder,
                                            note="If this wasn't you, you can safely ignore this email."))
-        elif not _signup_sms_budget_ok():
-            # SMS pumping: many different numbers, each under its own daily cap.
-            log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
-            return fail("SMS verification is temporarily unavailable. Please try again later.",
-                        status=503)
         else:
             code = _otp_code()
             OTP.issue(phone=phone, code=code, email=_signup_email(phone, email))
@@ -554,6 +581,13 @@ def phone_verification(request):
         if not delivery.get("success"):
             return fail("SMS verification is temporarily unavailable. Please try again later.", status=503)
     return ok(message="If this number can be registered, a verification code has been sent.")
+
+
+# One answer for every sign-up or reset code that did not work: wrong, expired,
+# used, out of guesses, or never sent. Only a number that really was sent a code
+# can expire or run out of guesses, so separate answers for those (the last was a
+# 429) told anyone who asked for a code and typed six wrong ones who has an account.
+CODE_REFUSED_MESSAGE = "That code is wrong or has expired. Check it, or request a new one."
 
 
 @ratelimit("otp_verify", limit=20, window=60)
@@ -610,16 +644,12 @@ def verify_otp(request):
                .order_by("-created", "-pk").first())
         # Select the newest challenge including consumed ones: an old unused
         # code must never reopen after a newer code has already been used.
-        if otp is None or otp.used:
-            return fail("Invalid OTP", status=400)
-        if otp.is_expired:
-            return fail("OTP has expired", status=400)
-        if otp.too_many_attempts:
-            return fail("Too many incorrect attempts. Request a new code.", status=429)
+        if otp is None or otp.used or otp.is_expired or otp.too_many_attempts:
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if not otp.verify_code(code):
             OTP.objects.filter(pk=otp.pk, used=False, attempts__lt=OTP.MAX_ATTEMPTS).update(
                 attempts=F("attempts") + 1)
-            return fail("Invalid OTP", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         # Checked only after the code: whoever holds it holds the phone, and only
         # they may learn that the code was asked for with a different email.
         if submitted_email and otp.email and submitted_email != otp.email.strip().lower():
@@ -635,7 +665,7 @@ def verify_otp(request):
                                  or (user.email or "").strip().lower() != expected_email):
             log.warning("signup_otp_for_existing_account phone=%r ip=%s",
                         mask_pii(phone), client_ip(request))
-            return fail("Invalid OTP", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if user is None and User.objects.filter(username=phone).exists():
             # Older contact edits could leave a retired phone as another user's
             # unique username. SMS proof never authorizes merging those accounts.
@@ -646,7 +676,7 @@ def verify_otp(request):
             return ok(success=True, verified=True, message="Code confirmed")
         if not OTP.objects.filter(pk=otp.pk, used=False,
                                   attempts__lt=OTP.MAX_ATTEMPTS).update(used=True):
-            return fail("Invalid OTP", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if user is None:
             try:
                 with db_transaction.atomic():
@@ -667,7 +697,7 @@ def verify_otp(request):
             # waiting. Require a fresh challenge against that current account,
             # rather than edit a user that we could not lock before the OTP.
             if not created:
-                return fail("Invalid OTP", status=400)
+                return fail(CODE_REFUSED_MESSAGE, status=400)
         fields = ["phone_verified", "tier"]
         user.phone_verified = True
         if password and not user.has_usable_password():
@@ -705,8 +735,14 @@ def resend_verify_otp(request):
     if _otp_undeliverable(phone):
         return fail("SMS verification is temporarily unavailable. Please try again later.",
                     status=503)
-    if _otp_on_cooldown(phone):
+    existing = User.objects.filter(phone=phone).first()
+    if _signup_on_cooldown(phone, existing):
         return fail("Please wait a moment before requesting another code", status=429)
+    # The hourly cap was only on the first request, so a run across many numbers
+    # went through this endpoint uncapped.
+    if not _take_signup_send(phone, existing):
+        return fail("SMS verification is temporarily unavailable. Please try again later.",
+                    status=503)
     # A SIGNUP OTP authenticates into the matching account (verify_otp resolves the
     # phone to the existing user), so minting one here and DELIVERING it to a
     # client-supplied email would be a full, password-less account takeover from
@@ -715,24 +751,12 @@ def resend_verify_otp(request):
     #     signup OTP — reply with the same generic message, no enumeration;
     #   * a mid-signup account (created but no password yet) may still resend, but
     #     only to its OWN email on file — never a client-supplied address.
-    existing = User.objects.filter(phone=phone).first()
     if existing is not None and existing.has_usable_password():
-        # No code is issued for an established account, so nothing put it on the
-        # cooldown above: asked twice, a registered number answered 200 and 200
-        # where an unregistered one answered 200 and 429. Give it the same wait.
-        if not cache.add(f"signup_resend_wait:{phone}", 1, 20):
-            return fail("Please wait a moment before requesting another code", status=429)
         return ok(message="OTP resent")
     if existing is not None:
         email = existing.email or ""
     else:
         email = _signup_email(phone, supplied_email, resend=True)
-        # The hourly cap on codes to new numbers was only on the first request,
-        # so a run across many numbers went through this endpoint uncapped.
-        if not _signup_sms_budget_ok():
-            log.error("signup_sms_budget_exhausted — signup codes paused for this hour")
-            return fail("SMS verification is temporarily unavailable. Please try again later.",
-                        status=503)
     code = _otp_code()
     OTP.issue(phone=phone, code=code, email=email)
     # SMS ONLY, same reason as phone_verification: a signup OTP authenticates into
@@ -745,6 +769,30 @@ def resend_verify_otp(request):
 
 
 # ------------------------------ ACCOUNT RECOVERY ------------------------------
+def _send_after_answering(*sends) -> None:
+    """Run these sends on their own thread, so the answer does not wait for them.
+
+    For an answer that must not show whether there was anything to send: waiting
+    for the SMS and email providers made it a second slower exactly when the
+    account exists. It also held one of the web process's eight request threads,
+    for up to a minute when a provider stalls. Only for sends whose result the
+    answer does not use. Tests run them in place.
+    """
+    def run():
+        for send in sends:
+            try:
+                send()
+            except Exception:  # noqa: BLE001 - one channel failing must not cost the other
+                log.warning("deferred_send_failed", exc_info=True)
+
+    if getattr(settings, "TESTING", False):
+        return run()
+    try:
+        threading.Thread(target=run, name="account-send", daemon=True).start()
+    except RuntimeError:            # no more threads: the customer still needs the code
+        run()
+
+
 @ratelimit("otp_send", limit=5, window=60)
 @api
 def password_forgot(request):
@@ -779,17 +827,18 @@ def password_forgot(request):
         code = _otp_code()
         OTP.issue(phone=user.phone, code=code, email=user.email or "", purpose=OTP.RESET)
         message = f"Your Zitch password reset code is {code}"
-        send_sms(user.phone, message)
         # An email nobody has proven (typed into WhatsApp, or at app sign-up,
         # where only the phone is verified) is not a recovery channel. Until the
         # in-app round-trip verifies it, the reset code goes to the phone alone,
         # which is the identity every account actually authenticated with.
         reset_email = "" if _email_unproven_for_recovery(user) else (user.email or "")
-        send_email(reset_email, "Your Zitch password reset code", message,
-                   html=_branded_email("Reset your password",
-                                       "Use this code to reset your Zitch password.",
-                                       code=code,
-                                       note="If you didn't request a reset, ignore this email — your password is unchanged."))
+        html = _branded_email("Reset your password",
+                              "Use this code to reset your Zitch password.",
+                              code=code,
+                              note="If you didn't request a reset, ignore this email — your password is unchanged.")
+        _send_after_answering(
+            lambda: send_sms(user.phone, message),
+            lambda: send_email(reset_email, "Your Zitch password reset code", message, html=html))
     return ok(message="If that account exists, a reset code has been sent.")
 
 
@@ -822,29 +871,24 @@ def password_reset(request):
         user = (User.objects.select_for_update().filter(phone__in=phones).first()
                 or user_by_unique_email(ident, User.objects.select_for_update()))
         if user is None or not user.is_active or not user.phone or _is_operator(user):
-            return fail("Invalid reset code", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         otp = (OTP.objects.select_for_update().filter(phone=user.phone, purpose=OTP.RESET)
                .order_by("-created", "-pk").first())
         if (otp is None or otp.used or (otp.email or "").strip().lower()
-                != (user.email or "").strip().lower()):
-            return fail("Invalid reset code", status=400)
-        if otp.is_expired:
-            return fail("Reset code has expired", status=400)
-        if otp.too_many_attempts:
-            return fail("Too many incorrect attempts. Request a new code.", status=429)
+                != (user.email or "").strip().lower() or otp.is_expired or otp.too_many_attempts):
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if not otp.verify_code(code):
             OTP.objects.filter(pk=otp.pk, used=False, attempts__lt=OTP.MAX_ATTEMPTS).update(
                 attempts=F("attempts") + 1)
-            return fail("Invalid reset code", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         if not OTP.objects.filter(pk=otp.pk, used=False,
                                   attempts__lt=OTP.MAX_ATTEMPTS).update(used=True):
-            return fail("Invalid reset code", status=400)
+            return fail(CODE_REFUSED_MESSAGE, status=400)
         user.set_password(password)
         user.save(update_fields=["password"])
         # Reset and session revocation share the challenge's transaction, so a
         # duplicate request cannot change the password or revoke the winner.
-        user.tokens.all().delete()
-        user.refresh_tokens.all().update(revoked_at=timezone.now())
+        user.end_sessions()
         # The new-device rule covers recovery too: a reset code alone must not
         # open a session on a phone this account has never used. The password
         # is changed either way; only the session waits for the face check.
@@ -1086,6 +1130,8 @@ def set_password(request):
         user.save(update_fields=["password"])
         user.tokens.exclude(key=AccessToken._hash(resolve_token(request))).delete()
         user.refresh_tokens.all().update(revoked_at=timezone.now())
+        # The phones just signed out stop getting this account's alerts too.
+        user.push_devices.exclude(device_id=_session_device_id(request)).update(enabled=False)
         fresh = RefreshToken.issue(user, device_id=_session_device_id(request))
     return ok(message="Password set", refresh_token=fresh.key)
 
@@ -1334,6 +1380,12 @@ def _email_change_reauth(request, user, data):
 EMAIL_LOCKED_MESSAGE = "Your email is verified, so it can't be changed."
 NAME_LOCKED_MESSAGE = ("Your name is verified with your bank, so it can't be changed here. "
                        "Contact Zitch Support to correct it.")
+# The operator consoles email the second sign-in code to this address
+# (admin_api.views._email_code_error). The app asks only for the password before
+# changing it, and the password is what that code exists to back up: moved from
+# here, an operator's codes would go to whoever had learned their password.
+OPERATOR_EMAIL_MESSAGE = ("This is a staff account. Its sign-in codes go to its email address, "
+                          "so a super admin has to change it.")
 
 
 def _name_is_verified(user) -> bool:
@@ -1410,6 +1462,8 @@ def update_info(request):
                 # Keep the proven phone/username and recovery access intact.
                 return fail("To change your phone number, contact Zitch Support so we can verify the replacement safely.",
                             status=403, code="phone_change_unavailable")
+            if changing_email and _is_operator(user):
+                return fail(OPERATOR_EMAIL_MESSAGE, status=403, code="operator_email_locked")
             if changing_email and user.email_verified:
                 # Fixed once verified (review, 17 Nov 2026).
                 return fail(EMAIL_LOCKED_MESSAGE, status=403, code="email_locked")
@@ -1486,7 +1540,7 @@ def avatar_upload(request):
 
     from django.core.files.base import ContentFile
     from django.core.files.storage import default_storage
-    from PIL import Image, ImageOps, UnidentifiedImageError
+    from PIL import Image, ImageOps
 
     user = request.user_obj
     raw = (text_field(request.data, "image") or text_field(request.data, "avatar")).strip()
@@ -1511,11 +1565,10 @@ def avatar_upload(request):
     # filename. Re-encoding removes EXIF/GPS metadata, bounds decompression cost
     # and ensures object storage never serves arbitrary bytes as an image.
     try:
-        with Image.open(BytesIO(blob)) as source:
-            if source.width * source.height > 16_000_000:
-                return fail("Image dimensions are too large")
+        with open_photo(blob) as source:
+            # Shrunk first, because turning it upright makes a second copy.
+            source.thumbnail((1024, 1024))
             image = ImageOps.exif_transpose(source)
-            image.thumbnail((1024, 1024))
             if image.mode in ("RGBA", "LA"):
                 rgba = image.convert("RGBA")
                 flattened = Image.new("RGB", rgba.size, "white")
@@ -1526,8 +1579,11 @@ def avatar_upload(request):
             output = BytesIO()
             image.save(output, format="JPEG", quality=88, optimize=True)
             blob = output.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
-        # DecompressionBombError: a 69-byte file whose header claims 30000x30000.
+    except PhotoTooLarge:       # a 69-byte file can claim to be 30000x30000
+        return fail("Image dimensions are too large")
+    except PhotosBusy:
+        return fail("We're busy with other photos. Try again in a moment.", status=503)
+    except (OSError, SyntaxError, ValueError):
         return fail("Invalid image data")
 
     # Store and persist the replacement before deleting the previous object. A
@@ -1739,6 +1795,8 @@ def email_verify_start(request):
             if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
                 return fail("That email is already on another account")
         target = new_email or (user.email or "").strip().lower()
+        if target != (user.email or "").strip().lower() and _is_operator(user):
+            return fail(OPERATOR_EMAIL_MESSAGE, status=403, code="operator_email_locked")
         if not target:
             return fail("No email address on this account — include one in the request")
         if _otp_on_cooldown(user.phone, OTP.EMAIL):

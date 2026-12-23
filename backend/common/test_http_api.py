@@ -151,6 +151,35 @@ class JsonApiBoundaryTests(TestCase):
         array = self.client.post("/api/sigin/", data="[]", content_type="application/json")
         self.assertEqual(array.status_code, 400)
 
+    def test_a_body_nested_too_deeply_is_refused(self):
+        """Anyone could get a 500 from any endpoint with a body of only "["."""
+        for body in ("[" * 50000, '{"a":' * 10000):
+            for path in ("/api/sigin/", "/api/ops/login/", "/api/admin/login"):
+                with self.subTest(path=path, body=body[:5]):
+                    res = Client(raise_request_exception=False).post(path, body, content_type="application/json")
+                    self.assertEqual(res.status_code, 400)
+
+    def test_half_an_emoji_is_refused_with_a_reason(self):
+        """The app cuts a street at 120 units, which can leave half of an emoji. The
+        database cannot hold one, so saving that address was a 500 every time."""
+        user, token = make_user("08091910002", "half@zitch.test")
+
+        def save(street):
+            body = b'{"house_number":"12","street":"' + street + b'","state":"Lagos","lga":"Ikeja"}'
+            return Client(raise_request_exception=False).post(
+                "/api/kyc/address/save/", body, content_type="application/json",
+                HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        for half in (rb"Allen \ud83d", rb"Allen \uDE00 Road", b"Allen \xed\xa0\xbd"):
+            with self.subTest(half=half):
+                res = save(half)
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("emoji", res.json()["message"])
+        # A whole one, written either way, other scripts, and a typed backslash are all fine.
+        for whole in (rb"Allen \ud83d\ude00", "Allen \U0001F600".encode(), "\ud55c\uad6d".encode(), rb"C:\\ud83d"):
+            with self.subTest(whole=whole):
+                self.assertEqual(save(whole).status_code, 200)
+
     @override_settings(API_MAX_BODY_BYTES=32, DATA_UPLOAD_MAX_MEMORY_SIZE=64)
     def test_rejects_oversized_json_before_parsing(self):
         response = self.client.post(

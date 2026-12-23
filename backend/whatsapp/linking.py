@@ -119,3 +119,15 @@ def unlink(user):
         PendingAction.objects.filter(pk__in=[pa.pk for pa in actions if pa.msisdn in numbers]).update(
             expires_at=timezone.now())
         WhatsAppLink.objects.filter(user_id=user.pk).delete()
+
+
+def number_moved(msisdn):
+    """Disconnect a number its customer has left for another one. The SIM can pass to
+    a stranger, and the customer's alerts and this chat would go with it."""
+    link = WhatsAppLink.objects.filter(
+        wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE).select_related("user").first()
+    if link is not None:
+        from .ops import record_audit
+
+        unlink(link.user)
+        record_audit("whatsapp.number_moved", target=f"wa:{msisdn}", actor_type="system")

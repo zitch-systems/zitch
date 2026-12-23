@@ -251,7 +251,7 @@ def _submit_package(pa, data: dict) -> dict:
             "again.", status="failed")
     pa.payload["pin_attempts"] = 0
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    F.put_on_pad(pa, fields)
     pa.payload["flow_screen"] = F.PIN_CHAIN   # routed into, so never the root
     _touch(pa, action_type="cable", state=F.FLOW_PIN_STATE, payload=pa.payload)
     return F._pin_screen(fields, screen=F.PIN_CHAIN)
@@ -683,12 +683,12 @@ def _code_expired(ob, reason: str) -> dict:
 
 def _resend_bank_code(ob, user) -> dict:
     from .models import PendingAction
-    from .router import wema_provider
+    from .router import bank_resend
 
     pa = PendingAction.objects.filter(pk=ob.payload.get(_ACCOUNT_PA_KEY), user=user).first()
     if pa is None or not pa.payload.get("tracking_id"):
         return _stay(ob, error="Tap Next to send your BVN first.")
-    res = wema_provider.resend_wallet_otp(user.phone or "", pa.payload["tracking_id"], bvn=True)
+    res = bank_resend(user, pa.payload["tracking_id"], bvn=True)
     if res.get("success"):
         return _stay(ob, notice="✓ We asked your bank to send the code again.")
     return _stay(ob, error=res.get("message") or "Couldn't resend the code - try again shortly.")

@@ -127,6 +127,14 @@ class ZitchAdminSite(AdminSite):
         # permits password-only operators. Enrolment makes proof mandatory.
         return True
 
+    def password_change(self, request, extra_context=None):
+        """An operator changing their own password ends their console sessions too."""
+        before = request.user.password
+        response = super().password_change(request, extra_context)
+        if request.user.password != before:
+            request.user.end_sessions()
+        return response
+
     def login(self, request, extra_context=None):
         if request.method == "POST":
             return self._post_login(request, extra_context)

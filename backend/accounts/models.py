@@ -3,6 +3,7 @@ import hmac
 import logging
 import re
 import secrets
+import unicodedata
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -101,6 +102,9 @@ def hash_identifier(value: str) -> str:
     becomes unverifiable since the raw value is not retained."""
     if not value:
         return ""
+    # A digit of another script ("\u0663") is the same digit: the same number typed
+    # that way must not pass for a different person's.
+    value = "".join(str(unicodedata.decimal(ch, ch)) for ch in value)
     key = getattr(settings, "KYC_HASH_KEY", "") or settings.SECRET_KEY
     return hmac.new(key.encode(), value.encode(), hashlib.sha256).hexdigest()
 
@@ -417,6 +421,15 @@ class User(AbstractUser):
 
     def set_address(self, raw: str) -> None:
         self.address = (raw or "").strip()[:255]
+
+    def end_sessions(self) -> int:
+        """Sign this account out of every phone and console now, and stop its
+        alerts going to those phones (the app registers again at sign-in).
+        Returns how many sessions were open."""
+        ended = self.tokens.all().delete()[0]
+        self.refresh_tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+        self.push_devices.filter(enabled=True).update(enabled=False)
+        return ended
 
     class Meta(AbstractUser.Meta):
         indexes = [
@@ -1024,17 +1037,15 @@ class OTP(models.Model):
         TEST-ONLY signup bypass: when BOTH settings.TEST_OTP["PHONE"] and ["CODE"]
         are set, that one phone accepts the fixed code only for SIGNUP. Password
         reset never accepts it; a leaked test pair therefore cannot take over an
-        established account. Use is logged pseudonymously and go-live preflight
-        hard-fails while configured.
+        established account. Use is logged without the number, and go-live
+        preflight hard-fails while configured.
         """
         test = settings.TEST_OTP
         if (self.purpose == self.SIGNUP and test["PHONE"] and test["CODE"]
                 and self.phone == test["PHONE"]
                 and hmac.compare_digest(raw or "", test["CODE"])):
-            phone_fingerprint = hashlib.sha256(self.phone.encode()).hexdigest()[:12]
-            log.warning("test_otp_bypass_used phone_sha256=%s purpose=%s — TEST_OTP is set; "
-                        "REMOVE TEST_OTP_PHONE/TEST_OTP_CODE before go-live",
-                        phone_fingerprint, self.purpose)
+            log.warning("test_otp_bypass_used purpose=%s — TEST_OTP is set; "
+                        "REMOVE TEST_OTP_PHONE/TEST_OTP_CODE before go-live", self.purpose)
             return True
         return hmac.compare_digest(self.code_hash, self.hash_code(raw))
 

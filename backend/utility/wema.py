@@ -61,6 +61,7 @@ import requests
 from django.conf import settings
 
 from common.http_pool import pooled_session
+from common.text import mask_emails
 
 from .providers import mock_disabled_in_prod
 
@@ -1516,9 +1517,14 @@ def _account_lookup_miss(results):
 
 
 def _safe_bank_text(text: str) -> str:
-    """The bank's refusal wording for a log line, with digits and addresses masked."""
-    text = re.sub(r"\S+@\S+", "[email]", str(text or ""))
-    return re.sub(r"\d", "#", text).strip()[:120] or "-"
+    """The bank's refusal wording for a log line, with digits and addresses masked.
+
+    Word by word, because the face page's result can come from anyone: the pattern
+    this used for addresses started again at every letter, and one 64 KB word held
+    the whole service for seven seconds."""
+    words = _LOG_UNSAFE.sub(" ", str(text or "")).split()
+    text = " ".join("[email]" if "@" in word else word for word in words)
+    return re.sub(r"\d", "#", text)[:120].strip() or "-"
 
 
 def _phone_form(phone: str) -> str:
@@ -4428,8 +4434,7 @@ def _trim(raw, limit: int = 500):
     s = safe if isinstance(safe, str) else json.dumps(safe, default=str)
     # Defence in depth for provider fields whose names are not in the known model.
     s = re.sub(r"(?<!\d)\d{10,16}(?!\d)", "[identifier redacted]", s)
-    s = re.sub(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b",
-               "[email redacted]", s)
+    s = mask_emails(s, lambda *_: "[email redacted]")
     return s[:limit]
 
 

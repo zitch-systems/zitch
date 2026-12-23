@@ -34,6 +34,7 @@ from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit
                          velocity_exceeded)
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
+from common.ratelimit import count_in_window, opaque_cache_identifier
 from transfers.bank_aliases import aliases_for, slug_for_alias
 from transfers.models import Bank
 from transfers.views import _names_match, clean_nickname
@@ -622,7 +623,35 @@ def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
     return text
 
 
-def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose") -> None:
+#: Characters read of one message, the most WhatsApp lets a business send. A phone lets
+#: its owner type 65,536, and "1.1.1.1." that long held the log's redaction, and with it
+#: every thread of the service, for 25 seconds.
+MAX_TYPED = 4096
+#: Between a row's own id and the list it was tapped on.
+LIST_TAG = "~"
+
+
+def _list_key(msisdn: str) -> str:
+    return "wa:list:" + opaque_cache_identifier("wa-list", msisdn)
+
+
+def _list_tag(msisdn: str, body: str, rows) -> str:
+    """What a tap on this list carries back beside the row. Every list numbers its rows
+    from 1 and stays tappable in the chat, so without it a row of an older list answers
+    whatever is being asked now."""
+    asked = _current_action(msisdn)
+    pk = getattr(asked, "pk", None)
+    tag = hashlib.sha256(repr((pk, body, rows)).encode()).hexdigest()[:10]
+    cache.set(_list_key(msisdn), (tag, pk), 3600)
+    return LIST_TAG + tag
+
+
+def _tapped_an_older_list(msisdn: str, tag: str, pa: PendingAction) -> bool:
+    newest = cache.get(_list_key(msisdn)) if tag else None
+    return newest is not None and tuple(newest) != (tag, pa.pk)
+
+
+def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose", tag: str = "") -> None:
     """Interactive list with a numbered-text fallback: live sends a tappable list
     (row ids = the text the router expects), mock/dev sends the equivalent
     numbered text. The OUT log row records the fallback text either way.
@@ -631,31 +660,32 @@ def reply_list(msisdn: str, body: str, rows, button_label: str = "Choose") -> No
     the customer tap a row and then tap Send, while a button sends on the first
     tap. Button ids are the same row ids, so the router sees identical input."""
     rows = list(rows)
+    tag = tag or _list_tag(msisdn, body, rows)
     # Meta accepts ten rows per list, across all its sections. Keep every
     # provider/plan reachable instead of letting send_list truncate the tail.
     if len(rows) > 10:
         pages = (len(rows) + 9) // 10
         for offset in range(0, len(rows), 10):
             reply_list(msisdn, f"{body} ({offset // 10 + 1}/{pages})",
-                       rows[offset:offset + 10], button_label=button_label)
+                       rows[offset:offset + 10], button_label=button_label, tag=tag)
         return
     fallback = body + "\n" + "\n".join(
         f"{rid}  {title}" + (f" - {desc}" if desc else "") for rid, title, desc in rows)
     if 0 < len(rows) <= 3:
         details = "\n".join(f"{title} - {desc}" for _, title, desc in rows if desc)
         return reply_buttons(msisdn, body + (f"\n\n{details}" if details else ""),
-                             [(rid, title) for rid, title, _ in rows], fallback=fallback)
+                             [(rid, title) for rid, title, _ in rows], fallback=fallback, tag=tag)
     from .providers import wa_live
-    sent = send_list(msisdn, body, rows, button_label=button_label) if wa_live() else {}
+    sent = send_list(msisdn, body, rows, button_label=button_label, tag=tag) if wa_live() else {}
     result = sent if sent.get("success") else send_text(msisdn, fallback)
     _log_out(msisdn, fallback, result)
 
 
-def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "") -> None:
+def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "", tag: str = "") -> None:
     """Interactive reply buttons (max 3) with a text fallback, logged like reply()."""
     fallback = fallback or body + "\n" + " / ".join(f"\"{bid}\"" for bid, _ in buttons)
     from .providers import wa_live
-    sent = send_buttons(msisdn, body, buttons) if wa_live() else {}
+    sent = send_buttons(msisdn, body, buttons, tag=tag) if wa_live() else {}
     result = sent if sent.get("success") else send_text(msisdn, fallback)
     _log_out(msisdn, fallback, result)
 
@@ -1425,7 +1455,7 @@ def parse_amount(text: str) -> Decimal | None:
     # "N4,000" and "#4000" are how naira is typed on a phone keyboard with no ₦,
     # and "4000naira" with no space; all three read as nothing before.
     t = re.sub(r"^[n#](?=\d)", "", t)
-    t = re.sub(r"\s*naira$", "", t)
+    t = t.removesuffix("naira").rstrip()
     m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([km])?", t)
     if not m:
         return None
@@ -1810,8 +1840,8 @@ def _handle_simulation_command(user, msisdn: str, low: str) -> None:
 # --------------------------------------------------------------------------- #
 # entry point (called by the webhook, after dedupe)
 # --------------------------------------------------------------------------- #
-def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
-    text = (text or "").strip()
+def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
+    text = (text or "").strip()[:MAX_TYPED]      # a voice note's transcript comes straight here
     link = active_link_for(msisdn)
     if link is None:
         return _handle_unlinked(msisdn, text)
@@ -1883,6 +1913,9 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
         return reply(msisdn, RETIRED_SETUP_MESSAGE)
 
     pa = _current_action(msisdn)
+    if pa is not None and _tapped_an_older_list(msisdn, list_tag, pa):
+        return reply(msisdn, "⌛ That list is from an earlier question, so nothing was selected. "
+                             "Pick from the latest one, or reply \"menu\" to start again.")
     if pa is not None:
         return _advance(pa, user, msisdn, text)
     if not list_reply and _late_setup_answer(user, msisdn, text):
@@ -1891,7 +1924,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     # message as the start of something new. The message itself is still handled
     # below, so "balance" after a timeout still answers with the balance.
     timed_out = _announce_timeout(msisdn)
-    if timed_out and re.fullmatch(r"\d{4,6}", low.strip()):
+    if timed_out and ai.BARE_CODE.fullmatch(low):
         # ...except a PIN or code, which was plainly the answer to the flow that
         # just died. The stray-PIN warning below is true but not the point here,
         # and it would be the last thing they read.
@@ -1940,11 +1973,10 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False) -> None:
     # typed out of habit. It is already masked in our log, but it is still in
     # the customer's own thread and only they can remove it - WhatsApp gives a
     # business no way to delete or expire a message it received.
-    # \d{4,6}, the same shape the webhook masks as [PIN] - it was \d{4}|\d{6},
-    # which let a stray 5-digit code fall past this branch into the AI layer
-    # while the log called it a PIN. The two rules should not disagree on what
-    # a PIN looks like.
-    if re.fullmatch(r"\d{4,6}", low):
+    # The same rule the webhook masks as [PIN] - it was \d{4}|\d{6} here, which
+    # let a stray 5-digit code fall past this branch into the AI layer while the
+    # log called it a PIN, and later "246 810" did the same.
+    if ai.BARE_CODE.fullmatch(low):
         # The disappearing-messages tip is WhatsApp's ONE real expiry lever, and
         # it is the customer's to pull, not ours: a business cannot enable it by
         # API, delete a received message, or send view-once text. Everything
@@ -2089,9 +2121,9 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     person = person_lookup_intent(user, text)
     if person and dispatch_intent(user, msisdn, person, text):
         return
-    # "Recharge 08037217665 100naira": a product word, an amount and a number this
+    # "Recharge 08030000123 100naira": a product word, an amount and a number this
     # parser reads exactly. It goes BEFORE the model, which on 16 Nov 2026 glued
-    # the number to the amount and asked "how much airtime for 08037217665100?".
+    # the number to the amount and asked "how much airtime for 08030000123100?".
     # Only a reading that names the phone number jumps the queue: without one,
     # "load Farida 200 airtime" means someone else's line, which the model reads
     # and this parser cannot. Anything less is the model's (and the fallback
@@ -2110,7 +2142,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
         return
     # Free-form text: let the AI route it (when active) - but the deterministic
     # paths above always win, so core flows never depend on the AI being up.
-    if ai_active(link, convo):
+    if ai_active(link, convo) and model_allowed(msisdn):
         typing_while_waiting()
         intent = ai.extract_intent(text, context=earlier)
         if intent:
@@ -2205,10 +2237,10 @@ def _answers_the_question(text: str, earlier_text: str, question: str) -> bool:
         shown = LISTED_ACCOUNTS.search(earlier_text or "")
         if not (shown and all(d in shown.group(1) for d in digits)):
             return False
-    # A bare 4-6 digit number only answers a question about an amount. Anything
-    # else it most often is, is a PIN, and that warning matters more.
-    if re.fullmatch(r"\d{4,6}", low) and not re.search(
-            r"how much|amount|naira|₦|price|cost", (question or "").lower()):
+    # A bare 4-6 digit number only answers a question about an amount or a date.
+    # Anything else it most often is, is a PIN, and that warning matters more.
+    if ai.BARE_CODE.fullmatch(low) and not re.search(
+            r"how much|amount|naira|₦|price|cost|\bdate\b|which day|\bwhen\b", (question or "").lower()):
         return False
     # A bare menu number answers a question that offered numbered options.
     if re.fullmatch(r"\d{1,2}", low) and not re.search(
@@ -2834,16 +2866,60 @@ def phone_code_locked(ob: WaOnboarding) -> bool:
         return False
 
 
+def _once_more_today(key: str, limit: int) -> bool:
+    """Count one more `key`, and say whether today still allows it. 0 is no limit."""
+    if limit <= 0 or not getattr(settings, "RATELIMIT_ENABLE", True):
+        return True
+    return count_in_window(key, 86400) <= limit
+
+
+def model_allowed(msisdn: str) -> bool:
+    """Count one message for the model to read. Each is a paid call to its provider,
+    and the 30 messages a minute a number may send could each be one, all day."""
+    return _once_more_today("wa:model-day:" + opaque_cache_identifier("wa-model", msisdn),
+                            settings.WHATSAPP_AI_DAILY_LIMIT)
+
+
+def bank_resend(user, tracking_id: str, *, bvn: bool) -> dict:
+    """wema_provider.resend_wallet_otp, as often in a day as the sign-up page allows.
+    Each is an SMS from the bank to the phone on that BVN or NIN, which need not be
+    the sender's own, and "resend" asked for one on every message."""
+    from .signup_web import LIMITS, OVER_LIMIT_TEXT
+
+    if not _once_more_today(f"wa:bank-resend-day:{user.pk}", LIMITS["resends"]):
+        return {"success": False, "message": OVER_LIMIT_TEXT}
+    return wema_provider.resend_wallet_otp(user.phone or "", tracking_id, bvn=bvn)
+
+
+def _phone_code_allowed(phone: str) -> bool:
+    """Whether one more confirmation code may be sent to this number: the app's own
+    two limits, OTP_DAILY_CODE_LIMIT a day for one number and SIGNUP_SMS_HOURLY_LIMIT
+    an hour across everyone.
+
+    Nothing kept on the sign-up can bound this. "Cancel" and "Create account" start
+    it afresh, with its lock and its resends forgotten, and each code is an SMS Zitch
+    pays for and three more guesses at a number the sender may not own."""
+    from accounts.views import _signup_sms_budget_ok
+
+    return (_once_more_today("wa:phone-code-day:" + opaque_cache_identifier("wa-phone-code", phone),
+                             int(getattr(settings, "OTP_DAILY_CODE_LIMIT", 10) or 0))
+            and _signup_sms_budget_ok())
+
+
 def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
     """Mint, arm and SMS the phone confirmation code to the typed number -
     every sign-up, including the number they are chatting from. False when
-    this deploy cannot deliver an SMS, or while the 10-minute lock is on."""
+    this deploy cannot deliver an SMS, while the 10-minute lock is on, or when
+    this number or the platform has had its share (_phone_code_allowed)."""
     if phone_code_locked(ob):
         return False
     typed = ob.payload.get("phone", "")
     test_code = (settings.TEST_OTP_CODE
                  if getattr(settings, "TEST_OTP_PHONE", "") == typed else "")
     if not sms_live() and not test_code:
+        return False
+    if not test_code and not _phone_code_allowed(typed):
+        log.warning("wa_phone_code_capped phone=%s", mask_pii(typed))
         return False
     code = test_code or f"{secrets.randbelow(10**6):06d}"
     if not test_code:
@@ -2859,6 +2935,27 @@ def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
     return True
 
 
+#: Tries at one SMS code before it is done with.
+PHONE_CODE_ATTEMPTS = 3
+
+
+def count_code_attempt(row, key: str) -> int:
+    """Count one try at a code on the stored row, before the code is checked, and
+    return how many that makes.
+
+    Submissions overlap: a double tap, a retry from Meta, one card open on two
+    devices. Each read the count, spent a third of a second checking its code, then
+    wrote back one more than it had read, so a burst of guesses cost one attempt."""
+    with db_transaction.atomic():
+        live = type(row).objects.select_for_update().filter(pk=row.pk).first()
+        if live is None:
+            return PHONE_CODE_ATTEMPTS + 1      # ended by the one before it
+        live.payload[key] = int(live.payload.get(key) or 0) + 1
+        live.save(update_fields=["payload"])
+    row.payload[key] = live.payload[key]
+    return row.payload[key]
+
+
 def check_onboarding_phone_code(ob: WaOnboarding, code: str):
     """("ok", "") verified, ("retry", why) try again, or ("locked", why) for
     10 minutes after 3 wrong codes. The sign-up is never ended here: the phone
@@ -2872,16 +2969,14 @@ def check_onboarding_phone_code(ob: WaOnboarding, code: str):
     if not ob.payload.get("phone_code_hash") or (
             exp and timezone.now() > timezone.datetime.fromisoformat(exp)):
         return "retry", "That code expired. Tap Resend code for a new one."
-    if not check_password(digits, ob.payload["phone_code_hash"]):
-        attempts = int(ob.payload.get("phone_code_attempts") or 0) + 1
-        ob.payload["phone_code_attempts"] = attempts
-        if attempts >= 3:
+    attempts = count_code_attempt(ob, "phone_code_attempts")
+    if attempts > PHONE_CODE_ATTEMPTS or not check_password(digits, ob.payload["phone_code_hash"]):
+        if attempts >= PHONE_CODE_ATTEMPTS:
             ob.payload["phone_code_locked_until"] = (timezone.now() + PHONE_CODE_LOCK).isoformat()
             ob.payload.pop("phone_code_hash", None)
-            ob.save(update_fields=["payload"])
+            type(ob).objects.filter(pk=ob.pk).update(payload=ob.payload)
             return "locked", PHONE_CODE_LOCKED_TEXT
-        ob.save(update_fields=["payload"])
-        return "retry", f"That code isn't right. {3 - attempts} attempt(s) left."
+        return "retry", f"That code isn't right. {PHONE_CODE_ATTEMPTS - attempts} attempt(s) left."
     ob.payload["phone_verified_flow"] = True
     for key in ("phone_code_hash", "phone_code_exp", "phone_code_attempts"):
         ob.payload.pop(key, None)
@@ -3482,10 +3577,10 @@ def _do_report_problem(user, msisdn: str, *, amount=None, days_ago=None, kind=No
     # the customer has already told us which payment - by asking about it one
     # message ago. Asking them to describe it again is the channel forgetting a
     # conversation it was part of.
-    if not any((amount, days_ago, kind, recipient, reference)):
+    if not any((amount, days_ago is not None, kind, recipient, reference)):      # 0 is today
         reference = ConversationState.for_msisdn(msisdn).referenced_txn()
 
-    described = any((amount, days_ago, kind, recipient, reference))
+    described = any((amount, days_ago is not None, kind, recipient, reference))
     rows = _find_txns(user, amount=amount, days_ago=days_ago, kind=kind,
                       recipient=recipient, reference=reference, limit=4) if described else []
     if not rows:
@@ -3653,9 +3748,9 @@ def _kyc_test_code(user) -> str:
     phone, code = (test.get("PHONE") or "").strip(), (test.get("CODE") or "").strip()
     if not (phone and code) or (user.phone or "").strip() != phone:
         return ""
-    fingerprint = hashlib.sha256((user.phone or "").encode()).hexdigest()[:12]
-    log.warning("wa_test_otp_used phone_sha256=%s - TEST_OTP is set; "
-                "REMOVE TEST_OTP_PHONE/TEST_OTP_CODE before go-live", fingerprint)
+    # No hash of the number: with so few numbers in Nigeria, a hash of one gives it away.
+    log.warning("wa_test_otp_used user=%s - TEST_OTP is set; "
+                "REMOVE TEST_OTP_PHONE/TEST_OTP_CODE before go-live", user.pk)
     return code
 
 
@@ -4275,7 +4370,8 @@ def _kyc_send_phone_code(pa: PendingAction, user, msisdn: str) -> None:
         return reply(msisdn, "⚠️ We can't send SMS codes at the moment, so phone verification "
                              "is unavailable. Please contact support - this is on our side, not yours.")
     code = _kyc_test_code(user) or f"{secrets.randbelow(10**6):06d}"
-    sent = send_sms(user.phone or "", f"Zitch: {code} is your verification code. It expires in 10 minutes.")
+    sent = (send_sms(user.phone or "", f"Zitch: {code} is your verification code. It expires in 10 minutes.")
+            if _phone_code_allowed(user.phone or "") else {})
     if not sent.get("success"):
         _clear_actions(msisdn)
         return reply(msisdn, "⚠️ We couldn't send the SMS just now. Please try again shortly.")
@@ -5235,8 +5331,7 @@ def _do_account_details(user, msisdn: str) -> None:
 # --------------------------------------------------------------------------- #
 def _resume_account_otp(user, msisdn: str, attempt) -> None:
     using_bvn = attempt.identity_type == WemaProvisioningAttempt.BVN
-    resend = wema_provider.resend_wallet_otp(
-        user.phone or "", attempt.tracking_id, bvn=using_bvn)
+    resend = bank_resend(user, attempt.tracking_id, bvn=using_bvn)
     pa = PendingAction.objects.create(
         user=user, msisdn=msisdn, action_type="add_account", state="otp",
         payload={"tracking_id": attempt.tracking_id, "using_bvn": using_bvn,
@@ -5581,6 +5676,11 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
         reply(msisdn, "Face verification could not start. Reply *6* to try again or choose SMS OTP.")
         return "fail"
 
+    from .signup_web import LIMITS, OVER_LIMIT_TEXT
+    if not _once_more_today(f"wa:bank-start-day:{user.pk}", LIMITS["bvn_starts"]):
+        _clear_actions(msisdn)
+        reply(msisdn, f"⚠️ {OVER_LIMIT_TEXT}")
+        return "fail"
     res, identity_error = wallet_views._start_wema_attempt(
         user, digits if using_bvn else "", "" if using_bvn else digits)
     if identity_error:
@@ -5926,8 +6026,8 @@ def _advance_add_account(pa: PendingAction, user, msisdn: str, text: str) -> Non
                 return reply(msisdn, "⚠️ The secure face-verification form could not open. Reply *6* to try again in a moment.")
             return reply(msisdn, f"Enter your 11-digit {kind.upper()} again to use face verification instead of SMS.")
         if val.lower() == "resend":
-            res = wema_provider.resend_wallet_otp(user.phone or "", pa.payload.get("tracking_id", ""),
-                                                  bvn=bool(pa.payload.get("using_bvn")))
+            res = bank_resend(user, pa.payload.get("tracking_id", ""),
+                              bvn=bool(pa.payload.get("using_bvn")))
             if res.get("success"):
                 return reply(msisdn, "📲 Code re-sent - enter it here.")
             return reply(msisdn, "⚠️ " + (res.get("message") or "Couldn't resend the code - try again shortly."))
@@ -6618,9 +6718,8 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return _advance_add_account(pa, user, msisdn, text)
         if low == "resend":
             if kind == ACCOUNT_OTP:
-                res = wema_provider.resend_wallet_otp(
-                    user.phone or "", pa.payload.get("tracking_id", ""),
-                    bvn=bool(pa.payload.get("using_bvn")))
+                res = bank_resend(user, pa.payload.get("tracking_id", ""),
+                                  bvn=bool(pa.payload.get("using_bvn")))
                 if res.get("success"):
                     return reply(msisdn, "📲 Code re-sent - enter it on the secure screen.")
                 return reply(msisdn, "⚠️ " + (res.get("message")

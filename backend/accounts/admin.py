@@ -4,15 +4,28 @@ import logging
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.forms import AdminPasswordChangeForm
 from django.utils import timezone
+from django.utils.html import escape
 
 from .models import OTP, AccessToken, User
 
 log = logging.getLogger("zitch.security")
 
 
+class SetPasswordForm(AdminPasswordChangeForm):
+    """A password set for somebody here signs them out everywhere, as a reset in
+    the app does: otherwise whoever stole the account stays in it."""
+
+    def save(self, commit=True):
+        user = super().save(commit)
+        user.end_sessions()
+        return user
+
+
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
+    change_password_form = SetPasswordForm
     list_display = ("id", "phone", "email", "first_name", "last_name", "is_active", "date_joined")
     search_fields = ("phone", "email", "first_name", "last_name", "username")
     ordering = ("-date_joined",)
@@ -30,6 +43,13 @@ class UserAdmin(BaseUserAdmin):
         """
         return False
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # As the portal's freeze does. Left live, a stolen refresh token worked
+        # again the moment the account was switched back on.
+        if "is_active" in form.changed_data and not obj.is_active:
+            obj.end_sessions()
+
     # NDPR/GDPR data-subject requests. `manage.py data_subject_request` is the original
     # and stays the reference implementation; these exist because it needs a production
     # shell, and a deploy without one (Render's free tier has none) could not service a
@@ -43,7 +63,7 @@ class UserAdmin(BaseUserAdmin):
     # a fixed address from the environment that the operator running the action cannot
     # choose. With that address unset the action refuses rather than falling back.
 
-    @admin.action(description="NDPR: email this subject's data export to compliance")
+    @admin.action(permissions=["change"], description="NDPR: email this subject's data export to compliance")
     def dsr_export(self, request, queryset):
         from compliance.models import DataSubjectRequest
         from compliance.services import export_user_data, record_request
@@ -68,7 +88,7 @@ class UserAdmin(BaseUserAdmin):
                          f"{req.due:%Y-%m-%d}). Sections: {', '.join(sorted(data))}.")
             sent = send_email(
                 to, f"Zitch NDPR data export — request {req.pk}", body_text,
-                html=branded_message("Your Zitch data export", body_text,
+                html=branded_message("Your Zitch data export", escape(body_text),
                                      note="The complete record is the attached JSON file."),
                 attachments=[{"filename": f"zitch-dsr-{req.pk}.json", "content": payload}])
             log.info("dsr_export request=%s by=%s ok=%s", req.pk, request.user.pk,
@@ -87,7 +107,7 @@ class UserAdmin(BaseUserAdmin):
                     f"email failed ({sent.get('message', 'unknown error')}). Fix delivery "
                     f"and re-run; do not treat this as delivered.", messages.ERROR)
 
-    @admin.action(description="NDPR: request erasure (step 1 of 2)")
+    @admin.action(permissions=["change"], description="NDPR: request erasure (step 1 of 2)")
     def dsr_request_erasure(self, request, queryset):
         """Record the erasure request without performing it.
 
@@ -115,7 +135,7 @@ class UserAdmin(BaseUserAdmin):
                 f"{req.due:%Y-%m-%d}). A DIFFERENT operator must now run step 2.",
                 messages.SUCCESS)
 
-    @admin.action(description="NDPR: carry out a requested erasure (step 2 of 2)")
+    @admin.action(permissions=["change"], description="NDPR: carry out a requested erasure (step 2 of 2)")
     def dsr_carry_out_erasure(self, request, queryset):
         """Perform an erasure that someone else requested.
 
@@ -147,7 +167,7 @@ class UserAdmin(BaseUserAdmin):
             # from, and the request has to stay traceable to the person it concerned.
             label = user.email or user.phone or user.username or f"u_{user.pk}"
             try:
-                outcome = erase_user_data(user)
+                outcome = erase_user_data(user, actor=request.user)
             except ErasureBlocked as exc:
                 # Nothing changed; the request stays open until these are settled.
                 self.message_user(request, f"{user}: {exc}", messages.ERROR)

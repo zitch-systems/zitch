@@ -32,13 +32,7 @@ def pin_reset_sms_allowed(user) -> bool:
         return True
     from django.core.cache import cache
 
-    def count(key: str, ttl: int) -> int:
-        cache.add(key, 0, ttl)
-        try:
-            return cache.incr(key)
-        except ValueError:  # evicted between add and incr
-            cache.set(key, 1, ttl)
-            return 1
+    from common.ratelimit import count_in_window
 
     # The keys predate the app path; keeping them means both channels draw on
     # the same counters. The day is checked first, so a send refused by the
@@ -46,9 +40,9 @@ def pin_reset_sms_allowed(user) -> bool:
     day_key = f"wa:pin-reset-sms-day:{user.pk}"
     if (cache.get(day_key) or 0) >= PIN_RESET_SMS_PER_DAY:
         return False
-    if count(f"wa:pin-reset-sms:{user.pk}", 3600) > PIN_RESET_SMS_PER_HOUR:
+    if count_in_window(f"wa:pin-reset-sms:{user.pk}", 3600) > PIN_RESET_SMS_PER_HOUR:
         return False
-    return count(day_key, 86400) <= PIN_RESET_SMS_PER_DAY
+    return count_in_window(day_key, 86400) <= PIN_RESET_SMS_PER_DAY
 
 
 def email_pin_changed_notice(user, *, channel: str = "on WhatsApp") -> None:

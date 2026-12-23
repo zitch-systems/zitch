@@ -1062,15 +1062,34 @@ class AiIntentTests(TestCase):
         w = get_or_create_wallet(self.user)
         w.balance = Decimal("300000")
         w.save(update_fields=["balance"])
-        with self._stub({"name": "buy_airtime",
-                         "input": {"amount": 120000, "phone": "08099998888", "network": "MTN"}}):
+        ask = {"name": "buy_airtime",
+               "input": {"amount": 120000, "phone": "08099998888", "network": "MTN"}}
+        with self._stub(ask):
             self.inbound("load 120k mtn airtime for 08099998888", "fg1")
-        self.assertIn("Confirm airtime", self.last_reply())  # fast-path jumps to confirm
-        self.inbound("1234", "fg2")                          # PIN -> reaches _run_vtu
-        self.assertIn("Tier 1 limit", self.last_reply())
+        self.assertIn("Tier 1 limit", self.last_reply())     # told before being asked for a PIN
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN, action_type="airtime").exists())
         self.user.refresh_from_db()
         self.assertEqual(self.user.tier, 1)
+
+        # Paying checks it again: the limit can drop while the card is waiting.
+        with self._stub(ask), patch("whatsapp.router.send_limit_error", return_value=None), \
+                patch("whatsapp.router.daily_limit_error", return_value=None):
+            self.inbound("load 120k mtn airtime for 08099998888", "fg2")
+        self.assertIn("Confirm airtime", self.last_reply())
+        self.inbound("1234", "fg3")                          # PIN -> reaches _run_vtu
+        self.assertIn("Tier 1 limit", self.last_reply())
         self.assertEqual(get_or_create_wallet(self.user).balance, Decimal("300000"))  # not debited
+
+    def test_freeform_airtime_over_the_days_bill_limit_is_refused_before_the_pin(self):
+        w = get_or_create_wallet(self.user)
+        w.balance = Decimal("300000")
+        w.save(update_fields=["balance"])
+        with self._stub({"name": "buy_airtime",
+                         "input": {"amount": 25000, "phone": "08099998888", "network": "MTN"}}):
+            self.inbound("load 25k mtn airtime for 08099998888", "bl1")
+        self.assertIn("daily bill payment limit of ₦20,000", self.last_reply())
+        self.assertNotIn("Confirm airtime", self.last_reply())
+        self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN, action_type="airtime").exists())
 
     def test_clarify_shows_menu(self):
         with self._stub({"name": "clarify", "input": {"reason": "unsupported"}}):
@@ -1380,6 +1399,14 @@ class OperatorTests(TestCase):
         self.assertFalse(convo.ai_enabled)
         self.assertEqual(convo.assigned_agent_id, self.staff.id)
         self.assertTrue(AuditLog.objects.filter(action="conversation.handover").exists())
+
+    def test_a_number_sent_as_a_number_is_refused_not_a_crash(self):
+        # A JSON body is typed: see zitch_api/test_typed_json_fields.py.
+        for path in ("handover", "return-to-bot", "reply"):
+            with self.subTest(path=path):
+                _, body = self.post_as(f"/api/whatsapp/ops/{path}/", self.staff_token,
+                                       {"msisdn": 2348011112222, "text": "hi"})
+                self.assertIn("required", body["message"])
 
     def test_ops_requires_staff(self):
         # A normal user's app-scoped token is refused at the scope gate (401),
@@ -4427,7 +4454,7 @@ class ArmedConfirmDoesNotTrapTests(TestCase):
 
     def test_a_second_transfer_instruction_also_gets_through(self):
         self._armed()
-        self._say("send 3k to 7066737466")
+        self._say("send 3k to 7060000123")
         self.assertNotIn("secure screen", self._say("menu"))
 
     def test_a_stray_number_is_not_treated_as_a_new_command(self):
@@ -5539,6 +5566,17 @@ class ConversationReferentTests(TestCase):
                  {"name": "report_problem",
                   "input": {"amount": 5000, "days_ago": 3, "kind": "transfer"}})
         self.assertEqual(Dispute.objects.get(user=self.user).reference, self.older.reference)
+
+    def test_todays_payment_is_not_the_one_just_discussed(self):
+        """"Today" is nought days ago, which is still something the customer said."""
+        from compliance.models import Dispute
+
+        self.say("what happened to my 5k transfer 3 days ago",
+                 {"name": "transaction_history",
+                  "input": {"amount": 5000, "days_ago": 3, "kind": "transfer"}})
+        self.say("report the one from today", {"name": "report_problem", "input": {"days_ago": 0}})
+        self.assertFalse(Dispute.objects.filter(reference=self.older.reference).exists())
+        self.assertIn("Electricity", self.last_reply())
 
 
 @override_settings(LLM={"API_KEY": "test-key", "MODEL": ""})

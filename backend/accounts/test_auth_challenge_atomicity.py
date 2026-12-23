@@ -121,9 +121,12 @@ class AuthChallengeAtomicityTests(TestCase):
         challenge = self.issue()
         for _ in range(OTP.MAX_ATTEMPTS):
             self.assertEqual(self.reset(code="999999").status_code, 400)
-        self.assertEqual(self.reset().status_code, 429)
+        # The right code is refused too, with the answer any wrong code gets.
+        self.assertEqual(self.reset().status_code, 400)
         challenge.refresh_from_db()
         self.assertEqual(challenge.attempts, OTP.MAX_ATTEMPTS)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password))
 
     def test_expired_reset_cannot_change_password(self):
         challenge = self.issue()

@@ -21,7 +21,7 @@ QwamPay is **WhatsApp-only**: onboarding and every transaction happen inside Wha
 - **WhatsApp-first hero** with a prominent **"Open on WhatsApp"** button (WhatsApp logo) that deep-links to the chat portal (`wa.me`), plus a floating WhatsApp action button (QwamPay has one bottom-right).
 - **"Two ways to bank"** section = our dual-channel + daily-limit story (WhatsApp ₦1M transfer / ₦100k bills per day; app raises limits; limits carry back to WhatsApp).
 - **Transparent pricing cards** ("Simple, fair fees") mirroring QwamPay's Transfer / Airtime-Data / Bills / Other layout, with bank/network/biller chips and the **"3 free transfers each month"** hook.
-- **Upgraded chat demo**: QwamPay-style **"Choose Service"** menu (Transfer / Airtime / Data / Bills / Ajo) **plus AI paste-to-pay** — paste `send 5000 to 7066737466 opay`, the bot parses account + bank + amount, runs "Verifying beneficiary… → Beneficiary found", then PIN/biometric → receipt.
+- **Upgraded chat demo**: QwamPay-style **"Choose Service"** menu (Transfer / Airtime / Data / Bills / Ajo) **plus AI paste-to-pay** — paste `send 5000 to 7060000123 opay`, the bot parses account + bank + amount, runs "Verifying beneficiary… → Beneficiary found", then PIN/biometric → receipt.
 - Service additions on the grid: **Ajo group savings**, **group/family wallets**, **pay by QR**, **voice & local-language** banking.
 
 ### 🔜 Worth building next (product, not just landing)

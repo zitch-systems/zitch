@@ -1,8 +1,8 @@
 """What customers actually type, and what the chat must make of it (16 Nov 2026).
 
 From production screenshots:
-  * "Recharge 08037217665 100naira" was answered "How much airtime would you like
-    to buy for 08037217665100?" - the model glued the number to the amount, and
+  * "Recharge 08030000123 100naira" was answered "How much airtime would you like
+    to buy for 08030000123100?" - the model glued the number to the amount, and
     the parser that reads it correctly only ran after the model.
   * "Send 3100 to 5476951723 moniepoint", typed while the chat waited for an
     account number, was refused as "not a 10-digit account number": every digit
@@ -47,43 +47,43 @@ class AirtimeAndDataTextTests(TestCase):
         return router.vas_text_intent(text)
 
     def test_phone_and_amount_with_the_currency_word_glued_on(self):
-        for text in ("Recharge 08037217665 100naira", "recharge 08037217665 100 naira",
-                     "Recharge 08037217665 N100", "recharge 08037217665 ₦100",
-                     "airtime 100 08037217665", "100 airtime to 08037217665",
-                     "08037217665 airtime 100", "buy 100 airtime for 08037217665"):
+        for text in ("Recharge 08030000123 100naira", "recharge 08030000123 100 naira",
+                     "Recharge 08030000123 N100", "recharge 08030000123 ₦100",
+                     "airtime 100 08030000123", "100 airtime to 08030000123",
+                     "08030000123 airtime 100", "buy 100 airtime for 08030000123"):
             with self.subTest(text=text):
                 got = self.intent(text)
                 self.assertEqual(got["name"], "buy_airtime")
                 self.assertEqual(Decimal(got["input"]["amount"]), Decimal("100"))
-                self.assertEqual(got["input"]["phone"], "08037217665")
+                self.assertEqual(got["input"]["phone"], "08030000123")
 
     def test_a_spaced_or_international_number_is_one_phone(self):
-        for text, phone in (("recharge 0803 721 7665 200", "08037217665"),
-                            ("recharge 0803-721-7665 200", "08037217665"),
-                            ("airtime 200 to +234 803 721 7665", "+2348037217665"),
-                            ("airtime 200 to 2348037217665", "2348037217665")):
+        for text, phone in (("recharge 0803 000 0123 200", "08030000123"),
+                            ("recharge 0803-000-0123 200", "08030000123"),
+                            ("airtime 200 to +234 803 000 0123", "+2348030000123"),
+                            ("airtime 200 to 2348030000123", "2348030000123")):
             with self.subTest(text=text):
                 got = self.intent(text)
                 self.assertEqual(Decimal(got["input"]["amount"]), Decimal("200"))
                 self.assertEqual(got["input"]["phone"], phone)
 
     def test_misspelt_product_words(self):
-        for text in ("airtym 200 08037217665", "air time 200 08037217665",
-                     "rechage 08037217665 200", "recharg 08037217665 200",
-                     "top up 08037217665 200", "topup 08037217665 200",
-                     "airtme 200 08037217665"):
+        for text in ("airtym 200 08030000123", "air time 200 08030000123",
+                     "rechage 08030000123 200", "recharg 08030000123 200",
+                     "top up 08030000123 200", "topup 08030000123 200",
+                     "airtme 200 08030000123"):
             with self.subTest(text=text):
                 got = self.intent(text)
                 self.assertIsNotNone(got)
                 self.assertEqual(got["name"], "buy_airtime")
-                self.assertEqual(got["input"]["phone"], "08037217665")
+                self.assertEqual(got["input"]["phone"], "08030000123")
 
     def test_data(self):
-        self.assertEqual(self.intent("data 08037217665"),
-                         {"name": "buy_data", "input": {"phone": "08037217665"}})
-        got = self.intent("1gb data for 08037217665")
+        self.assertEqual(self.intent("data 08030000123"),
+                         {"name": "buy_data", "input": {"phone": "08030000123"}})
+        got = self.intent("1gb data for 08030000123")
         self.assertEqual(got["name"], "buy_data")
-        self.assertEqual(got["input"]["phone"], "08037217665")
+        self.assertEqual(got["input"]["phone"], "08030000123")
 
     def test_own_line_without_a_number(self):
         got = self.intent("recharge me 300")
@@ -170,7 +170,7 @@ from whatsapp.test_chat_followups import ChatTestCase  # noqa: E402
 @patch("whatsapp.ai.llm_available", return_value=True)
 class ParserBeforeModelTests(ChatTestCase):
     """With the model switched on, the parser that reads the number correctly
-    answers first: the model's question named 08037217665100."""
+    answers first: the model's question named 08030000123100."""
 
     def setUp(self):
         super().setUp()
@@ -179,14 +179,14 @@ class ParserBeforeModelTests(ChatTestCase):
 
     def test_the_number_wins_over_the_model_that_garbled_it(self, _avail):
         garbled = {"name": "clarify", "input": {
-            "reason": "How much airtime would you like to buy for 08037217665100?"}}
+            "reason": "How much airtime would you like to buy for 08030000123100?"}}
         with patch("whatsapp.ai.extract_intent", return_value=garbled) as model, \
                 patch.object(router, "dispatch_intent", return_value=True) as dispatch:
-            out = self.say("Recharge 08037217665 100naira")
+            out = self.say("Recharge 08030000123 100naira")
         model.assert_not_called()
-        self.assertNotIn("08037217665100", out)
+        self.assertNotIn("08030000123100", out)
         intent = dispatch.call_args.args[2]
-        self.assertEqual(intent["input"]["phone"], "08037217665")
+        self.assertEqual(intent["input"]["phone"], "08030000123")
         self.assertEqual(Decimal(intent["input"]["amount"]), Decimal("100"))
 
     def test_without_a_number_the_model_reads_whose_line_it_is(self, _avail):

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-import { isAllowedAssetUrl } from '../src/metaClient.js';
+import { fetchMetaAsset, isAllowedAssetUrl } from '../src/metaClient.js';
 import {
   conversationAnalyticsSchema,
   inspectFlowSchema,
@@ -116,6 +116,31 @@ describe('Flow asset host allowlist', () => {
   it('refuses a malformed URL without throwing', () => {
     expect(() => isAllowedAssetUrl('not a url')).not.toThrow();
     expect(isAllowedAssetUrl('not a url')).toBe(false);
+  });
+
+  it('checks every address a download is sent on to', async () => {
+    const redirects: Record<string, string> = {
+      'https://lookaside.fbsbx.com/moved': 'https://scontent.xx.fbcdn.net/flow.json',
+      'https://lookaside.fbsbx.com/away': 'https://169.254.169.254/latest/meta-data/',
+      'https://lookaside.fbsbx.com/round': '/round',
+    };
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      asked.push(url);
+      const to = redirects[url];
+      if (to && init.redirect === 'manual') return new Response(null, { status: 302, headers: { location: to } });
+      if (to) asked.push(to); // what fetch does when nobody says otherwise
+      return Response.json({ screens: [] });
+    });
+    try {
+      const config = { graphTimeoutMs: 1000 } as never;
+      await expect(fetchMetaAsset(config, 'https://lookaside.fbsbx.com/moved')).resolves.toEqual({ screens: [] });
+      await expect(fetchMetaAsset(config, 'https://lookaside.fbsbx.com/away')).rejects.toThrow('non-Meta host');
+      await expect(fetchMetaAsset(config, 'https://lookaside.fbsbx.com/round')).rejects.toThrow();
+      expect(asked.filter((url) => url.includes('169.254'))).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -29,6 +29,10 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
             # The message that opened this already gave the account and named the
             # bank ("Transfer to access 1668720613 centrac enterprise"); only the
             # amount was missing. Carry on from there instead of asking again.
+            known = Bank.objects.filter(code=pa.payload.get("bank_slug") or "",
+                                        active=True).first()
+            if known is not None:
+                return _resolve_and_confirm(pa, user, msisdn, known)
             return _offer_bank(pa, user, msisdn, _bank_resolution(
                 pa.payload.get("bank_query") or "", acct,
                 whole_answer=bool(pa.payload.get("bank_is_name"))))
@@ -164,7 +168,7 @@ def listed_accounts(text: str, reply_text: str = ""):
         return text, []
     listed = []
     for part in found.group(1).split(";"):
-        m = re.match(r"\s*(\d{10})\s*([^()]*?)\s*(?:\(([^)]*)\))?\s*$", part)
+        m = re.match(r"(\d{10})([^()]*+)(?:\(([^)]*+)\))?+$", part.strip())
         if m:
             listed.append((m[1], m[2].strip(), (m[3] or "").strip()))
     if not listed:
@@ -370,6 +374,22 @@ def name_check_is_fresh(payload: dict, bank_code) -> bool:
     return -1 <= age <= window
 
 
+#: Shown, and kept with the recipient, when the bank gave no holder's name.
+UNNAMED_HOLDER = "Bank recipient"
+
+
+def _changed_hands(user, acct: str, bank, name: str) -> str:
+    """The holder this customer knows the account by, when the bank now names someone
+    else, else "". A phone-number account passes to a new owner with the number, and
+    "Paying Mum" over a card naming a stranger reads as the bot vouching for them."""
+    from django.db.models import Q
+
+    known = [n for n in user.beneficiaries.filter(
+        Q(bank_code=bank.bank_code) | Q(bank_name__iexact=bank.name), account_number=acct)
+        .values_list("name", flat=True) if n.strip() and n != UNNAMED_HOLDER]
+    return "" if any(_names_match(n, name) for n in known) else next(iter(known), "")
+
+
 def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
     """Name-enquiry against the bank, then show the confirm card and await PIN."""
     acct = pa.payload["account"]
@@ -381,7 +401,11 @@ def _resolve_and_confirm(pa: PendingAction, user, msisdn: str, bank) -> None:
         _touch(pa, state="account")
         return reply(msisdn, f"Couldn't verify that account at {bank.name}. "
                              "Re-enter the 10-digit account number, or \"cancel\".")
-    name = (res.get("name") or "").strip() or "Bank recipient"
+    name = (res.get("name") or "").strip() or UNNAMED_HOLDER
+    known = "" if res.get("mock") or name == UNNAMED_HOLDER else _changed_hands(user, acct, bank, name)
+    if known:
+        reply(msisdn, f"⚠️ This account now belongs to {name.upper()}, not {known.upper()}, "
+                      "who you paid before. Check before you approve.")
     amount = Decimal(pa.payload["amount"])
     # Quoted once, here: the fee the customer sees before confirming is the fee
     # the transfer debits, and the funds check before the PIN covers both.
@@ -816,6 +840,22 @@ _SEND_TO_NAME = re.compile(
 _SEND_NAME_AMOUNT = re.compile(
     _ASK + r"(?:send|pay|transfer|trf)\s+(?!me\b|money\b)" + _WHO + r"\s+" + _AMOUNT_WORD
     + r"(?:\s+(?:please|pls|plz|abeg))?[.!]*$", re.I)
+#: Longer than anything the two can match: a name is 60 characters at most.
+_NAMED_SEND_MAX = 200
+
+
+def _named_send(text: str):
+    """The match when `text` pays someone by name ("send 5k to mum"), else None.
+
+    Only ever run on single-spaced, short text. Several parts of these patterns
+    can take the same run of spaces, so "send ada", 100 spaces, "1", 100 spaces and
+    an "x" took seconds to refuse and a full-length message hours, with every other
+    customer of the process waiting behind it.
+    """
+    clean = " ".join(text.split())
+    if len(clean) > _NAMED_SEND_MAX:
+        return None
+    return _SEND_TO_NAME.match(clean) or _SEND_NAME_AMOUNT.match(clean)
 
 
 def _decline_key(pk: int) -> str:
@@ -1026,7 +1066,7 @@ def _start_transfer_to_saved(user, msisdn: str, text: str) -> bool:
     through the bank's own name check and the confirm card with PIN or
     fingerprint, so the customer sees exactly who is being paid before it moves.
     """
-    m = _SEND_TO_NAME.match(text.strip()) or _SEND_NAME_AMOUNT.match(text.strip())
+    m = _named_send(text)
     if not m:
         return False
     # Anything carrying an account number is a paste, not a name.
@@ -1081,19 +1121,22 @@ def _pay_named(user, msisdn: str, amount, who: str, bank: str = "") -> bool:
     return True
 
 
-def _bank_name_today(row) -> str:
-    """The name a saved recipient's bank is listed under now.
+def _bank_on_file(row):
+    """The bank a known account is at, as it is listed now: the one its row names, else
+    the one with its code, else the institution its name says. None when none of those
+    is exactly one active bank.
 
-    Rows keep the name they were saved with. A bank since renamed or listed twice
-    ("Amucha Microfinance Bank", now Nombank MFB) is found by its code, then by
-    the institution its name says, instead of asking the customer which bank."""
+    Rows keep the name they were saved with, and a bank may have been renamed or listed
+    twice since ("Amucha Microfinance Bank", now Nombank MFB). Read as a customer's
+    words instead, the name can mean another bank too: the rail lists FCMB and FCMB
+    Microfinance Bank, and the account number then chose."""
     active = Bank.objects.filter(active=True)
-    if active.filter(name__iexact=row.bank_name).exists():
-        return row.bank_name
-    same = list(active.filter(bank_code=row.bank_code)[:2]) if row.bank_code else []
-    if not same:
-        same = [b for b in active if bank_resolver.same_name(b.name, row.bank_name)]
-    return same[0].name if len(same) == 1 else row.bank_name
+    for kept in ({"name__iexact": row.bank_name}, {"bank_code": row.bank_code}):
+        found = list(active.filter(**kept)[:2]) if all(kept.values()) else []
+        if len(found) == 1:
+            return found[0]
+    same = [b for b in active if bank_resolver.same_name(b.name, row.bank_name)]
+    return same[0] if len(same) == 1 else None
 
 
 def _pay_recipient(user, msisdn: str, amount, row) -> bool:
@@ -1103,16 +1146,18 @@ def _pay_recipient(user, msisdn: str, amount, row) -> bool:
     The confirm card shows the holder's name, so it is the only message sent,
     unless the customer calls them something else: the card says "JOHN DOE", and
     only this line ties that to "mum"."""
-    bank = _bank_name_today(row)
+    bank = _bank_on_file(row)
+    where = bank.name if bank else row.bank_name
     if amount is None:
         return _ask_transfer_amount(
-            user, msisdn, row.account_number, bank, bank_is_name=True,
+            user, msisdn, row.account_number, where, bank_is_name=True, bank=bank,
             question=f"How much would you like to send to *{row.display_name}* "
-                     f"({bank})? (e.g. 5000 or 5k)")
+                     f"({where})? (e.g. 5000 or 5k)")
     if row.nickname:
-        reply(msisdn, f"Paying *{row.display_name}* - {bank} {row.account_number}.")
-    return _begin_bank_transfer(user, msisdn, amount, row.account_number, bank,
-                                bank_is_name=True)
+        reply(msisdn, f"Paying *{row.display_name}* - {where} {row.account_number}.")
+    return _begin_bank_transfer(user, msisdn, amount, row.account_number, where,
+                                bank_is_name=True,
+                                resolution=bank and bank_resolver.Resolution(bank=bank))
 
 
 def _ask_own_account(user, msisdn: str, amount, bank: str) -> bool:
@@ -1151,12 +1196,12 @@ def _ask_which_recipient(user, msisdn: str, amount, rows, lead: str = "") -> Non
 def _answer_which_recipient(pa: PendingAction, user, msisdn: str, text: str) -> None:
     from .people import narrow_recipients
 
-    if re.search(r"\d{10,}", text) or _SEND_TO_NAME.match(text.strip()) \
-            or _SEND_NAME_AMOUNT.match(text.strip()):
+    if re.search(r"\d{10,}", text) or _named_send(text):
         _clear_actions(msisdn)          # a whole new instruction
         return handle_inbound(msisdn, text)
-    order = {pk: i for i, pk in enumerate(pa.payload.get("ids") or [])}
-    rows = sorted(user.beneficiaries.filter(pk__in=order), key=lambda r: order[r.pk])
+    ids = pa.payload.get("ids") or []
+    known = user.beneficiaries.in_bulk(ids)
+    rows = [known[pk] for pk in ids if pk in known]
     left = narrow_recipients(rows, text)
     raw = pa.payload.get("amount")
     amount = Decimal(raw) if raw else None
@@ -1164,6 +1209,10 @@ def _answer_which_recipient(pa: PendingAction, user, msisdn: str, text: str) -> 
     # that opened it, so they are carried to the transfer it becomes.
     token = _ai_narration.set(pa.payload.get("narration") or "")
     try:
+        if rows and len(rows) < len(ids):
+            # Someone on it has been removed since, so a number on the list the
+            # customer is looking at may now be somebody else's.
+            return _ask_which_recipient(user, msisdn, amount, rows, "That list has changed. ")
         if len(left) == 1:
             _pay_recipient(user, msisdn, amount, left[0])
             return None
@@ -1375,19 +1424,21 @@ def _amount_answer(text: str):
 
 
 def _ask_transfer_amount(user, msisdn: str, acct: str, bank_query: str,
-                         *, bank_is_name: bool = False, question: str | None = None) -> bool:
+                         *, bank_is_name: bool = False, question: str | None = None,
+                         bank=None) -> bool:
     """Open a transfer that knows its account (and maybe its bank), at the amount.
 
     The bank is resolved again once the amount arrives, from the same words, so
     nothing here has to be right yet - but naming it in the question shows the
-    customer what was understood.
+    customer what was understood. `bank` is one already known for certain.
     """
     if _blocked_from_spending(user, msisdn):
         return True
     res = _bank_resolution(bank_query, acct, whole_answer=bank_is_name)
     _new_flow(user, msisdn, "transfer", "amount",
               {"account": acct, "bank_query": str(bank_query or "")[:300],
-               "bank_is_name": bool(bank_is_name), "pin_attempts": 0})
+               "bank_is_name": bool(bank_is_name),
+               "bank_slug": bank.code if bank else "", "pin_attempts": 0})
     where = f"{res.bank.name} {acct}" if res.bank is not None else acct
     reply(msisdn, question or f"How much would you like to send to {where}? (e.g. 5000 or 5k)")
     return True
@@ -2235,9 +2286,10 @@ def _electricity_next(pa: PendingAction, user, msisdn: str) -> None:
         return reply_list(msisdn, "Which disco?", _DISCO_ROWS, button_label="Choose disco")
     if not p.get("meter_type"):
         _touch(pa, state="meter_type", payload=p)
+        question = f"{DISCO_NAMES.get(p['disco'], '')} Electric: Prepaid or postpaid?"
+        kinds = [("1", "Prepaid"), ("2", "Postpaid")]
         return reply_buttons(
-            msisdn, f"{DISCO_NAMES.get(p['disco'], '')} Electric: Prepaid or postpaid?",
-            [("1", "Prepaid"), ("2", "Postpaid")],
+            msisdn, question, kinds, tag=_list_tag(msisdn, question, kinds),
             fallback="Prepaid or postpaid? Reply 1 Prepaid or 2 Postpaid.")
     if not p.get("meter"):
         _touch(pa, state="meter", payload=p)
@@ -2736,6 +2788,12 @@ _CHEAPEST_WORDS = re.compile(
     r"small(est)? one|budget)\b")
 _BIGGEST_WORDS = re.compile(
     r"\b(biggest|largest|highest|most expensive|maximum|max|largest one)\b")
+#: An amount as customers write it: "5k", "5,000", "₦55", "55 naira", and "55naira" with no
+#: space. Never a part of one: "10,000naira" was read as 10, "50,000airtime" as 50. It reads
+#: whole messages, so it takes a run of digits once: 4,096 zeros held the service for a second.
+_AMOUNT_TYPED = re.compile(
+    r"(?<!\d)(?<!\d,)(\d++(?:,++\d++)*+(?:\.\d++)?+)"
+    r"(?:\s*+(k|m)(?:\s*+(?:naira|ngn))?\b|(?:naira|ngn)?\b)", re.I)
 
 
 def _pick_described(text: str, items: list):
@@ -2764,12 +2822,12 @@ def _pick_described(text: str, items: list):
         lasting = data_bundles.days(low)
         if lasting and not any(data_bundles.days(i.validity) & lasting for i in items):
             return None  # right size, but not for as long as they asked: offer, don't choose
-        amounts = {parse_amount(n.replace(" ", "")) for n in
-                   re.findall(r"\d[\d,]*(?:\.\d+)?\s*[km]?\b", data_bundles.without_sizes(low))}
+        amounts = {parse_amount(n + thousands) for n, thousands in
+                   _AMOUNT_TYPED.findall(data_bundles.without_sizes(low))}
         found = items if len(items) == 1 else [i for i in items if price(i) in amounts]
         return found[0] if len(found) == 1 else None
-    token = re.search(r"(?:₦|ngn|n)?\s*(\d[\d,]*(?:\.\d+)?\s*[km]?)\b", low)
-    amount = parse_amount(token[1].replace(" ", "")) if token else None
+    typed = _AMOUNT_TYPED.search(low)
+    amount = parse_amount(typed[1] + (typed[2] or "")) if typed else None
     if amount:
         found = [i for i in items if price(i) == amount]
         if len(found) == 1:
@@ -2816,10 +2874,6 @@ def _network_id(network) -> str | None:
     return NET_BY_NAME.get(str(network).strip().lower()) if network else None
 
 
-#: "5k", "5,000", "₦5000", "2 million" - the amount as customers actually write
-#: it. Used only to FILL IN what the model left blank, never to override it.
-_AMOUNT_HINT = re.compile(
-    r"(?:₦|ngn\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|m)?\b", re.I)
 #: "2 days ago", "3days ago", "2 dayssgo" (the typo in the report), "yesterday",
 #: "today". Tolerant of the missing space and the doubled letter, because this
 #: exists precisely for the messages a tidier parser would miss.
@@ -2857,7 +2911,7 @@ def lookup_hints(text: str) -> dict:
     # The amount must not swallow the "2" out of "2 days ago", nor a phone
     # number: only a figure with a currency mark, a k/m suffix, or a thousands
     # separator reads as money in these sentences.
-    for raw, suffix in _AMOUNT_HINT.findall(low):
+    for raw, suffix in _AMOUNT_TYPED.findall(low):
         digits = raw.replace(",", "")
         if not digits:
             continue
@@ -2885,17 +2939,11 @@ def lookup_hints(text: str) -> dict:
 #: read, so "recharge 08012345678 with 500" cannot price the top-up at 8 billion.
 _VAS_PHONE_RE = re.compile(r"(?:\+?234|0)\d{10}\b")
 #: The same line typed with spaces or dashes, as people read it off a contact:
-#: "0803 721 7665", "0803-721-7665", "+234 803 721 7665". Squeezed into one number
+#: "0803 000 0123", "0803-000-0123", "+234 803 000 0123". Squeezed into one number
 #: before anything else is read, or "0803" would be taken as the amount.
 _VAS_SPACED_PHONE_RE = re.compile(r"(?<![\d+])(?:\+?234|0)(?:[ \t-]?\d){10}(?!\d)")
 #: A data SIZE, not a price ("1gb", "500 mb") — removed before the amount too.
 _VAS_SIZE_RE = re.compile(r"\b\d[\d.,]*\s*(?:gb|mb)\b", re.I)
-#: "₦55", "N55", "55 naira", "55naira" (no space — as it was actually typed), "2k",
-#: "1,500", "500". The currency word is part of the match rather than left to the
-#: trailing boundary, which a digit running straight into a letter cannot satisfy.
-_VAS_AMOUNT_RE = re.compile(
-    r"(?:₦|\bngn\b|\bn(?=\d))?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|m)?(?:\s*(?:naira|ngn))?\b",
-    re.I)
 _VAS_DATA_RE = re.compile(r"\b(?:data|bundle)\b|\d\s*(?:gb|mb)\b", re.I)
 #: Airtime as it is typed, misspellings included: "airtym", "airtme", "air time",
 #: "rechage", "recharg", "top up". Each still needs an amount beside it.
@@ -2962,7 +3010,7 @@ def bill_text_intent(text: str):
         return None
     meter = meters[0]
     amount = None
-    for digits, suffix in _VAS_AMOUNT_RE.findall(_METER_RE.sub(" ", raw)):
+    for digits, suffix in _AMOUNT_TYPED.findall(_METER_RE.sub(" ", raw)):
         try:
             value = Decimal(digits.replace(",", ""))
         except InvalidOperation:
@@ -3014,7 +3062,7 @@ def vas_text_intent(text: str):
     hunting = _VAS_SIZE_RE.sub(" ", _VAS_PHONE_RE.sub(" ", raw))
 
     amount = None
-    for digits, suffix in _VAS_AMOUNT_RE.findall(hunting):
+    for digits, suffix in _AMOUNT_TYPED.findall(hunting):
         try:
             value = Decimal(digits.replace(",", ""))
         except InvalidOperation:
@@ -3275,6 +3323,10 @@ def _begin_airtime(user, msisdn: str, amount, phone, network, recipient_ref=None
         if _insufficient(user, amt):
             reply(msisdn, f"Insufficient balance ({_money(_fresh_wallet_balance(user))}).")
             return True
+        limit_msg = send_limit_error(user, amt, biller=True) or daily_limit_error(user, amt, "bill")
+        if limit_msg:   # said now, not after they have entered their PIN
+            _limit_reply(msisdn, user, limit_msg)
+            return True
         net = NETWORK_NAMES[netid]
         pa = _new_flow(user, msisdn, "airtime", "pin",
                        {"pin_attempts": 0, "net": netid, "phone": ph, "amount": str(amt.quantize(Decimal("0.01"))),
@@ -3382,6 +3434,15 @@ _UNLINKED_CHANNEL = ("This WhatsApp number is no longer connected to your Zitch 
                      "so nothing was sent and you were not charged.")
 
 
+_EDITED = ("This payment was changed while you were confirming it, so nothing was sent. "
+           "Check it in the chat, then confirm it again.")
+
+
+def _edited_since(live: PendingAction, pa: PendingAction) -> bool:
+    """Whether the form changed this payment while the PIN for it was being checked."""
+    return live.state != EXECUTING_STATE and _flow_summary(live) != _flow_summary(pa)
+
+
 def authorise_flow_execution(pa: PendingAction, user) -> str:
     """The PIN just passed. Get the money OFF Meta's clock.
 
@@ -3424,6 +3485,8 @@ def authorise_flow_execution(pa: PendingAction, user) -> str:
         if live is None or (live.expired and live.state != EXECUTING_STATE):
             return Outcome("This request expired or was cancelled. Start again in the chat.",
                            OUTCOME_FAILED)
+        if _edited_since(live, pa):
+            return Outcome(_EDITED, OUTCOME_FAILED)
         current = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
         if current is None or not current.is_active:
             return Outcome("Your Zitch account is currently suspended. Please contact support.",
@@ -3660,6 +3723,8 @@ def run_flow_execution(pa: PendingAction, user) -> str:
             return Outcome("This request expired or was cancelled. Start again in the chat.",
                            OUTCOME_FAILED)
 
+        if _edited_since(live, pa):
+            return Outcome(_EDITED, OUTCOME_FAILED)
         live_user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
         if live_user is None or not live_user.is_active:
             live.delete()

@@ -5,6 +5,7 @@
 name... say the full name and the bank", though it named the bank, and listed one
 account twice. "Opay" in reply was then read as a new message about nothing.
 """
+import time
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -74,6 +75,20 @@ class RecipientMemoryTests(TestCase):
                 self.inbound(text, f"m{i}")
                 self.assertPaying("8100004410", "2000")
 
+    def test_a_wall_of_spaces_does_not_hold_up_everyone_else(self):
+        # Several parts of the pattern could take the same spaces: this message held
+        # the process, and every customer it serves, for over two seconds, and one of
+        # WhatsApp's full length for hours.
+        for text in ("send ada" + " " * 100 + "1" + " " * 100 + "x",
+                     "send 1" + " \n" * 600 + "to ada" + "\t" * 1200 + "!x"):
+            with self.subTest(text=text[:8]):
+                started = time.process_time()
+                self.assertFalse(router._start_transfer_to_saved(self.user, MSISDN, text))
+                self.assertLess(time.process_time() - started, 0.5)
+        self.history()
+        self.inbound("send   2k \n to  adetayo\topay", "s1")    # untidy, not hostile
+        self.assertPaying("8100004410", "2000")
+
     def test_the_models_bank_is_used_with_the_models_name(self):
         self.history()
         self.assertTrue(router.dispatch_intent(self.user, MSISDN, {"name": "transfer", "input": {
@@ -91,6 +106,96 @@ class RecipientMemoryTests(TestCase):
             self.assertIsNone(self.armed())
             self.assertIn("haven't paid them at OPay", self.last_reply())
         self.enquiry.assert_not_called()
+
+    def test_a_known_account_is_paid_at_the_bank_it_was_paid_at(self):
+        # The rail lists FCMB and its microfinance arm, whose names read the same.
+        # The bank of someone already paid was read back from its name, so this
+        # money went to the microfinance bank, or the customer was asked which.
+        for code, name, bank_code in (("fcmb", "FCMB", "000003"),
+                                      ("nip090409", "FCMB MICROFINANCE BANK", "090409"),
+                                      ("flutterwave", "Flutterwave MFB (Orokam)", "090567")):
+            Bank.objects.create(code=code, name=name, bank_code=bank_code, active=True)
+        for i, (person, account, bank, code, at) in enumerate((
+                ("NGOZI EZE", "3319328210", "FCMB", "000003", "000003"),
+                ("MUSA BELLO", "3012345678", "FCMB", "000003", "000003"),
+                ("IFE ALABI", "3319328211", "FCMB MICROFINANCE BANK", "090409", "090409"),
+                ("BOLA AINA", "3319328212", "FCMB", "214", "000003"),            # code since corrected
+                ("UCHE NNA", "3319328213", "OROKAM MFB", "090567", "090567"))):  # bank since renamed
+            self.paid(account, bank, code, name=person)
+            for amount in ("2k", ""):
+                with self.subTest(person=person, amount=amount):
+                    router._clear_actions(MSISDN)
+                    router._pay_named(self.user, MSISDN, router.parse_amount(amount), person)
+                    if not amount:
+                        self.inbound("2k", f"amount{i}")
+                    self.assertPaying(account, "2000")
+                    self.assertEqual(self.armed().payload["bank_code"], at)
+
+    def test_a_known_account_that_has_changed_hands_is_pointed_out(self):
+        # OPay and PalmPay accounts are phone numbers, and numbers get reissued.
+        # "Paying Mum" was said over a card naming a stranger, and nothing more.
+        mum = self.paid("8100004410", "OPay", "100004", nickname="Mum", saved=True)
+        for i, (now, warned) in enumerate((("CHUKWUDI OKORO", True), ("BALOGUN ADETAYO", False))):
+            for text in ("send 2k to mum", "2k 8100004410 opay"):
+                with self.subTest(now=now, text=text):
+                    self.enquiry.return_value = {"success": True, "name": now}
+                    self.inbound("cancel", f"c{i}{text}")
+                    before = len(self.replies())
+                    self.inbound(text, f"m{i}{text}")
+                    said = "\n".join(self.replies()[before:])
+                    self.assertPaying("8100004410", "2000")
+                    self.assertEqual("now belongs to CHUKWUDI OKORO, not " + mum.name in said, warned)
+
+    def test_a_named_bank_is_never_read_past(self):
+        # Each names a bank these people were never paid at, and each paid their one
+        # account on file, at GTBank: "opay" passed for the start of "Opayemi", and
+        # "uba" for the start of "Ubah".
+        opayemi = self.paid("0123456789", "GTBank", "058", name="ADA OPAYEMI")
+        self.paid("0123456780", "GTBank", "058", name="CHIDI UBAH")
+        self.paid("0123456781", "GTBank", "058", name="GRACE HOPE")
+        self.paid("0123456782", "AELLA MICROFINANCE BANK", "090614", name="BOLA AINA")
+        for code, name, bank_code in (("uba", "UBA", "033"), ("hope", "Hope PSB", "120002"),
+                                      ("nip090614", "AELLA MICROFINANCE BANK", "090614")):
+            Bank.objects.create(code=code, name=name, bank_code=bank_code, active=True)
+
+        def model(who, bank):
+            router.dispatch_intent(self.user, MSISDN, {"name": "transfer", "input": {
+                "amount": 3000, "beneficiary_ref": who, "bank_name": bank}})
+
+        def typed(text):
+            self.inbound(text, f"t{text}")
+
+        for send, said, told in (
+                (model, ("ada", "Paga"), "haven't paid them at Paga before"),
+                (typed, ("send 3k to ada opay",), "haven't paid them at OPay before"),
+                (typed, ("send 3k to chidi uba",), "haven't paid them at UBA before"),
+                (model, ("chidi uba", None), "haven't paid them at UBA before")):
+            with self.subTest(said=said):
+                router._clear_actions(MSISDN)
+                send(*said)
+                self.assertIsNone(self.armed())
+                self.assertIn(told, self.last_reply())
+        # A surname that is also a bank is a surname, and a bank said another way is
+        # still that bank.
+        for send, said, account in (
+                (typed, ("send 3k to grace hope",), "0123456781"),
+                (typed, ("send 3k to ada opayemi",), "0123456789"),
+                (typed, ("send 3k to ada opayemi gtb",), "0123456789"),
+                (model, ("ada", "GTBank Nigeria Plc"), "0123456789"),
+                (model, ("ada", "same bank"), "0123456789"),
+                (model, ("bola", "Aella"), "0123456782")):
+            with self.subTest(still=said):
+                router._clear_actions(MSISDN)
+                send(*said)
+                self.assertPaying(account, "3000")
+        # The other Ada is the one with an OPay account.
+        self.paid("8100004410", "OPay", "100004", name="ADA EZE")
+        for send, said in ((typed, ("send 3k  to ada opay",)), (model, ("ada opay", None)),
+                           (model, ("ada opay", "OPay"))):
+            with self.subTest(not_=opayemi.name, said=said):
+                router._clear_actions(MSISDN)
+                send(*said)
+                self.assertPaying("8100004410", "3000")
 
     # --- asking, and hearing the answer ------------------------------------ #
     def test_one_account_under_two_bank_spellings_is_listed_once(self):
@@ -121,6 +226,21 @@ class RecipientMemoryTests(TestCase):
         ids = PendingAction.objects.get(msisdn=MSISDN).payload["ids"]
         self.inbound("2", "n2")
         self.assertPaying(Beneficiary.objects.get(pk=ids[1]).account_number, "1000")
+
+    def test_a_number_never_moves_to_the_next_person(self):
+        # Someone on the list is removed in the app while it is open: "2" then meant
+        # whoever had moved up into second place.
+        for account, name in (("8100004410", "ADA EZE"), ("8100004411", "ADA OBI"),
+                              ("8100004412", "ADA UDO")):
+            self.paid(account, "OPay", "100004", name=name)
+        self.inbound("send 1k to ada", "g1")
+        first, second, third = PendingAction.objects.get(msisdn=MSISDN).payload["ids"]
+        Beneficiary.objects.get(pk=first).delete()
+        self.inbound("2", "g2")
+        self.assertIsNone(self.armed())
+        self.assertEqual(PendingAction.objects.get(msisdn=MSISDN).payload["ids"], [second, third])
+        self.inbound("1", "g3")
+        self.assertPaying(Beneficiary.objects.get(pk=second).account_number, "1000")
 
     def test_an_answer_that_fits_nothing_asks_again_and_pays_nobody(self):
         self.history()

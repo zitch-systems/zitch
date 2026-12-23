@@ -3,190 +3,36 @@ on:
   pull_request:
     paths:
       - 'landing/**'
+      - 'scripts/*landing*'
+      # The page's fees and plans are checked against these.
+      - 'backend/wallet/transfer_fees.py'
+      - 'backend/utility/data_bundles.py'
+      - 'backend/utility/management/commands/seed_plans.py'
       - '.github/workflows/landing-browser.yml'
 permissions:
   contents: read
 jobs:
   chromium:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: landing
-      - name: Test the public demos and navigation
+          sparse-checkout: |
+            landing
+            scripts
+            backend/wallet
+            backend/utility
+      - name: Open every page and try every animation and interaction
+        env:
+          SHOTS: shots
         run: |
           python -m pip install playwright==1.55.0
-          python -m http.server 8172 --bind 127.0.0.1 --directory landing >/tmp/site.log 2>&1 &
-          python -u - <<'PY'
-          from playwright.sync_api import sync_playwright, expect
-          with sync_playwright() as pw:
-              browser = pw.chromium.launch(channel='chrome')
-              for width in [320, 390, 768, 1024, 1100, 1440]:
-                  page = browser.new_page(viewport={'width':width,'height':920},
-                                          reduced_motion='reduce' if width != 1440 else 'no-preference')
-                  errors = []
-                  page.on('pageerror', lambda error: errors.append(str(error)))
-                  page.goto('http://127.0.0.1:8172/')
-                  page.evaluate('document.fonts.ready')
-                  page.wait_for_timeout(1600)
-                  page.screenshot(path=f'home-{width}.png')
-                  toggle = page.locator('.motion-button')
-                  art = page.locator('.coil-art')
-                  if width != 1440:
-                      expect(toggle).to_be_hidden()
-                      expect(art).to_have_css('animation-name', 'none')
-                  if width in (320, 390, 1440):
-                      page.emulate_media(reduced_motion='no-preference')
-                      expect(toggle).to_be_visible()
-                      expect(art).to_have_css('animation-play-state', 'running')
-                      expect(art).to_have_css('animation-name', 'tiltRibbon')
-                      expect(page.locator('.beacons')).to_have_css('animation-play-state', 'paused')
-                      assert page.locator('.scene').evaluate_all(
-                          "els => els.every(el => getComputedStyle(el).pointerEvents === 'none')")
-                      assert toggle.evaluate("""button => {
-                          const rect = button.getBoundingClientRect()
-                          return [...document.querySelectorAll('.hero-copy > *, .devices .ph, .switcher')].every(el => {
-                              const box = el.getBoundingClientRect()
-                              return box.bottom <= rect.top || box.top >= rect.bottom ||
-                                     box.right <= rect.left || box.left >= rect.right
-                          })
-                      }""")
-                      await_motion = "el => el.getAnimations()[0].currentTime"
-                      before = art.evaluate(await_motion)
-                      page.wait_for_timeout(300)
-                      assert art.evaluate(await_motion) > before
-                      page.locator('#hero').screenshot(path=f'home-{width}-motion.png')
-                      toggle.click()
-                      expect(art).to_have_css('animation-play-state', 'paused')
-                      expect(toggle).to_have_accessible_name('Resume background animation')
-                      toggle.press('Enter')
-                      expect(art).to_have_css('animation-play-state', 'running')
-                      if width != 1440:
-                          page.emulate_media(reduced_motion='reduce')
-                  print(width, page.locator('.devices .ph:visible').count(), 'phones')
-                  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                  expect(page.locator('.devices .ph:visible')).to_have_count(1 if width <= 1050 else 2)
-                  if page.locator('#burgerBtn').is_visible():
-                      page.click('#burgerBtn')
-                      expect(page.locator('#mMenu')).to_be_visible()
-                      page.keyboard.press('Escape')
-                      expect(page.locator('#mMenu')).to_be_hidden()
-                  page.locator('#demo .sug').first.click()
-                  expect(page.locator('#demo .mn').first).to_be_visible()
-                  page.wait_for_timeout(400)
-                  assert page.locator('#demo .menu').last.evaluate("""el => {
-                      const r = el.getBoundingClientRect(), area = el.parentElement.getBoundingClientRect();
-                      return r.bottom <= area.bottom + 1 && r.top >= area.top - 1;
-                  }""")
-                  if width <= 1050:
-                      page.locator('.switcher button').last.click()
-                  page.locator('#demo .ph:last-child').scroll_into_view_if_needed()
-                  expect(page.locator('.app-live.ready')).to_be_visible(timeout=14000)
-                  expect(page.frame_locator('.app-live').locator('#root')).to_contain_text('Transfer')
-                  def check_screen():
-                      frame = page.locator('.app-live.ready')
-                      expect(frame).to_be_visible()
-                      assert frame.evaluate("""el => {
-                        const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
-                        return r.width > 200 && Math.abs(r.width-p.width)<1 && Math.abs(r.height-p.height)<1;
-                      }""")
-                  check_screen()
-                  if width <= 1050:
-                      page.locator('.switcher button').first.click()
-                      expect(page.locator('#demo .chat')).to_be_visible()
-                      page.locator('.switcher button').last.click()
-                      check_screen()
-                  page.wait_for_timeout(400)
-                  page.locator('#demo').screenshot(path=f'home-{width}-active.png')
-                  if width == 1440:
-                      page.set_viewport_size({'width':390,'height':844})
-                      page.locator('.switcher button').last.click()
-                      check_screen()
-                      page.set_viewport_size({'width':1440,'height':920})
-                      check_screen()
-                  for i in (0, 2, 1):
-                      page.locator('.gallery-nav button').nth(i).click()
-                      expect(page.locator('.stage-phones .ph:visible')).to_have_count(1)
-                      expect(page.locator('.stage-phones .ph').nth(i)).to_be_visible()
-                  assert page.locator('.stage-phones .ph:visible').evaluate_all("""els => els.every(el => {
-                     const r = el.getBoundingClientRect(), p = el.closest('.stage').getBoundingClientRect();
-                     return r.top >= p.top && r.bottom <= p.bottom && r.left >= p.left && r.right <= p.right;
-                  })""")
-                  assert page.locator('.brands img').evaluate_all("""els => els.length === 7 && els.every(el =>
-                      el.naturalWidth > 0 && el.getBoundingClientRect().width >= 24)""")
-                  assert page.locator('#chatMain .menu').evaluate("""el => {
-                      const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect();
-                      return r.top >= p.top - 1 && r.bottom <= p.bottom + 1;
-                  }""")
-                  page.locator('#kWho button').nth(1).click()
-                  expect(page.locator('#kWho button').nth(1)).to_have_attribute('aria-pressed','true')
-                  expect(page.locator('#kMo')).to_have_text('₦3,105.00')
-                  expect(page.locator('#kBig')).to_have_text('₦37,260')
-                  page.fill('#ngn','1872.45')
-                  page.select_option('#currency',label='GBP')
-                  expect(page.locator('#result')).to_have_text('1.00')
-                  page.fill('#ngn','0')
-                  expect(page.locator('#ngn')).to_have_attribute('aria-invalid','true')
-                  page.fill('#ngn','50,000')
-                  page.fill('#questions','BVN')
-                  expect(page.locator('.qa:visible').first).to_contain_text('BVN')
-                  page.fill('#questions','no-such-topic')
-                  expect(page.locator('.qa:visible')).to_have_count(0)
-                  page.fill('#questions','')
-                  expect(page.locator('.qa:visible')).to_have_count(page.locator('.qa').count())
-                  if width in (390, 1440):
-                      page.add_style_tag(content='.nav{position:relative!important}.skip{display:none!important}')
-                      for section in ('days', 'whatsapp', 'services','fx', 'keep', 'security', 'faq', 'cta'):
-                          page.locator('#' + section).scroll_into_view_if_needed()
-                          page.wait_for_timeout(1000 if width == 1440 else 100)
-                          page.locator('#' + section).screenshot(path=f'home-{width}-{section}.png')
-                      page.screenshot(path=f'home-{width}-full.png',full_page=True)
-                  page.set_default_timeout(6000)
-                  guide = page.locator('#walkthrough')
-                  page.locator('.hero-ctas [data-guide]').click()
-                  expect(guide).to_be_visible()
-                  for kind, result in [('send','sent'), ('topup','Airtime delivered'), ('bill','Token ready')]:
-                      guide.locator(f'[data-kind="{kind}"]').click()
-                      if kind == 'send':
-                          field = guide.locator('.fs-amt input')
-                          field.fill('25')
-                          guide.locator('.fs-go').click()
-                          expect(guide.locator('.fs-error')).to_contain_text('₦50')
-                          field.fill('6500')
-                      if width in (320,390,1440):
-                          guide.screenshot(path=f'home-{width}-{kind}.png')
-                      guide.locator('.fs-go').click()
-                      if kind == 'send':
-                          expect(guide.locator('.m.z')).to_contain_text('Total debit ₦6,510.00')
-                          if width in (320,390,1440):
-                              guide.screenshot(path=f'home-{width}-review.png')
-                          guide.get_by_text('Edit', exact=True).click()
-                          expect(field).to_have_value('6,500')
-                          guide.locator('.fs-go').click()
-                      guide.get_by_text('Confirm', exact=True).click()
-                      if kind == 'send':
-                          guide.get_by_text('Back to review').click()
-                          guide.get_by_text('Confirm', exact=True).click()
-                      guide.get_by_role('button', name='Use demo PIN 1234').click()
-                      expect(guide.locator('.rc')).to_contain_text(result)
-                      if kind == 'send':
-                          expect(guide.locator('.rc')).to_contain_text('₦6,510.00')
-                          expect(guide.locator('.rc')).to_contain_text('₦353,490.00')
-                      if width in (320,390,1440) and kind == 'bill':
-                          guide.screenshot(path=f'home-{width}-receipt.png')
-                      assert guide.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
-                      guide.get_by_text('Try another payment').click()
-                  page.keyboard.press('Escape')
-                  expect(guide).to_be_hidden()
-                  assert not errors, errors
-                  print('Passed', width)
-                  page.close()
-          PY
-      - uses: actions/upload-artifact@v4
+          python -u scripts/test-landing.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: homepage-previews
-          path: home-*.png
+          path: shots/*.png
           retention-days: 7

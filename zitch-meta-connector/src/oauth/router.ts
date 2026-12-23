@@ -32,6 +32,7 @@ import {
   type ClientMetadata,
 } from './clients.js';
 import { sign, verify, safeEqualString } from './sign.js';
+import { RateLimiter, callerKey, startRateLimiterSweep } from '../rateLimit.js';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   issueAccessToken,
@@ -142,6 +143,9 @@ export function buildOAuthRouter(config: Config): Router {
   const router = Router();
   const codes = new AuthorizationCodeStore();
   startCodeSweep(codes);
+  // The per-minute limit alone let one caller try 86,400 passphrases a day.
+  const wrongPassphrases = new RateLimiter(60 * 60_000, 10);
+  startRateLimiterSweep(wrongPassphrases);
 
   const key = config.oauthSigningKey;
   const staticClient = config.oauthStaticClient;
@@ -363,8 +367,17 @@ export function buildOAuthRouter(config: Config): Router {
       return;
     }
 
+    const caller = callerKey(req.ip);
+    if (wrongPassphrases.spent(caller)) {
+      res
+        .status(429)
+        .type('html')
+        .send(renderErrorPage('Too many wrong passphrases', 'Wait an hour before you try again.'));
+      return;
+    }
     const password = typeof body.password === 'string' ? body.password : '';
     if (!safeEqualString(password, config.oauthLoginPassword)) {
+      wrongPassphrases.consume(caller);
       // Re-render rather than redirect: a wrong passphrase is the operator's
       // to correct, and telling the client about it would leak that someone
       // reached the consent screen at all.
@@ -408,10 +421,14 @@ export function buildOAuthRouter(config: Config): Router {
       const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
       const sep = decoded.indexOf(':');
       if (sep > 0) {
-        return {
-          clientId: decodeURIComponent(decoded.slice(0, sep)),
-          clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-        };
+        try {
+          return {
+            clientId: decodeURIComponent(decoded.slice(0, sep)),
+            clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
+          };
+        } catch {
+          return {}; // not percent-encoded as RFC 6749 asks: no credentials
+        }
       }
     }
     return { clientId: param(req, 'client_id'), clientSecret: param(req, 'client_secret') };

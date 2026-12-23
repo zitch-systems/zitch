@@ -36,11 +36,11 @@ class _WemaCatalogueSyncMixin:
         self.message_user(request, ("DRY RUN — nothing written. " if dry else "")
                           + " | ".join(lines), level)
 
-    @admin.action(description="Preview a Wema catalogue sync (dry run, writes nothing)")
+    @admin.action(permissions=["change"], description="Preview a Wema catalogue sync (dry run, writes nothing)")
     def preview_wema_codes(self, request, queryset):
         self._run_seed(request, dry=True, only=self.wema_sync_only)
 
-    @admin.action(description="Apply the Wema catalogue sync (writes the rail's codes)")
+    @admin.action(permissions=["change"], description="Apply the Wema catalogue sync (writes the rail's codes)")
     def apply_wema_codes(self, request, queryset):
         self._run_seed(request, dry=False, only=self.wema_sync_only)
 

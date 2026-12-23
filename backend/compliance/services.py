@@ -358,7 +358,9 @@ def _erase_user_data(user, *, actor=None, note=""):
     Returns the outcome dict that is stored on the DataSubjectRequest — the artifact an
     examiner or the data subject actually asks for.
     """
-    from accounts.models import (AccessToken, IdentityProof, KnownDevice, LoginChallenge,
+    from django.core.files.storage import default_storage
+
+    from accounts.models import (OTP, AccessToken, IdentityProof, KnownDevice, LoginChallenge,
                                  OperatorTotp, PremblyFaceSession, PushDevice, RefreshToken)
     from banklink.models import LinkedBankAccount
     from transfers.models import Beneficiary
@@ -374,6 +376,7 @@ def _erase_user_data(user, *, actor=None, note=""):
         raise ErasureBlocked(blockers)
 
     pseudonym = f"erased-{user.pk}"
+    phone, photo = user.phone, user.avatar
     cleared = {}
     for field in ERASE_FIELDS:
         value = getattr(user, field, "")
@@ -429,6 +432,9 @@ def _erase_user_data(user, *, actor=None, note=""):
     banks = LinkedBankAccount.objects.filter(user=user).delete()[0]
     recipients = Beneficiary.objects.filter(user=user).delete()[0]
     OperatorTotp.objects.filter(user=user).delete()
+    # Code rows are otherwise kept for good (they count the day's allowance), each
+    # with the phone and email in clear.
+    codes = OTP.objects.filter(phone=phone).delete()[0] if phone else 0
 
     # Counted, not assumed: this line is what the record is read for.
     hash_copies = (
@@ -444,6 +450,16 @@ def _erase_user_data(user, *, actor=None, note=""):
         "bank_account": "retained — the account number and account name issued by the "
                         "bank, part of the financial record",
     }
+    # The photo is a file. With the field cleared, nothing else says where it is.
+    photo_deleted = 0
+    if photo:
+        try:
+            default_storage.delete(photo)
+            photo_deleted = 1
+        except Exception:  # noqa: BLE001 - storage being down must not stop an erasure
+            log.warning("dsr_photo_not_deleted user=%s", user.pk, exc_info=True)
+            retained["profile_photo"] = (
+                f"NOT deleted, the file store refused — remove {photo} by hand")
     if bank_face or bank_requests:
         retained["bank_verification_references"] = (
             "retained without the identity hash — the bank's own reference for each check")
@@ -471,7 +487,8 @@ def _erase_user_data(user, *, actor=None, note=""):
                     "known_devices": devices, "identity_proofs": proofs,
                     "face_check_sessions": face_checks, "whatsapp_links": links,
                     "whatsapp_chat_state": chat_state, "linked_banks": banks,
-                    "saved_recipients": recipients},
+                    "saved_recipients": recipients, "one_time_codes": codes,
+                    "profile_photo": photo_deleted},
         "scrubbed": {"bank_face_sessions": bank_face, "bank_account_requests": bank_requests},
         "retained": retained,
         "note": note,
@@ -524,13 +541,14 @@ def open_dispute(user, *, reference, reason, detail=""):
     if not customer_visible_transactions(
             Transaction.objects.filter(user=user, reference=reference)).exists():
         raise ValueError("We can't find that transaction on your account")
-    existing = Dispute.objects.filter(
-        user=user, reference=reference,
-        status__in=(Dispute.OPEN, Dispute.INVESTIGATING)).first()
-    if existing is not None:
-        return existing   # idempotent: a second tap must not open a second case
-    dispute = Dispute.objects.create(user=user, reference=reference, reason=reason,
-                                     detail=(detail or "")[:500])
+    # Idempotent: a second tap must not open a second case. Two taps that arrive
+    # together both find none; the loser of that race is given the winner's case
+    # rather than an error for a dispute that was logged.
+    dispute, opened = Dispute.objects.get_or_create(
+        user=user, reference=reference, status__in=(Dispute.OPEN, Dispute.INVESTIGATING),
+        defaults={"reason": reason, "detail": (detail or "")[:500]})
+    if not opened:
+        return dispute
     record_audit("dispute.opened", actor_type="user", target=reference,
                  after={"dispute": dispute.pk, "reason": reason, "due": dispute.due.isoformat()})
     return dispute
@@ -550,13 +568,14 @@ def resolve_dispute(dispute, *, status, actor=None, resolution=""):
     dispute.resolved = timezone.now()
     dispute.resolved_by = actor
     dispute.save(update_fields=["status", "resolution", "resolved", "resolved_by"])
+    by_customer = actor is not None and getattr(actor, "pk", None) == dispute.user_id
     record_audit(f"dispute.{status}", actor=actor, target=dispute.reference,
+                 actor_type="user" if by_customer else "admin",
                  after={"dispute": dispute.pk, "resolution": dispute.resolution,
                         "on_time": dispute.resolved <= dispute.due})
     # The chat promised "you'll get an update here" when the problem was
     # reported. A customer withdrawing their own claim needs no message.
-    if not (status == Dispute.WITHDRAWN and actor is not None
-            and getattr(actor, "pk", None) == dispute.user_id):
+    if not (status == Dispute.WITHDRAWN and by_customer):
         from wallet.notices import queue_dispute_resolved
 
         queue_dispute_resolved(dispute)

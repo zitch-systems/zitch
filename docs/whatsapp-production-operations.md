@@ -20,6 +20,8 @@ Public `/healthz` and `/readyz` establish service health only. Use authenticated
 
 A backend deploy does not update a published Flow: publish and select the reviewed asset, then verify its live contents. A published Flow or a valid Meta token alone does not prove a complete customer journey. Meta can omit subscribed-field metadata; an omitted field list is unknown, not proof of an absent subscription.
 
+A customer who uses a WhatsApp username, and whose number has exchanged no message with ours in the last 30 days, reaches us without a phone number. They are asked to share it with WhatsApp's own button, and the log says `wa_sender_without_number`. The shared number is sent one line and is never treated as proof of who is writing: the account is still found by the number WhatsApp names in the next message. See `backend/whatsapp/usernames.py`.
+
 ## Signup and identity
 
 New customers can start signup from WhatsApp. Private signup/password, identity and transaction-PIN inputs use the secure Flow or the implemented secure browser journey. Do not ask customers to paste passwords, PINs, BVNs or NINs into the conversation.

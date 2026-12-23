@@ -52,6 +52,37 @@ class OutboundLogRedactionTests(TestCase):
         self.assertNotIn("482910", out)
         self.assertIn("5000", _redact_chat_log("send 5000 to mama"))
 
+    def test_a_pin_is_kept_out_however_it_is_typed(self):
+        # "246810" was masked in the log and never left the building; the same PIN with
+        # a full stop, in pairs or digit by digit was stored and sent to the model.
+        from whatsapp.models import SystemSetting, WhatsAppLink
+        from whatsapp.tests import MSISDN as CUSTOMER, SavedPeopleTests, make_user
+
+        user, _ = make_user()
+        WhatsAppLink.objects.create(user=user, wa_msisdn=CUSTOMER, status=WhatsAppLink.ACTIVE)
+        SystemSetting.set("ai_enabled_global", "true")
+        for i, typed in enumerate((
+                "246810", "246810.", "*246810*", "246 810", "24 68 10", "2-4-6-8-1-0", "2468.",
+                "24 68", "my pin is 24 68 10", "pin: 2 4 6 8 1 0", "2 4 6 8 1 0 is my pin")):
+            with self.subTest(typed=typed), \
+                    patch("whatsapp.ai.llm_available", return_value=True), \
+                    patch("whatsapp.llm.call_tools", return_value=None) as model:
+                SavedPeopleTests.inbound(self, typed, f"wamid.pin-{i}")
+                kept = WaMessageLog.objects.filter(
+                    msisdn=CUSTOMER, direction=WaMessageLog.IN).latest("pk").text
+                self.assertNotRegex(kept, r"\d")
+                self.assertNotRegex(" ".join(c.args[1] for c in model.call_args_list), r"\d")
+
+    def test_amounts_and_accounts_are_not_mistaken_for_a_pin(self):
+        from whatsapp.ai import BARE_CODE, sanitize_for_model
+
+        for said in ("4,500", "12,000", "₦5000", "50.00", "send 4500 to ada", "*901#", "12"):
+            self.assertIsNone(BARE_CODE.fullmatch(said), said)
+            self.assertEqual(sanitize_for_model(said)[0], said)
+        self.assertEqual(sanitize_for_model("0123456789 1234 is my pin"),
+                         ("num_ref_1 [code removed] is my pin", {"num_ref_1": "0123456789"}))
+        self.assertTrue(BARE_CODE.fullmatch("2, 4, 6, 8, 1, 0."))      # as a voice note is written out
+
     def test_the_customer_still_gets_the_real_text(self):
         url = "https://zitch.ng/a/Xk7pQ2"
         with patch("whatsapp.router.send_text", return_value={"success": True}) as send:

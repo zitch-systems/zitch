@@ -277,6 +277,16 @@ def sign_identity_token(pa) -> str:
     return f"{_ID_PREFIX}{pa.id}.{_sig(f'{_ID_PREFIX}{pa.id}:{pa.msisdn}')}"
 
 
+def _approve_sig(pa) -> str:
+    """Signs what the payment IS as well as whose it is. The form that armed it can
+    be filled in again while the card and the app still show the first version, so
+    a hand-off is good only for the details it was opened with."""
+    from .router import _flow_summary
+
+    shown = hashlib.sha256(_flow_summary(pa).encode()).hexdigest()
+    return _sig(f"{_AP_PREFIX}{pa.id}:{pa.msisdn}:{pa.user_id}:{shown}")
+
+
 def sign_approve_token(pa) -> str:
     """Signed hand-off for approving a pending WhatsApp money action in the app.
 
@@ -287,8 +297,7 @@ def sign_approve_token(pa) -> str:
     match; the binding here makes the check tamper-evident rather than
     row-lookup-dependent).
     """
-    return (f"{_AP_PREFIX}{pa.id}."
-            f"{_sig(f'{_AP_PREFIX}{pa.id}:{pa.msisdn}:{pa.user_id}')}")
+    return f"{_AP_PREFIX}{pa.id}.{_approve_sig(pa)}"
 
 
 def resolve_approve_token(token: str):
@@ -305,7 +314,7 @@ def resolve_approve_token(token: str):
     pa = PendingAction.objects.filter(id=int(pid)).first()
     if pa is None or pa.state not in _APPROVABLE_STATES or pa.expired:
         return None
-    if not hmac.compare_digest(sig, _sig(f"{_AP_PREFIX}{pa.id}:{pa.msisdn}:{pa.user_id}")):
+    if not hmac.compare_digest(sig, _approve_sig(pa)):
         return None
     from .retired_setup import is_retired_setup
     if is_retired_setup(pa):
@@ -1405,6 +1414,61 @@ def _remember_form(pa) -> None:
     pa.payload[_FORM_BEHIND_PIN] = {"state": pa.state, "screen": _flow_screen(pa, "")}
 
 
+#: How long a PIN page left open can still matter. Its payment is gone well before.
+_PAD_TTL = 600
+
+
+def _pad_key(pa) -> str:
+    """One Flow session: every PIN page opened from a menu card, or from the
+    action's own card, sends its PIN back on the same token."""
+    return f"wa_pad:{pa.payload.get('menu_session') or f'{pa.pk}:{pa.created.timestamp()}'}"
+
+
+def _pad_says(fields) -> str:
+    fields = fields if isinstance(fields, dict) else {}
+    said = "\n".join(str(fields.get(key) or "") for key in ("amount", "recipient", "details"))
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def put_on_pad(pa, fields: dict) -> None:
+    """`fields` are about to be shown on a PIN page of this session."""
+    from django.core.cache import cache
+
+    pa.payload["flow_fields"] = fields
+    try:
+        key, says = _pad_key(pa), _pad_says(fields)
+        if not cache.add(key, says, _PAD_TTL) and cache.get(key) != says:
+            cache.set(key, "changed", _PAD_TTL)
+    except Exception:  # noqa: BLE001 - never lose a payment page to the cache
+        log.warning("wa_pad_not_recorded pa=%s", pa.pk, exc_info=True)
+
+
+def _typed_under_another(pa) -> bool:
+    """Whether the right PIN just given may have been typed on a page showing some
+    other payment. True once per change; the caller shows this one and asks again.
+
+    A PIN page sends back the PIN and nothing about what it was showing, and one
+    card opened on two phones linked to the same WhatsApp is one session. While the
+    customer typed theirs under "ADA EZE", the other phone could fill in the form
+    again, or pick another item off the same menu card, and the PIN paid that.
+    Someone who corrects their own form is asked once more too: from here the two
+    look the same. A PIN page that sent back what it showed would tell them apart,
+    but that needs the Flow published again.
+    """
+    from django.core.cache import cache
+
+    try:
+        key, says = _pad_key(pa), _pad_says(_pa_screen_fields(pa))
+        if cache.get(key) in (None, says):
+            cache.delete(key)
+            return False
+        cache.set(key, says, _PAD_TTL)
+        return True
+    except Exception:  # noqa: BLE001
+        log.warning("wa_pad_not_checked pa=%s", pa.pk, exc_info=True)
+        return False
+
+
 def _return_to_form(pa) -> bool:
     """Put `pa` back on the form recorded by _remember_form, so the ordinary
     dispatch below re-runs every check on what was resubmitted and re-arms the
@@ -1455,7 +1519,7 @@ def _open_pin_screen(pa) -> dict:
             status="failed")
 
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    put_on_pad(pa, fields)
     pa.payload["flow_screen"] = PIN_SCREEN
     pa.save(update_fields=["payload"])
     return _pin_screen(fields, screen=PIN_SCREEN)
@@ -2512,6 +2576,13 @@ def _submit_pin(token: str, data: dict) -> dict:
         pa.save(update_fields=["payload"])
         return _pin_screen(summary, error=message, screen=PIN_RETRY)
 
+    if _typed_under_another(pa):
+        pa.payload["flow_screen"] = PIN_RETRY
+        pa.save(update_fields=["payload"])
+        return _pin_screen(summary, screen=PIN_RETRY,
+                           error="Another payment was opened on this card too. Check this is "
+                                 "the right one, then enter your PIN again.")
+
     try:
         # Hands off to the queue in production and runs in-process in dev/test -
         # either way this returns fast enough for Meta's 10-second data-exchange
@@ -2771,7 +2842,7 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
     # gains the balance and the narration on this path too - an inline dict would
     # ship a response missing properties the published screen declares.
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    put_on_pad(pa, fields)
     _remember_form(pa)
     pa.payload["flow_screen"] = PIN_CHAIN   # routed into, so never the root
     _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)
@@ -2972,7 +3043,7 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
                        "name_checked": name_check_stamp(account, bank.bank_code),
                        "narration": clean_narration(data.get("narration"))})
     fields = _flow_fields(pa)
-    pa.payload["flow_fields"] = fields
+    put_on_pad(pa, fields)
     _remember_form(pa)
     # The form routes to PIN_CHAIN, not PIN_SCREEN - see the PIN_CHAIN comment.
     pa.payload["flow_screen"] = PIN_CHAIN
@@ -2994,7 +3065,7 @@ def _submit_pin_reset_code(pa, user, code: str) -> dict:
     from django.contrib.auth.hashers import check_password
     from django.utils import timezone
 
-    from .router import _clear_actions, _touch
+    from .router import PHONE_CODE_ATTEMPTS, _clear_actions, _touch, count_code_attempt
 
     digits = "".join(ch for ch in str(code) if ch.isdigit())
     if len(digits) != 6:
@@ -3003,15 +3074,15 @@ def _submit_pin_reset_code(pa, user, code: str) -> dict:
     if exp and timezone.now() > timezone.datetime.fromisoformat(exp):
         _clear_actions(pa.msisdn)
         return _success_screen("That code expired. Reply *reset pin* in the chat to start again.")
-    if not check_password(digits, pa.payload.get("pin_reset_otp_hash", "")):
-        attempts = int(pa.payload.get("pin_reset_otp_attempts") or 0) + 1
-        pa.payload["pin_reset_otp_attempts"] = attempts
-        pa.save(update_fields=["payload"])
-        if attempts >= 3:
+    attempts = count_code_attempt(pa, "pin_reset_otp_attempts")
+    if (attempts > PHONE_CODE_ATTEMPTS
+            or not check_password(digits, pa.payload.get("pin_reset_otp_hash", ""))):
+        if attempts >= PHONE_CODE_ATTEMPTS:
             _clear_actions(pa.msisdn)
             return _success_screen("That's 3 incorrect codes - the PIN reset was cancelled. "
                                    "Reply *reset pin* in the chat to start again.")
-        return _pin_reset_code_screen(pa, error=f"That code isn't right. {3 - attempts} attempt(s) left.")
+        return _pin_reset_code_screen(
+            pa, error=f"That code isn't right. {PHONE_CODE_ATTEMPTS - attempts} attempt(s) left.")
     # Possession proven: the create/confirm pair arrives on the SAME session's
     # next page.
     for key in ("pin_reset_otp_hash", "pin_reset_otp_exp", "pin_reset_otp_attempts"):

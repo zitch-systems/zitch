@@ -29,3 +29,20 @@ class RateLimitResponseContractTests(SimpleTestCase):
         body = json.loads(rejected.content)
         self.assertEqual(body["code"], "rate_limited")
         self.assertNotIn("success", body)
+
+    def test_one_ipv6_connection_is_one_caller(self):
+        """It owns a whole /64: with one count for each address, it had as many tries as it liked."""
+        @ratelimit("ipv6-test", limit=1, window=60)
+        def view(_request):
+            return JsonResponse({"success": True})
+
+        def status(address):
+            return view(self.factory.post("/", REMOTE_ADDR=address)).status_code
+
+        self.assertEqual(status("2a02:c7c:1:2::1"), 200)
+        self.assertEqual(status("2a02:c7c:1:2:ffff::9"), 429)
+        self.assertEqual(status("2a02:c7c:1:3::1"), 200)
+        # An IPv4 caller written as IPv6 is still that one IPv4 caller.
+        self.assertEqual(status("::ffff:41.58.0.1"), 200)
+        self.assertEqual(status("::ffff:41.58.0.2"), 200)
+        self.assertEqual(status("41.58.0.1"), 429)

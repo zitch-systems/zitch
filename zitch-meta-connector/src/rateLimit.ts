@@ -22,6 +22,7 @@
  * for a shared store (Redis) — the interface below is deliberately narrow so
  * that swap only touches this file.
  */
+import { isIP } from 'node:net';
 import type { NextFunction, Request, Response } from 'express';
 
 import type { Config } from './config.js';
@@ -53,6 +54,12 @@ export class RateLimiter {
     return { allowed: true, retryAfterMs: 0 };
   }
 
+  /** Whether `key` has used its whole budget, without counting this look. */
+  spent(key: string, now: number = Date.now()): boolean {
+    const window = this.windows.get(key);
+    return window !== undefined && window.resetAt > now && window.count >= this.maxRequests;
+  }
+
   /** Periodic cleanup so the map doesn't grow unbounded across many distinct callers. */
   sweep(now: number = Date.now()): void {
     for (const [key, window] of this.windows) {
@@ -63,6 +70,20 @@ export class RateLimiter {
   get size(): number {
     return this.windows.size;
   }
+}
+
+/** What a caller is counted by. One IPv6 connection owns a whole /64, so a budget
+ * for each of its addresses would be no limit at all: the first half is the caller. */
+export function callerKey(ip: string | undefined): string {
+  if (!ip || isIP(ip) !== 6) return ip || 'unknown';
+  const [head = '', tail = ''] = ip.split('::');
+  const groups = head ? head.split(':') : [];
+  if (ip.includes('::')) {
+    const rest = tail ? tail.split(':') : [];
+    while (groups.length + rest.length < 8) groups.push('0');
+    groups.push(...rest);
+  }
+  return groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':');
 }
 
 function respondRateLimited(res: Response, retryAfterMs: number): void {
@@ -95,9 +116,8 @@ const countedRequests = new WeakMap<RateLimiter, WeakSet<object>>();
 export function ipRateLimitMiddleware(limiter: RateLimiter) {
   return (req: Request, res: Response, next: NextFunction): void => {
     // One request spends one unit, however many times this middleware is on its
-    // path. index.ts mounts it app-wide in front of the OAuth router (which has
-    // no path, so it runs for every request) and again in the /mcp and /rest
-    // chains; counting both halved the real budget for authenticated callers.
+    // path. index.ts once had it there twice, which halved the real budget for
+    // authenticated callers.
     let counted = countedRequests.get(limiter);
     if (!counted) {
       counted = new WeakSet<object>();
@@ -108,7 +128,7 @@ export function ipRateLimitMiddleware(limiter: RateLimiter) {
       return;
     }
     counted.add(req);
-    const result = limiter.consume(req.ip || 'unknown');
+    const result = limiter.consume(callerKey(req.ip));
     if (!result.allowed) {
       respondRateLimited(res, result.retryAfterMs);
       return;

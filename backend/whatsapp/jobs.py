@@ -313,7 +313,7 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
             # a model, which together are the slowest thing the channel does, and
             # Meta retries a webhook it considers slow to acknowledge.
             from .models import ConversationState
-            from .router import active_link_for, ai_active
+            from .router import active_link_for, ai_active, model_allowed
 
             link = active_link_for(row.msisdn)
             convo = ConversationState.for_msisdn(row.msisdn) if link is not None else None
@@ -327,10 +327,13 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
                 # Neither downloads the media or calls a model.
                 handle_inbound(row.msisdn, "")
             else:
+                consented = ai_active(link, convo)
                 said, instead, scanned = media.interpret(
                     str(payload.get("media_kind") or ""), str(payload["media_id"]),
                     str(payload.get("media_caption") or ""),
-                    allow_model=ai_active(link, convo))
+                    allow_model=consented and model_allowed(row.msisdn))
+                if consented and instead in media.MODEL_OFF.values():
+                    instead = media.MODEL_LIMIT
                 if scanned:
                     # A payment QR is an instruction with an exact meaning, so it
                     # goes to its own handler rather than through the text router.
@@ -346,10 +349,15 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
                     reply(row.msisdn, instead)
         elif payload.get("silent"):
             pass
+        elif payload.get("moved"):
+            from .linking import number_moved
+
+            number_moved(row.msisdn)
         elif not payload.get("is_text"):
             reply(row.msisdn, media.CANNOT_READ["other"])
         elif payload.get("list_reply"):
-            handle_inbound(row.msisdn, str(payload.get("body") or ""), list_reply=True)
+            handle_inbound(row.msisdn, str(payload.get("body") or ""), list_reply=True,
+                           list_tag=str(payload.get("list_tag") or ""))
         else:
             handle_inbound(row.msisdn, str(payload.get("body") or ""))
     except Exception as exc:  # noqa: BLE001 — durable retry/dead-letter boundary

@@ -13,7 +13,7 @@ class BankAdmin(admin.ModelAdmin):
     search_fields = ("code", "name")
     actions = ["sync_bank_codes"]
 
-    @admin.action(description="Sync bank codes from the payout rail")
+    @admin.action(permissions=["change"], description="Sync bank codes from the payout rail")
     def sync_bank_codes(self, request, queryset):
         """Take the rail's bank code for every bank whose code differs from ours.
 

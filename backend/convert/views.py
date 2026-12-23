@@ -10,6 +10,7 @@ otherwise it pays out for airtime it never received. `collect_airtime()` is that
 hook; in MOCK mode (no provider configured) it confirms instantly so the flow is
 testable offline, exactly like the VTU/payments providers elsewhere.
 """
+import time
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 
 import requests
@@ -31,12 +32,19 @@ from .models import ConversionRequest
 #
 # A read-only rate lookup the app uses to convert a Naira amount into other
 # currencies at live mid-market rates. No money moves — it's a calculator. Rates
-# come from a free, no-key provider (open.er-api.com, NGN base) and are cached
-# briefly so we don't hit it on every keystroke / focus.
+# come from a free, no-key provider (open.er-api.com, NGN base) that publishes
+# once a day and turns away callers who ask more often than hourly.
+#
+# Anyone can call this endpoint, and waiting on the provider holds one of the
+# server's few threads. So one caller at a time asks it, a failure is not retried
+# for a minute, and meanwhile the last rates are shown with their own date.
 # ---------------------------------------------------------------------------
 FX_API_URL = "https://open.er-api.com/v6/latest/NGN"
 FX_CACHE_KEY = "fx_rates_ngn"
-FX_CACHE_TTL = 600  # seconds (10 min)
+FX_ASKED_KEY = FX_CACHE_KEY + ":asked"
+FX_FRESH = 3600  # seconds before the provider is asked again
+FX_KEEP = 3 * 24 * 3600  # how long the last rates may stand in for it
+FX_PAUSE = 60
 
 # The currencies surfaced in the converter UI: (ISO code, display name, symbol).
 FX_CURRENCIES = [
@@ -48,23 +56,24 @@ FX_CURRENCIES = [
 
 def _fetch_fx_rates():
     """NGN-based rates, cached. Returns {'rates': {...}, 'updated': str} or None."""
-    cached = cache.get(FX_CACHE_KEY)
+    kept = cache.get(FX_CACHE_KEY)
     # A payload cached before replies were validated may lack a rates mapping.
-    if isinstance(cached, dict) and isinstance(cached.get("rates"), dict):
-        return cached
+    if not isinstance(kept, dict) or not isinstance(kept.get("rates"), dict):
+        kept = None
+    if kept and kept.get("fetched", 0) > time.time() - FX_FRESH:
+        return kept
+    if not cache.add(FX_ASKED_KEY, True, FX_PAUSE):
+        return kept
     try:
-        resp = requests.get(FX_API_URL, timeout=8)
-        data = resp.json()
+        data = requests.get(FX_API_URL, timeout=5).json()
     except (requests.RequestException, ValueError):
-        return None
-    # Only a well-formed reply is cached: anything else would be served for the
-    # whole TTL (or raise here) instead of being retried on the next request.
-    if not isinstance(data, dict) or data.get("result") != "success":
-        return None
-    if not isinstance(data.get("rates"), dict):
-        return None
-    payload = {"rates": data["rates"], "updated": data.get("time_last_update_utc")}
-    cache.set(FX_CACHE_KEY, payload, FX_CACHE_TTL)
+        return kept
+    # Only a well-formed reply is kept: anything else would be served, or raise
+    # here, until it expired.
+    if not isinstance(data, dict) or data.get("result") != "success" or not isinstance(data.get("rates"), dict):
+        return kept
+    payload = {"rates": data["rates"], "updated": data.get("time_last_update_utc"), "fetched": time.time()}
+    cache.set(FX_CACHE_KEY, payload, FX_KEEP)
     return payload
 
 

@@ -138,6 +138,22 @@ describe('ipRateLimitMiddleware', () => {
     expect(results).toEqual([true, true, true, false, false]);
   });
 
+  it('counts one IPv6 connection as one caller', () => {
+    // It owns a whole /64. With a budget for each address it had no limit at all.
+    const mw = ipRateLimitMiddleware(new RateLimiter(60_000, 1));
+    const allowed = (ip: string) => {
+      const { req, res, next } = fakeReqRes(ip);
+      mw(req, res, next);
+      return next.mock.calls.length > 0;
+    };
+    expect(allowed('2a02:c7c:1:2::1')).toBe(true);
+    expect(allowed('2a02:c7c:1:2:ffff:0:0:9')).toBe(false);
+    expect(allowed('2A02:0C7C:0001:0002::7')).toBe(false);
+    expect(allowed('2a02:c7c:1:3::1')).toBe(true);
+    expect(allowed('2a02:c7c::1')).toBe(true);
+    expect(allowed('2a02:c7c::2')).toBe(false);
+  });
+
   it('keeps distinct IPs on independent budgets', () => {
     const limiter = new RateLimiter(60_000, 1);
     const mw = ipRateLimitMiddleware(limiter);

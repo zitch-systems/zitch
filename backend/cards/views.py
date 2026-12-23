@@ -331,8 +331,8 @@ def card_details(request):
 
 
 @api
-@ratelimit("fund_card", limit=15, window=60)
 @require_user
+@ratelimit("fund_card", limit=15, window=60)
 def fund_card(request):
     """POST /api/cards/fund/ {access_token, card_id?, amount, transaction_pin}
     -> {success, card, wallet}

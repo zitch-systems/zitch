@@ -121,3 +121,45 @@ class LinkCapabilityBoundaryTests(TestCase):
         self.assertTrue(pending.expired)
         self.assertFalse(executing.expired)
         self.assertFalse(WhatsAppLink.objects.filter(pk=old.pk).exists())
+
+
+class NumberChangedTests(TestCase):
+    """WhatsApp's own notice that a customer moved to a new number was answered "I can
+    only read text", and the old number stayed connected to the account: whoever has that
+    SIM next would get the customer's alerts, and the chat."""
+
+    def setUp(self):
+        self.user, _ = make_user(phone="08011112222")
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn=MSISDN, status=WhatsAppLink.ACTIVE)
+        self.armed = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="transfer", state="flow_pin",
+            expires_at=timezone.now() + timedelta(minutes=5))
+
+    def notice(self, system):
+        event = {"entry": [{"changes": [{"value": {"messages": [
+            {"from": MSISDN, "id": "wamid.moved", "type": "system", "system": system}]}}]}]}
+        response = self.client.post("/webhooks/whatsapp", data=json.dumps(event),
+                                    content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+
+    def test_the_old_number_is_disconnected(self):
+        from wallet.alerts import _active_msisdn
+
+        for kind in ("user_changed_number", "customer_changed_number"):
+            with self.subTest(kind=kind):
+                WaMessageLog.objects.all().delete()
+                self.notice({"type": kind, "wa_id": "2348099990001",
+                             "body": "User Ada changed from 2348011112222 to 2348099990001"})
+                self.assertEqual(_active_msisdn(self.user.pk), "")        # where alerts go
+                self.armed.refresh_from_db()
+                self.assertTrue(self.armed.expired)
+                self.assertFalse(WaMessageLog.objects.filter(direction=WaMessageLog.OUT).exists())
+                WhatsAppLink.objects.create(user=self.user, wa_msisdn=MSISDN,
+                                            status=WhatsAppLink.ACTIVE)
+
+    def test_any_other_system_notice_changes_nothing(self):
+        for system in ({"type": "customer_identity_changed"}, {}, None, "moved"):
+            with self.subTest(system=system):
+                WaMessageLog.objects.all().delete()
+                self.notice(system)
+                self.assertTrue(WhatsAppLink.objects.filter(status=WhatsAppLink.ACTIVE).exists())

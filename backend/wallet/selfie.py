@@ -41,12 +41,13 @@ import logging
 import math
 import re
 import threading
-import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
+
+from common.photos import PhotoTooLarge, open_photo
 
 log = logging.getLogger(__name__)
 
@@ -354,14 +355,10 @@ def _open(raw: bytes, *, min_short: int = MIN_SHORT_SIDE, min_long: int = MIN_LO
     """``(upright RGB image, clean)`` or ``(None, code)``. ``clean`` means the
     upload is a JPEG with no metadata that needed no turning or resizing."""
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            image = Image.open(io.BytesIO(raw))
+        with open_photo(raw, max_pixels=MAX_PIXELS_FULL_DECODE,
+                        max_camera_pixels=MAX_PIXELS) as image:
             if image.format not in _FORMATS:
                 return None, "selfie_unreadable"
-            limit = MAX_PIXELS if image.format in ("JPEG", "MPO") else MAX_PIXELS_FULL_DECODE
-            if image.width * image.height > limit:
-                return None, "selfie_too_large"
             clean = (image.format == "JPEG" and image.mode == "RGB"
                      and all(marker == "APP0" for marker, _ in getattr(image, "applist", []))
                      and max(image.size) <= BANK_LONG_SIDE)
@@ -374,8 +371,9 @@ def _open(raw: bytes, *, min_short: int = MIN_SHORT_SIDE, min_long: int = MIN_LO
                 # A clean JPEG carries no EXIF, so no orientation to apply.
                 image = ImageOps.exif_transpose(image) or image
             image = image.convert("RGB")
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, TypeError,
-            Image.DecompressionBombWarning, Image.DecompressionBombError):
+    except PhotoTooLarge:
+        return None, "selfie_too_large"
+    except (OSError, ValueError, SyntaxError, TypeError):
         return None, "selfie_unreadable"
     width, height = image.size
     if min(width, height) < min_short or max(width, height) < min_long:

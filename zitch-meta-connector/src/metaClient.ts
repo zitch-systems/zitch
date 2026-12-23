@@ -283,22 +283,30 @@ export function isAllowedAssetUrl(raw: string): boolean {
   );
 }
 
-/** Fetches a signed Meta CDN asset (currently only Flow JSON) as parsed JSON. */
-export async function fetchMetaAsset(config: Config, rawUrl: string): Promise<unknown> {
-  if (!isAllowedAssetUrl(rawUrl)) {
+/** Fetches `url`, and what it is sent on to, from Meta hosts only: left to itself,
+ * fetch follows a redirect anywhere. */
+async function fetchFromMeta(url: string, signal: AbortSignal, hopsLeft = 3): Promise<Response> {
+  if (!isAllowedAssetUrl(url) || hopsLeft < 0) {
     throw new MetaApiError(
-      'Refusing to fetch an asset from a non-Meta host.',
+      'Refusing to fetch an asset from a non-Meta host, or through more than 3 redirects.',
       undefined,
       undefined,
       'blocked_host',
     );
   }
+  // No Authorization header: the URL is already signed, and sending the
+  // Meta token to a CDN host would put it somewhere it has no business being.
+  const response = await fetch(url, { method: 'GET', redirect: 'manual', signal });
+  const next = response.status >= 300 && response.status < 400 && response.headers.get('location');
+  return next ? fetchFromMeta(new URL(next, url).href, signal, hopsLeft - 1) : response;
+}
+
+/** Fetches a signed Meta CDN asset (currently only Flow JSON) as parsed JSON. */
+export async function fetchMetaAsset(config: Config, rawUrl: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.graphTimeoutMs);
   try {
-    // No Authorization header: the URL is already signed, and sending the
-    // Meta token to a CDN host would put it somewhere it has no business being.
-    const response = await fetch(rawUrl, { method: 'GET', signal: controller.signal });
+    const response = await fetchFromMeta(rawUrl, controller.signal);
     if (!response.ok) {
       throw new MetaApiError(
         `Could not download the Flow asset (HTTP ${response.status}).`,

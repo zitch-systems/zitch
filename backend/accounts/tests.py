@@ -147,9 +147,10 @@ class OnboardingOtpTests(TestCase):
         for _ in range(OTP.MAX_ATTEMPTS):
             res, _ = self.post("/api/verify_otp/", {"phone": "08033334444", "otp": "00000"})
             self.assertEqual(res.status_code, 400)
-        # Cap reached: even the correct code is refused now.
+        # Cap reached: even the correct code is refused now, with the answer any
+        # wrong code gets (a separate one would say the number was sent a code).
         res, _ = self.post("/api/verify_otp/", {"phone": "08033334444", "otp": "13579"})
-        self.assertEqual(res.status_code, 429)
+        self.assertEqual(res.status_code, 400)
         self.assertFalse(User.objects.filter(phone="08033334444").exists())
 
     def test_correct_code_works_within_attempt_cap(self):
@@ -810,6 +811,10 @@ class KycTierTests(TestCase):
         self.assertEqual(u.bvn_hash, hash_identifier("12345678901"))
         self.assertNotIn("12345678901", u.bvn_hash)   # the plaintext isn't in the hash
         self.assertFalse(hasattr(u, "bvn"))            # the raw column no longer exists
+        # The same number in another script's digits is still the same number, so it
+        # cannot pass for one nobody has used yet.
+        self.assertEqual(hash_identifier("".join(chr(0x660 + int(d)) for d in "12345678901")),
+                         u.bvn_hash)
 
     def test_direct_kyc_rejects_identity_already_owned_by_another_user(self):
         other, _ = make_user("08020000002", "other@zitch.test")

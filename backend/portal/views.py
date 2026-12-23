@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from accounts.models import AccessToken, User, user_by_unique_email
 from common.http import api, fail, id_field, ok, text_field
+from common.phones import whatsapp_number
 from common.ratelimit import ratelimit
 from loans.models import Loan
 from cards.models import VirtualCard
@@ -349,8 +350,7 @@ def user_action(request):
         before = {"is_active": user.is_active}
         user.is_active = False
         user.save(update_fields=["is_active"])
-        user.tokens.all().delete()  # a frozen account loses its sessions immediately
-        user.refresh_tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+        user.end_sessions()  # a frozen account loses its sessions immediately
         record_audit("user.freeze", actor=request.user_obj, target=f"user:{user.id}",
                      before=before, after={"is_active": False})
     elif action == "unfreeze":
@@ -780,7 +780,7 @@ def inbox(request):
 @api
 @require_cap()
 def thread(request):
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     # LATEST 200, oldest-first for display. Slicing the ascending queryset (as
@@ -804,7 +804,7 @@ def thread(request):
 @api
 @require_cap("wa")
 def conv_ai(request):
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)

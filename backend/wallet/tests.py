@@ -12,8 +12,9 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction as db_transaction
-from django.test import Client, TestCase
+from django.core.cache import cache
+from django.db import IntegrityError, connections, transaction as db_transaction
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
 from accounts.models import AccessToken
@@ -632,6 +633,131 @@ class IdempotencyTests(TestCase):
         with self.assertRaises(DuplicateTransaction):
             debit(self.user, Decimal("100"), "X", idempotency_key="k-raw-1")
         self.assertEqual(self.bal(), Decimal("19900"))  # the second debit rolled back
+
+    def overlapping_copies(self, amount, step="payout_resolve_account",
+                           works={"success": True, "name": "JOHN DOE", "mock": True}, **answers):
+        """Send one transfer twice with one key: the second copy runs from start to
+        end while the first is still at ``step``, so both got past the replay
+        check. ``first`` and ``second`` are what that step answers each of them."""
+        from transfers.models import Bank
+
+        Bank.objects.create(code="gtb", name="GTBank", bank_code="058", color="#E32119")
+        body = {"access_token": self.token, "account_number": "0123456789", "bank": "gtb",
+                "name": "John Doe", "amount": amount, "transaction_pin": "1234",
+                "idempotency_key": "k-overlap"}
+        second = []
+
+        def at_step(*_args, **_kwargs):
+            if second:
+                return answers.get("second", works)
+            second.append(None)
+            second[0] = self.post("/api/transfers/send/", body)
+            return answers.get("first", works)
+
+        with patch(f"transfers.views.{step}", side_effect=at_step):
+            first = self.post("/api/transfers/send/", body)
+        self.transfers_made = Transaction.objects.filter(
+            user=self.user, service__startswith="Transfer to").count()
+        return first, second[0]
+
+    def assert_told_it_was_paid(self, copies):
+        """A refusal makes the app drop its retry key, so the customer's next try
+        would pay a second time for a transfer that went through."""
+        (_, first), (_, second) = copies
+        self.assertTrue(second["success"], second)
+        self.assertEqual((first.get("success"), first.get("duplicate"), first.get("reference")),
+                         (True, True, second["reference"]), first)
+        self.assertEqual(self.transfers_made, 1)
+
+    def test_an_overlapping_retry_is_not_told_the_balance_is_short(self):
+        self.assert_told_it_was_paid(self.overlapping_copies("15000"))
+
+    def test_an_overlapping_retry_is_not_told_the_limit_is_reached(self):
+        credit(self.user, Decimal("70000"), "Seed")
+        self.assert_told_it_was_paid(self.overlapping_copies("30000"))
+
+    def test_a_limit_met_after_the_pin_check_is_not_a_refusal_either(self):
+        credit(self.user, Decimal("70000"), "Seed")
+        self.assert_told_it_was_paid(self.overlapping_copies(
+            "30000", step="verify_transaction_pin", works=None))
+
+    NO_ANSWER = {"success": False, "unreachable": True, "message": "No answer"}
+
+    def test_a_failed_name_enquiry_does_not_hide_the_copy_that_paid(self):
+        self.assert_told_it_was_paid(self.overlapping_copies("5000", first=self.NO_ANSWER))
+
+    @override_settings(CACHES={"default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": "redis://127.0.0.1:1"}})
+    def test_without_the_cache_the_ledger_is_still_asked(self):
+        self.assert_told_it_was_paid(self.overlapping_copies("5000", first=self.NO_ANSWER))
+
+    def test_a_copy_is_not_refused_while_another_can_still_pay(self):
+        (_, first), (refused, _) = self.overlapping_copies("5000", second=self.NO_ANSWER)
+        self.assertTrue(first["success"], first)
+        self.assertEqual(self.transfers_made, 1)
+        self.assertEqual(refused.status_code, 409)  # the app keeps its retry key
+
+    def test_the_last_copy_to_be_refused_gets_the_refusal(self):
+        (last, _), (earlier, _) = self.overlapping_copies(
+            "5000", first=self.NO_ANSWER, second=self.NO_ANSWER)
+        self.assertEqual((earlier.status_code, last.status_code), (409, 503))
+        self.assertEqual(self.transfers_made, 0)
+
+    @override_settings(RATELIMIT_ENABLE=True)
+    def test_a_rate_limited_retry_does_not_give_up_a_key_that_paid(self):
+        """The limit counts everyone behind one address. The app drops its key on
+        "rate_limited", so a customer whose first answer was lost paid twice."""
+        cache.clear()
+        self.addCleanup(cache.clear)
+        for path in ("/api/transfer/send/", "/api/transfers/send/", "/api/cards/fund/", "/api/loans/repay/"):
+            with self.subTest(path):
+                debit(self.user, Decimal("1000"), "Transfer", idempotency_key=path)
+                for _ in range(15):  # others behind the same address
+                    self.post(path, {"access_token": self.token})
+                answers = [self.post(path, {"access_token": self.token, "idempotency_key": key})[0].status_code
+                           for key in ("k-new", path)]
+                self.assertEqual(answers, [429, 409])  # on a 409 the app keeps its key
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class RetryDuringSettlementTests(TransactionTestCase):
+    """PostgreSQL: a retry must not wait for the first request while holding the
+    wallet and user rows. Settling the first needs the user row to commit, so the
+    two deadlocked and one of them answered 500."""
+
+    def test_the_retry_is_a_duplicate_and_the_settlement_commits(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from wallet.services import DuplicateTransaction, settle_or_refund
+
+        user, _ = make_user("08010000009", "overlap@zitch.test", balance="5000")
+        txn = debit(user, Decimal("1000"), "Transfer to ADA", idempotency_key="k-lock")
+        settling, answered = Event(), Event()
+
+        def settle():
+            try:
+                with db_transaction.atomic():
+                    outcome = settle_or_refund(txn, {"success": True, "status": "SUCCESS"})
+                    settling.set()
+                    answered.wait(3)
+                return outcome
+            finally:
+                connections.close_all()
+
+        def retry():
+            settling.wait(5)
+            try:
+                debit(user, Decimal("1000"), "Transfer to ADA", idempotency_key="k-lock")
+            except DuplicateTransaction:
+                return "duplicate"
+            finally:
+                answered.set()
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.submit(settle), pool.submit(retry)
+            self.assertEqual((first.result(20), second.result(20)), ("success", "duplicate"))
 
 
 class ReservedFundingTests(TestCase):
@@ -1664,6 +1790,23 @@ class FxSettlementGateTests(TestCase):
         quote = self._quote("10000")
         settled = execute_fx(self.user, quote.quote_ref)
         self.assertTrue(settled.used)
+
+    def test_a_round_trip_never_gains(self):
+        # N24.10 is a cent and a half. Rounded up it bought $0.02, which sold
+        # for N32.00.
+        from wallet.forex import execute_fx
+
+        before = Wallet.objects.get(user=self.user).balance
+        execute_fx(self.user, self._quote("24.10").quote_ref)
+        bought = CurrencyWallet.objects.get(user=self.user, currency="USD").balance
+        execute_fx(self.user, create_fx_quote(self.user, "USD", "NGN", bought).quote_ref)
+        self.assertLess(Wallet.objects.get(user=self.user).balance, before)
+
+    def test_what_is_received_is_priced_on_what_is_taken(self):
+        CurrencyWallet.objects.create(user=self.user, currency="USD", balance=Decimal("5"))
+        quote = create_fx_quote(self.user, "USD", "NGN", Decimal("0.019"))
+        self.assertEqual((quote.sell_amount, quote.receive_amount),
+                         (Decimal("0.01"), Decimal("16.00")))
 
     def test_verification_lost_after_pricing_blocks_settlement(self):
         from wallet.forex import execute_fx

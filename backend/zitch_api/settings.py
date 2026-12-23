@@ -107,6 +107,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "common.middleware.RenderOriginGuardMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "common.middleware.BrowserPolicyMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -1167,6 +1168,9 @@ PAYOUT_SETTLE_WAIT_SECONDS = 0.0 if TESTING else max(0.0, min(
 # leaves at most 8 s in, well inside Meta's 10 s.
 WHATSAPP_FLOW_SETTLE_WAIT = 0.0 if TESTING else max(0.0, min(
     float(os.environ.get("WHATSAPP_FLOW_SETTLE_WAIT", "8") or 0), 8.0))
+# Messages, photos and voice notes from one number that the assistant's model reads in
+# 24 hours; past it the chat's own parser answers. Each is a paid call. 0 = no limit.
+WHATSAPP_AI_DAILY_LIMIT = max(0, int(os.environ.get("WHATSAPP_AI_DAILY_LIMIT", "200") or 200))
 # "typing..." under the chat while a message is being answered.
 WHATSAPP_TYPING_INDICATOR = env_bool("WHATSAPP_TYPING_INDICATOR", True)
 # How recently the bank must have named the account holder for a transfer to go

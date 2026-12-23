@@ -17,6 +17,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from common.http import fail, id_field, ok, parse_json_object, resolve_token, text_field
+from common.phones import whatsapp_number
 from common.ratelimit import ratelimit
 
 from .auth import ROLES, staff_endpoint, staff_role, audit, CAN
@@ -479,12 +480,24 @@ def bootstrap(request):
     User = request.staff.__class__
 
     users_qs = list(User.objects.all().order_by("-date_joined")[:300])
-    name_by_id = {u.id: (u.get_full_name() or u.username or u.phone or f"user {u.id}").strip() for u in User.objects.all()}
-    wallets = _wallets_by_user()
-    wa = _wa_by_user()
+    txns_qs = list(Transaction.objects.select_related(None).all()[:150])
+    loans_qs = list(Loan.objects.all()[:80])
+    savings_qs = list(FixedSave.objects.all()[:80])
+    cards_qs = list(VirtualCard.objects.select_related("issuance").all()[:80])
+    convos_qs = list(ConversationState.objects.all().order_by("-updated")[:40])
+    link_user_by_msisdn = {l.wa_msisdn: l for l in WhatsAppLink.objects.filter(
+        wa_msisdn__in=[cs.msisdn for cs in convos_qs]).exclude(wa_msisdn="")}
+    # Only the customers on the rows below. Loading all of them took 116 MB a
+    # call at 40,000 customers, on a server with 512 MB.
+    named = {row.user_id for row in (*txns_qs, *loans_qs, *savings_qs, *cards_qs,
+                                     *link_user_by_msisdn.values())}
+    name_by_id = {u.id: (u.get_full_name() or u.username or u.phone or f"user {u.id}").strip()
+                  for u in User.objects.filter(id__in=named)}
+    listed = [u.id for u in users_qs]
+    wallets = _wallets_by_user(user_ids=listed)
+    wa = _wa_by_user(user_ids=listed)
     users = [_user_row(u, wallets, wa) for u in users_qs]
 
-    txns_qs = list(Transaction.objects.select_related(None).all()[:150])
     txns = _txn_rows(txns_qs, name_by_id)
 
     # --- KYC queue: users mid-verification (a started-but-incomplete tier path) ---
@@ -503,8 +516,7 @@ def bootstrap(request):
 
     # --- WhatsApp conversations: state + last few messages + linked identity ---
     convos = []
-    link_user_by_msisdn = {l.wa_msisdn: l for l in WhatsAppLink.objects.exclude(wa_msisdn="")}
-    for cs in ConversationState.objects.all().order_by("-updated")[:40]:
+    for cs in convos_qs:
         link = link_user_by_msisdn.get(cs.msisdn)
         msgs = list(WaMessageLog.objects.filter(msisdn=cs.msisdn).order_by("-created")[:20])[::-1]
         convos.append({
@@ -526,11 +538,11 @@ def bootstrap(request):
 
     audit_rows = [_audit_row(a) for a in AuditLog.objects.all()[:100]]
 
-    loans = [_loan_row(l, name_by_id.get(l.user_id, "—")) for l in Loan.objects.all()[:80]]
-    savings = [_saving_row(s, name_by_id.get(s.user_id, "—")) for s in FixedSave.objects.all()[:80]]
+    loans = [_loan_row(l, name_by_id.get(l.user_id, "—")) for l in loans_qs]
+    savings = [_saving_row(s, name_by_id.get(s.user_id, "—")) for s in savings_qs]
     # Cards are funded from the NGN wallet (see cards.models.VirtualCard).
     cards = [_card_row(c, name_by_id.get(c.user_id, "—"))
-             for c in VirtualCard.objects.select_related("issuance").all()[:80]]
+             for c in cards_qs]
 
     # --- Overview KPIs (real aggregates) ---
     now = timezone.now()
@@ -679,10 +691,9 @@ def user_status(request):
     # sessions so a frozen account can't keep transacting on an existing token.
     revoked = 0
     if status == "frozen":
-        revoked = u.tokens.all().delete()[0]
         # Refresh tokens too: left live, a stolen one minted a new session the
         # moment the account was unfrozen.
-        u.refresh_tokens.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+        revoked = u.end_sessions()
     audit(request, "user.freeze" if status == "frozen" else "user.unfreeze",
           target=f"u_{u.id} ({u.get_full_name() or u.username})",
           before={"status": before}, after={"status": status, "sessions_revoked": revoked})
@@ -829,8 +840,10 @@ def wa_handover(request):
     """POST {msisdn, mode: human|bot} — take over / return a WhatsApp conversation."""
     from whatsapp.models import ConversationState
 
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     mode = text_field(request.data, "mode").strip()
+    if not msisdn:
+        return fail("msisdn required")
     if mode not in ("human", "bot"):
         return fail("mode must be human or bot")
     cs = ConversationState.for_msisdn(msisdn)
@@ -999,7 +1012,7 @@ def wa_conv_ai(request):
     """POST {msisdn, enabled} — toggle the AI layer for one conversation."""
     from whatsapp.models import ConversationState
 
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     cs = ConversationState.for_msisdn(msisdn)
@@ -1016,7 +1029,7 @@ def wa_reply(request):
     """POST {msisdn, text} — send an agent reply into a WhatsApp conversation."""
     from whatsapp.router import reply as wa_send
 
-    msisdn = text_field(request.data, "msisdn").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")

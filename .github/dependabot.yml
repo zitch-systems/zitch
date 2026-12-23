@@ -79,6 +79,16 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
+  - package-ecosystem: pip
+    directory: "/mcp-server"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      mcp-server:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
   - package-ecosystem: npm
     directory: "/zitch-meta-connector"
     schedule:

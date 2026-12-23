@@ -6,8 +6,10 @@ for local/test builds; production keeps credentials out of request bodies and
 the logs/analytics systems that commonly capture them.
 """
 import functools
+import hashlib
 import json
 import logging
+import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -52,8 +54,7 @@ def send_limit_error(user, amount, *, biller=False) -> str | None:
     per-request flag, which a caller hitting the API directly could just assert.
     """
     if amount > user.transaction_limit:
-        return (f"This exceeds your Tier {user.tier} limit of ₦{user.transaction_limit:,.0f}. "
-                "Upgrade your KYC to send more.")
+        return _over_limit_message(user, biller=biller)
     from accounts.models import User
     if amount >= User.LARGE_TXN_THRESHOLD and not user.face_verified:
         return "Face verification required for this amount."
@@ -70,6 +71,27 @@ def send_limit_error(user, amount, *, biller=False) -> str | None:
     # payout that has to be reversed. Silent until the account's bank tier is known.
     from wallet.services import bank_spend_error
     return bank_spend_error(user, amount, biller=biller)
+
+
+def _over_limit_message(user, *, biller=False) -> str:
+    """Quote the most this customer can really send, as their limits screen does.
+
+    The day's total can be lower than the limit for one payment: Tier 1 was told
+    "limit of ₦50,000", tried ₦45,000, and was refused again because the bank
+    allows ₦30,000 a day.
+    """
+    from accounts.views import _limit_state
+
+    limits = _limit_state(user)
+    most = Decimal(limits["tier_transaction_limit"])
+    if biller:
+        most = min(most, user.daily_bill_limit)
+    own = user.self_txn_limit
+    if own is not None and own < most:
+        return (f"This is above your own limit of ₦{own:,.0f} for one payment. "
+                "You can change it in the Zitch app: Me → Account limits.")
+    more = "" if user.tier >= 3 else " Upgrade your KYC to send more."
+    return f"This exceeds your Tier {user.tier} limit of ₦{most:,.0f}.{more}"
 
 
 def velocity_exceeded(user) -> bool:
@@ -397,7 +419,19 @@ class SpendKey(str):
         # Server-derived keys only: the same spend's key in the PREVIOUS time
         # bucket, so a double-submit straddling a bucket boundary still dedups.
         obj.previous = previous
+        obj.seen = False  # True once existing_for_key has found its ledger row
         return obj
+
+
+def _ledger_key(client_key) -> str:
+    """The client's retry key as the ledger stores it, or "" when it sent none."""
+    # Request JSON is untrusted: objects/lists/numbers have no ``strip`` and used
+    # to turn a malformed idempotency_key into a 500 on money endpoints.
+    key = client_key.strip() if isinstance(client_key, str) else ""
+    # The model column is bounded to 80. Hash an oversized untrusted key
+    # instead of letting PostgreSQL reject it mid-payment or truncating two
+    # distinct values onto the same prefix.
+    return "client-" + hashlib.sha256(key.encode()).hexdigest() if len(key) > 80 else key
 
 
 def spend_key(client_key, user, *parts, window_seconds: int = 30):
@@ -411,22 +445,17 @@ def spend_key(client_key, user, *parts, window_seconds: int = 30):
     debiting twice. The real client always sends a unique key, so it never hits
     the fallback.
     """
-    import hashlib
     import time
 
     fingerprint_raw = "|".join(
         [str(getattr(user, "id", user)), *[str(p) for p in parts]])
     fingerprint = hashlib.sha256(fingerprint_raw.encode()).hexdigest()
-    # Request JSON is untrusted: objects/lists/numbers have no ``strip`` and used
-    # to turn a malformed idempotency_key into a 500 on money endpoints.
-    key = client_key.strip() if isinstance(client_key, str) else ""
+    key = _ledger_key(client_key)
     if key:
-        # The model column is bounded to 80. Hash an oversized untrusted key
-        # instead of letting PostgreSQL reject it mid-payment or truncating two
-        # distinct values onto the same prefix.
-        if len(key) > 80:
-            key = "client-" + hashlib.sha256(key.encode()).hexdigest()
-        return SpendKey(key, fingerprint)
+        spend = SpendKey(key, fingerprint)
+        if client_key == getattr(user, "request_key", None):
+            user.request_spend = spend  # read by _answer_for_every_copy
+        return spend
     bucket = int(time.time() // max(1, window_seconds))
 
     def _auto(b):
@@ -714,13 +743,14 @@ def mask_pii(value: str) -> str:
     correlate repeated attempts, hide the rest. A failed-login trail must not
     become a plaintext list of real emails/phones that anyone with audit read
     can harvest. `jane@zitch.ng` -> `j***@zitch.ng`; `08012345678` ->
-    `0801***78`; short values collapse to `***`."""
+    `0801***78`; short values collapse to `***`. Never longer than AuditLog.target:
+    an endless "domain" made a failed staff sign-in a 500 with no audit row."""
     v = (value or "").strip()
     if not v:
         return ""
     if "@" in v:
         local, _, domain = v.partition("@")
-        return f"{(local[:1] or '')}***@{domain}"
+        return f"{(local[:1] or '')}***@{domain}"[:120]
     if len(v) <= 4:
         return "***"
     return f"{v[:4]}***{v[-2:]}"
@@ -741,20 +771,28 @@ def text_field(data, key) -> str:
     return value if isinstance(value, str) else ""
 
 
+def whole_number(value):
+    """A JSON value as a whole number: an int, or a string of the digits 0 to 9, else None.
+
+    Not str.isdigit(): it accepts "\u00b2", which int() refuses, and int() also refuses
+    a string of more than 4,300 digits. Either was an HTML 500.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,18}", value.strip()):
+        return int(value.strip())
+    return None
+
+
 def id_field(data, key):
     """data[key] as a row id (an int, or a string of digits), else None.
 
     A list, dict, bool or float reaching .filter(id=...) raises TypeError (an
     HTML 500); a missing or malformed id is treated as "no such row".
     """
-    value = data.get(key) if hasattr(data, "get") else None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    return None
+    return whole_number(data.get(key) if hasattr(data, "get") else None)
 
 
 def check_confirmed_price(data, amount, *, field="expected_amount"):
@@ -801,7 +839,8 @@ def parse_json_object(request, *, limit: int | None = None):
         return None, fail("Content-Type must be application/json", status=415)
     try:
         data = json.loads(body or b"{}")
-    except (ValueError, TypeError, UnicodeDecodeError):
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+        # RecursionError: a body of nothing but "[" nests past the parser.
         return None, fail("Invalid JSON body", status=400)
     if not isinstance(data, dict):
         return None, fail("Invalid request body", status=400)
@@ -809,6 +848,13 @@ def parse_json_object(request, *, limit: int | None = None):
     # body became a database error at whichever query met it first.
     if b"\\u0000" in body or b"\x00" in body:
         return None, fail("Invalid request body", status=400)
+    # Nor half an emoji, which is what a length limit leaves when it cuts one in
+    # two. Only a body with a surrogate in it, written either way, is worth checking.
+    if b"\\ud" in body.lower() or b"\xed" in body:
+        try:
+            json.dumps(data, ensure_ascii=False).encode()
+        except (UnicodeEncodeError, RecursionError):
+            return None, fail("Remove the last emoji you typed and try again.", status=400)
     return data, None
 
 
@@ -869,6 +915,63 @@ def require_user(view):
         # — no database write, because this runs on every API call.
         from common.risk import attach_device
         attach_device(request, user)
-        return view(request, *args, **kwargs)
+        return _answer_for_every_copy(view, request, *args, **kwargs)
 
     return wrapper
+
+
+#: Longer than any request runs, so a copy whose worker died is forgotten.
+_COPY_SECONDS = 300
+
+
+def _count_copy(name, step) -> int:
+    from django.core.cache import cache
+
+    try:
+        cache.add(name, 0, _COPY_SECONDS)
+        return cache.incr(name, step)
+    except Exception:  # noqa: BLE001 - without the cache, only the ledger is asked
+        return 0
+
+
+def _answer_for_every_copy(view, request, *args, **kwargs):
+    """Refuse a payment only when that answer holds for every copy of it.
+
+    After a timeout or a dropped connection the app sends the payment again with
+    the same retry key, and the first request can still be running. The app drops
+    the key when a copy is refused, so the customer's next try is a new payment. A
+    copy that is refused (name enquiry down, a limit, the balance) is therefore
+    answered with the payment another copy has made meanwhile, or with a 409, on
+    which the app keeps the key, while another copy is still running. The 409 also
+    answers a copy that was refused before the view looked at its key, when that
+    key has already paid.
+    """
+    raw = (getattr(request, "data", None) or {}).get("idempotency_key")
+    if not raw:
+        return view(request, *args, **kwargs)
+    from wallet.models import Transaction
+    from wallet.services import existing_for_key
+
+    user = request.user_obj
+    user.request_key, user.request_spend = raw, None
+    name = "copies:" + hashlib.sha256(json.dumps([user.pk, raw]).encode()).hexdigest()
+    counted = _count_copy(name, 1)
+    try:
+        response = view(request, *args, **kwargs)
+    finally:
+        # Before the ledger is read: a copy that ends in between has its row there.
+        others = counted and _count_copy(name, -1)
+    spend = user.request_spend
+    if response.status_code < 400 or getattr(spend, "seen", False):
+        return response
+    made = existing_for_key(user, spend or _ledger_key(raw))
+    if made is None:
+        final = others <= 0
+    else:
+        final = made.transaction_status == Transaction.FAILED
+    if final:
+        return response
+    if made is not None and spend:
+        return idempotent_replay(made)
+    return fail("This request may already have gone through. Check your history before trying again.",
+                status=409, code="duplicate", duplicate=True)

@@ -19,15 +19,18 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
-from common.ratelimit import opaque_cache_identifier, ratelimit
+from common.phones import whatsapp_number
+from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
+from common.text import mask_emails, storable
 
-from . import media
+from . import media, usernames
+from .ai import _SHORT_CODE, BARE_CODE
 from .flows import resolve_approve_token
 from .linking import LINK_CODE_TTL
 from .models import Broadcast, BroadcastRecipient, ConversationState, WhatsAppLink
 from .ops import record_audit, validate_broadcast_spec
 from .providers import verify_signature, wa_enabled, wa_live, wa_mode
-from .router import is_awaiting_bvn, is_awaiting_pin, reply
+from .router import LIST_TAG, MAX_TYPED, is_awaiting_bvn, is_awaiting_pin, reply
 
 WHATSAPP_WEBHOOK_BODY_MAX = 1024 * 1024
 WHATSAPP_FLOW_BODY_MAX = 1024 * 1024
@@ -137,6 +140,8 @@ def webhook(request):
     # development loop.
     messages = list(_iter_messages(event))
     statuses = list(_iter_statuses(event))
+    hidden = [msg for value in _channel_values(event) for msg in _rows(value.get("messages"))
+              if usernames.without_number(msg)]
     # A DESCRIPTOR, not the envelope. Unlike a bank callback, a WhatsApp body carries
     # the customer's message text — and the router accepts a PIN reply in chat, so the
     # raw body can contain a transaction PIN before we refuse it. Persisting that to a
@@ -149,10 +154,20 @@ def webhook(request):
                                          for m in messages],
                             "statuses": [{"id": s.get("id", ""), "status": s.get("status", "")}
                                          for s in statuses]},
-                   action=f"messages:{len(messages)} statuses:{len(statuses)}")
-    queued = [_process(message) for message in messages]
+                   action=f"messages:{len(messages)} statuses:{len(statuses)}"
+                          + (f" without_number:{len(hidden)}" if hidden else ""))
+    # Each message is queued on its own. One that cannot be must not cost the rest
+    # of the batch theirs: its error is raised once they are safe (Meta then
+    # redelivers, and the ones already queued are dropped as duplicates).
+    queued, failure = [], None
+    for message in messages:
+        try:
+            queued.append(_process(message))
+        except Exception as exc:  # noqa: BLE001 - re-raised below
+            failure = failure or exc
     for status in statuses:
         _apply_status(status)
+    usernames.answer(hidden)
     if messages and not getattr(settings, "WHATSAPP_PROCESS_INLINE", False):
         # Safety net for a worker that isn't running. Off the request thread, so
         # the acknowledgement below is not delayed by it, and a no-op whenever the
@@ -168,6 +183,8 @@ def webhook(request):
         if job is None or not (dispatch_greeting(job[0]) if job[1]
                                else dispatch_message(job[0])):
             drain_in_background()
+    if failure is not None:
+        raise failure
     return JsonResponse({"status": True})
 
 
@@ -427,12 +444,11 @@ def _apply_status(st: dict) -> None:
 # from the log regardless of flow state (an out-of-band or mistimed PIN would
 # otherwise be persisted in clear and shown in the agent monitor).
 # "123 456" too: a six-digit code read off an SMS is often typed in two halves.
-_PIN_RE = re.compile(r"^\s*(?:\d{4,6}|\d{3}[ -]\d{3})\s*$")
+_PIN_RE = BARE_CODE
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
-_LOG_EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 _LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
-_LOG_SHORT_CODE_RE = re.compile(r"(?<!\d)\d{3,6}(?!\d)")
+_LOG_SHORT_CODE_RE = _SHORT_CODE
 
 
 def _redact_chat_log(text: str) -> str:
@@ -461,7 +477,7 @@ def _redact_chat_log(text: str) -> str:
         return m.group(0)
 
     safe = _CARD_SHAPE.sub(_card, safe)
-    safe = _LOG_EMAIL_RE.sub("[email redacted]", safe)
+    safe = mask_emails(safe, lambda *_: "[email redacted]")
     def _ident(m):
         digits = re.sub(r"\D", "", m.group(0))
         return f"[identifier …{digits[-4:]}]"
@@ -479,15 +495,14 @@ def _inbound_throttled(msisdn: str) -> bool:
     RATELIMIT_ENABLE (off under tests) like the rest of the rate limiting."""
     if not getattr(settings, "RATELIMIT_ENABLE", True):
         return False
-    from django.core.cache import cache
-
     key = f"wa:in:{opaque_cache_identifier('whatsapp-inbound', msisdn)}"
-    cache.add(key, 0, 60)
-    try:
-        return cache.incr(key) > 30
-    except ValueError:
-        cache.set(key, 1, 60)
-        return False
+    return count_in_window(key, 60) > 30
+
+
+def _number_changed(system) -> bool:
+    """WhatsApp's notice that the customer on this number now uses another one. It
+    has been named user_changed_number and customer_changed_number."""
+    return isinstance(system, dict) and str(system.get("type")).endswith("_changed_number")
 
 
 def _process(msg: dict) -> tuple[int, bool] | None:
@@ -505,10 +520,15 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     is_text = msg_type == "text"
     text = msg.get("text")
     body = text.get("body", "") if is_text and isinstance(text, dict) else ""
+    if msg_type == "button" and isinstance(msg.get("button"), dict):
+        # A tap on a template's own button ("Stop promotions" under a campaign):
+        # what the button says is what the customer said.
+        body = msg["button"].get("text")
+        is_text = isinstance(body, str) and bool(body)
     if not isinstance(body, str):
         body = ""
     is_flow_reply = False
-    is_list_reply = False
+    is_list_reply, list_tag = False, ""
     # A voice note or a photo is a message, not an unsupported event. Only the
     # REFERENCE is taken here — the id, and the caption a photo may carry. The
     # bytes are pulled in the worker, off the webhook thread, because Meta
@@ -532,13 +552,19 @@ def _process(msg: dict) -> tuple[int, bool] | None:
         else:
             picked = (inter.get("list_reply") or inter.get("button_reply") or {})
             if isinstance(picked.get("id"), str) and picked["id"]:
-                is_text, body = True, str(picked["id"])
+                body, _, list_tag = picked["id"].partition(LIST_TAG)
+                is_text = True
                 # A list row only means something to the picker that sent it;
-                # the router must not read a stale "5" as the main menu's 5.
-                is_list_reply = bool(inter.get("list_reply"))
+                # the router must not read a stale "5" as the main menu's 5. A
+                # list of three or fewer goes out as buttons, numbered the same.
+                is_list_reply = bool(inter.get("list_reply")) or body.isdigit()
+    # Cut before anything reads it (see MAX_TYPED). A NUL or half an emoji is legal in
+    # Meta's JSON and cannot be stored: a message holding one could never be queued,
+    # and every redelivery failed the same way.
+    body, media_caption = storable(body[:MAX_TYPED]), storable(media_caption)
     # Mask a PIN before it ever touches the log/monitor — by flow state AND by
     # shape, so a PIN typed out-of-band is never stored in clear.
-    looks_like_pin = bool(is_text and _PIN_RE.match(body or ""))
+    looks_like_pin = bool(is_text and _PIN_RE.fullmatch(body or ""))
     if is_flow_reply:
         logged = "[flow completed]"
     elif is_awaiting_pin(frm) or looks_like_pin:
@@ -577,11 +603,12 @@ def _process(msg: dict) -> tuple[int, bool] | None:
         row, _created = enqueue_inbound(
             message_id=mid, msisdn=frm, logged_text=logged,
             payload={"is_text": is_text, "body": body, "flow_reply": is_flow_reply,
-                     "list_reply": is_list_reply,
+                     "list_reply": is_list_reply, "list_tag": list_tag,
                      # An emoji reaction to one of our messages (a thumbs-up on
                      # a receipt) is not a request: answering it with "I can only
                      # read text" is noise. Recorded, never answered.
                      "silent": msg_type == "reaction",
+                     "moved": msg_type == "system" and _number_changed(msg.get("system")),
                      "retired_setup_input": private_setup_input,
                      "media_kind": msg_type if media_id else "",
                      "media_id": media_id, "media_caption": media_caption},
@@ -700,7 +727,7 @@ from portal.roles import require_cap
 @require_cap("wa")
 def ops_handover(request):
     """POST /api/whatsapp/ops/handover/ {msisdn} — pause the bot, assign to agent."""
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -718,7 +745,7 @@ def ops_handover(request):
 @require_cap("wa")
 def ops_return_to_bot(request):
     """POST /api/whatsapp/ops/return-to-bot/ {msisdn} — re-enable the bot + AI."""
-    msisdn = (request.data.get("msisdn") or "").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     convo = ConversationState.for_msisdn(msisdn)
@@ -734,8 +761,8 @@ def ops_return_to_bot(request):
 @require_cap("wa")
 def ops_reply(request):
     """POST /api/whatsapp/ops/reply/ {msisdn, text} — agent message to the user."""
-    msisdn = (request.data.get("msisdn") or "").strip()
-    text = (request.data.get("text") or "").strip()
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
+    text = text_field(request.data, "text").strip()
     if not msisdn or not text:
         return fail("msisdn and text required")
     result = reply(msisdn, text, agent=True)
@@ -783,7 +810,7 @@ def _resolve_approvable(request):
     is indistinguishable from "expired" — a wrong-user probe learns nothing
     about whether the token was real.
     """
-    pa = resolve_approve_token((request.data.get("token") or "").strip())
+    pa = resolve_approve_token(text_field(request.data, "token").strip())
     if pa is None or pa.user_id != request.user_obj.id:
         return None, fail("This request has expired or was already completed.", status=410)
     return pa, None
@@ -796,9 +823,9 @@ def approve_preview(request):
     """POST /api/whatsapp/approve/preview/ {access_token, token}
     -> {success, summary, action_type} — what the customer is about to authorise.
 
-    The summary is the SAME text the Flow PIN screen shows, so what the person
-    approves in the app is verbatim what the chat armed — no re-derivation that
-    could disagree with it.
+    The summary is built by the same function as the card in the chat, from the
+    payment as it stands now. The copy kept from when the card was sent went on
+    naming the first recipient after the form had been filled in for another.
     """
     if not wa_enabled():
         return fail("WhatsApp banking is currently unavailable", status=503)
@@ -813,7 +840,7 @@ def approve_preview(request):
     # not configured, and the app falls back to opening WhatsApp itself.
     number = re.sub(r"\D", "", (settings.WHATSAPP or {}).get("BUSINESS_NUMBER", "") or "")
     return ok(success=True, action_type=pa.action_type,
-              summary=pa.payload.get("flow_summary") or _flow_summary(pa),
+              summary=_flow_summary(pa),
               return_to=f"https://wa.me/{number}" if number else "")
 
 
@@ -907,6 +934,20 @@ text-align:center}.card{padding:40px 28px;max-width:340px}p{color:#3C4F4C;font-s
 and start again.</p></div></body></html>"""
 
 
+def _approve_page(body: str, status: int = 200):
+    """One of the two approval pages, allowed to run only the script and style in it."""
+    nonce = secrets.token_urlsafe(24)
+    for tag in ("script", "style"):
+        body = body.replace(f"<{tag}>", f'<{tag} nonce="{nonce}">')
+    response = HttpResponse(body, content_type="text/html; charset=utf-8", status=status)
+    response["Cache-Control"] = "no-store"
+    response["Referrer-Policy"] = "no-referrer"     # this page's address is the link
+    response["Content-Security-Policy"] = (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    return response
+
+
 @ratelimit("whatsapp_approve_short", limit=30, window=300)
 def approve_short(request, code: str):
     """GET /a/<code> - the short approve link (zitch.ng/a/<code> forwards here).
@@ -927,10 +968,7 @@ def approve_short(request, code: str):
     pa = PendingAction.objects.filter(approve_code=safe).first() if safe else None
     handle = sign_approve_token(pa) if pa else ""
     if not handle or resolve_approve_token(handle) is None:
-        response = HttpResponse(_EXPIRED_APPROVE_PAGE, content_type="text/html; charset=utf-8",
-                                status=404)
-        response["Cache-Control"] = "no-store"
-        return response
+        return _approve_page(_EXPIRED_APPROVE_PAGE, status=404)
     return approve_handoff(request, handle)
 
 
@@ -955,7 +993,7 @@ def approve_handoff(request, token: str):
     # only the alphabet our tokens are made of so this page cannot be used to
     # smuggle arbitrary content into an app link.
     safe = re.sub(r"[^A-Za-z0-9._-]", "", token or "")[:128]
-    app_url = f"zitch://waapprove?token={safe}"
+    app_url = html.escape(f"zitch://waapprove?token={safe}")
     links = getattr(settings, "ZITCH_LINKS", {}) or {}
     store = html.escape(links.get("APP") or "https://zitch.ng/app")
     body = f"""<!doctype html><html><head><meta charset="utf-8">
@@ -982,9 +1020,7 @@ def approve_handoff(request, token: str):
   // Paint the fallback before asking the in-app browser to hand off. An
   // immediate custom-scheme navigation left WhatsApp's webview on a blank
   // spinner on devices that block non-user-initiated app launches.
-  window.setTimeout(function () {{ window.location.href={json.dumps(app_url)}; }}, 650);
+  window.setTimeout(function () {{ window.location.href = document.querySelector("a.btn").href; }}, 650);
 </script>
 </body></html>"""
-    response = HttpResponse(body, content_type="text/html; charset=utf-8")
-    response["Cache-Control"] = "no-store"
-    return response
+    return _approve_page(body)

@@ -238,24 +238,34 @@ def _log_if_rejected(response, msisdn: str) -> dict:
     return result
 
 
-def _send_payload(msisdn: str, payload: dict, mock_note: str) -> dict:
+def _send_payload(msisdn: str, payload: dict, mock_note: str, *, address: str = "to") -> dict:
     """POST an arbitrary message payload to the Cloud API (shared by the
-    interactive senders). MOCK mode logs and returns success."""
+    interactive senders). MOCK mode logs and returns success. ``address`` is the
+    field that says who it is for: "to" takes a number, "recipient" a user ID."""
     if not wa_live():
         return _offline_result(str(payload.get("type") or "interactive"), msisdn)
     url = f"{_cfg()['BASE_URL']}/{_cfg()['PHONE_NUMBER_ID']}/messages"
     headers = {"Authorization": f"Bearer {_cfg()['TOKEN']}", "Content-Type": "application/json"}
-    return _send_chat(url, {"messaging_product": "whatsapp", "to": msisdn, **payload},
+    return _send_chat(url, {"messaging_product": "whatsapp", address: msisdn, **payload},
                       headers, msisdn)
 
 
-def send_buttons(msisdn: str, body: str, buttons: list) -> dict:
+def ask_for_number(user_id: str, body: str) -> dict:
+    """A message with WhatsApp's own "share my phone number" button, for a customer
+    WhatsApp names only by a user ID (see usernames.py)."""
+    return _send_payload(user_id, {
+        "recipient_type": "individual", "type": "interactive", "interactive": {
+            "type": "request_contact_info", "body": {"text": body[:1024]},
+            "action": {"name": "request_contact_info"}}}, "[ask for number]", address="recipient")
+
+
+def send_buttons(msisdn: str, body: str, buttons: list, tag: str = "") -> dict:
     """Interactive reply-buttons message (max 3). ``buttons`` = [(id, title), ...] â€”
     tapping one delivers the id back to the webhook, so ids should be the exact
     text the router already understands (e.g. "airtime")."""
     payload = {"type": "interactive", "interactive": {
         "type": "button", "body": {"text": body[:1024]},
-        "action": {"buttons": [{"type": "reply", "reply": {"id": str(bid)[:200], "title": str(title)[:20]}}
+        "action": {"buttons": [{"type": "reply", "reply": {"id": str(bid)[:200] + tag, "title": str(title)[:20]}}
                                for bid, title in buttons[:3]]}}}
     return _send_payload(msisdn, payload, f"[buttons] {body} {[b[0] for b in buttons]}")
 
@@ -301,14 +311,15 @@ def send_cta_url(msisdn: str, body: str, url: str, cta: str = "Open",
 
 
 def send_list(msisdn: str, body: str, rows: list,
-              button_label: str = "Choose", section_title: str = "Options") -> dict:
+              button_label: str = "Choose", section_title: str = "Options",
+              tag: str = "") -> dict:
     """Interactive list message (max 10 rows). ``rows`` = [(id, title, description)] â€”
     tapping a row delivers its id to the webhook (ids = text the router expects)."""
     payload = {"type": "interactive", "interactive": {
         "type": "list", "body": {"text": body[:1024]},
         "action": {"button": button_label[:20], "sections": [{
             "title": section_title[:24],
-            "rows": [{"id": str(rid)[:200], "title": str(title)[:24],
+            "rows": [{"id": str(rid)[:180] + tag, "title": str(title)[:24],
                       "description": str(desc or "")[:72]}
                      for rid, title, desc in rows[:10]]}]}}}
     return _send_payload(msisdn, payload, f"[list] {body} {[r[0] for r in rows]}")

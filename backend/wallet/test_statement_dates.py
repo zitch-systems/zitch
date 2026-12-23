@@ -1,5 +1,6 @@
 """Statement dates fail as user input, without rolling dates or mailing a wrong period."""
 import json
+import time
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -36,6 +37,17 @@ class StatementDateValidationTests(TestCase):
                     self.assertIn("YYYY-MM-DD", response.json()["message"])
         response = self.post(**{"from": "2026-01-01", "to": "9999-12-31"})
         self.assertEqual(response.status_code, 400)
+        send_email.assert_not_called()
+
+    @patch("utility.providers.send_email")
+    def test_an_address_too_long_to_be_one_is_refused_at_once(self, send_email):
+        # Checking the second of these held the whole service for 21 seconds.
+        for email in ("a" * 250 + "@b.co", "a@" + "." * 50_000 + " x"):
+            started = time.process_time()
+            response = self.post(**{"from": "2024-02-29", "to": "2024-02-29", "email": email})
+            self.assertLess(time.process_time() - started, 1)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("valid email address", response.json()["message"])
         send_email.assert_not_called()
 
     @patch("utility.providers.send_email", return_value={"success": True})

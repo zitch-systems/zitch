@@ -618,6 +618,17 @@ class SignupBvnTests(FlowContractMixin, TestCase):
         resend.assert_called_once_with(PHONE, "T-1", bvn=True)
         self.assertIn("send the code again", resp["data"]["notice"])
 
+    @override_settings(RATELIMIT_ENABLE=True)
+    def test_the_bank_is_asked_to_resend_only_so_often_in_a_day(self):
+        with patch("whatsapp.router._account_submit_identity", side_effect=_otp):
+            self.submit(bvn="22345678901")
+        with patch("whatsapp.router.wema_provider.resend_wallet_otp",
+                   return_value={"success": True}) as resend:
+            for _ in range(8):
+                resp = self.submit(resend=True)
+        self.assertEqual(resend.call_count, 5)       # the sign-up page's number
+        self.assertIn("Too many tries for today", resp["data"]["error"])
+
     def test_an_expired_attempt_lets_next_start_a_new_one(self):
         with patch("whatsapp.router._account_submit_identity", side_effect=_otp):
             self.submit(bvn="22345678901")
