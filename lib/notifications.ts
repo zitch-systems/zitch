@@ -9,6 +9,9 @@ import { getSessionGeneration, getToken } from '@/lib/secureStore';
 const CHANNEL_ID = 'transactions';
 const TOKEN_KEY = 'z-expo-push-token';
 const PENDING_OPEN_KEY = 'z-pending-notification-open';
+const HANDLED_KEY = 'z-handled-notification-opens';
+const HANDLED_MAX = 20;
+const handledThisRun = new Set<string>();
 let handlerConfigured = false;
 
 export type PushAvailability = 'available' | 'unavailable' | 'not-configured';
@@ -91,24 +94,49 @@ export async function registerForPushNotifications(
   }
 }
 
-/** Route both warm-app and cold-start notification taps through one callback. */
+/** True the first time a notification's tap is seen on this install. */
+async function claimNotificationOpen(id: string): Promise<boolean> {
+  if (handledThisRun.has(id)) return false;
+  handledThisRun.add(id);
+  try {
+    const stored: unknown = JSON.parse((await AsyncStorage.getItem(HANDLED_KEY)) || '[]');
+    const handled = Array.isArray(stored) ? stored.filter((x) => typeof x === 'string') : [];
+    if (handled.includes(id)) return false;
+    await AsyncStorage.setItem(HANDLED_KEY, JSON.stringify([id, ...handled].slice(0, HANDLED_MAX)));
+  } catch { /* unreadable history must not swallow a real tap */ }
+  return true;
+}
+
+/**
+ * Route both warm-app and cold-start notification taps through one callback.
+ *
+ * On Android the native module reports a "tap" for any launch intent that
+ * carries extras. Some launchers add extras to every launch, and Android also
+ * replays the intent of an old tap whenever it recreates the activity, so
+ * opening the app normally kept landing on Notifications. A real tap has a
+ * message id; each id opens Notifications once.
+ */
 export function subscribeToNotificationOpens(onOpen: (coldStart?: boolean) => void): () => void {
   if (Platform.OS === 'web') return () => {};
   let active = true;
-  const open = (coldStart = false) => {
-    if (!active) return;
+  const open = async (response: Notifications.NotificationResponse, coldStart: boolean) => {
+    const id = response?.notification?.request?.identifier;
+    if (!active || !id || !(await claimNotificationOpen(id)) || !active) return;
     // Persist before routing: a cold-start guard may immediately consume this
     // marker, so racing a fire-and-forget write can reopen it a second time.
-    void AsyncStorage.setItem(PENDING_OPEN_KEY, Date.now().toString())
-      .catch(() => {})
-      .then(() => { if (active) onOpen(coldStart); });
+    await AsyncStorage.setItem(PENDING_OPEN_KEY, Date.now().toString()).catch(() => {});
+    if (active) onOpen(coldStart);
   };
-  const sub = Notifications.addNotificationResponseReceivedListener(() => open(false));
-  void Notifications.getLastNotificationResponseAsync().then((last) => {
-    if (!active || !last) return;
-    void Notifications.clearLastNotificationResponseAsync().catch(() => {});
-    open(true);
-  }).catch(() => {});
+  // Read the launch tap before listening, so a tap that started the app is
+  // always the cold-start one even if the listener reports it again.
+  try {
+    const last = Notifications.getLastNotificationResponse();
+    if (last) {
+      Notifications.clearLastNotificationResponse();
+      void open(last, true);
+    }
+  } catch { /* native module unavailable */ }
+  const sub = Notifications.addNotificationResponseReceivedListener((response) => { void open(response, false); });
   return () => { active = false; sub.remove(); };
 }
 

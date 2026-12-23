@@ -15,8 +15,8 @@ jest.mock('expo-notifications', () => ({
   requestPermissionsAsync: jest.fn(),
   getExpoPushTokenAsync: jest.fn().mockResolvedValue({ data: 'ExpoPushToken[test]' }),
   addNotificationResponseReceivedListener: jest.fn().mockReturnValue({ remove: jest.fn() }),
-  getLastNotificationResponseAsync: jest.fn().mockResolvedValue(null),
-  clearLastNotificationResponseAsync: jest.fn().mockResolvedValue(undefined),
+  getLastNotificationResponse: jest.fn().mockReturnValue(null),
+  clearLastNotificationResponse: jest.fn(),
 }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -68,26 +68,69 @@ it.each([{ success: false, _httpOk: true }, { _httpOk: false }, { offline: true 
   expect(AsyncStorage.setItem).not.toHaveBeenCalled();
 });
 
+const tap = (identifier: string | null) => ({ notification: { request: { identifier } } });
+const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+const listener = () => (Notifications.addNotificationResponseReceivedListener as jest.Mock).mock.calls.at(-1)[0];
+const lastTap = (value: unknown) => (Notifications.getLastNotificationResponse as jest.Mock).mockReturnValueOnce(value);
+
 it('does not reopen notifications after the subscription has unmounted', async () => {
-  let resolve!: (value: any) => void;
-  (Notifications.getLastNotificationResponseAsync as jest.Mock).mockReturnValueOnce(new Promise(r => { resolve = r; }));
+  lastTap(tap('unmounted'));
   const onOpen = jest.fn();
-  const unsubscribe = subscribeToNotificationOpens(onOpen);
-  unsubscribe();
-  resolve({ notification: {} });
-  await Promise.resolve();
-  await Promise.resolve();
+  subscribeToNotificationOpens(onOpen)();
+  await settle();
   expect(onOpen).not.toHaveBeenCalled();
-  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  expect(AsyncStorage.setItem).not.toHaveBeenCalledWith('z-pending-notification-open', expect.anything());
 });
 
-it('handles native cold-start notification errors without an unhandled rejection', async () => {
-  (Notifications.getLastNotificationResponseAsync as jest.Mock).mockRejectedValueOnce(new Error('native unavailable'));
+it('survives a missing native module at cold start', async () => {
+  (Notifications.getLastNotificationResponse as jest.Mock).mockImplementationOnce(() => { throw new Error('native unavailable'); });
   const onOpen = jest.fn();
   const unsubscribe = subscribeToNotificationOpens(onOpen);
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   expect(onOpen).not.toHaveBeenCalled();
+  unsubscribe();
+});
+
+it.each([null, ''])('ignores an ordinary launch that Android reports as a tap (id %j)', async (id) => {
+  lastTap(tap(id));
+  const onOpen = jest.fn();
+  const unsubscribe = subscribeToNotificationOpens(onOpen);
+  listener()(tap(id));
+  await settle();
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  unsubscribe();
+});
+
+it('ignores a tap already handled in an earlier run of the app', async () => {
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify(['old-tap']));
+  lastTap(tap('old-tap'));
+  const onOpen = jest.fn();
+  const unsubscribe = subscribeToNotificationOpens(onOpen);
+  await settle();
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  unsubscribe();
+});
+
+it('opens once per tap, and again for a different notification', async () => {
+  const onOpen = jest.fn();
+  const unsubscribe = subscribeToNotificationOpens(onOpen);
+  listener()(tap('first')); await settle();
+  listener()(tap('first')); await settle();
+  listener()(tap('second')); await settle();
+  expect(onOpen.mock.calls).toEqual([[false], [false]]);
+  expect(AsyncStorage.setItem).toHaveBeenCalledWith('z-handled-notification-opens', JSON.stringify(['first']));
+  unsubscribe();
+});
+
+it('still opens for a real tap when the handled list is corrupt', async () => {
+  (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce('{not json');
+  lastTap(tap('corrupt-history'));
+  const onOpen = jest.fn();
+  const unsubscribe = subscribeToNotificationOpens(onOpen);
+  await settle();
+  expect(onOpen).toHaveBeenCalledTimes(1);
   unsubscribe();
 });
 
@@ -132,12 +175,12 @@ it('does not persist a registration response belonging to the previous session',
 
 
 it('marks native cold-start taps so navigation requires a fresh unlock', async () => {
-  (Notifications.getLastNotificationResponseAsync as jest.Mock).mockResolvedValueOnce({ notification: {} });
+  lastTap(tap('cold'));
   const onOpen = jest.fn();
   const unsubscribe = subscribeToNotificationOpens(onOpen);
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(onOpen).toHaveBeenCalledWith(true);
+  listener()(tap('cold')); // the listener may report the launch tap again
+  await settle();
+  expect(onOpen.mock.calls).toEqual([[true]]);
+  expect(Notifications.clearLastNotificationResponse).toHaveBeenCalled();
   unsubscribe();
 });
