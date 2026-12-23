@@ -27,6 +27,9 @@ log = logging.getLogger("whatsapp")
 
 #: The customer's country, a dot, and up to 128 letters and digits.
 _USER_ID = re.compile(r"[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}")
+#: What the log may call a message. The word in the webhook itself is never logged.
+_KINDS = ("text", "interactive", "button", "image", "audio", "video", "document", "sticker",
+          "location", "contacts", "order", "unsupported")
 #: Each customer is answered once in this many seconds, whatever they send.
 ONCE_IN = 600
 
@@ -73,8 +76,8 @@ def answer(messages) -> None:
     answers = []
     for msg in messages:
         number = _shared_number(msg)
-        log.warning("wa_sender_without_number type=%s number_shared=%s",
-                    str(msg.get("type"))[:20], bool(number))
+        kind = next((k for k in _KINDS if k == msg.get("type")), "other")
+        log.warning("wa_sender_without_number type=%s number_shared=%s", kind, bool(number))
         who = opaque_cache_identifier("whatsapp-username", msg["from_user_id"])
         if count_in_window(f"wa:username:{'thanks' if number else 'ask'}:{who}", ONCE_IN) == 1:
             answers.append((send_text, number, THANKS) if number

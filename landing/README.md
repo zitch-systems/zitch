@@ -25,6 +25,14 @@ never gets an old copy. Run it after changing any of the three. The second opens
 widths and tries every animation, form and button. It needs `pip install playwright==1.55.0`. GitHub runs
 it on each pull request that touches this folder.
 
+To check the site that is really online, check out the commit it runs, then:
+
+```bash
+LANDING_URL=https://zitch.ng python3 scripts/test-landing.py
+```
+
+That also compares the headers it sends with `_headers`.
+
 **Never change a file inside `assets/`, `uploads/` or `_ds/`.** Browsers keep them for a year. Add a file with a
 new name, or a new folder, and point the page at that.
 
@@ -69,9 +77,11 @@ bot's own pictures, with the changing parts drawn over them by `chat.js`.
 `_headers` lets the pages load only this site's own files, plus Cloudflare's visitor statistics. So a page can't
 have inline scripts, `style="…"` attributes or anything from another website. `prototype.html` has its own
 looser rule with the fingerprint of its one inline script; the checks print the new one if that script changes.
+Cloudflare Pages lets any other site's scripts read every file by default. `_headers` takes that permission away.
 
 Cloudflare's Bot Fight Mode adds a small inline script to pages, which this rule blocks. The browser console shows
-a message about it. Nothing on the page depends on it.
+a message about it. Nothing on the page depends on it. Lighthouse takes a few points off for that message, and for the
+lines Cloudflare's AI crawler setting puts in front of `robots.txt`. Both can be turned off in Cloudflare.
 
 ## The loader
 
