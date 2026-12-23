@@ -44,7 +44,7 @@ class PendingReplyKindTests(SimpleTestCase):
         self.assertEqual(router._pending_reply_kind("send money to Ada"), "new")
 
     def test_new_details_and_other_requests_are_left_to_the_caller(self):
-        for said in ("send 3k to 7066737466", "9727326728 opay 2800", "balance",
+        for said in ("send 3k to 0123456789", "9727326728 opay 2800", "balance",
                      "what is my balance", "menu"):
             with self.subTest(said=said):
                 self.assertEqual(router._pending_reply_kind(said), "")
@@ -88,7 +88,7 @@ class OpenCardReplyTests(TestCase):
     def test_new_account_details_replace_the_card(self):
         pa = self._armed()
         with patch("whatsapp.router.handle_inbound", wraps=router.handle_inbound) as again:
-            router.handle_inbound(MSISDN, "send 3k to 7066737466 opay")
+            router.handle_inbound(MSISDN, "send 3k to 0123456789 opay")
         self.assertFalse(PendingAction.objects.filter(pk=pa.pk).exists())
         self.assertGreaterEqual(again.call_count, 2)       # re-routed as the new payment
 
@@ -151,19 +151,19 @@ class EveryKindOfPaymentScreenshotTests(SimpleTestCase):
         from .router import vas_text_intent
 
         said, _ = media.payment_request(
-            "PAYMENT: type=airtime phone=+234 803 721 7665 network=MTN amount=500")
-        self.assertEqual(said, "airtime 500 08037217665 MTN")
+            "PAYMENT: type=airtime phone=+234 803 000 0123 network=MTN amount=500")
+        self.assertEqual(said, "airtime 500 08030000123 MTN")
         intent = vas_text_intent(said)
         self.assertEqual(intent["name"], "buy_airtime")
         self.assertEqual(Decimal(intent["input"]["amount"]), 500)
-        self.assertEqual(intent["input"]["phone"], "08037217665")
+        self.assertEqual(intent["input"]["phone"], "08030000123")
 
     def test_data(self):
         from .router import vas_text_intent
 
         said, _ = media.payment_request(
-            "PAYMENT: type=data phone=08037217665 network=Airtel plan=2GB amount=1000")
-        self.assertEqual(said, "2GB data 08037217665 Airtel")
+            "PAYMENT: type=data phone=08030000123 network=Airtel plan=2GB amount=1000")
+        self.assertEqual(said, "2GB data 08030000123 Airtel")
         self.assertEqual(vas_text_intent(said)["name"], "buy_data")
 
     def test_electricity_opens_the_disco_bill(self):

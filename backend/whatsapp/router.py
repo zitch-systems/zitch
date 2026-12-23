@@ -2121,9 +2121,9 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     person = person_lookup_intent(user, text)
     if person and dispatch_intent(user, msisdn, person, text):
         return
-    # "Recharge 08037217665 100naira": a product word, an amount and a number this
+    # "Recharge 08030000123 100naira": a product word, an amount and a number this
     # parser reads exactly. It goes BEFORE the model, which on 16 Nov 2026 glued
-    # the number to the amount and asked "how much airtime for 08037217665100?".
+    # the number to the amount and asked "how much airtime for 08030000123100?".
     # Only a reading that names the phone number jumps the queue: without one,
     # "load Farida 200 airtime" means someone else's line, which the model reads
     # and this parser cannot. Anything less is the model's (and the fallback

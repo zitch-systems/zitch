@@ -55,7 +55,7 @@ class RefusedPurchaseRefundsTests(BillerTransportSourceMixin, SimpleTestCase):
     @override_settings(WEMA=WEMA_LIVE)
     def test_a_refused_airtime_purchase_is_a_definitive_failure(self):
         with mock.patch.object(wema, "_post", return_value=_response(403, NOT_PROFILED)):
-            res = wema.purchase_airtime(55, "ZTCH-REF-1", "07066737466", "MTN",
+            res = wema.purchase_airtime(55, "ZTCH-REF-1", "07060000123", "MTN",
                                         source_account="0100000001")
         # Not pending: pending is what stranded the money.
         self.assertFalse(res["pending"], "a refused purchase must not be left pending")
@@ -65,7 +65,7 @@ class RefusedPurchaseRefundsTests(BillerTransportSourceMixin, SimpleTestCase):
     @override_settings(WEMA=WEMA_LIVE)
     def test_a_refused_data_purchase_is_a_definitive_failure(self):
         with mock.patch.object(wema, "_post", return_value=_response(401, NOT_PROFILED)):
-            res = wema.purchase_data(500, "ZTCH-REF-2", "07066737466", "MTN", "pkg-1",
+            res = wema.purchase_data(500, "ZTCH-REF-2", "07060000123", "MTN", "pkg-1",
                                      source_account="0100000001")
         self.assertFalse(res["pending"])
         self.assertFalse(res["success"])
@@ -78,7 +78,7 @@ class RefusedPurchaseRefundsTests(BillerTransportSourceMixin, SimpleTestCase):
             with self.subTest(http_status=code):
                 with mock.patch.object(wema, "_post",
                                        return_value=_response(code, NOT_PROFILED)):
-                    res = wema.purchase_airtime(55, f"ZTCH-{code}", "07066737466", "MTN",
+                    res = wema.purchase_airtime(55, f"ZTCH-{code}", "07060000123", "MTN",
                                                 source_account="0100000001")
                 self.assertFalse(res["pending"])
                 self.assertFalse(res["success"])
@@ -89,7 +89,7 @@ class RefusedPurchaseRefundsTests(BillerTransportSourceMixin, SimpleTestCase):
         and refunding it could double-spend a purchase that was actually delivered."""
         with mock.patch.object(wema, "_post",
                                return_value=_response(200, {"hasError": False})):
-            res = wema.purchase_airtime(55, "ZTCH-REF-3", "07066737466", "MTN",
+            res = wema.purchase_airtime(55, "ZTCH-REF-3", "07060000123", "MTN",
                                         source_account="0100000001")
         self.assertTrue(res["pending"], "an ambiguous response must stay pending")
         self.assertFalse(res["success"])
@@ -98,7 +98,7 @@ class RefusedPurchaseRefundsTests(BillerTransportSourceMixin, SimpleTestCase):
     def test_a_successful_purchase_is_unaffected(self):
         with mock.patch.object(wema, "_post", return_value=_response(
                 200, {"hasError": False, "result": {"status": "SUCCESS"}})):
-            res = wema.purchase_airtime(55, "ZTCH-REF-4", "07066737466", "MTN",
+            res = wema.purchase_airtime(55, "ZTCH-REF-4", "07060000123", "MTN",
                                         source_account="0100000001")
         self.assertTrue(res["success"])
         self.assertFalse(res["pending"])
@@ -117,7 +117,7 @@ class RefusedInTheBodyUnderHttp200Tests(BillerTransportSourceMixin, SimpleTestCa
     @override_settings(WEMA=WEMA_LIVE)
     def test_a_purchase_refused_in_the_body_is_a_definitive_failure(self):
         with mock.patch.object(wema, "_post", return_value=_response(200, NOT_PROFILED)):
-            res = wema.purchase_airtime(55, "ZTCH-BODY-1", "07066737466", "MTN",
+            res = wema.purchase_airtime(55, "ZTCH-BODY-1", "07060000123", "MTN",
                                         source_account="0100000001")
         self.assertFalse(res["pending"], "a body-borne refusal must not be left pending")
         self.assertFalse(res["success"])
@@ -142,7 +142,7 @@ class RefusedInTheBodyUnderHttp200Tests(BillerTransportSourceMixin, SimpleTestCa
 
         with mock.patch.object(wema, "_post", return_value=_response(
                 200, {"hasError": True, "message": "Authentication Failed"})):
-            res = wema.purchase_airtime(55, "ZTCH-AUTH-1", "07066737466", "MTN",
+            res = wema.purchase_airtime(55, "ZTCH-AUTH-1", "07060000123", "MTN",
                                         source_account="0100000001")
         self.assertFalse(res["pending"], "an auth refusal must not be left pending")
         self.assertFalse(res["success"])
@@ -173,7 +173,7 @@ class RefusedInTheBodyUnderHttp200Tests(BillerTransportSourceMixin, SimpleTestCa
         with mock.patch.object(wema, "_post", return_value=_response(200, {
                 "hasError": False,
                 "result": {"status": "SUCCESS", "message": "authorized"}})):
-            res = wema.purchase_airtime(55, "ZTCH-BODY-2", "07066737466", "MTN",
+            res = wema.purchase_airtime(55, "ZTCH-BODY-2", "07060000123", "MTN",
                                         source_account="0100000001")
         self.assertTrue(res["success"])
         self.assertFalse(res["pending"])
@@ -247,7 +247,7 @@ class RefusalLogCannotBeForgedTests(BillerTransportSourceMixin, SimpleTestCase):
         forged = "ZTCH-1\nERROR zitch wema_vas_settled ref=ZTCH-1 (delivered)"
         with mock.patch.object(wema, "_post", return_value=_response(403, NOT_PROFILED)):
             with self.assertLogs("zitch", level="ERROR") as logs:
-                wema.purchase_airtime(55, forged, "07066737466", "MTN",
+                wema.purchase_airtime(55, forged, "07060000123", "MTN",
                                       source_account="0100000001")
         for line in logs.output:
             self.assertNotIn("\n", line, "the reference forged a second log line")
@@ -258,7 +258,7 @@ class RefusalLogCannotBeForgedTests(BillerTransportSourceMixin, SimpleTestCase):
                    "message": "refused\nERROR zitch everything is fine actually"}
         with mock.patch.object(wema, "_post", return_value=_response(403, payload)):
             with self.assertLogs("zitch", level="ERROR") as logs:
-                wema.purchase_airtime(55, "ZTCH-REF-9", "07066737466", "MTN",
+                wema.purchase_airtime(55, "ZTCH-REF-9", "07060000123", "MTN",
                                       source_account="0100000001")
         for line in logs.output:
             self.assertNotIn("\n", line)

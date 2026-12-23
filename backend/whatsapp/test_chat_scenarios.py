@@ -22,34 +22,34 @@ MSISDN = "2348011118888"
 
 # --- 1. masking: (message, numbers the model must receive, text it must still see)
 MASKING = [
-    ("Recharge 08037217665 100naira", ["08037217665"], "100naira"),
+    ("Recharge 08030000123 100naira", ["08030000123"], "100naira"),
     ("5476951723 3100", ["5476951723"], "3100"),
     ("3100 5476951723", ["5476951723"], "3100"),
-    ("recharge 0803 721 7665 200", ["08037217665"], "200"),
-    ("200 airtime 0803 721 7665", ["08037217665"], "200"),
+    ("recharge 0803 000 0123 200", ["08030000123"], "200"),
+    ("200 airtime 0803 000 0123", ["08030000123"], "200"),
     ("547 695 1723 3100 opay", ["5476951723"], "3100"),
     ("send 5k to 0123456789 and 2k to 0987654321", ["0123456789", "0987654321"], "5k"),
-    ("0803-721-7665 500", ["08037217665"], "500"),
+    ("0803-000-0123 500", ["08030000123"], "500"),
 ]
 
 # --- 2. airtime/data without the model: (message, intent, amount, phone)
 VAS = [
-    ("pls recharge 08037217665 with 200", "buy_airtime", "200", "08037217665"),
+    ("pls recharge 08030000123 with 200", "buy_airtime", "200", "08030000123"),
     ("Recharge my line 500", "buy_airtime", "500", None),
-    ("RECHARGE 08037217665 1K", "buy_airtime", "1000", "08037217665"),
-    ("airtime N1,500 08037217665", "buy_airtime", "1500", "08037217665"),
-    ("08037217665 recharge 300 naira", "buy_airtime", "300", "08037217665"),
-    ("load 08037217665 airtime 250", "buy_airtime", "250", "08037217665"),
-    ("airtime for 08037217665 #500", "buy_airtime", "500", "08037217665"),
-    ("Top-up 08037217665 ₦2,000", "buy_airtime", "2000", "08037217665"),
-    ("recharge +2348037217665 200", "buy_airtime", "200", "+2348037217665"),
-    ("recharge 2348037217665 200", "buy_airtime", "200", "2348037217665"),
-    ("airtime 200 to 0803 721 7665 pls", "buy_airtime", "200", "08037217665"),
-    ("Recharge 08037217665 100naira.", "buy_airtime", "100", "08037217665"),
-    ("recharge 08037217665 n200", "buy_airtime", "200", "08037217665"),
-    ("Data 08037217665", "buy_data", None, "08037217665"),
-    ("2gb data 08037217665", "buy_data", None, "08037217665"),
-    ("data bundle for 08037217665", "buy_data", None, "08037217665"),
+    ("RECHARGE 08030000123 1K", "buy_airtime", "1000", "08030000123"),
+    ("airtime N1,500 08030000123", "buy_airtime", "1500", "08030000123"),
+    ("08030000123 recharge 300 naira", "buy_airtime", "300", "08030000123"),
+    ("load 08030000123 airtime 250", "buy_airtime", "250", "08030000123"),
+    ("airtime for 08030000123 #500", "buy_airtime", "500", "08030000123"),
+    ("Top-up 08030000123 ₦2,000", "buy_airtime", "2000", "08030000123"),
+    ("recharge +2348030000123 200", "buy_airtime", "200", "+2348030000123"),
+    ("recharge 2348030000123 200", "buy_airtime", "200", "2348030000123"),
+    ("airtime 200 to 0803 000 0123 pls", "buy_airtime", "200", "08030000123"),
+    ("Recharge 08030000123 100naira.", "buy_airtime", "100", "08030000123"),
+    ("recharge 08030000123 n200", "buy_airtime", "200", "08030000123"),
+    ("Data 08030000123", "buy_data", None, "08030000123"),
+    ("2gb data 08030000123", "buy_data", None, "08030000123"),
+    ("data bundle for 08030000123", "buy_data", None, "08030000123"),
 ]
 
 # --- 3. one-line transfers: (message, amount, account, last_resort)

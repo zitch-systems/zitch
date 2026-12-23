@@ -49,19 +49,19 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 it('offers a copied phone number as its account number and opens Send money with it', async () => {
-  mockGet.mockResolvedValue('0808 110 3848');
+  mockGet.mockResolvedValue('0808 000 0123');
   const { tree, cleanup } = await openHome();
   expect(text(tree)).toContain('Transfer to this account?');
-  expect(text(tree)).toContain('8081103848');
-  expect(text(tree)).toContain('0808 110 3848');
+  expect(text(tree)).toContain('8080000123');
+  expect(text(tree)).toContain('0808 000 0123');
   act(() => tree.root.findByProps({ accessibilityLabel: 'Transfer now' }).props.onPress());
   act(() => { jest.advanceTimersByTime(300); });
-  expect(mockPush).toHaveBeenCalledWith({ pathname: '/sendmoney', params: { identifier: '8081103848' } });
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/sendmoney', params: { identifier: '8080000123' } });
   cleanup(); act(() => tree.unmount());
 });
 
 it('offers each number once, and never the customer’s own account', async () => {
-  mockGet.mockResolvedValue('8081103848');
+  mockGet.mockResolvedValue('8080000123');
   const first = await openHome();
   act(() => first.tree.root.findByProps({ accessibilityLabel: 'Ignore' }).props.onPress());
   expect(text(first.tree)).not.toContain('Transfer to this account?');
@@ -92,7 +92,7 @@ it('checks again when the app comes back to the front', async () => {
 
 it('does not read the clipboard by itself in a browser', async () => {
   Platform.OS = 'web';
-  mockGet.mockResolvedValue('8081103848');
+  mockGet.mockResolvedValue('8080000123');
   const { tree, cleanup } = await openHome();
   expect(mockGet).not.toHaveBeenCalled();
   expect(text(tree)).toContain('Pay from clipboard');

@@ -4,7 +4,7 @@
  * A copied 10-digit number is an account number. A copied Nigerian mobile
  * number is turned into the account number most banks and wallets give that
  * phone (OPay, PalmPay, Moniepoint and others): the phone without its leading
- * 0, so 0808 110 3848 becomes 8081103848; +234 808 110 3848 does the same.
+ * 0, so 0808 000 0123 becomes 8080000123; +234 808 000 0123 does the same.
  *
  * Only a clipboard that holds the number alone counts (spaces, dashes, dots and
  * brackets between the digits are fine). A number inside a longer message is
@@ -33,6 +33,6 @@ export const copiedAccount = (text: unknown): CopiedAccount | null => {
   return null;
 };
 
-/** "0808 110 3848" — a local mobile number grouped for reading. */
+/** "0808 000 0123" — a local mobile number grouped for reading. */
 export const groupPhone = (phone: string): string =>
   /^\d{11}$/.test(phone) ? `${phone.slice(0, 4)} ${phone.slice(4, 7)} ${phone.slice(7)}` : phone;

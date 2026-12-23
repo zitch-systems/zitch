@@ -4454,7 +4454,7 @@ class ArmedConfirmDoesNotTrapTests(TestCase):
 
     def test_a_second_transfer_instruction_also_gets_through(self):
         self._armed()
-        self._say("send 3k to 7066737466")
+        self._say("send 3k to 7060000123")
         self.assertNotIn("secure screen", self._say("menu"))
 
     def test_a_stray_number_is_not_treated_as_a_new_command(self):

@@ -54,8 +54,8 @@ class BillTextTests(TestCase):
                 self.assertIsNone(router.vas_text_intent(text))
 
     def test_airtime_and_addresses_are_left_alone(self):
-        for text in ("recharge 08037217665 1050", "airtime 500",
-                     "send 5000 to 0123456789 gtb", "I live in Ikeja, recharge 08037217665 200",
+        for text in ("recharge 08030000123 1050", "airtime 500",
+                     "send 5000 to 0123456789 gtb", "I live in Ikeja, recharge 08030000123 200",
                      "how much is ikeja electric 45058723664?"):
             with self.subTest(text=text):
                 self.assertIsNone(router.bill_text_intent(text))

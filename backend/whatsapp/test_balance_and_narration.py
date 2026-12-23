@@ -79,7 +79,7 @@ class ConfirmScreenTests(TestCase):
         wallet.save(update_fields=["balance"])
         pa = PendingAction.objects.create(
             user=self.user, msisdn=MSISDN, action_type="airtime", state="pin",
-            payload={"amount": "120", "net": "1", "phone": "09037980992", "pin_attempts": 0},
+            payload={"amount": "120", "net": "1", "phone": "09030000123", "pin_attempts": 0},
             expires_at=timezone.now() + timedelta(minutes=5))
 
         with patch("whatsapp.router.reply") as sent:

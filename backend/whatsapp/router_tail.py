@@ -2939,7 +2939,7 @@ def lookup_hints(text: str) -> dict:
 #: read, so "recharge 08012345678 with 500" cannot price the top-up at 8 billion.
 _VAS_PHONE_RE = re.compile(r"(?:\+?234|0)\d{10}\b")
 #: The same line typed with spaces or dashes, as people read it off a contact:
-#: "0803 721 7665", "0803-721-7665", "+234 803 721 7665". Squeezed into one number
+#: "0803 000 0123", "0803-000-0123", "+234 803 000 0123". Squeezed into one number
 #: before anything else is read, or "0803" would be taken as the amount.
 _VAS_SPACED_PHONE_RE = re.compile(r"(?<![\d+])(?:\+?234|0)(?:[ \t-]?\d){10}(?!\d)")
 #: A data SIZE, not a price ("1gb", "500 mb") — removed before the amount too.

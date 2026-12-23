@@ -552,8 +552,8 @@ class _Run:
 def _split_run(groups: list) -> tuple:
     """(before, identifier, after) group lists for a run of short digit groups.
 
-    "0803 721 7665 200" is a phone number typed in groups AND an amount, and
-    joining every group made "08037217665200": the amount vanished and the model
+    "0803 000 0123 200" is a phone number typed in groups AND an amount, and
+    joining every group made "08030000123200": the amount vanished and the model
     asked how much, for a number that does not exist (16 Nov 2026). The groups
     that make a phone (11, starting 0) or an account (10) are the identifier;
     groups left over are the amount. Tried from both ends, phone shape first.
@@ -596,7 +596,7 @@ def _tokenize_run(run: str, tokenize) -> str:
         return " ".join(tokenize(_Run(g)) if len(g) >= 7 else g for g in groups)
     total = sum(len(g) for g in groups)
     if total <= 11:
-        return tokenize(_Run(run))            # "0803 721 7665": one number
+        return tokenize(_Run(run))            # "0803 000 0123": one number
     before, ident, after = _split_run(groups)
     if not before and not after:
         return tokenize(_Run(run))            # a long number typed in groups (a meter)
