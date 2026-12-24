@@ -271,6 +271,8 @@ def _account_ready_text(user) -> str:
     from it because the outbox needs Meta's answer for the one message sent."""
     from whatsapp.router import _funding_spending_notice
 
+    from .identity import name_check_attempt
+
     funding = _funding(user)
     accounts = funding.get("bank_accounts") or []
     if len(accounts) > 1:
@@ -287,6 +289,8 @@ def _account_ready_text(user) -> str:
         # Sign-up stops before the PIN when the account comes late, so the
         # customer is told the one step left before they can pay.
         text += "\n\n" + PIN_STEP_TEXT
+    elif name_check_attempt(user) is not None:
+        text += "\n\nOne step left before you can pay: reply *8* to confirm your name."
     return text
 
 

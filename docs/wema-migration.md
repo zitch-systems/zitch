@@ -87,7 +87,9 @@ The ALAT OpenAPI bundle let us fix code that had been built on guessed shapes:
   opens/upgrades accounts and returns a name only after the OTP round-trip. So identity is
   verified by the NUBAN account-creation flow, and the holder name ALAT returns is
   name-matched (`holder_name_mismatch`) against the user's registered name before the tier
-  is lifted (`wallet.views.wema_wallet_verify_otp`). The `verify_bvn/nin/vnin` entry points
+  is lifted (`wallet.views.wema_wallet_verify_otp`). When the names differ after the bank
+  accepted the SMS code, the chat shows the bank's name and asks "is this you?"; a yes saves
+  that name and lifts the tier (`wallet.identity.check_bank_name`). The `verify_bvn/nin/vnin` entry points
   no longer call a non-existent endpoint — in prod they route the user to account setup.
 - **Post-No-Debit (PND) lift** — a new Tier-1 NUBAN is provisioned under a PND hold (can
   receive, can't be debited). `lift_debit_restriction` (`PartnerDebitRestrictionManagement`)
