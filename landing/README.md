@@ -67,7 +67,7 @@ phone won't cover it.
 
 They are free photos from Pexels. [Its licence](https://www.pexels.com/license/) allows a business to use and crop them
 without a credit. It does not allow us to suggest that the people or brands in them recommend Zitch, so never give them a
-quote, a name or a "customer" label.
+quote, a name or a "customer" label. A company's sign on the tower in the last photo is painted out for the same reason.
 
 | In `assets/landing-v4/` | Where | From |
 | --- | --- | --- |
@@ -80,7 +80,8 @@ quote, a name or a "customer" label.
 | `tailor-*` | Behind the phone: adding money | https://www.pexels.com/photo/34424048/ |
 | `shop-*` | "Or send a picture" | https://www.pexels.com/photo/30020992/ |
 | `sofa-*` | "Or send a picture" | https://www.pexels.com/photo/17792262/ |
-| `lagos-*` | The end of the page | https://www.pexels.com/photo/30583818/ |
+| `lagoon-wide-*` | The end of the page | https://www.pexels.com/photo/37405043/ |
+| `lagoon-tall-*` | The end of the page, on phones | https://www.pexels.com/photo/39393241/ |
 
 ## Facts the page has to get right
 

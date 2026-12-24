@@ -22,10 +22,10 @@
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="preload" href="assets/fonts-v2/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="assets/landing-v3/ribbon-white.webp" as="image" type="image/webp" />
-<link rel="stylesheet" href="site.css?v=3d21665e" />
+<link rel="stylesheet" href="site.css?v=8e350297" />
 <script src="assets/landing-v1/zitch-coil.v3.js" defer></script>
 <script src="site.js?v=4d1df7be" defer></script>
-<script src="chat.js?v=67edeac3" defer></script>
+<script src="chat.js?v=7a6c9c90" defer></script>
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -211,7 +211,6 @@
   <div class="top-row">
     <a class="logo" href="#top" aria-label="Zitch, back to the top"><span class="logo-mark" data-coil data-h="36" aria-hidden="true"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>zitch</a>
     <nav class="top-nav" aria-label="Main">
-      <a href="#say">What to text</a>
       <a href="#app">The app</a>
       <a href="#fees">Fees</a>
       <a href="#security">Security</a>
@@ -221,7 +220,6 @@
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
   </div>
   <nav class="menu" id="menu" aria-label="Menu" hidden>
-    <a href="#say">What to text</a>
     <a href="#app">The app</a>
     <a href="#fees">Fees</a>
     <a href="#security">Security</a>
@@ -305,46 +303,10 @@
         </div>
         <div class="ctl">
           <button class="ctl-btn" type="button" data-play hidden><svg aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
-          <p>An example with made-up people and December 2026 prices. Type in it, or tap a message.</p>
+          <p>An example with made-up people and December 2026 prices. Type in it: try “2k airtime” or “bill”.</p>
         </div>
       </div>
     </div>
-
-    <section class="say" id="say" aria-labelledby="say-h">
-      <h2 id="say-h">Text it the way you’d say it</h2>
-      <p class="say-lede">Tap a message to see what Zitch sends back.</p>
-      <ul class="say-list">
-        <li><button class="say-row" type="button" data-say="send 5k to Ada">
-          <span class="say-bub">send 5k to Ada<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">Transfers to any Nigerian bank. You see the account name and the fee before you approve.</span><span class="say-fee">From ₦10.75</span>
-        </button></li>
-        <li><button class="say-row" type="button" data-say="2k airtime">
-          <span class="say-bub">2k airtime<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">For your own number, or add someone else’s.<span class="nets"><img src="assets/landing-v2/mtn.webp" alt="MTN" width="240" height="240" loading="lazy" /><img src="assets/logos/airtel.svg" alt="Airtel" width="60" height="60" loading="lazy" /><img src="assets/landing-v2/glo.webp" alt="Glo" width="200" height="200" loading="lazy" /><img src="assets/logos/9mobile.svg" alt="9mobile" width="60" height="60" loading="lazy" /></span></span><span class="say-fee">No fee</span>
-        </button></li>
-        <li><button class="say-row" type="button" data-say="data for 08030000000">
-          <span class="say-bub">data for 08030000000<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">Pick a plan from the list, then approve it.</span><span class="say-fee">No fee</span>
-        </button></li>
-        <li><button class="say-row" type="button" data-say="bill">
-          <span class="say-bub">bill<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">Electricity for prepaid and postpaid meters. Your token arrives in the chat. Cable TV too.<span class="nets nets-wide"><img src="assets/logos/dstv.svg" alt="DStv" width="90" height="40" loading="lazy" /><img src="assets/logos/gotv.svg" alt="GOtv" width="90" height="40" loading="lazy" /><img src="assets/landing-v2/startimes.webp" alt="StarTimes" width="110" height="32" loading="lazy" /></span></span><span class="say-fee">₦100 fee</span>
-        </button></li>
-        <li><button class="say-row" type="button" data-say="balance">
-          <span class="say-bub">balance<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">What you have, straight away.</span>
-        </button></li>
-        <li><button class="say-row" type="button" data-say="history">
-          <span class="say-bub">history<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">Your latest payments, with a PDF statement.</span>
-        </button></li>
-        <li><button class="say-row" type="button" data-say="add money">
-          <span class="say-bub">add money<span class="ticks" aria-hidden="true"><svg><use href="#i-ticks"/></svg></span></span>
-          <span class="say-what">Your own Wema Bank account number. Money sent there lands in your Zitch balance.</span>
-        </button></li>
-      </ul>
-      <p class="say-end">Not sure what to type? Say <button class="say-hi" type="button" data-say="Hi">Hi</button> and Zitch sends you the menu.</p>
-    </section>
   </div>
 
   <section class="snap" id="picture" aria-labelledby="snap-h">
@@ -660,8 +622,8 @@
 
   <section class="end" id="cta" aria-labelledby="end-h">
     <picture class="end-pic">
-      <source media="(max-width: 699px)" srcset="assets/landing-v4/lagos-tall-900.webp" width="900" height="1368" />
-      <img src="assets/landing-v4/lagos-wide-1440.webp" srcset="assets/landing-v4/lagos-wide-1440.webp 1440w, assets/landing-v4/lagos-wide-2400.webp 2400w" sizes="100vw" alt="Yellow danfo buses and market umbrellas under a wide evening sky in Lagos" width="2400" height="1488" loading="lazy" />
+      <source media="(max-width: 699px)" srcset="assets/landing-v4/lagoon-tall-900.webp" width="900" height="1550" />
+      <img src="assets/landing-v4/lagoon-wide-1440.webp" srcset="assets/landing-v4/lagoon-wide-1440.webp 1440w, assets/landing-v4/lagoon-wide-2400.webp 2400w" sizes="100vw" alt="The Lagos waterfront: a green glass tower by the lagoon under a bright sky" width="2400" height="1784" loading="lazy" />
     </picture>
     <div class="wrap end-grid">
       <div>
@@ -678,7 +640,7 @@
   <div class="wrap">
     <div class="foot-top">
       <a class="logo" href="#top" aria-label="Zitch, back to the top"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" loading="lazy" />zitch</a>
-      <nav aria-label="Zitch"><h2>Zitch</h2><a href="#say">What to text</a><a href="#app">The app</a><a href="#fees">Fees</a><a href="#security">Security</a></nav>
+      <nav aria-label="Zitch"><h2>Zitch</h2><a href="#app">The app</a><a href="#fees">Fees</a><a href="#security">Security</a></nav>
       <nav aria-label="Help"><h2>Help</h2><a href="#faq">Questions</a><a href="https://wa.me/2348166938327">Support on WhatsApp</a><!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--><a href="https://instagram.com/zitchng" rel="noopener">Instagram</a></nav>
       <nav aria-label="Legal"><h2>Legal</h2><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="terms.html#refunds">Refunds and disputes</a><a href="partnership.html">Wema Bank partnership</a></nav>
     </div>

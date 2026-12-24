@@ -101,12 +101,11 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .menu { display: grid; padding: 4px var(--pad) 20px; background: #fff; }
 .menu a { padding: 15px 0; border-top: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; font-weight: 600; letter-spacing: -.015em; }
 
-/* ---------- the conversation: hero, phone, phrasebook ---------- */
+/* ---------- the conversation: hero and phone ---------- */
 .talk {
   display: grid;
   grid-template-columns: var(--edge) minmax(0, 1fr) clamp(28px, 3.6vw, 72px) minmax(0, 49%);
-  grid-template-areas: ". hero . field" ". say . field";
-  grid-template-rows: auto 1fr;
+  grid-template-areas: ". hero . field";
 }
 .hero { grid-area: hero; display: flex; flex-direction: column; justify-content: center; min-height: calc(100svh - var(--top)); max-height: 1000px; padding: 32px 0; }
 .hero h1 { font-size: clamp(3.1rem, .6rem + 6.35vw, 7rem); line-height: .95; letter-spacing: -.045em; font-weight: 800; }
@@ -119,7 +118,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 
 .field { grid-area: field; background: var(--teal); color: #fff; }
 .field-in {
-  position: sticky; top: var(--top); height: calc(100svh - var(--top)); min-height: 520px; max-height: 1000px;
+  position: relative; height: calc(100svh - var(--top)); min-height: 520px; max-height: 1000px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(12px, 2.4vh, 26px);
   overflow: clip; isolation: isolate;
 }
@@ -148,28 +147,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 
 .field-in > .ctl { align-self: stretch; max-width: none; padding-inline: clamp(20px, 3.4vw, 60px); }
 
-.say { grid-area: say; padding: clamp(40px, 6vw, 88px) 0 clamp(72px, 9vw, 136px); }
-.say-lede { margin-top: .9rem; font-size: 1.1875rem; color: var(--ink-2); }
-.say-list { list-style: none; margin-top: clamp(28px, 3.4vw, 48px); }
-.say-row { display: grid; grid-template-columns: minmax(0, 15.6rem) minmax(0, 1fr) auto; align-items: center; column-gap: 20px; width: 100%; padding: 17px 0; text-align: left; border-top: 1px solid var(--line); }
-.say-list li:last-child .say-row { border-bottom: 1px solid var(--line); }
-.say-bub { justify-self: start; display: inline-block; max-width: 100%; padding: .5em .7em .55em .85em; background: var(--bub); border-radius: 1em 1em .25em 1em; font: 400 1.0625rem/1.25 var(--chat-font); letter-spacing: -.012em; transition: transform .3s var(--ease), background-color .15s; transform-origin: 100% 100%; }
-.say-row:hover .say-bub { background: #c4f6bb; }
-.say-row:active .say-bub { transform: scale(.96); }
-.say-row .ticks { display: inline-block; margin-left: .5em; color: #7d9a86; transition: color .3s; vertical-align: -.02em; }
-.ticks svg { width: 1.05em; height: .66em; }
-.say-row.read .ticks { color: #38a9d6; }
-.say-what { color: var(--ink-2); line-height: 1.42; }
-.say-fee { font-weight: 600; white-space: nowrap; color: var(--teal); }
-.nets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
-.nets img { width: 28px; height: 28px; object-fit: cover; border-radius: 50%; box-shadow: 0 0 0 1px rgba(4, 32, 28, .1); background: #fff; }
-/* A rounded corner would also cut the logo inside its padding, so these get their disc as a background. */
-.nets img[src$=".svg"] { width: 30px; height: 30px; margin: -1px; padding: 6px; object-fit: contain; border-radius: 0; box-shadow: none; background: radial-gradient(closest-side, #fff calc(100% - 1px), rgba(4, 32, 28, .1) calc(100% - .8px) 99.500%, transparent); }
-.nets-wide { gap: 14px; }
-.nets.nets-wide img { width: auto; height: 16px; margin: 0; padding: 0; border-radius: 0; box-shadow: none; background: none; }
-.say-end { margin-top: 26px; color: var(--ink-2); }
-.say-hi { padding: .12em .6em; background: var(--bub); border-radius: .75em .75em .2em .75em; font-family: var(--chat-font); color: var(--ink); }
-.say-hi:hover { background: #c4f6bb; }
 
 /* ---------- a phone: everything inside is sized in em, 16 to the 390-point screen ---------- */
 /* --pw is the phone's width. Every size inside follows from it. */
@@ -494,13 +471,16 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 }
 
 /* ---------- close ---------- */
-.end { position: relative; background: #e2bd7c; overflow: clip; isolation: isolate; }
-.end-pic img { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0 100%; }
-.end-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 48px; align-items: start; min-height: clamp(640px, 62vw, 1080px); padding-block: clamp(76px, 7.4vw, 128px); }
+.end { position: relative; background: #41534d; color: #fff; overflow: clip; isolation: isolate; }
+.end-pic img { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 60%; }
+/* The words sit on the water. This darkens it behind them and leaves the boat alone. */
+.end::after { content: ""; position: absolute; z-index: -1; inset: 42% 0 0; background: radial-gradient(86% 128% at 0 100%, rgba(3, 30, 26, .88) 18%, rgba(3, 30, 26, 0) 74%); }
+.end-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 48px; align-items: end; min-height: clamp(760px, 70vw, 1080px); padding-block: clamp(48px, 4.6vw, 80px); }
 .end h2 { font-size: clamp(2.8rem, 1.1rem + 5.4vw, 6rem); font-weight: 800; letter-spacing: -.042em; line-height: .98; }
-.end h2 { max-width: 7.2em; }
-.end p { margin: 1.4rem 0 2.2rem; font-size: 1.25rem; font-weight: 500; max-width: 24em; }
-.end-hi { position: relative; display: flex; align-items: flex-end; gap: .1em; padding: .19em .3em .23em .38em; margin-right: .16em; background: var(--bub); color: #0b1513; border-radius: .42em .42em .08em .42em; font: 400 clamp(5rem, 1.4rem + 8.4vw, 10rem)/1 var(--chat-font); letter-spacing: -.03em; text-decoration: none; transition: transform .5s var(--ease); transform-origin: 100% 100%; }
+.end h2 { max-width: 7.2em; text-shadow: 0 0 .4em rgba(3, 30, 26, .5); }
+.end p { margin: 1.2rem 0 1.9rem; font-size: 1.25rem; font-weight: 500; max-width: 30em; }
+.end :focus-visible { outline-color: #fff; }
+.end-hi { position: relative; align-self: start; display: flex; align-items: flex-end; gap: .1em; padding: .19em .3em .23em .38em; margin-right: .16em; background: var(--bub); color: #0b1513; border-radius: .42em .42em .08em .42em; font: 400 clamp(5rem, 1.4rem + 8.4vw, 10rem)/1 var(--chat-font); letter-spacing: -.03em; text-decoration: none; transition: transform .5s var(--ease); transform-origin: 100% 100%; }
 .end-hi::after { width: .3em; height: .355em; right: -.139em; }
 .end-hi:hover { transform: scale(1.03) rotate(-1deg); }
 .end-hi small { display: flex; align-items: center; gap: .3em; margin-bottom: .1em; font-size: .148em; letter-spacing: 0; color: #55705a; }
@@ -567,6 +547,10 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
   .top-nav a { padding: 10px 9px; }
   .fees-grid { gap: 48px; }
 }
+@media (max-width: 1279px) {
+  .end-grid { min-height: clamp(840px, 78vw, 1000px); }
+  .end p { max-width: 22em; }
+}
 @media (max-width: 999px) {
   :root { --top: 64px; }
   .top-nav { display: none; }
@@ -574,17 +558,18 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
   .top-row .btn { margin-left: auto; }
   .menu-btn { display: block; }
   .talk { display: block; }
-  .hero, .say { padding-inline: var(--pad); }
+  .hero { padding-inline: var(--pad); }
   .hero { min-height: 0; max-height: none; padding-block: clamp(36px, 7vw, 72px) clamp(36px, 7vw, 64px); }
   .hero h1 { font-size: clamp(3rem, .9rem + 10.6vw, 6.4rem); }
   .hero-scan { display: none; }
   .hero-bank { margin-top: 2rem; }
-  .field-in { position: relative; top: 0; height: auto; min-height: 0; max-height: none; padding: clamp(36px, 7vw, 64px) 16px 28px; gap: 20px; }
+  .field-in { height: auto; min-height: 0; max-height: none; padding: clamp(36px, 7vw, 64px) 16px 28px; gap: 20px; }
   .field-in::before { inset: -6% -46% auto auto; height: 88%; }
   /* The photo sits on top, and the phone comes up over its lower half. */
   .field-in { padding-top: clamp(170px, 47vw, 400px); }
   .places { --from: 100% 0 0; inset: 0 0 auto; height: clamp(250px, 74vw, 600px); }
   .field-in > .phone { align-self: center; margin-right: 0; }
+  .end-pic img { object-position: 35% 60%; }
   .field-in > .ctl { align-self: center; max-width: 30em; }
   .snap { display: block; padding-bottom: clamp(56px, 9vw, 88px); }
   .snap-words { padding: clamp(64px, 10vw, 104px) var(--pad) clamp(32px, 5vw, 56px); }
@@ -608,9 +593,6 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
   .foot .logo { grid-column: 1 / -1; }
 }
 @media (max-width: 699px), (min-width: 1000px) and (max-width: 1339px) { /* the list is too narrow for three columns */
-  .say-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; padding: 18px 0; }
-  .say-what { grid-column: 1 / -1; grid-row: 2; }
-  .say-fee { grid-column: 2; grid-row: 1; }
 }
 @media (max-width: 699px) {
   .hero-act .btn { flex: 1 1 100%; }
@@ -622,8 +604,13 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
   .qa-a { padding-right: 0; }
   .end-grid { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .end .btn { width: 100%; }
-  .end-grid { min-height: 800px; }
-  .end-pic img { object-position: 20% 100%; }
+  .end { background: #c9e3f3; color: var(--ink); }
+  .end::after { content: none; }
+  .end h2 { text-shadow: none; }
+  .end p { max-width: 17em; }
+  .end :focus-visible { outline-color: var(--ink); }
+  .end-grid { align-items: start; min-height: 850px; }
+  .end-pic img { object-position: 78% 100%; }
   .end-hi { display: none; }
   .foot-top { grid-template-columns: 1fr 1fr; gap: 36px 24px; }
   .ctl { width: 100%; max-width: 380px; padding-inline: 4px; }
@@ -633,7 +620,6 @@ button.bub-btn:last-child { border-radius: 0 0 1.05em .2em; }
 @media (max-width: 359px) {
   .top-row .btn { font-size: .9rem; padding: 0 .9em; }
   .top-row .btn svg { display: none; }
-  .say-bub .ticks { display: none; }
   .ticket-to { grid-template-columns: 1fr; }
 }
 @media (max-height: 640px) and (min-width: 1000px) {

@@ -457,11 +457,8 @@ def chat(browser):
         "add money": ("Add money to your wallet", "0123456789", "Wema Bank"),
         "Hi": ("what would you like to do?", "11.", "My saved people"),
     }
-    listed = page.locator("[data-say]").evaluate_all("e => e.map(b => b.dataset.say)")
-    assert listed == list(rows), listed
     for text, wanted in rows.items():
-        page.locator(f'[data-say="{text}"]').click()
-        c.hears(*wanted)
+        c.say(text, *wanted)
 
     # Pay with the PIN.
     c.say("send 5k to Ada", "Use PIN")
@@ -594,10 +591,10 @@ def chat(browser):
     shot(page, "chat-end")
     close(page)
 
-    # On a phone, a tapped message brings the chat back into view.
+    # On a phone, "Watch a payment" brings the chat into view.
     page = visit(browser, "/", 390, 844, reduced_motion="reduce", has_touch=True, is_mobile=True)
-    page.locator('[data-say="history"]').tap()
-    Chat(page).hears("Your last 7 transactions")
+    page.locator("[data-film]").tap()
+    Chat(page).hears("Confirm payment")
     box = page.locator("#chat").bounding_box()
     assert box["y"] > -60 and box["y"] + box["height"] < 844 + 60, box
     size = page.locator(".wa-bar input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
@@ -772,7 +769,7 @@ def places(browser):
         assert not fetched() & others, (width, "photos nobody asked for", fetched())
         for text, place in (("2k airtime", "airtime"), ("data for 08030000000", "data"), ("bill", "bill"),
                             ("balance", "balance"), ("history", "history"), ("add money", "add"), ("send 5k to Ada", "send")):
-            page.locator(f'[data-say="{text}"]').click()
+            Chat(page).say(text)
             until(f"{text!r} changes the photo", lambda: here() == place)  # noqa: B023
             face = page.evaluate("""() => { const p = document.querySelector('.place.on img').getBoundingClientRect(),
                 f = document.querySelector('#chat').getBoundingClientRect();
@@ -781,21 +778,18 @@ def places(browser):
             if text in ("2k airtime", "bill", "add money"):
                 page.wait_for_timeout(800)
                 shot(page, f"place-{place}-{width}")
-        page.fill(".wa-bar input", "Hi")
-        page.press(".wa-bar input", "Enter")
+        Chat(page).say("Hi")
         page.wait_for_timeout(300)
         assert here() == "send", "a greeting has no place of its own"
-        page.fill(".wa-bar input", "how much do i have, my balance?")
-        page.press(".wa-bar input", "Enter")
-        until("a typed message changes it too", lambda: here() == "balance")
+        Chat(page).say("how much do i have, my balance?")
+        until("the same thing in other words changes it too", lambda: here() == "balance")
         page.locator("[data-play]").click()
         until("the film goes back to the market", lambda: here() == "send")
         close(page)
     # A photo that never arrives leaves the one before it.
     page = visit(browser, "/", 1440, 900)
     page.route("**/landing-v4/street-*", lambda r: r.abort())
-    page.locator('[data-say="2k airtime"]').click()
-    Chat(page).hears("Use PIN")
+    Chat(page).say("2k airtime", "Use PIN")
     page.wait_for_timeout(300)
     assert page.evaluate("document.querySelector('.place.on').dataset.place") == "send"
     close(page, expected=("street-", "ERR_FAILED"))
@@ -811,10 +805,9 @@ def motion(browser):
     first = page.evaluate(frame)
     until("the logo's coil turns", lambda: page.evaluate(frame) != first)
 
-    # Someone taps a message while it plays: their message is answered instead.
+    # Someone sends a message while it plays: their message is answered instead.
     page.wait_for_selector(".finger", state="attached")
-    page.locator('[data-say="balance"]').click()
-    c.hears("💰 Your Zitch balance is ₦342,808.62.")
+    c.say("balance", "💰 Your Zitch balance is ₦342,808.62.")
     assert page.locator(".wa-thread .msg.out").count() == 1, "the film left its messages behind"
 
     # The parts of the chat that move: the form and its PIN, and the receipt.
@@ -985,9 +978,8 @@ def keyboard(browser):
             break
     assert seen and now and now["last"], f"the keyboard never reached the end: {seen[-3:]}"
     # Opening a form moves the focus into it, and closing it gives the focus back.
-    page.locator('[data-say="2k airtime"]').press("Enter")
     c = Chat(page)
-    c.hears("Use PIN")
+    c.say("2k airtime", "Use PIN")
     page.locator(".wa-thread .bub-btn").last.press("Enter")
     c.form("Airtime: MTN")
     assert page.evaluate("!!document.activeElement.closest('.sheet')")

@@ -817,16 +817,13 @@
     ['send', /\b(send|transfer|pay)\b|\bto [a-z]/]
   ];
   let place = $('.place.on');
-  // Only the first photo comes with the page. The others are fetched when someone points at their message, or sends it.
-  function photoFor(text) {
+  // Only the first photo comes with the page. The others are fetched when someone sends their message.
+  function moveTo(text) {
     const low = text.toLowerCase().trim(), found = PLACES.find(p => p[1].test(low));
     const next = found && $(`.place[data-place="${found[0]}"]`);
-    if (next) { next.hidden = false; $('img', next).loading = 'eager'; }
-    return next;
-  }
-  function moveTo(text) {
-    const next = photoFor(text);
     if (!next) return;
+    next.hidden = false;
+    $('img', next).loading = 'eager';
     place = next;
     $('img', next).decode().then(() => {
       const now = $('.place.on');
@@ -836,10 +833,6 @@
       next.classList.add('on', 'moved');
     }).catch(() => { /* it didn't arrive: the last photo stays */ });
   }
-  document.addEventListener('pointerover', e => {
-    const b = e.target.closest('[data-say]');
-    if (b) photoFor(b.dataset.say);
-  });
 
   /* ---- controls ---- */
   function controls() {
@@ -871,16 +864,9 @@
     say(text);
   });
   document.addEventListener('click', e => {
-    const b = e.target.closest('[data-say]');
-    if (b) {
-      b.classList.add('read');
-      show();
-      say(b.dataset.say);
-      return;
-    }
     if (e.target.closest('[data-film]')) { show(); if (calm.matches) say('send 5k to Ada'); else play(); }
   });
-  // On a small screen the phone is above the list of messages, so bring it back into view.
+  // On a small screen the phone is below the button, so bring it into view.
   function show() {
     const r = phone.getBoundingClientRect();
     if (r.top < 40 || r.bottom > window.innerHeight + 40) phone.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
