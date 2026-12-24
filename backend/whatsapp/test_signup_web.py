@@ -457,9 +457,73 @@ class BvnTests(_LinkBase):
         self.assertEqual(self.start_bvn.call_count, signup_web.LIMITS["bvn_starts"])
         # ...a day does.
         pa = self.action(state=OPEN)
-        pa.payload["spent_from"] -= signup_web.LIMIT_SECONDS + 1
+        pa.payload["counted_from"] -= signup_web.LIMIT_SECONDS + 1
         pa.save(update_fields=["payload"])
         self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
+
+    def test_the_bank_not_answering_is_not_the_customers_try(self):
+        """24 Dec 2026: the bank failed six times in a row and the page then told the
+        customer they had tried too many times, and to come back tomorrow."""
+        answers = self.start_bvn.side_effect
+        for failure in (lambda user, bvn="": JsonResponse(
+                            {"message": "Bank gateway is temporarily unavailable",
+                             "code": "bank_unavailable"}, status=502),
+                        RuntimeError("timeout")):
+            self.start_bvn.side_effect = failure
+            for _ in range(signup_web.LIMITS["bvn_starts"]):
+                self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 503)
+        self.start_bvn.side_effect = answers
+        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
+
+    def test_a_bvn_the_bank_turned_down_is_still_a_try(self):
+        self.start_bvn.side_effect = lambda user, bvn="": JsonResponse(
+            {"message": "Invalid BVN"}, status=502)
+        for _ in range(signup_web.LIMITS["bvn_starts"]):
+            self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 503)
+        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 429)
+
+    def test_an_outage_is_not_a_way_to_hammer_the_bank(self):
+        self.start_bvn.side_effect = RuntimeError("timeout")
+        most = signup_web.LIMITS["bank_failures"] + signup_web.LIMITS["bvn_starts"]
+        for _ in range(most + 5):
+            last = self.post("bvn_start", bvn=BVN, via="sms")
+        self.assertEqual(last.status_code, 429)
+        self.assertEqual(self.start_bvn.call_count, most)
+
+    def test_the_banks_face_page_does_not_use_up_the_sms_tries(self):
+        with patch("whatsapp.router._face_session_for_link", return_value=None) as mint:
+            for _ in range(signup_web.LIMITS["bvn_faces"]):
+                self.assertEqual(self.post("bvn_start", bvn=BVN, via="face").status_code, 409)
+            self.assertEqual(self.post("bvn_start", bvn=BVN, via="face").status_code, 429)
+        self.assertEqual(mint.call_count, signup_web.LIMITS["bvn_faces"])
+        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
+
+    def test_a_customer_already_locked_out_by_the_old_count_can_go_on(self):
+        pa = self.action(state=OPEN)
+        pa.payload.update(bvn_starts=8, spent_from=int(timezone.now().timestamp()))
+        pa.save(update_fields=["payload"])
+        self.path = urlsplit(signup_web.start(self.user, MSISDN)).path
+        self.browser = Client(enforce_csrf_checks=True)
+        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
+
+    def test_a_resend_the_bank_did_not_make_is_not_counted(self):
+        self.post("bvn_start", bvn=BVN, via="sms")
+        with patch("whatsapp.router.wema_provider.resend_wallet_otp",
+                   return_value={"success": False, "message": "Bank gateway is temporarily unavailable"}):
+            for _ in range(signup_web.LIMITS["resends"] + 1):
+                self.assertEqual(self.post("bvn_resend").status_code, 502)
+        with patch("whatsapp.router.wema_provider.resend_wallet_otp", return_value={"success": True}):
+            for _ in range(signup_web.LIMITS["resends"]):
+                self.assertEqual(self.post("bvn_resend").status_code, 200)
+            self.assertEqual(self.post("bvn_resend").status_code, 429)
+
+    def test_a_face_photo_that_never_reached_the_bank_is_not_counted(self):
+        self.verified()
+        self.upgrade.return_value = JsonResponse(
+            {"message": "down", "code": "bank_unavailable"}, status=503)
+        for _ in range(signup_web.LIMITS["faces"] + 1):
+            answer = self.post("face", nin=NIN, image=SELFIE, turns=TURNS)
+            self.assertEqual((answer.status_code, answer.json()["status"]), (503, "bank"))
 
     def test_each_sms_code_gets_a_few_guesses_then_a_new_one_is_needed(self):
         self.post("bvn_start", bvn=BVN, via="sms")

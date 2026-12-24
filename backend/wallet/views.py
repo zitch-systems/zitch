@@ -702,7 +702,10 @@ def start_wema_identity(user, *, bvn="", nin=""):
             # rejected one of the submitted creation fields as a duplicate and
             # support needs the provider-side reason/profile outcome.
             return fail("Your bank says these details are already registered. Contact Zitch support and we'll sort your account setup out.", status=409)
-        return fail(res.get("message", "Couldn't start account creation"), status=502)
+        # Labelled when the bank did not answer, so the sign-up page does not count
+        # it as one of the customer's tries.
+        return fail(res.get("message", "Couldn't start account creation"), status=502,
+                    **({"code": "bank_unavailable"} if res.get("transient") else {}))
     # otp_required, like the account/create/ twin above. Both endpoints end the
     # same way - an attempt is open and the next call is verify-otp - so a client
     # that reads this flag to decide whether to show the code screen was getting

@@ -2839,6 +2839,19 @@ def _once_more_today(key: str, limit: int) -> bool:
     return count_in_window(key, 86400) <= limit
 
 
+def _give_back_today(user, key: str) -> None:
+    """The bank did not answer, so that was not the customer's try. As many a day as
+    the sign-up page gives back, so an outage is not a way to keep asking the bank."""
+    from .signup_web import LIMITS
+
+    if (getattr(settings, "RATELIMIT_ENABLE", True)
+            and _once_more_today(f"wa:bank-down-day:{user.pk}", LIMITS["bank_failures"])):
+        try:
+            cache.decr(key)
+        except ValueError:
+            pass        # the day ended in between
+
+
 def model_allowed(msisdn: str) -> bool:
     """Count one message for the model to read. Each is a paid call to its provider,
     and the 30 messages a minute a number may send could each be one, all day."""
@@ -2852,9 +2865,13 @@ def bank_resend(user, tracking_id: str, *, bvn: bool) -> dict:
     the sender's own, and "resend" asked for one on every message."""
     from .signup_web import LIMITS, OVER_LIMIT_TEXT
 
-    if not _once_more_today(f"wa:bank-resend-day:{user.pk}", LIMITS["resends"]):
+    key = f"wa:bank-resend-day:{user.pk}"
+    if not _once_more_today(key, LIMITS["resends"]):
         return {"success": False, "message": OVER_LIMIT_TEXT}
-    return wema_provider.resend_wallet_otp(user.phone or "", tracking_id, bvn=bvn)
+    res = wema_provider.resend_wallet_otp(user.phone or "", tracking_id, bvn=bvn)
+    if not res.get("success"):
+        _give_back_today(user, key)
+    return res
 
 
 def _phone_code_allowed(phone: str) -> bool:
@@ -5721,7 +5738,8 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
         return "fail"
 
     from .signup_web import LIMITS, OVER_LIMIT_TEXT
-    if not _once_more_today(f"wa:bank-start-day:{user.pk}", LIMITS["bvn_starts"]):
+    day_key = f"wa:bank-start-day:{user.pk}"
+    if not _once_more_today(day_key, LIMITS["bvn_starts"]):
         _clear_actions(msisdn)
         reply(msisdn, f"⚠️ {OVER_LIMIT_TEXT}")
         return "fail"
@@ -5788,6 +5806,7 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
         _clear_actions(msisdn)
         retry_hint = ""
         if res.get("transient"):
+            _give_back_today(user, day_key)
             # Read by the sign-up form, which words its own page from it.
             pa.payload["bank_unavailable"] = True
             # Only the sign-up form stays open on a failure; the identity form closes.
