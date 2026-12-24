@@ -103,6 +103,10 @@ PIN_FLOW_ATTEMPTS = 2                   # 1 retry then cancel (spec §7)
 #: Retained state name for choosing either identity's ownership proof.
 BVN_METHOD_STATE = "bvn_method"
 KYC_UPGRADE_STATE = "kyc_upgrade"
+#: "The name on your BVN is ... Is this you?" is open. Nothing is armed and any
+#: other message leaves it, so it can wait a day for a customer who steps away.
+NAME_CHECK_STATE = "name_check"
+NAME_CHECK_TTL = timedelta(hours=24)
 
 def _links() -> dict:
     return getattr(settings, "ZITCH_LINKS", {}) or {}
@@ -1902,6 +1906,9 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # mean, so the tap does the same as it would on a live card.
     if low in ("tier2", "tier3"):
         return _upgrade_tap(user, msisdn, low)
+    if low in ("name_yes", "name_no"):
+        # The name it answered is gone, so it is shown again rather than assumed.
+        return _start_kyc(user, msisdn)
     if low == "later":
         return reply(msisdn, "No problem. Reply \"menu\" whenever you're ready.")
     # "ok", "thanks", a thumbs-up, "hello there": a courtesy, not a request.
@@ -3903,6 +3910,77 @@ def _signup_nudge(ob, message: str) -> str:
     return f"{message}\n\n*Where you are:*\n{_signup_status_lines(ob)}"
 
 
+def _ask_bank_name(user, msisdn: str) -> bool:
+    """Ask "is this you?" when a name difference is all that stopped the BVN or NIN.
+
+    24 Dec 2026: a customer whose account was open and funded was refused airtime
+    with "we need to verify your BVN", with no word that the names differed and no
+    reply that would fix it. Returns whether the customer was answered here;
+    False leaves the caller to go on, with ``user`` verified if that settled it.
+    """
+    from wallet.identity import check_bank_name
+
+    check = check_bank_name(user)
+    if check.outcome == "verified":
+        user.refresh_from_db()
+        return False
+    if check.outcome == "none":
+        return False
+    _clear_actions(msisdn)
+    label = check.kind.upper()
+    if check.outcome == "unavailable":
+        reply(msisdn, f"⏳ We couldn't check the name on your {label} with your bank just now. "
+                      "Your money is safe. Reply *8* in a few minutes to finish.")
+        return True
+    PendingAction.objects.create(
+        user=user, msisdn=msisdn, action_type="kyc", state=NAME_CHECK_STATE,
+        payload={"bank_name": check.name}, expires_at=timezone.now() + NAME_CHECK_TTL)
+    names = (f"🪪 *Check your name*\n\nThe name on your {label} is *{check.name}*.\n"
+             f"You signed up as *{user.get_full_name()}*.\n\n")
+    reply_buttons(
+        msisdn,
+        names + f"Is this you? If yes, we'll use the name on your {label} and finish your "
+                "verification.",
+        [("name_yes", "Yes, that's me"), ("name_no", "No, not me")],
+        fallback=names + "Is this you? Reply *yes* or *no*.")
+    return True
+
+
+#: Plain answers only: "yes but the spelling is wrong" is not a yes.
+_NAME_YES = re.compile(r"name_yes|(?:y|yes|yeah|yep)(?:,? (?:please|i am|correct|(?:that|it|this)(?:'s| is) me))?"
+                       r"|(?:that|it|this)(?:'s| is) me|correct")
+_NAME_NO = re.compile(r"name_no|(?:(?:n|no|nope),? ?)?(?:(?:that|it|this)(?:'s| is) )?not me|n|no|nope")
+
+
+def _answer_name_check(pa: PendingAction, user, msisdn: str, text: str) -> None:
+    """The answer to "is this you?". Only a yes to the name shown verifies it."""
+    from common.http import unverified_error
+    from wallet.identity import check_bank_name
+
+    low = text.strip().lower().replace("’", "'").rstrip(".! ")
+    if _NAME_NO.fullmatch(low):
+        _clear_actions(msisdn)
+        return reply(msisdn, "Okay, nothing was changed. This account is in the name on your BVN "
+                             "or NIN, so payments stay off until we sort it out. Your money is "
+                             "safe. Contact Zitch support at support@zitch.ng.")
+    if not _NAME_YES.fullmatch(low):
+        # As with the upgrade card: a menu number or a request is not an answer.
+        _clear_actions(msisdn)
+        return handle_inbound(msisdn, text)
+    check = check_bank_name(user, confirmed=str(pa.payload.get("bank_name") or ""))
+    _clear_actions(msisdn)
+    user.refresh_from_db()
+    if check.outcome != "verified":
+        # The bank gives another name now, did not answer, or this can no longer
+        # be confirmed here. The verification menu says which.
+        return _start_kyc(user, msisdn)
+    log.info("wa_bank_name_confirmed user=%s kind=%s", user.pk, check.kind)
+    left = unverified_error(user)
+    return reply(msisdn, f"✅ Thank you, {user.first_name}. Your {check.kind.upper()} is verified "
+                         "and your name is updated. "
+                         + (left or "You can now send money, buy airtime and pay bills."))
+
+
 def _start_kyc(user, msisdn: str, *, attempted: set[str] | None = None) -> None:
     outstanding = _kyc_outstanding(user)
     from wallet.identity import accepted_identity_pending
@@ -3915,6 +3993,10 @@ def _start_kyc(user, msisdn: str, *, attempted: set[str] | None = None) -> None:
         return reply(msisdn, "Your bank accepted the verification code. Your identity "
                      "check is still processing. You do not need to submit your BVN "
                      "or the code again. Reply *8* to check your status shortly.")
+    if "bvn" in outstanding:
+        if _ask_bank_name(user, msisdn):
+            return None
+        outstanding = _kyc_outstanding(user)
     if not funding.get("account_number"):
         setup = _existing_customer_setup_status(user)
         if setup:
@@ -4622,6 +4704,9 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
     val = text.strip()
     low = val.lower()
     state = pa.state
+
+    if state == NAME_CHECK_STATE:
+        return _answer_name_check(pa, user, msisdn, text)
 
     if state == KYC_UPGRADE_STATE:
         if low in ("later", "cancel", "no"):
@@ -6017,7 +6102,16 @@ def _blocked_from_spending(user, msisdn: str, *, biller: bool = False) -> bool:
     """
     from common.http import unverified_error
 
-    message = bank_spend_error(user, Decimal("0"), biller=biller) or unverified_error(user)
+    def refusal():
+        return bank_spend_error(user, Decimal("0"), biller=biller) or unverified_error(user)
+
+    message = refusal()
+    if message and not user.tier1_identity_verified:
+        # "Verify your BVN" is no answer to a customer who did, under another
+        # spelling of their name. Ask about the name instead.
+        if _ask_bank_name(user, msisdn):
+            return True
+        message = refusal()
     if not message:
         return False
     _clear_actions(msisdn)
