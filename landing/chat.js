@@ -800,6 +800,7 @@
     return run(job);
   }
   function say(text) {
+    moveTo(text);
     thread.setAttribute('aria-live', 'polite');
     paused = false;
     if (sheet) sheet.close(true);
@@ -808,6 +809,37 @@
     shut(false);
     return run(f => answer(f, text), { fresh: true });
   }
+
+  /* ---- the place behind the phone: each kind of message has its own photo ---- */
+  const PLACES = [
+    ['balance', /balance|how much do i have/], ['history', /history|transactions?|statement/], ['add', /^(add (money|cash)|fund|top ?up|deposit)\b/],
+    ['data', /\bdata\b/], ['airtime', /airtime|recharge/], ['bill', /\bbills?\b|electric|\blight\b|nepa|meter|cable|ds ?tv|go ?tv|startimes|\btv\b/],
+    ['send', /\b(send|transfer|pay)\b|\bto [a-z]/]
+  ];
+  let place = $('.place.on');
+  // Only the first photo comes with the page. The others are fetched when someone points at their message, or sends it.
+  function photoFor(text) {
+    const low = text.toLowerCase().trim(), found = PLACES.find(p => p[1].test(low));
+    const next = found && $(`.place[data-place="${found[0]}"]`);
+    if (next) { next.hidden = false; $('img', next).loading = 'eager'; }
+    return next;
+  }
+  function moveTo(text) {
+    const next = photoFor(text);
+    if (!next) return;
+    place = next;
+    $('img', next).decode().then(() => {
+      const now = $('.place.on');
+      if (place !== next || now === next) return;
+      $$('.place.was').forEach(p => p.classList.remove('was'));
+      now.classList.replace('on', 'was');
+      next.classList.add('on', 'moved');
+    }).catch(() => { /* it didn't arrive: the last photo stays */ });
+  }
+  document.addEventListener('pointerover', e => {
+    const b = e.target.closest('[data-say]');
+    if (b) photoFor(b.dataset.say);
+  });
 
   /* ---- controls ---- */
   function controls() {
@@ -821,6 +853,7 @@
     }
   }
   function play() {
+    moveTo('send');
     paused = false;
     if (sheet) sheet.close(true);
     return run(film, { film: true, fresh: true });

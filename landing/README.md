@@ -59,6 +59,29 @@ bot's own pictures, with the changing parts drawn over them by `chat.js`.
 | `scripts/build-landing-images.cjs` | `share-pin.png` (what WhatsApp and X show for a link to the site), the QR code and the ribbon |
 | `scripts/build-landing-receipts.py` | The blank receipts that `chat.js` fills in |
 
+## The photos
+
+The photo behind the phone goes with the message: `PLACES` in `chat.js` says which words bring which one. Only the
+first is fetched with the page. Each photo is cut twice, tall for computers and wide for phones, with the face where the
+phone won't cover it.
+
+They are free photos from Pexels. [Its licence](https://www.pexels.com/license/) allows a business to use and crop them
+without a credit. It does not allow us to suggest that the people or brands in them recommend Zitch, so never give them a
+quote, a name or a "customer" label.
+
+| In `assets/landing-v4/` | Where | From |
+| --- | --- | --- |
+| `market-*` | Behind the phone: sending money | https://www.pexels.com/photo/30464891/ |
+| `street-*` | Behind the phone: airtime | https://www.pexels.com/photo/29838676/ |
+| `friends-*` | Behind the phone: data | https://www.pexels.com/photo/26863813/ |
+| `home-*` | Behind the phone: bills | https://www.pexels.com/photo/2397351/ |
+| `wall-*` | Behind the phone: balance | https://www.pexels.com/photo/15231577/ |
+| `camera-*` | Behind the phone: history | https://www.pexels.com/photo/30517381/ |
+| `tailor-*` | Behind the phone: adding money | https://www.pexels.com/photo/34424048/ |
+| `shop-*` | "Or send a picture" | https://www.pexels.com/photo/30020992/ |
+| `sofa-*` | "Or send a picture" | https://www.pexels.com/photo/17792262/ |
+| `lagos-*` | The end of the page | https://www.pexels.com/photo/30583818/ |
+
 ## Facts the page has to get right
 
 - **WhatsApp:** every "Start a chat" button opens the bot, `https://wa.me/2349062831750?text=Hi` (`BANK_WHATSAPP` in

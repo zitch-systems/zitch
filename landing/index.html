@@ -22,10 +22,10 @@
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="preload" href="assets/fonts-v2/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="assets/landing-v3/ribbon-white.webp" as="image" type="image/webp" />
-<link rel="stylesheet" href="site.css?v=f3776eea" />
+<link rel="stylesheet" href="site.css?v=3d21665e" />
 <script src="assets/landing-v1/zitch-coil.v3.js" defer></script>
 <script src="site.js?v=4d1df7be" defer></script>
-<script src="chat.js?v=803b0352" defer></script>
+<script src="chat.js?v=67edeac3" defer></script>
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -97,6 +97,14 @@
      "acceptedAnswer": {
       "@type": "Answer",
       "text": "Sending to another bank costs ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000 and ₦53.75 above that, VAT included. Transfers of ₦10,000 or more also carry ₦50 stamp duty. Sending to Wema Bank, ALAT or another Zitch account has no fee. Electricity and cable TV carry a ₦100 bank fee. Airtime and data have no fee."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can I send a picture of the account details?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Send a photo or a screenshot that shows the account number and the bank, and type the amount under it. You see the account name and the fee before you approve. If Zitch can’t read the picture, it asks you to type the details."
      }
     },
     {
@@ -240,6 +248,36 @@
 
     <div class="field">
       <div class="field-in">
+        <div class="places">
+          <picture class="place on" data-place="send">
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/market-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/market-tall-560.webp" srcset="assets/landing-v4/market-tall-560.webp 560w, assets/landing-v4/market-tall-960.webp 960w" sizes="31vw" alt="A market trader laughing behind bunches of plantain" width="960" height="1548" fetchpriority="high" />
+          </picture>
+          <picture class="place" data-place="airtime" hidden>
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/street-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/street-tall-560.webp" srcset="assets/landing-v4/street-tall-560.webp 560w, assets/landing-v4/street-tall-960.webp 960w" sizes="31vw" alt="Someone reading a message on their phone beside a road" width="960" height="1549" loading="lazy" />
+          </picture>
+          <picture class="place" data-place="data" hidden>
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/friends-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/friends-tall-560.webp" srcset="assets/landing-v4/friends-tall-560.webp 560w, assets/landing-v4/friends-tall-960.webp 960w" sizes="31vw" alt="Three friends leaning over two phones at a table" width="960" height="1549" loading="lazy" />
+          </picture>
+          <picture class="place" data-place="bill" hidden>
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/home-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/home-tall-560.webp" srcset="assets/landing-v4/home-tall-560.webp 560w, assets/landing-v4/home-tall-960.webp 960w" sizes="31vw" alt="A lit bulb hanging over a table and sofa" width="960" height="1549" loading="lazy" />
+          </picture>
+          <picture class="place" data-place="balance" hidden>
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/wall-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/wall-tall-560.webp" srcset="assets/landing-v4/wall-tall-560.webp 560w, assets/landing-v4/wall-tall-960.webp 960w" sizes="31vw" alt="Someone looking up from their phone with a small smile" width="960" height="1548" loading="lazy" />
+          </picture>
+          <picture class="place" data-place="history" hidden>
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/camera-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/camera-tall-560.webp" srcset="assets/landing-v4/camera-tall-560.webp 560w, assets/landing-v4/camera-tall-960.webp 960w" sizes="31vw" alt="A photographer smiling at the back of a camera" width="960" height="1548" loading="lazy" />
+          </picture>
+          <picture class="place" data-place="add" hidden>
+            <source media="(max-width: 999px)" srcset="assets/landing-v4/tailor-wide-860.webp" width="860" height="645" />
+            <img src="assets/landing-v4/tailor-tall-560.webp" srcset="assets/landing-v4/tailor-tall-560.webp 560w, assets/landing-v4/tailor-tall-960.webp 960w" sizes="31vw" alt="A tailor smiling over a sewing machine" width="960" height="1549" loading="lazy" />
+          </picture>
+        </div>
         <div class="phone phone-chat" id="chat">
           <div class="phone-in"><div class="screen wa">
             <div class="status" aria-hidden="true"><span>9:41</span><i class="island"></i><svg class="status-ic"><use href="#i-status"/></svg></div>
@@ -308,6 +346,27 @@
       <p class="say-end">Not sure what to type? Say <button class="say-hi" type="button" data-say="Hi">Hi</button> and Zitch sends you the menu.</p>
     </section>
   </div>
+
+  <section class="snap" id="picture" aria-labelledby="snap-h">
+    <div class="snap-words">
+      <h2 id="snap-h">Or send a picture</h2>
+      <p>Zitch reads the account number and the bank in it. Type the amount under the picture, check the name, then approve with your PIN.</p>
+    </div>
+    <figure class="snap-shop">
+      <div class="snap-pic">
+        <img src="assets/landing-v4/shop-760.webp" srcset="assets/landing-v4/shop-760.webp 760w, assets/landing-v4/shop-1300.webp 1300w" sizes="(max-width: 999px) 100vw, 46vw" alt="A shopkeeper leaning out over the counter of a small, full shop" width="1300" height="1625" loading="lazy" />
+        <div class="msg out" role="img" aria-label="WhatsApp message: a photo of a card with an account number, and 20k typed under it"><div class="bub bub-snap"><span class="snap-card"><b>Pay here</b><span>0123456781</span><span>Access Bank</span><span>Chinedu Eze</span></span><span class="snap-sum">20k</span><span class="t">9:41<svg class="tk"><use href="#i-ticks"/></svg></span></div></div>
+      </div>
+      <figcaption><b>At the shop</b> Snap the account number on the counter.</figcaption>
+    </figure>
+    <figure class="snap-sofa">
+      <div class="snap-pic">
+        <img src="assets/landing-v4/sofa-860.webp" srcset="assets/landing-v4/sofa-860.webp 860w, assets/landing-v4/sofa-1500.webp 1500w" sizes="(max-width: 999px) 100vw, 48vw" alt="Someone on a sofa at home, typing on their phone" width="1500" height="1033" loading="lazy" />
+        <div class="msg out" role="img" aria-label="WhatsApp message: a screenshot of a chat with account details, and 8k typed under it"><div class="bub bub-snap"><span class="snap-shot"><span>Use this one:<br />0123456772<br />Zenith Bank<br />Kemi Balogun</span></span><span class="snap-sum">8k</span><span class="t">9:41<svg class="tk"><use href="#i-ticks"/></svg></span></div></div>
+      </div>
+      <figcaption><b>From a friend</b> Send the screenshot of what they texted you.</figcaption>
+    </figure>
+  </section>
 
   <section class="app" id="app" aria-labelledby="app-h">
     <div class="wrap app-head">
@@ -585,6 +644,7 @@
           <details class="qa" name="faq"><summary>What is Zitch?</summary><div class="qa-a"><p>Zitch lets you send money, buy airtime and data, and pay for electricity and cable TV by texting a WhatsApp number. There’s also an app for the same account. Banking services are provided by Wema Bank Plc.</p></div></details>
           <details class="qa" name="faq"><summary>How do I open an account?</summary><div class="qa-a"><p>Say “Hi” to <a href="https://wa.me/2349062831750?text=Hi">+234 906 283 1750</a> on WhatsApp. Zitch opens a private form for your details, checks your BVN or NIN, and gives you a Wema Bank account number to pay into.</p></div></details>
           <details class="qa" name="faq"><summary>What does it cost?</summary><div class="qa-a"><p>Sending to another bank costs ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000 and ₦53.75 above that, VAT included. Transfers of ₦10,000 or more also carry ₦50 stamp duty. Sending to Wema Bank, ALAT or another Zitch account has no fee.</p><p>Electricity and cable TV carry a ₦100 bank fee. Airtime and data have no fee.</p></div></details>
+          <details class="qa" name="faq"><summary>Can I send a picture of the account details?</summary><div class="qa-a"><p>Yes. Send a photo or a screenshot that shows the account number and the bank, and type the amount under it. You see the account name and the fee before you approve. If Zitch can’t read the picture, it asks you to type the details.</p></div></details>
           <details class="qa" name="faq"><summary>Is it safe to use my PIN on WhatsApp?</summary><div class="qa-a"><p>Your PIN goes on a private form that opens over the chat. It never appears in the conversation. If you type it in the chat by mistake, Zitch asks you to delete the message.</p><p>Nobody from Zitch will ask for your PIN or a one-time code.</p></div></details>
           <details class="qa" name="faq"><summary>Can I use my fingerprint instead of a PIN?</summary><div class="qa-a"><p>In the Zitch app, yes: turn it on, then approve payments there with your fingerprint or Face ID. In WhatsApp, you approve with your PIN.</p></div></details>
           <details class="qa" name="faq"><summary>How much can I send in a day?</summary><div class="qa-a"><p>It depends on how much of your identity is verified. Reply <b>8</b> in the chat to see your limit and raise it.</p></div></details>
@@ -599,10 +659,14 @@
   </section>
 
   <section class="end" id="cta" aria-labelledby="end-h">
+    <picture class="end-pic">
+      <source media="(max-width: 699px)" srcset="assets/landing-v4/lagos-tall-900.webp" width="900" height="1368" />
+      <img src="assets/landing-v4/lagos-wide-1440.webp" srcset="assets/landing-v4/lagos-wide-1440.webp 1440w, assets/landing-v4/lagos-wide-2400.webp 2400w" sizes="100vw" alt="Yellow danfo buses and market umbrellas under a wide evening sky in Lagos" width="2400" height="1488" loading="lazy" />
+    </picture>
     <div class="wrap end-grid">
       <div>
-        <h2 id="end-h">It starts with “Hi”</h2>
-        <p>Send it to +234 906 283 1750 and Zitch will take it from there.</p>
+        <h2 id="end-h">Bank wherever you chat</h2>
+        <p>Say “Hi” to +234 906 283 1750 and Zitch will take it from there.</p>
         <a class="btn btn-wa" href="https://wa.me/2349062831750?text=Hi"><svg aria-hidden="true"><use href="#i-wa"/></svg>Start a chat</a>
       </div>
       <a class="end-hi" href="https://wa.me/2349062831750?text=Hi" tabindex="-1" aria-hidden="true"><span>Hi</span><small>9:41<svg><use href="#i-ticks"/></svg></small></a>

@@ -760,6 +760,48 @@ def film(browser):
 
 
 @group
+def places(browser):
+    """The photo behind the phone goes with the message, and only the photos somebody asks for are downloaded."""
+    for width, height in ((1440, 900), (390, 844)):
+        page = visit(browser, "/", width, height)
+        here = lambda: page.evaluate("[...document.querySelectorAll('.place.on')].map(p => p.dataset.place).join()")  # noqa: E731
+        fetched = lambda: set(page.evaluate("performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/landing-v4/'))"  # noqa: E731
+                                            ".map(n => n.split('/').pop().split('-')[0])"))
+        assert here() == "send" and "market" in fetched(), (width, here(), fetched())
+        others = {"street", "friends", "home", "wall", "camera", "tailor"}
+        assert not fetched() & others, (width, "photos nobody asked for", fetched())
+        for text, place in (("2k airtime", "airtime"), ("data for 08030000000", "data"), ("bill", "bill"),
+                            ("balance", "balance"), ("history", "history"), ("add money", "add"), ("send 5k to Ada", "send")):
+            page.locator(f'[data-say="{text}"]').click()
+            until(f"{text!r} changes the photo", lambda: here() == place)  # noqa: B023
+            face = page.evaluate("""() => { const p = document.querySelector('.place.on img').getBoundingClientRect(),
+                f = document.querySelector('#chat').getBoundingClientRect();
+              return innerWidth < 1000 ? f.top - p.top : f.left - p.left; }""")
+            assert face > 140, (width, place, f"the phone leaves {face:.0f}px of the photo")
+            if text in ("2k airtime", "bill", "add money"):
+                page.wait_for_timeout(800)
+                shot(page, f"place-{place}-{width}")
+        page.fill(".wa-bar input", "Hi")
+        page.press(".wa-bar input", "Enter")
+        page.wait_for_timeout(300)
+        assert here() == "send", "a greeting has no place of its own"
+        page.fill(".wa-bar input", "how much do i have, my balance?")
+        page.press(".wa-bar input", "Enter")
+        until("a typed message changes it too", lambda: here() == "balance")
+        page.locator("[data-play]").click()
+        until("the film goes back to the market", lambda: here() == "send")
+        close(page)
+    # A photo that never arrives leaves the one before it.
+    page = visit(browser, "/", 1440, 900)
+    page.route("**/landing-v4/street-*", lambda r: r.abort())
+    page.locator('[data-say="2k airtime"]').click()
+    Chat(page).hears("Use PIN")
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.querySelector('.place.on').dataset.place") == "send"
+    close(page, expected=("street-", "ERR_FAILED"))
+
+
+@group
 def motion(browser):
     """Every animation in site.css has really run, and a visitor can cut in on the film."""
     page = visit(browser, "/", 1440, 900, wait="commit")
