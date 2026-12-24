@@ -144,6 +144,31 @@ class BankCodeCapTests(TestCase):
         self.assertEqual(self.starts.call_count, 8)
         self.assertIn("Too many tries for today", last)
 
+    def test_the_bank_not_answering_is_not_the_customers_try(self):
+        sends = self.starts.side_effect
+        self.starts.side_effect = lambda *a, **k: {
+            "success": False, "transient": True, "message": "Bank gateway is temporarily unavailable"}
+        for _ in range(10):
+            last = self.say("cancel", "6", "1", "1", "22345678901")
+            self.assertIn("temporarily unavailable", last)
+        self.starts.side_effect = sends
+        self.say("cancel", "6", "1", "1", "22345678901")
+        self.assertTrue(WemaProvisioningAttempt.objects.filter(user=self.user).exists())
+
+    def test_an_outage_is_not_a_way_to_hammer_the_bank(self):
+        self.starts.side_effect = lambda *a, **k: {
+            "success": False, "transient": True, "message": "Bank gateway is temporarily unavailable"}
+        for _ in range(35):
+            last = self.say("cancel", "6", "1", "1", "22345678901")
+        self.assertEqual(self.starts.call_count, 28)
+        self.assertIn("Too many tries for today", last)
+
+    def test_a_resend_the_bank_did_not_make_is_not_counted(self):
+        self.say("6", "1", "1", "22345678901")
+        self.resends.return_value = {"success": False, "message": "Bank gateway is temporarily unavailable"}
+        self.assertNotIn("Too many tries", self.say(*["resend"] * 8))
+        self.assertEqual(self.resends.call_count, 8)
+
 
 class WhatsAppSigninHardeningTests(TestCase):
     def test_relinking_retires_the_previous_active_phone(self):

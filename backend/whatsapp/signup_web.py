@@ -63,7 +63,11 @@ RESUME_HOURS = 24
 #: Bank calls one account may make from its links in a day. Generous for a real
 #: customer; a link cannot be used to hammer the bank, and asking the chat for
 #: a new link does not start the count again. ``codes`` is per SMS code sent.
-LIMITS = {"bvn_starts": 8, "resends": 5, "codes": 8, "faces": 12, "tier3": 3}
+#: ``bank_failures``: tries the bank did not answer, which are given back to the
+#: customer up to this many a day (24 Dec 2026: the bank was down, and after eight
+#: tries the page told a new customer to come back tomorrow).
+LIMITS = {"bvn_starts": 8, "bvn_faces": 8, "resends": 5, "codes": 8, "faces": 12, "tier3": 3,
+          "bank_failures": 20}
 LIMIT_SECONDS = 24 * 60 * 60
 #: Requests one link may make in five minutes (the page polls every 5 seconds).
 LINK_REQUESTS, LINK_WINDOW = 240, 300
@@ -75,7 +79,7 @@ WAITS_BEFORE_LATER = 3
 _T2_SENT = ("pending", "confirmed", "rejected")
 #: Carried from a replaced link, so a new link continues where the old one was.
 _CARRIED = ("bvn_sealed", "tracking", "sent_to", "t2", "face_fails", "waits", "stage",
-            "spent_from", *LIMITS)
+            "counted_from", *LIMITS)
 
 TICKS_TEXT = "✓ Phone number verified\n✓ Email saved\n✓ App password created"
 LINK_HEADER = "Verify your identity"
@@ -405,7 +409,7 @@ def _hold(request, pa):
 
 
 _GONE = object()
-_COUNTERS = ("spent_from", *LIMITS)
+_COUNTERS = ("counted_from", *LIMITS)
 
 
 def _track(pa):
@@ -604,11 +608,12 @@ def _spend(pa, key: str) -> bool:
         if row is None or not isinstance(row.payload, dict):
             return False
         now = int(timezone.now().timestamp())
-        started = int(row.payload.get("spent_from") or 0)
+        # Not "spent_from": counts kept under that name include the bank's failures.
+        started = int(row.payload.get("counted_from") or 0)
         if not started or now - started > LIMIT_SECONDS:
             for name in LIMITS:
                 row.payload.pop(name, None)
-            row.payload["spent_from"] = now
+            row.payload["counted_from"] = now
         used = int(row.payload.get(key) or 0)
         allowed = used < LIMITS[key]
         if allowed:
@@ -616,6 +621,22 @@ def _spend(pa, key: str) -> bool:
         row.save(update_fields=["payload"])
         _copy_counters(row, pa)
     return allowed
+
+
+def _give_back(pa, key: str) -> None:
+    """The bank did not answer, so that was not the customer's try. Bounded, so
+    an outage is not a way to keep asking the bank."""
+    with transaction.atomic():
+        row = PendingAction.objects.select_for_update().filter(pk=pa.pk, state=OPEN).first()
+        if row is None or not isinstance(row.payload, dict):
+            return
+        failures = int(row.payload.get("bank_failures") or 0)
+        used = int(row.payload.get(key) or 0)
+        if failures < LIMITS["bank_failures"] and used:
+            row.payload["bank_failures"] = failures + 1
+            row.payload[key] = used - 1
+            row.save(update_fields=["payload"])
+        _copy_counters(row, pa)
 
 
 def _copy_counters(row, pa) -> None:
@@ -660,7 +681,8 @@ def _bvn_start(pa, user, data):
     if not digits:
         return _answer(pa, user, ok=False, http_status=400, field="bvn",
                        message="Your BVN is 11 digits. Check it and try again.")
-    if not _spend(pa, "bvn_starts"):
+    # The bank's face page has its own count: it failing leaves the SMS code.
+    if not _spend(pa, "bvn_faces" if data.get("via") == "face" else "bvn_starts"):
         return _answer(pa, user, ok=False, http_status=429, message=OVER_LIMIT_TEXT)
     p = pa.payload
     p["bvn_sealed"] = _sealed(digits)
@@ -683,6 +705,7 @@ def _bvn_start(pa, user, data):
         response = wallet_views.start_wema_identity(user, bvn=digits)
     except Exception:  # noqa: BLE001 - never log the BVN or the provider payload
         log.warning("wa_signup_link_bvn_start_failed user=%s", user.pk)
+        _give_back(pa, "bvn_starts")
         return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
                        message=BANK_DOWN_TEXT)
     body = _body(response)
@@ -700,6 +723,8 @@ def _bvn_start(pa, user, data):
         # The bank already has it: an account, or one being created.
         return _answer(pa, user)
     if response.status_code >= 500:
+        if body.get("code") == "bank_unavailable":
+            _give_back(pa, "bvn_starts")
         return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
                        message=body.get("message") or BANK_DOWN_TEXT)
     message = str(body.get("message") or "")
@@ -771,6 +796,7 @@ def _bvn_resend(pa, user, data):
         res = {}
     if res.get("success"):
         return _answer(pa, user, sent=True, message="We asked your bank to send the code again.")
+    _give_back(pa, "resends")
     return _answer(pa, user, ok=False, http_status=502, title="Could not resend",
                    message=res.get("message") or "Couldn't resend the code. Try again shortly.")
 
@@ -865,6 +891,7 @@ def _face(pa, user, data):
         # Nothing reached the bank (6 Dec 2026: a TLS error was recorded as a
         # refusal). The face check passed: the page keeps the photos and sends
         # the same ones again when the customer taps Try again.
+        _give_back(pa, "faces")
         pa.payload["waits"] = int(pa.payload.get("waits") or 0) + 1
         _save(pa)
         return _answer(pa, user, ok=False, http_status=503, status="bank",
