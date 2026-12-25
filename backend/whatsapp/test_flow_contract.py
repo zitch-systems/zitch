@@ -302,6 +302,13 @@ class FlowFileContractTests(SimpleTestCase):
             ("Terms of Service", {"name": "open_url", "url": "https://zitch.ng/terms"}),
             ("Privacy Policy", {"name": "open_url", "url": "https://zitch.ng/privacy"})])
 
+    def test_the_heading_of_the_privacy_notice_is_a_picture_that_can_be_heard(self):
+        """WhatsApp has no centred heading, but it centres pictures. The alt text
+        is what a customer who cannot see it hears."""
+        children = BY_ID["PRIVACY_NOTICE"]["layout"]["children"]
+        self.assertEqual([c.get("alt-text") for c in children if c["type"] == "Image"],
+                         ["Zitch", "Before you continue"])
+
     def test_no_form_screen_carries_the_partnership_notice(self):
         """Every other screen is a form, and the design removed it from forms."""
         for screen in FLOW["screens"]:
