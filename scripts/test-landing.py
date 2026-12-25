@@ -1917,7 +1917,7 @@ def logo(browser):
                 shapes: [...document.querySelectorAll('.logo img')].map(i => box(i).width / box(i).height),
                 wide: box(document.querySelector('.top .logo img')).width,
                 gaps: row.slice(1).map((r, i) => r.left - row[i].right), right: innerWidth - row[row.length - 1].right, over: document.documentElement.scrollWidth - innerWidth }; }""")
-            assert seen["files"] == ["zitch-whatsapp-light.svg", "zitch-whatsapp-dark.svg"], (path, width, seen)
+            assert seen["files"] == ["zitch-whatsapp-light-2.svg", "zitch-whatsapp-dark-2.svg"], (path, width, seen)
             assert all(abs(s - 586 / 218) < .05 for s in seen["shapes"]), ("the logo is squeezed", path, width, seen)
             assert seen["wide"] >= 125, ("the logo is too small to read", path, width, seen)
             assert min(seen["gaps"]) >= 6 and seen["right"] >= 16 and seen["over"] <= 0, ("the header is too full", path, width, seen)
@@ -1972,7 +1972,7 @@ def logo(browser):
         close(page)
 
     # The files hold their letters as shapes: nothing in them may ask for a font, a script or another file.
-    for name in ("light", "dark"):
+    for name in ("light-2", "dark-2"):
         svg = (SITE / f"assets/brand/zitch-whatsapp-{name}.svg").read_text(encoding="utf-8")
         assert not re.search(r"<(text|image|style|script|use)|href|https?://(?!www\.w3\.org/2000/svg)", svg), f"{name} is not complete in itself"
 
