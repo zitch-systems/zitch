@@ -82,6 +82,7 @@ class ReadingTests(SimpleTestCase):
             "total spent 28 nov to 3 dec": dict(date_from="11-28", date_to="12-03"),
             "how much did i spend on transfer fees this month": dict(kind="fees"),
             "total charges this month": dict(kind="fees", direction="spent"),
+            "how much have I spent so far this month": dict(period="this_month"),
             "abeg how much i spend for food this month": dict(direction="spent", purpose="food"),
         }.items():
             with self.subTest(text=text):

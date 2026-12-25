@@ -200,6 +200,19 @@ _MONTH = re.compile(r"\b(?:in|for|during|of|about|month of) (?:the month of )?("
                     + _MONTH_NAMES + r")\b(?: (20\d\d))?")
 
 
+#: One pattern, each period a named group, so common.test_slow_patterns can read it.
+_NAMED_PERIOD = re.compile(r"\b(?:in |for |of |on )?(?:"
+                           + "|".join(f"(?P<{key}>{words})" for key, words in _PERIOD_WORDS)
+                           + r")(?!\w)")
+
+
+def _first_listed(pattern, listed, text):
+    """The match whose group comes first in `listed`, wherever it is in the text:
+    "so far this month" is this month."""
+    order = [key for key, _words in listed]
+    return min(pattern.finditer(text), key=lambda m: order.index(m.lastgroup), default=None)
+
+
 def read_period(low: str) -> tuple[dict, str]:
     """The period a sentence names, and the sentence without it."""
     m = _DAY_BEFORE.search(low)
@@ -233,10 +246,9 @@ def read_period(low: str) -> tuple[dict, str]:
         if m[2]:
             found["year"] = int(m[2])
         return found, low[:m.start()] + " " + low[m.end():]
-    for key, words in _PERIOD_WORDS:
-        m = re.search(rf"\b(?:in |for |of |on )?(?:{words})(?!\w)", low)
-        if m:
-            return {"period": key}, low[:m.start()] + " " + low[m.end():]
+    m = _first_listed(_NAMED_PERIOD, _PERIOD_WORDS, low)
+    if m:
+        return {"period": m.lastgroup}, low[:m.start()] + " " + low[m.end():]
     return {}, low
 
 
@@ -272,6 +284,8 @@ _KIND_WORDS = (
     ("betting", r"betting|bets?"), ("government", r"remita"),
     ("card", r"cards?"), ("bill", r"bills?"), ("transfer", r"transfers?"),
 )
+_NAMED_KIND = re.compile(r"\b(?:" + "|".join(f"(?P<{kind}>{words})" for kind, words in _KIND_WORDS)
+                         + r")\b")
 _WHO = re.compile(r"\b(?:to|from|give) ([a-z][a-z .'-]{1,40}?)\s*$")
 #: The same with no "to": "how much have I given Ada".
 _WHOM = re.compile(r"\b(?:given|gave|give|paid|sent) ([a-z][a-z.'-]{2,20}(?: [a-z][a-z.'-]{2,20})?)$")
@@ -375,8 +389,8 @@ def read_question(text) -> dict | None:
         return None
 
     params = {"measure": measure, "direction": "all", **period}
-    kind = next((k for k, words in _KIND_WORDS if re.search(rf"\b(?:{words})\b", rest)), None)
-    kind = "fees" if fees else kind
+    named = _first_listed(_NAMED_KIND, _KIND_WORDS, rest)
+    kind = "fees" if fees else named.lastgroup if named else None
     if kind and not received:
         params["kind"], spent = kind, True
     if received or spent:
