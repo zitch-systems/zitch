@@ -258,12 +258,12 @@ class FlowFileContractTests(SimpleTestCase):
         found = [s for screen in FLOW["screens"] for s in srcs(screen["layout"], "Zitch")]
         self.assertEqual(len(found), len(FLOW["screens"]))
         self.assertEqual(len(set(found)), 1)
-        strip = {screen["id"]: list(srcs(screen["layout"], "Wema Bank, CBN and NDIC"))
+        strip = {screen["id"]: list(srcs(screen["layout"], "CBN and NDIC"))
                  for screen in FLOW["screens"]}
         self.assertEqual([sid for sid, s in strip.items() if s], ["PRIVACY_NOTICE"])
         self.assertEqual(len(strip["PRIVACY_NOTICE"]), 1)
 
-    #: Where the Wema / CBN / NDIC notice and its "Learn more" link are shown.
+    #: Where the bank / CBN / NDIC notice and its "Learn more" link are shown.
     #:
     #: Release 3's approved design took the notice off the FORM screens: on a
     #: phone it pushed the fields - and on the PIN pages the amount and the
@@ -273,7 +273,8 @@ class FlowFileContractTests(SimpleTestCase):
     #: outcome screens every journey ends on (RESULT, and SUCCESS on a Flow
     #: published before RESULT). The chat also carries it (router.PARTNER_NOTICE).
     NOTICE_SCREENS = {"PRIVACY_NOTICE", "RESULT", "SUCCESS"}
-    NOTICE = "Banking services by Wema Bank Plc, licensed by the CBN. Deposits insured by NDIC."
+    NOTICE = ("Zitch is in partnership with a CBN-licensed bank to provide secure banking services, with "
+              "deposits insured by the NDIC. All data is collected in line with NDPC rules.")
 
     def _notice(self, screen):
         children = screen["layout"]["children"]
