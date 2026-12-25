@@ -70,16 +70,4 @@
     }, { rootMargin: '-45% 0px -50% 0px' });
     links.forEach(function (a) { var t = document.getElementById(a.hash.slice(1)); if (t) spy.observe(t); });
   }
-
-  // The logo's coil turns once when the page opens, and again when you point at it.
-  $$('[data-coil]').forEach(function (box) {
-    if (!window.ZitchLoader || calm.matches) return;
-    try {
-      var still = box.firstElementChild;
-      box.textContent = '';
-      var coil = window.ZitchLoader.mount(box, { height: Number(box.dataset.h) || 36, decorative: true, loops: 1, fps: 30 });
-      if (!coil || !box.firstElementChild) { box.replaceChildren(still); return; }
-      (box.closest('a') || box).addEventListener('pointerenter', function () { if (coil.replay) coil.replay(1); });
-    } catch (e) { /* the picture stays */ }
-  });
 })();

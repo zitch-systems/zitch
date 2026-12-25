@@ -121,8 +121,13 @@ lines Cloudflare's AI crawler setting puts in front of `robots.txt`. Both can be
 ## The loader
 
 `assets/zitch-loader.v1.js` is the turning coil, `ZitchLoader.mount(el, { height })`. The demo, the staff console and the
-mobile app's loading picture (`scripts/bake-loader-sprite.cjs`) all come from it. The logo on the website's own pages uses
-`assets/landing-v1/zitch-coil.v3.js`.
+mobile app's loading picture (`scripts/bake-loader-sprite.cjs`) all come from it. The app phone on the front page
+uses `assets/landing-v1/zitch-coil.v3.js`.
+
+## The logo
+
+`assets/brand/zitch-whatsapp-light.svg` is for light backgrounds, `zitch-whatsapp-dark.svg` for dark ones. Their letters are
+shapes, so they need no font. Browsers keep them for a year: give a changed logo a new file name.
 
 ## Hosting
 
