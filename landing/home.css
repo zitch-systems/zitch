@@ -46,7 +46,7 @@
 .phone { --pw: 320px; --dp: calc(var(--pw) / 388.32); position: relative; flex: none; width: var(--pw); }
 .phone-in { position: relative; isolation: isolate; width: var(--pw); height: calc(var(--pw) * 2.1331); margin-inline: auto; font-size: calc(var(--pw) / 24.27); border-radius: 3.68em; box-shadow: 0 2.6em 4.4em -1.7em rgba(4, 32, 28, .5), 0 .7em 1.5em -.7em rgba(4, 32, 28, .3); }
 .phone-in::before { content: ""; position: absolute; z-index: -1; inset: -1.9% -4.054%; background: url(assets/landing-v5/phone.webp) 0 0 / 100% 100% no-repeat; }
-.screen { position: absolute; left: 3.649%; top: 1.711%; width: 92.7%; height: 96.58%; overflow: hidden; border-radius: 2.79em; background: #fff; color: #0a0a0a; text-rendering: geometricPrecision; }
+.screen { position: absolute; left: 3.649%; top: 1.711%; width: 92.7%; height: 96.58%; overflow: hidden; overflow: clip; border-radius: 2.79em; background: #fff; color: #0a0a0a; text-rendering: geometricPrecision; }
 .hole { position: absolute; z-index: 90; left: 50%; top: calc(7.8em / 16); width: calc(18.4em / 16); height: calc(18.4em / 16); margin-left: calc(-9.2em / 16); border-radius: 50%; background: radial-gradient(circle at 50% 50%, #0b1220 0 17%, #04070c 30%, #010203 46%, #0a0b0c 50%, #000 56%); pointer-events: none; }
 .status { position: absolute; z-index: 60; inset: 0 0 auto; height: calc(36em / 16); padding: calc(1em / 16) calc(21em / 16) 0 calc(25em / 16); display: flex; align-items: center; justify-content: space-between; font-family: "Zitch Chat", Roboto, sans-serif; font-weight: 500; color: #16191b; pointer-events: none; }
 .status span { font-size: calc(14.5em / 16); }
@@ -238,7 +238,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 .sheet-pr { flex: none; display: flex; gap: calc(4 * var(--dp)); height: calc(4 * var(--dp)); margin: 0 calc(16 * var(--dp)); }
 .sheet-pr i { border-radius: calc(2 * var(--dp)); background: #e5e5e5; flex: 1; }
 .sheet-pr i:first-child { flex: none; width: calc(var(--at, .32) * 324 * var(--dp)); background: #1daa61; transition: width .3s; }
-.sheet-pages { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.sheet-pages { position: relative; flex: 1; min-height: 0; overflow: hidden; overflow: clip; }
 .sheet-body { position: absolute; inset: 0; display: flex; flex-direction: column; gap: calc(16 * var(--dp)); min-width: 0; margin: 0; padding: calc(25 * var(--dp)) calc(16 * var(--dp)) calc(16 * var(--dp)); border: 0; overflow-x: hidden; overflow-y: auto; background: #fff; scrollbar-width: thin; }
 .sheet-body > * { flex: none; }
 .sheet-body.next { z-index: 1; animation: next .3s cubic-bezier(.05, .7, .1, 1) both; }

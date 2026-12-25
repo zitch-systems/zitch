@@ -127,7 +127,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 .za-face { --s: 2.75em; --r: .94em; border: .09em solid #8fddd4; background: #e6f7f4; color: var(--brand); }
 .za-face b { font-size: 1em; }
 .za-card {
-  position: relative; margin: 1em 1.25em 0; padding: 1.25em; border-radius: 1.62em; overflow: hidden; color: #fff;
+  position: relative; margin: 1em 1.25em 0; padding: 1.25em; border-radius: 1.62em; overflow: hidden; overflow: clip; color: #fff;
   background: radial-gradient(circle at calc(100% - 2.81em) .31em, rgba(92, 245, 235, .14) 7.19em, transparent 7.22em), linear-gradient(126.8deg, #0fa295 8.4%, #00847b 51.7%, #043c37 91.6%);
 }
 .za-ghost { position: absolute; right: -.33em; bottom: -2.47em; width: 7.16em; height: 10.94em; opacity: .18; }

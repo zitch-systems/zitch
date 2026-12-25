@@ -429,6 +429,25 @@ def scroll(browser):
         far["an open form"] = moved(page, ".sheet-body", finger)
         assert min(far.values()) > 100, f"the page is stuck under a {'finger' if finger else 'wheel'}; it moved by {far}"
         close(page)
+    # What stands still in the phones cannot be moved at all. A browser moves it by itself to show what has the focus.
+    page = visit(browser, "/", 1280, 800, reduced_motion="reduce")
+    c = Chat(page)
+    loose = """() => [...document.querySelectorAll('.phone .screen, .phone .screen *')].filter(e => {
+      const s = getComputedStyle(e), hidden = [s.overflowX === 'hidden', s.overflowY === 'hidden'], was = [e.scrollLeft, e.scrollTop];
+      if (!hidden.some(Boolean) || !e.querySelector('button, input, a')) return false;
+      e.scrollLeft = e.scrollTop = 60;
+      const moved = hidden[0] && e.scrollLeft !== was[0] || hidden[1] && e.scrollTop !== was[1];
+      [e.scrollLeft, e.scrollTop] = was;
+      return moved; }).map(e => e.className)"""
+    c.say("bill", "Pay a bill")
+    c.button("Pay a bill")
+    c.form("Which bill?")
+    c.go("Your meter")
+    found = page.evaluate(loose)
+    page.keyboard.press("Escape")
+    App(page).tap("Electricity")
+    assert not found + page.evaluate(loose), ("these can slip out of place", found, page.evaluate(loose))
+    close(page)
     page = visit(browser, "/terms", 1280, 720)
     far = moved(page, ".doc-nav", False)
     assert far > 100, f"the page is stuck under a wheel over the list on the terms page; it moved by {far}"
@@ -597,6 +616,8 @@ def chat(browser):
         c.say(text, *wanted)
     support = set(re.findall(r"customer support 24/7: https://wa\.me/(\d+)", c.thread.inner_text()))
     assert support == {"2349062831750"}, ("the bot has one number for customer support", support)
+    links = {tuple(x) for x in c.thread.locator("a.lnk").evaluate_all("a => a.map(e => [e.textContent, e.getAttribute('href')])")}
+    assert links == {("https://zitch.ng", "#top"), ("https://zitch.ng/app", "#app"), ("https://wa.me/2349062831750",) * 2}, links
     # A button under a message is an answer: WhatsApp sends its words, and quotes the message.
     c.say("limits", "Your verification", "Later")
     c.button("Later")
@@ -708,6 +729,11 @@ def chat(browser):
     c.sheet.locator("[name=account]").fill("0142867395")
     c.sheet.locator("[name=amount]").fill("20")
     c.go("⚠️ Minimum transfer is NGN 50.")
+    for wrong in ("5k", "5.5.5", "-50"):
+        c.sheet.locator("[name=amount]").fill(wrong)
+        c.go("⚠️ Enter the amount as a number, e.g. 5000.")
+        c.sheet.locator("[name=amount]").fill("20.50")
+        c.go("⚠️ Minimum transfer is NGN 50.")
     c.sheet.locator("[name=amount]").fill("60000")
     c.go("⚠️ This exceeds your Tier 1 limit of ₦30,000. Upgrade your KYC to send more.")
     c.sheet.locator("[name=amount]").fill("500")
@@ -884,7 +910,7 @@ def plans(browser):
     c.go("How much?")
     c.sheet.locator("[name=amount]").fill("500")
     c.go("⚠️ Enter a valid amount, at least ₦1,000.")
-    c.sheet.locator("[name=amount]").fill("18450")
+    c.sheet.locator("[name=amount]").fill("18450.75")
     c.go("❌ Not completed", today)
     c.go()
     close(page)
@@ -1289,7 +1315,7 @@ def motion(browser):
 
     until("the app marks what the chat paid", lambda: page.evaluate("ran.has('za-new')"))
     page.evaluate("document.addEventListener('animationstart', e => { if (e.animationName === 'za-glow') window.glows = e.target.closest('[data-screen]')?.dataset.screen; })")
-    page.locator("#app .za-next").click()
+    App(page).tap("Transfer")  # with the whole phone in view: its lights rest while less than half of it can be seen
     until("the next screen opens, and what to press there glows", lambda: page.evaluate("window.glows") == "send")
     # Then it rests. Whatever moves by itself stops within five seconds, so that nobody has to read beside it.
     page.wait_for_timeout(5000)

@@ -116,6 +116,7 @@
     return out;
   }
   // WhatsApp's own formatting: *bold*, _italic_, links. In a quote, numbers are left as they are.
+  const LINKS = new Map([['https://zitch.ng', '#top'], ['https://zitch.ng/app', '#app'], ['https://wa.me/2349062831750', 'https://wa.me/2349062831750']]); // the bot's own, and where they go from here
   function rich(text, quoted) {
     const out = document.createDocumentFragment();
     text.split(/(\*[^*\n]+\*|_[^_\n]+_|https:\/\/[^\s]+|\n)/).forEach(p => {
@@ -123,10 +124,10 @@
       if (p === '\n') out.append(el('br'));
       else if (/^\*.+\*$/.test(p)) out.append(el('b', '', words(p.slice(1, -1), !quoted)));
       else if (/^_.+_$/.test(p)) out.append(el('i', '', rich(p.slice(1, -1), quoted)));
-      else if (!p.startsWith('https://')) out.append(words(p, !quoted));
+      else if (!LINKS.has(p)) out.append(words(p, !quoted));
       else {
         const a = el('a', 'lnk', p);
-        a.href = p === 'https://zitch.ng' ? '#top' : p === 'https://zitch.ng/app' ? '#app' : p;
+        a.href = LINKS.get(p);
         out.append(a);
       }
     });
@@ -476,7 +477,7 @@
     text: o => {
       const i = el('input');
       i.type = 'text'; i.value = o.value || ''; i.maxLength = o.max || 40; i.autocomplete = 'off'; i.placeholder = ' ';
-      if (o.digits) i.inputMode = 'numeric';
+      if (o.digits) i.inputMode = o.digits === 'decimal' ? 'decimal' : 'numeric';
       return field(i, o);
     },
     pick: o => { const s = el('select'); o.options.forEach(([v, t]) => { const n = el('option', '', t); n.value = v; n.selected = v === o.value; s.append(n); }); return field(s, o); },
@@ -659,13 +660,15 @@
   // A bill over a limit ends the form. A transfer over one can be corrected in it.
   const payBill = p => { const no = account.stop(p); return no ? refused(no) : pinForm(p); };
   const digits = v => String(v || '').replace(/\D/g, '');
+  // As the backend reads an amount: naira with at most two digits of kobo, and no number at all for "5k". Commas are fine here.
+  const sum = v => { const t = v.replace(/[₦,\s]/g, ''); return /^\d+(\.\d*)?$/.test(t) ? Math.floor(Math.round(t * 1000) / 10) / 100 : 0; };
   const sendForm = () => ({
     title: 'Send money', cta: 'Continue',
     parts: [['h', 'Send money'], ['text', { name: 'account', label: 'Account number', help: '10 digits', value: PEOPLE.ada.acct, digits: true, max: 10 }],
       ['text', { name: 'bank', label: 'Bank', help: 'Detected from the account or type to search', value: PEOPLE.ada.bank }],
-      ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: true, max: 9 }], ['text', { name: 'note', label: 'Note', help: 'Shows on your receipt', max: 60 }]],
+      ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: 'decimal', max: 12 }], ['text', { name: 'note', label: 'Note', help: 'Shows on your receipt', max: 60 }]],
     submit: v => {
-      const to = Object.values(PEOPLE).find(p => p.acct === digits(v.account)), n = Number(digits(v.amount));
+      const to = Object.values(PEOPLE).find(p => p.acct === digits(v.account)), n = sum(v.amount);
       if (!n) return '⚠️ Enter the amount as a number, e.g. 5000.';
       if (digits(v.account).length !== 10) return '⚠️ The account number should be exactly 10 digits.';
       if (n < 50) return '⚠️ Minimum transfer is NGN 50.';
@@ -679,11 +682,11 @@
     parts: [['h', 'Airtime or data?'], ['radio', { name: 'kind', label: 'Choose one', options: [['airtime', 'Airtime'], ['data', 'Data']], value: kind }],
       ['text', { name: 'phone', label: 'Phone number', help: 'Change it to buy for someone else', value: MY_PHONE, digits: true, max: 14 }],
       ['pick', { name: 'net', label: 'Network', options: Object.keys(NETS).map(k => [k, NETS[k].name]), value: netOf(MY_PHONE), help: 'Detected from the number' }],
-      ['text', { name: 'amount', label: 'Enter amount (₦)', help: `${available()} · Minimum ₦50`, digits: true, max: 6 }],
+      ['text', { name: 'amount', label: 'Enter amount (₦)', help: `${available()} · Minimum ₦50`, digits: 'decimal', max: 12 }],
       ['chips', { name: 'quick', label: 'Or pick one', options: [['500', '₦500'], ['1000', '₦1,000'], ['2000', '₦2,000'], ['5000', '₦5,000']] }],
       ['cap', 'For data, leave the amount blank - you\'ll choose a plan next.']],
     submit: v => {
-      const to = phoneIn(v.phone), n = Number(digits(v.amount));
+      const to = phoneIn(v.phone), n = sum(v.amount);
       if (!to) return '⚠️ Enter a valid phone number, e.g. 08031234567.';
       if (v.kind === 'data') return planForm(to, v.net);
       if (n < 50) return n ? '⚠️ Minimum airtime is NGN 50.' : '⚠️ Enter the airtime amount, e.g. 500.';
@@ -743,9 +746,9 @@
       if (m !== METER.number) return `This page only has the meter ${METER.number}.`;
       return {
         title: 'Electricity', cta: 'Continue',
-        parts: [['txt', `✓ Meter verified · ${METER.name}`], ['txt', METER.address], ['h', 'How much?'], ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: true, max: 6 }]],
+        parts: [['txt', `✓ Meter verified · ${METER.name}`], ['txt', METER.address], ['h', 'How much?'], ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: 'decimal', max: 12 }]],
         submit: a => {
-          const n = Number(digits(a.amount));
+          const n = sum(a.amount);
           return n < 1000 ? '⚠️ Enter a valid amount, at least ₦1,000.' : payBill(electricity(n, v.disco, m, v.type === 'prepaid'));
         }
       };
