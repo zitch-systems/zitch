@@ -16,7 +16,7 @@
 .top::before { content: ""; position: absolute; z-index: -1; inset: 0 0 -36px; background: linear-gradient(rgba(255, 255, 255, .86) 30%, rgba(255, 255, 255, 0)); transition: opacity .2s; pointer-events: none; }
 .top:is(.moved, .open) { background: #fff; }
 .top:is(.moved, .open)::before { opacity: 0; }
-.talk { position: relative; isolation: isolate; overflow: hidden; overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: clamp(28px, 4vw, 84px); padding-inline: var(--edge); height: var(--hero); background: var(--night); color: #fff; }
+.talk { --pw: clamp(224px, calc((var(--hero) - var(--top) - 100px) * .4688), 560px); position: relative; isolation: isolate; overflow: hidden; overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr) max(var(--pw), 20.25rem); column-gap: clamp(28px, 4vw, 84px); padding-inline: var(--edge); height: var(--hero); background: var(--night); color: #fff; }
 .talk-pic { position: absolute; z-index: -2; inset: 0; }
 .talk-pic img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 78%; background: linear-gradient(#e8f5f6, #e2f1f1 22%, #cfdccd 36%, #8f9079 48%, #7b8574 72%, #5a675d); /* its own sky and water, until it is here */ }
 /* The water darkens behind the words and leaves the boat alone. */
@@ -28,11 +28,11 @@
 .hero-act { display: flex; flex-wrap: wrap; align-items: center; gap: 18px clamp(20px, 2.4vw, 40px); margin-top: clamp(18px, 3vh, 34px); }
 .hero-act .stories { flex: 1 1 500px; min-width: 0; }
 .hero-bank { margin-top: clamp(12px, 2.4vh, 26px); font-size: .875rem; line-height: 1.5; color: #b9d3ce; }
-.field { align-self: center; display: grid; justify-items: center; gap: 12px; padding-top: calc(var(--top) + 6px); --pw: clamp(224px, calc((var(--hero) - var(--top) - 100px) * .4688), 560px); width: max(var(--pw), 20.25rem); }
+.field { align-self: center; display: grid; grid-template-rows: calc(var(--pw) * 2.1331) minmax(52px, auto); justify-items: center; gap: 12px; padding-top: calc(var(--top) + 6px); } /* room for the phone and the row under it, before they are there */
 .field > .phone { --pw: inherit; }
 .phone-chat .phone-in { box-shadow: 0 3em 5em -1.4em rgba(0, 16, 14, .62), 0 .8em 1.6em -.6em rgba(0, 16, 14, .4); }
 .ctl { display: flex; align-items: center; gap: 12px; max-width: 24rem; min-height: 52px; padding: 5px 20px; border-radius: 26px; background: rgba(3, 30, 26, .78); font-size: .875rem; line-height: 1.35; }
-@media (scripting: none) { .top { position: absolute; } .ctl { display: none; } }
+@media (scripting: none) { .top { position: absolute; } .field { grid-template-rows: auto; } .ctl { display: none; } }
 .ctl:has(> .ctl-btn:not([hidden])) { padding-left: 5px; }
 .ctl small { display: block; font-size: .8125rem; color: #cfe3df; }
 @media (min-width: 700px) { .ctl p { white-space: nowrap; } }
@@ -50,7 +50,7 @@
 .hole { position: absolute; z-index: 90; left: 50%; top: calc(7.8em / 16); width: calc(18.4em / 16); height: calc(18.4em / 16); margin-left: calc(-9.2em / 16); border-radius: 50%; background: radial-gradient(circle at 50% 50%, #0b1220 0 17%, #04070c 30%, #010203 46%, #0a0b0c 50%, #000 56%); pointer-events: none; }
 .status { position: absolute; z-index: 60; inset: 0 0 auto; height: calc(36em / 16); padding: calc(1em / 16) calc(21em / 16) 0 calc(25em / 16); display: flex; align-items: center; justify-content: space-between; font-family: "Zitch Chat", Roboto, sans-serif; font-weight: 500; color: #16191b; pointer-events: none; }
 .status span { font-size: calc(14.5em / 16); }
-.status-ic { position: relative; top: calc(-1.7em / 16); width: calc(69em / 16); height: calc(13em / 16); }
+.status-ic { position: relative; top: calc(-1.5em / 16); width: calc(69em / 16); height: calc(13em / 16); }
 
 /* ---------- WhatsApp on Android, to the sizes measured on a real phone. --dp is one of the phone's own pixels. ---------- */
 .wa { display: flex; flex-direction: column; padding-top: calc(36 * var(--dp)); background: #f5f1eb url(assets/landing-v5/paper.webp?v=2) 0 0 / calc(360 * var(--dp)) auto; font: 400 calc(16 * var(--dp))/calc(18.75 * var(--dp)) "Zitch Chat", Roboto, sans-serif; user-select: none; -webkit-user-select: none; }
@@ -116,7 +116,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 .q { position: relative; display: block; overflow: hidden; margin: calc(-5.8 * var(--dp)) calc(-8.5 * var(--dp)) calc(5.9 * var(--dp)); padding: calc(3 * var(--dp)) calc(12 * var(--dp)) calc(4.3 * var(--dp)); border-radius: calc(16 * var(--dp)); background: #d8f3d0; color: #576554; }
 .q::before { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(3.9 * var(--dp)); background: #5e47de; }
 .q em { display: block; font-style: normal; font-size: calc(14 * var(--dp)); line-height: calc(18 * var(--dp)); color: #1a1b4f; }
-.q span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.q > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 /* a form that has been sent */
 .bub-sent { min-width: calc(249 * var(--dp)); padding: calc(4 * var(--dp)) calc(4 * var(--dp)) 0; border-radius: calc(12 * var(--dp)); margin-right: calc(-.4 * var(--dp)); }
@@ -169,7 +169,9 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 .wa-field input { --s: 1; position: absolute; left: 0; top: 0; width: calc((100% - 93 * var(--dp)) / var(--s)); height: calc(48.2 * var(--dp) / var(--s)); border: 0; margin: 0; padding: 0 0 0 calc(48 * var(--dp) / var(--s)); background: none; outline: 0; font: 400 calc(18 * var(--dp))/1.33 "Zitch Chat", Roboto, sans-serif; color: #0a0a0a; caret-color: #1daa61; transform: scale(var(--s)); transform-origin: 0 0; user-select: text; -webkit-user-select: text; }
 .typing .wa-field input { width: calc((100% - 45 * var(--dp)) / var(--s)); }
 .wa-field input::placeholder { color: #666; opacity: 1; }
-.playing .wa-field::after { content: ""; position: absolute; left: calc(48 * var(--dp)); top: calc(13.6 * var(--dp)); transform: translateX(calc(var(--x, 0) * var(--dp))); width: calc(2 * var(--dp)); height: calc(20.8 * var(--dp)); border-radius: calc(1 * var(--dp)); background: #1daa61; animation: blink 1.06s infinite; }
+.wa-bar:not(.playing) .wa-field { --x: 0; }
+.wa-bar:not(.typing):not(:focus-within) .wa-field::after, .playing .wa-field::after { content: ""; position: absolute; left: calc(48 * var(--dp)); top: calc(13.6 * var(--dp)); transform: translateX(calc(var(--x, 0) * var(--dp))); width: calc(2 * var(--dp)); height: calc(20.8 * var(--dp)); border-radius: calc(1 * var(--dp)); background: #1daa61; }
+.playing .wa-field::after { animation: blink 1.06s infinite; }
 @keyframes blink { 0%, 55% { opacity: 1; } 60%, 95% { opacity: 0; } }
 .wa-send { position: relative; flex: none; width: calc(48 * var(--dp)); height: calc(48 * var(--dp)); margin: 0 0 calc(.9 * var(--dp)) calc(8.2 * var(--dp)); border-radius: 50%; background: #1daa61; color: #fff; box-shadow: 0 calc(3.4 * var(--dp)) calc(3.4 * var(--dp)) calc(-.8 * var(--dp)) rgba(0, 0, 0, .23); }
 .wa-send:disabled { cursor: default; }
@@ -251,8 +253,8 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 .sheet h3 { font-size: calc(23.4 * var(--dp)); line-height: calc(29 * var(--dp)); font-weight: 700; letter-spacing: inherit; }
 .sheet h3 .em { width: calc(24 * var(--dp)); height: calc(24 * var(--dp)); margin-right: calc(4 * var(--dp)); padding: 0; vertical-align: calc(-4 * var(--dp)); background-position: calc(var(--i, 0) * -24 * var(--dp)) 0; background-size: calc(624 * var(--dp)) calc(24 * var(--dp)); }
 .sheet .txt { font-size: calc(15.6 * var(--dp)); line-height: calc(23 * var(--dp)); white-space: pre-line; }
-.sheet .cap { font-size: calc(14 * var(--dp)); line-height: calc(20.6 * var(--dp)); color: #666; }
-.sheet .learn { align-self: center; display: flex; align-items: center; gap: calc(6 * var(--dp)); padding: calc(18 * var(--dp)) 0; font-weight: 500; font-size: calc(14 * var(--dp)); line-height: calc(20 * var(--dp)); color: #1b8755; text-decoration: none; }
+.sheet .cap { letter-spacing: 0; font-size: calc(14 * var(--dp)); line-height: calc(20.6 * var(--dp)); color: #666; }
+.sheet .learn { letter-spacing: 0; align-self: center; display: flex; align-items: center; gap: calc(6 * var(--dp)); padding: calc(18 * var(--dp)) 0; font-weight: 500; font-size: calc(14 * var(--dp)); line-height: calc(20 * var(--dp)); color: #1b8755; text-decoration: none; }
 .sheet .learn svg { width: calc(20 * var(--dp)); height: calc(20 * var(--dp)); }
 .sheet .err { color: #b3261e; }
 .f-in { position: relative; height: calc(56 * var(--dp)); }
@@ -282,7 +284,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 .pin i.on { opacity: 1; }
 .num-up .pin::before { content: ""; position: absolute; left: calc((16 + 8.4 * var(--n, 0)) * var(--dp)); top: calc(18 * var(--dp)); width: calc(2 * var(--dp)); height: calc(20 * var(--dp)); background: #1daa61; animation: blink 1.06s infinite; }
 .sheet-foot { position: relative; z-index: 2; flex: none; height: calc(121 * var(--dp)); padding: calc(12 * var(--dp)) calc(16 * var(--dp)) 0; border-top: max(1px, calc(.5 * var(--dp))) solid #e0e2e2; background: #fff; }
-.cta { position: relative; display: block; width: 100%; height: calc(40 * var(--dp)); border-radius: calc(20 * var(--dp)); background: #1daa61; color: #fff; font-weight: 500; font-size: calc(15 * var(--dp)); letter-spacing: inherit; }
+.cta { position: relative; display: block; width: 100%; height: calc(40 * var(--dp)); border-radius: calc(20 * var(--dp)); background: #1daa61; color: #fff; font-weight: 500; font-size: calc(15 * var(--dp)); letter-spacing: 0; }
 .cta:hover { background: #1a9c59; }
 .cta:is(:active, .down) { background: #17884f; }
 .cta:focus-visible { border-radius: calc(20 * var(--dp)); outline-offset: 2px; }
@@ -405,9 +407,8 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .end p { max-width: 20em; }
 }
 @media (max-width: 999px) {
-  .talk { --hero: clamp(832px, 100vh, 1100px); }
+  .talk { --hero: clamp(832px, 100vh, 1100px); --pw: clamp(240px, min(38vw, calc((var(--hero) - var(--top) - 250px) * .4688)), 380px); }
   .talk-pic img { object-position: 60% 78%; } /* the tower beside the phone */
-  .field { --pw: clamp(240px, min(38vw, calc((var(--hero) - var(--top) - 250px) * .4688)), 380px); }
   /* The picture hangs below the photo, clear of the face, with the words beside it. */
   .snap-shop .msg { right: -20px; bottom: -96px; }
   .snap-sofa .msg { left: 16px; top: -34px; }
@@ -432,7 +433,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .talk::before { inset: 0; background: linear-gradient(90deg, rgba(3, 30, 26, .88) 20%, rgba(3, 30, 26, .72) 46%, rgba(3, 30, 26, 0) 74%), linear-gradient(rgba(3, 30, 26, 0) 50%, rgba(3, 30, 26, .85) 88%); }
 }
 @media (max-width: 699px) {
-  .talk { --hero: clamp(600px, 100vh, 860px); display: block; height: auto; padding-inline: 0; }
+  .talk { --hero: clamp(600px, 100vh, 860px); --pw: min(86vw, 380px); display: block; height: auto; padding-inline: 0; }
   /* The photo ends in the page's own dark green, so the phone can follow it down. */
   .talk-pic { inset: 0 0 auto; height: calc(var(--hero) * .88); }
   .talk-pic img { object-position: 65% 100%; }
@@ -445,7 +446,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .hero-act { margin-top: 18px; }
   .hero-act .btn, .hero-act .stories { flex: 1 1 100%; }
   .hero-bank { display: none; }
-  .field { --pw: min(86vw, 380px); width: auto; gap: 18px; padding: 22px 16px 44px; }
+  .field { gap: 18px; padding: 22px 16px 44px; }
   .ctl { background: rgba(255, 255, 255, .09); }
   .snap { --dp: clamp(.6px, .16vw, .9px); display: block; padding-bottom: 60px; }
   .snap-words { padding: 68px var(--pad) 34px; }

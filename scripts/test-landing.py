@@ -86,7 +86,8 @@ FILES = {"/" + file.relative_to(SITE).as_posix(): file for file in SITE.rglob("*
 
 #: What Safari on iOS 15 does not know in our styles, so it skips it. The iPhone 6s and 7 stay on that version.
 NEWER = ((r"overflow:(?=\s*(clip\b|\w+\s+\w+))", "x-overflow:"), (r"@container|@starting-style", "@x-new"), (r"container-type:", "x-type:"),
-         (r"cqi\b", "xqi"), (r"\bscripting:", "x-scripting:"), (r"allow-discrete", "x-discrete"), (r"image/avif", "image/x-avif"))
+         (r"cqi\b", "xqi"), (r"\bscripting:", "x-scripting:"), (r"allow-discrete", "x-discrete"), (r"image/avif", "image/x-avif"),
+         (r'rel="expect"', 'rel="x-expect"'))
 
 
 class Pages(http.server.BaseHTTPRequestHandler):
@@ -375,12 +376,15 @@ def steady(browser):
                 jumps = page.evaluate("jumps")
                 assert sum(j[0] for j in jumps) < most, (path, width, f"{late} files late", jumps)
                 close(page, expected=("status of 404",) if path == "/not-a-page" else ())
-    for width, height in ((390, 844), (1440, 900)):  # and when the page itself arrives in parts
-        page = visit(browser, "/", width, height, extra_http_headers={"X-Halves": 'class="hero-bank"'})
-        page.wait_for_timeout(300)
-        jumps = page.evaluate("jumps")
-        assert sum(j[0] for j in jumps) < 0.01, (width, "a page in two parts", jumps)
-        close(page)
+    # And when the page itself arrives in parts. A browser that doesn't know rel="expect" shows the first part right away:
+    # the phone and the row under it have their places before they are there.
+    for width, height in ((390, 844), (820, 1180), (1440, 900)):
+        for part, more in (('class="hero-bank"', {}), ('id="chat"', {"X-Old": "1"}), ('class="ctl"', {"X-Old": "1"})):
+            page = visit(browser, "/", width, height, extra_http_headers={"X-Halves": part, **more})
+            page.wait_for_timeout(300)
+            jumps = page.evaluate("jumps")
+            assert sum(j[0] for j in jumps) < 0.002, (width, "a page in two parts", part, jumps)
+            close(page)
 
 
 @group
@@ -601,11 +605,11 @@ class Chat:
 
     def inked(self, height, *rows):
         """The last receipt has this height, and a value drawn on each of these rows."""
-        drawn = self.page.evaluate("""rows => { const c = [...document.querySelectorAll('.wa-thread canvas')].pop(), g = c.getContext('2d');
-          const dark = y => { const d = g.getImageData(700, y - 26, 302, 42).data; let n = 0;
-            for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 330) n++; return n; };
-          return [c.height, ...rows.map(dark)]; }""", rows)
-        assert drawn[0] == height and min(drawn[1:]) > 150, f"receipt height and ink on rows {rows}: {drawn}"
+        drawn = self.page.evaluate("""rows => { const c = [...document.querySelectorAll('.wa-thread canvas')].pop(), g = c.getContext('2d'), k = c.width / 1107;
+          const dark = y => { const d = g.getImageData(700 * k, (y - 26) * k, 302 * k, 42 * k).data; let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 330) n++; return n / k / k; };
+          return [c.height / k, ...rows.map(dark)]; }""", rows)
+        assert abs(drawn[0] - height) < 3 and min(drawn[1:]) > 150, f"receipt height and ink on rows {rows}: {drawn}"
 
 
 @group
@@ -639,7 +643,7 @@ def chat(browser):
     c.say("limits", "Your verification", "Later")
     c.button("Later")
     until("an answer that quotes the message", lambda: page.locator(".msg.out .q").count() == 1)
-    c.hears("No problem. Reply \"menu\" whenever you're ready.")
+    c.hears("No problem. Reply 8 whenever you want to continue upgrading.")
     answer = c.thread.locator(".msg.out").last.inner_text()
     assert "Your verification" in answer and "Later" in answer and "Tier 1" in answer, answer
 
@@ -652,8 +656,8 @@ def chat(browser):
     money -= Decimal("5010.75")
     c.balance(money)
     drawn = page.evaluate("""() => { const c = [...document.querySelectorAll('.wa-thread canvas')].pop();
-      const d = c.getContext('2d').getImageData(150, 220, 800, 100).data; let dark = 0;
-      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 90) dark++; return dark; }""")
+      const k = c.width / 1107, d = c.getContext('2d').getImageData(150 * k, 220 * k, 800 * k, 100 * k).data; let dark = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 90) dark++; return dark / k / k; }""")
     assert drawn > 3000, f"the amount is missing from the receipt ({drawn})"
     # As on a phone: the button is used up, WhatsApp says the form was sent, and then the receipt and the balance arrive.
     end = page.locator(".wa-thread .msg").evaluate_all("m => m.slice(-4).map(x => x.innerText.replace(/\\s+/g, ' '))")
@@ -862,8 +866,19 @@ def talk(browser):
     c.say("example", "Sorry, I didn't get that.")
     c.say("I want to go to lagos", "Sorry, I didn't get that.")
     c.say("send 2k to Zainab", "This page knows four people: Ada, Chinedu, Kemi and Tunde. Try “3k to Kemi”.")
-    c.say("3k to Kemi", "Confirm payment", "KEMI BALOGUN")
+    for text in ("3k to Kemi", "2186540397 zenith 3000"):
+        c.say(text, "Confirm payment", "KEMI BALOGUN", "₦3,000.00")
+        c.say("cancel", "Okay, cancelled.")
+    c.say("send 5k to Ada and 2k to Kemi", "One person at a time on this page.")
+    c.say("1k airtme", "₦1,000.00 MTN airtime")
     c.say("cancel", "Okay, cancelled.")
+    c.say("upgrade", "Your verification", "Upgrade to Tier 2")
+    c.say("change my pin", "Reset your PIN", "Confirm it's you, then choose your new PIN - all on the secure screen.")
+    c.button("Reset PIN")
+    c.hears("In a real chat, this opens a secure screen for your new PIN.")
+    c.say("مرحبا 5000", "Sorry, I didn't get that.")
+    way = c.thread.locator(".msg.out .tx").last.evaluate("e => getComputedStyle(e).direction")
+    assert way == "rtl", f"an Arabic message runs {way}"
 
     # An answer in pieces.
     c.say("send money", "Send money", "secure form")
@@ -949,8 +964,13 @@ def talk(browser):
     close(page)
 
     # Words typed before the chat's script has arrived stay in the box.
-    page = visit(browser, "/", 1280, 900, wait="commit", reduced_motion="reduce", extra_http_headers={"X-Late": "chat.js"})
+    page, held = visit(browser, "/", 1280, 900, reduced_motion="reduce"), []
+    page.route("**/chat.js*", lambda route: held.append(route))
+    page.reload(wait_until="commit")
     page.fill(".wa-bar input", "balance")
+    until("the chat's script is asked for", lambda: held)
+    assert not page.locator(".wa-thread.live").count(), "the script was not held back"
+    held[0].continue_()
     until("the chat works", lambda: page.locator(".wa-thread.live").count() == 1)
     assert page.locator(".wa-bar input").input_value() == "balance", "what was typed early is gone"
     page.press(".wa-bar input", "Enter")
@@ -1001,7 +1021,7 @@ def plans(browser):
         assert c.sheet.locator("[name=kind][value=data]").is_checked()
         c.sheet.locator("[name=net]").select_option(net)
         if net != "1":
-            c.go(f"looks like a MTN number, but {label} is selected.", f"tap Continue again to keep {label}.")
+            c.go(f"looks like an MTN number, but {label} is selected.", f"tap Continue again to keep {label}.")
         c.go(f"{label} data plans")
         assert listed() == [p.shown for p in short_list(sold[net], 20)], (label, listed())
         page.keyboard.press("Escape")
@@ -1236,6 +1256,14 @@ def look(browser):
             else:
                 assert got == due, f"{part}: {name} is {got}, WhatsApp's is {due}"
 
+    # The box for a message has its green cursor, also while nobody types in it. With the real cursor in the box there is one, not two.
+    cursor = lambda: page.locator(".wa-field").evaluate("e => getComputedStyle(e, '::after').content !== 'none'")  # noqa: E731
+    assert cursor(), "the message box at rest has no cursor"
+    page.focus(".wa-bar input")
+    assert not cursor(), "two cursors in one box"
+    # The small print of a receipt breaks up when the picture is shrunk by more than half.
+    drawn, shown = page.locator(".wa-thread canvas").last.evaluate("c => [c.width, c.getBoundingClientRect().width * devicePixelRatio]")
+    assert 1.9 < drawn / shown < 2.2 or drawn == 1107 < 2.2 * shown, f"the receipt is drawn {drawn} px wide and shown {shown:.0f} px wide"
     c.say("send 1k to Ada", "Use PIN")
     measures([(".screen", "height", 800), (".wa-head", "top", 36), (".wa-head", "height", 56), (".wa-head img", "width", 36),
               (".wa-field", "height", 48.2), (".wa-send", "width", 48), (".bub-card", "width", 261.5), (".bub-btn", "height", 48.85),
@@ -1268,7 +1296,8 @@ def look(browser):
     c.form("Confirm payment")
     page.mouse.move(5, 5)  # a button under the mouse has another colour
     measures([(".sheet", "top", 80), (".sheet .cta", "height", 40), (".sheet .pin", "height", 56), (".sheet-foot", "height", 121)])
-    styles([(".sheet h3", "font-size", 23.4), (".sheet .txt", "font-size", 15.6), (".sheet .cta:not([aria-disabled=true])", "background-color", "rgb(29, 170, 97)")])
+    styles([(".sheet h3", "font-size", 23.4), (".sheet .txt", "font-size", 15.6), (".sheet .txt", "letter-spacing", 0.4),
+            (".sheet .cap", "letter-spacing", "normal"), (".sheet .cta", "letter-spacing", "normal"), (".sheet .cta:not([aria-disabled=true])", "background-color", "rgb(29, 170, 97)")])
     shot(page, "look-form")
     c.go("Request status")
     assert page.locator(".sheet .learn svg").count() == 1, "the link out of the form has its small picture"
@@ -1294,11 +1323,17 @@ def look(browser):
     c.button("Choose a plan")
     c.form("Choose a plan")
     c.go()
-    quote = page.locator(".q span").last
+    quote = page.locator(".q > span").last
     assert "\n" in quote.inner_text() and quote.locator("b").count() == 1, ("the quoted message lost its lines or its bold words", quote.inner_text())
     styles([(".q", "font-size", 16), (".q", "line-height", 18.75)])
     shot(page, "look-quote")
-    c.hears("Use PIN")  # a new message brings the chat to its end again
+    # A tapped answer quotes the message it stands under.
+    c.say("cancel", "Okay, cancelled.")
+    c.say("8", "Your verification", "Tier 3 · Address")
+    c.button("Later")
+    c.hears("No problem.")  # a new message brings the chat to its end again
+    line = quote.evaluate("q => [q.querySelector('.em'), q.querySelector('b')].map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; })")
+    assert abs(line[0] - line[1]) / dp < 4, ("in the quoted message, the picture and the words after it are not on one line", line)
     # The round button that WhatsApp shows when the chat is scrolled up.
     down = page.get_by_role("button", name="Go to the last message")
     assert not down.is_visible(), "the button to the last message shows at the last message"
@@ -1607,7 +1642,7 @@ class App:
 #: The app phone's three payments: the steps beside it, each press with the step it brings, and the words that must be right.
 GUIDES = {
     "send": {
-        "steps": ("Tap Transfer.", "Pick someone you’ve paid before, or type an account number.", "Enter the amount. A note is optional.",
+        "steps": ("Tap Transfer.", "Pick someone you’ve paid before, or type an account number.", "Check the amount, or change it. A note is optional.",
                   "Check the name, the fee and the total.", "Enter your PIN. Here, any six digits will do.", "Your receipt is ready to save or share."),
         "press": (("Transfer", 1), ("ADA OBI", 2), ("Continue", 3), ("Pay ₦5,010.75", 4)),
         "sheet": ("Confirm transfer", "To ADA OBI", "Account 0142867395", "Bank GTBank", "Amount ₦5,000", "Bank fee ₦10.75", "Total ₦5,010.75"),
@@ -1627,9 +1662,9 @@ GUIDES = {
         "rows": (("Airtime - MTN", "-₦2,000"),), "cost": Decimal(2000),
     },
     "light": {
-        "steps": ("Tap Electricity.", "Choose your disco and enter the meter number.", "The name on the meter comes back. Check it’s the right one.",
+        "steps": ("Tap Electricity.", "Your last disco and meter number are filled in.", "The name on the meter comes back. Check it’s the right one.",
                   "Check the meter, the fee and the total.", "Enter your PIN. Here, any six digits will do.", "Your token is on the receipt."),
-        "press": (("Electricity", 1), ("Ikeja (IKEDC)", 2), ("₦10,000", 2), ("Continue", 3), ("Pay ₦10,100", 4)),
+        "press": (("Electricity", 1), ("₦10,000", 2), ("Continue", 3), ("Pay ₦10,100", 4)),
         "sheet": ("Confirm payment", "Customer WILLIAM ADEYEMI", "Disco Ikeja (IKEDC)", "Meter 45082716394", "Type Prepaid", "Amount ₦10,000",
                   "Bank fee ₦100", "Total ₦10,100"),
         "pin": "Confirm payment of ₦10,100",
@@ -1723,7 +1758,7 @@ def app(browser):
     # ₦17,100 has gone today, ₦12,100 of it on bills, from both phones together.
     a.stand()
     page.locator("#tab-light").click()
-    for name in ("Electricity", "Ikeja (IKEDC)", "₦10,000", "Continue", "Pay ₦10,100"):
+    for name in ("Electricity", "₦10,000", "Continue", "Pay ₦10,100"):
         a.tap(a.lit(name))
     a.on("note", "Error", "This would pass your daily bill payment limit of ₦20,000 (₦7,900 left today).")
     a.tap(a.lit("OK"))
@@ -1780,6 +1815,11 @@ def tryout(browser):
     a.on("history", "Transactions", "In: ₦35,000", "Airtime - GLO", "Transfer to ADA OBI", "Yesterday · 1:45pm")
     shown = a.top.locator(".za-txn").count()
     assert shown == 5, f"History shows {shown} payments, not all five"
+    a.tap(a.top.locator(".za-txn", has_text="Transfer to ADA OBI").first)
+    a.on("receipt", "Recipient ADA OBI", "Sender WILLIAM ADEYEMI", "Fee ₦", "Total debited ₦", "Reference")
+    assert a.top.locator(".za-foot .za-at").inner_text().strip() == "Wallet", "a receipt opened from the list has the app's bar under it"
+    a.tap("Go back")
+    a.on("history")
     a.tap("Go back")
     a.on("home")
     a.tap("Recent activity: See all")
@@ -1806,11 +1846,15 @@ def tryout(browser):
     a.on("send", "Couldn't detect the bank — tap “Bank” to pick it.")
     a.fill("Bank", "zzz")
     a.on("send", "No bank matches “zzz”.")
+    for typed, bank in (("gt bank", "GTBank"), ("palm pay", "PalmPay"), ("guaranty", "GTBank"), ("ECO", "Ecobank"), ("bank", "Access Bank")):  # as people write them
+        a.fill("Bank", typed)
+        until(f"{bank} comes first for {typed!r}", lambda: a.top.locator(".za-sug button").first.inner_text().strip() == bank)  # noqa: B023
     a.fill("Bank", "zen")
     a.tap("Zenith Bank")
     a.on("send", "Couldn't verify this account at that bank.")
     a.tap("Select bank")
     a.on("banks", "Select bank", "Access Bank", "Wema Bank")
+    until("every bank has its own logo", lambda: a.top.locator(".za-pick button img").evaluate_all("i => i.length === 16 && i.every(x => x.complete && x.naturalWidth > 0)"))
     page.keyboard.press("Escape")
     a.on("send")
     a.fill("Account number", "2186540397")
@@ -1840,6 +1884,14 @@ def tryout(browser):
     a.tap("Continue")
     a.on("confirm", "To KEMI BALOGUN", "Bank Zenith Bank", "Amount ₦1,500", "Total ₦1,510.75")
     page.keyboard.press("Escape")
+    a.tap("To Zitch")
+    a.on("send", "Recent transfers", "KEMI BALOGUN")  # the people paid before stay in sight, and they are paid at their bank
+    a.tap(a.top.locator("button", has_text="CHINEDU EZE"))
+    a.on("send", "CHINEDU EZE", "1047382956 · Access Bank")
+    a.tap("Continue")
+    a.on("confirm", "To CHINEDU EZE", "Bank Access Bank", "Bank fee")
+    page.keyboard.press("Escape")
+    a.tap("Change")
     a.tap("To Zitch")
     for tag, says in (("@a", "Enter the recipient phone number."), ("@nobody", "No Zitch user with that detail.")):
         a.fill("Zitch tag or phone", tag)
@@ -1881,7 +1933,10 @@ def tryout(browser):
 
     # ---- Electricity: a meter nobody knows, and postpaid, which has no token
     a.tap("Electricity")
+    a.on("light", "WILLIAM ADEYEMI", "12 Unity Road, Ikeja")
     a.tap("Eko (EKEDC)")
+    until("the meter leaves with its own disco", lambda: "ADEYEMI" not in a.text() and page.get_by_label("Meter number").input_value() == "")
+    a.tap("Ikeja (IKEDC)")
     a.on("light", "WILLIAM ADEYEMI", "12 Unity Road, Ikeja")
     assert a.fill("Meter number", "1234567x") == "1234567" and "ADEYEMI" not in a.text()
     a.fill("Meter number", "12345678901234")
@@ -1899,7 +1954,7 @@ def tryout(browser):
     a.tap("Continue")
     a.tap("Pay ₦1,100")
     a.pin()
-    a.on("receipt", "Payment successful", "Eko (EKEDC) postpaid", "Type Postpaid")
+    a.on("receipt", "Payment successful", "Ikeja (IKEDC) postpaid", "Type Postpaid")
     assert "TOKEN" not in a.text()
     for button in ("Save", "Share"):
         a.tap(button)
@@ -1908,7 +1963,7 @@ def tryout(browser):
     a.on("note", "Copied", "Reference copied")
     a.on("receipt")
     a.tap("Back to home")
-    assert a.recent()[0].startswith("Electricity - Eko")
+    assert a.recent()[0].startswith("Electricity - Ikeja")
     # An old payment opens its receipt too.
     a.tap(a.top.locator(".za-txn").nth(1))
     a.on("receipt", "₦700", "Reference")
@@ -1926,7 +1981,7 @@ def tryout(browser):
         page.mouse.click(*[a.za.bounding_box()[k] + d for k, d in (("x", 60), ("y", 50))])
 
     ways = {"close": lambda: a.tap("Close"), "the dark area": dark, "Escape": lambda: page.keyboard.press("Escape")}
-    for tab, there in (("send", ("Transfer", "ADA OBI")), ("airtime", ("Airtime", "₦2,000")), ("light", ("Electricity", "Ikeja (IKEDC)", "₦10,000"))):
+    for tab, there in (("send", ("Transfer", "ADA OBI")), ("airtime", ("Airtime", "₦2,000")), ("light", ("Electricity", "₦10,000"))):
         page.locator(f"#tab-{tab}").click()
         a.stand()
         for name in there:
@@ -2239,6 +2294,8 @@ def quiet(browser):
         for useless in (".ctl", ".tabs", ".menu-btn", ".ticket"):
             assert page.locator(useless).first.is_hidden(), (width, useless)
         assert page.locator(".rates").is_visible(), width
+        used = page.locator(".bub-btn").first.evaluate("e => getComputedStyle(e).color")
+        assert used == "rgb(158, 158, 158)", (width, "its answer stands below it, so the button is used up", used)
         assert page.locator("[role=tabpanel]:visible").count() == 3, width
         page.mouse.move(width / 2, 400)
         page.mouse.wheel(0, 900)

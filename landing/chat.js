@@ -241,7 +241,9 @@
   function outgoing(text, answers) {
     const tick = icon('i-tick', 'tk');
     const quote = answers ? el('span', 'q', el('em', '', 'Zitch Banking'), el('span', '', rich(answers, true))) : null;
-    return mark(el('div', 'bub', el('div', 'body', quote, el('span', 'tx', typeof text === 'string' ? words(text, true) : text), clock(tick))), tick);
+    const said = el('span', 'tx', typeof text === 'string' ? words(text, true) : text);
+    said.dir = 'auto'; // Arabic and Hebrew run from the right
+    return mark(el('div', 'bub', el('div', 'body', quote, said, clock(tick))), tick);
   }
   // What WhatsApp leaves in the chat when a form has been sent. It opens the last page of the form again.
   function response(label, page) {
@@ -332,12 +334,15 @@
       x += c.measureText(p).width;
     });
   }
-  function draw(canvas, kind, values) {
-    const [h, ...spots] = RECEIPT[kind];
-    canvas.width = 1107;
-    canvas.height = h;
+  // Drawn at twice the size it is shown at (wide, in dp): a picture shrunk by more than half loses its small print.
+  function draw(canvas, kind, values, wide) {
+    const [h, ...spots] = RECEIPT[kind], k = Math.min(1, 2 * wide * screen.clientWidth / 360 * devicePixelRatio / 1107);
+    canvas.width = Math.round(1107 * k);
+    canvas.height = Math.round(h * k);
     return Promise.all([blank(kind), document.fonts.load('700 30px "Zitch Receipt"'), document.fonts.load('800 80px "Zitch Receipt"')]).then(([img]) => {
       const c = canvas.getContext('2d');
+      c.scale(k, k);
+      c.imageSmoothingQuality = 'high';
       c.drawImage(img, 0, 0, 1107, h);
       spots.forEach((s, i) => write(c, values[i], s));
       canvas.dataset.ready = '1';
@@ -345,12 +350,12 @@
   }
   function picture(p) {
     const canvas = el('canvas');
-    draw(canvas, p.kind, p.receipt);
+    draw(canvas, p.kind, p.receipt, 276);
     const b = button('pic', `${p.title} for ${money(p.amount)}, successful. Open the picture`, canvas, icon('i-hd'));
     b.addEventListener('click', () => {
       yieldToVisitor();
       const big = el('canvas');
-      draw(big, p.kind, p.receipt);
+      draw(big, p.kind, p.receipt, 360);
       view(big, b);
     });
     return b;
@@ -374,7 +379,7 @@
   /* ---- payments ---- */
   const sentOn = '. Receipt sent to your chat.';
   function transfer(to, amount, note) {
-    const free = /wema|alat/i.test(to.bank), fee = free ? 0 : Z.fee(amount).total, total = round2(amount + fee);
+    const fee = Z.fee(amount).total, total = round2(amount + fee);
     return {
       kind: 'transfer', title: 'Transfer receipt', amount, total,
       text: `Send ${money(amount)} to\n${to.name}\n${to.bank} ${to.acct}${fee ? `\nBank fee ${money(fee)}` : ''}`,
@@ -701,7 +706,7 @@
       // Asked once: a number can have moved to another network and kept its first digits.
       if (own !== v.net && s.kept !== pair && NETS[own].at.includes(to.slice(0, 4))) {
         s.kept = pair;
-        return `⚠️ ${to} looks like a ${NETS[own].name} number, but ${NETS[v.net].name} is selected. Change the network, or tap Continue again to keep ${NETS[v.net].name}.`;
+        return `⚠️ ${to} looks like a${/^[AM]/.test(NETS[own].name) ? 'n' : ''} ${NETS[own].name} number, but ${NETS[v.net].name} is selected. Change the network, or tap Continue again to keep ${NETS[v.net].name}.`;
       }
       if (v.kind === 'data') return planForm(to, v.net);
       if (n < 50) return `⚠️ ${n ? 'Minimum airtime is NGN 50.' : v.amount.trim() ? 'Enter the amount as a number, e.g. 500.' : 'Enter the airtime amount, e.g. 500.'}`;
@@ -828,7 +833,7 @@
       case '6': return reply(f, `🏦 *Add money to your wallet*\n\nTransfer to your dedicated Zitch account from any bank. Your wallet is credited automatically once the transfer arrives.\n\n🔢 *${account.number}*\n🏛️ ${account.bank}\n👤 ${ME}\n\nSend money to it whenever you're ready, then reply *1* to see your balance.`);
       case '7': return reply(f, `🧾 *My account details*\n\n${DETAILS}`);
       case '8': return reply(f, {
-        text: TIERS, buttons: [says('Upgrade to Tier 2', TIERS, () => tip('Verification isn’t on this page. Start a real chat to verify your account.')), says('Later', TIERS, g => reply(g, 'No problem. Reply "menu" whenever you\'re ready.', 600))]
+        text: TIERS, buttons: [says('Upgrade to Tier 2', TIERS, () => tip('Verification isn’t on this page. Start a real chat to verify your account.')), says('Later', TIERS, g => reply(g, 'No problem. Reply *8* whenever you want to continue upgrading.', 600))]
       });
       case '9': return reply(f, {
         doc: `Zitch-Statement-${iso(day(30))}_${iso(day(0))}.pdf`,
@@ -852,7 +857,7 @@
   // The bot's own order: the words that always work, then what is still open, then small talk, then requests.
   async function answer(f, raw) {
     await send(f, outgoing(raw));
-    const low = raw.toLowerCase().replace(/\s+/g, ' ').trim(), letters = /[a-z]/.test(low);
+    const low = raw.toLowerCase().replace(/\s+/g, ' ').trim(), letters = /\p{L}/u.test(low);
     const drop = () => { waiting = picking = asked = null; }, leave = text => reply(f, `Okay - leaving that${text}`, 500);
     if (/^(stop|unsubscribe|stop promotions)$/.test(low)) return reply(f, 'Done - you\'re unsubscribed from Zitch promotions. Reply "menu" to keep banking.', 600);
     if (/^(cancel|quit)$/.test(low)) { drop(); return reply(f, 'Okay, cancelled. Reply "menu" for options.', 600); }
@@ -889,7 +894,7 @@
         if (of === 'airtime') return reply(f, '📱 Got it. Tell me the amount and the phone number (or "me") - e.g. "500 for me" - or use the secure *Airtime & data* form above. Reply "cancel" to stop.');
         return reply(f, `💸 Got it. Now send ${[who ? '' : 'the 10-digit account number', n ? '' : 'the amount'].filter(Boolean).join(' and ')} - e.g. "5000 to 0123456789 GTBank" - or fill the secure *Send money* form above. Reply "cancel" to stop.`);
       }
-      const same = { send: /\b(send|transfer|pay)\b/, airtime: /airtime|recharge|\bdata\b/, bill: /bill|electric|light|nepa|meter|cable|tv|startimes/, people: /^$/ }[of].test(low);
+      const same = { send: /\b(send|transfer|pay)\b/, airtime: /air ?ti?me|recharge|\bdata\b/, bill: /bill|electric|light|nepa|meter|cable|tv|startimes/, people: /^$/ }[of].test(low);
       asked = null;
       if (!same) await leave(of === 'people' ? '. Starting the new one.' : ` ${{ send: 'transfer', airtime: 'purchase', bill: 'bill' }[of]}.`);
     }
@@ -904,7 +909,7 @@
   function asks(f, low) {
     const show = (item, kind) => () => choose(f, item, kind);
     const n = amountIn(low), to = phoneIn(low), num = to || MY_PHONE, net = netOf(num), account = /\b\d{10}\b/.test(low);
-    const isAir = /airtime|recharge/.test(low), isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
+    const isAir = /air ?ti?me|recharge/.test(low), isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
 
     if (/^([1-9]|10|11)$/.test(low)) return show(low);
     if (/^bal$|balance|how much do i have/.test(low)) return show(1);
@@ -913,7 +918,11 @@
     if (/saved people|beneficiar|my people/.test(low)) return show(11);
     if (/^account( number)?$/.test(low)) return show(6);
     if (/^(my )?account (details|number)$|^my account$|\b(show|what'?s|what is|see|get) my account\b/.test(low)) return show(7);
-    if (/verif|\btier\b|\bkyc\b|\blimits?\b/.test(low)) return show(8);
+    if (/verif|\btier\b|\bkyc\b|\blimits?\b|\bupgrade\b/.test(low)) return show(8);
+    if (/^((set|change|reset|forgot|new)( my)? )?pin$/.test(low)) return () => reply(f, {
+      head: 'Reset your PIN', text: 'Confirm it\'s you, then choose your new PIN - all on the secure screen.',
+      buttons: [{ label: 'Reset PIN', tap: only('In a real chat, this opens a secure screen for your new PIN.') }]
+    });
     if (/\bscan\b|\bqr\b/.test(low)) return show(10);
     if (/\b(exams?|waec|neco|jamb)\b/.test(low)) return show(5);
     if (low === 'data') return show(3, 'data');
@@ -925,8 +934,9 @@
     if (isLight || isTv) return async () => { await choose(f, 4, isLight ? 'electricity' : 'cable'); tip('On this page, it carries on in the form. Tap Pay a bill.'); };
     if (/\bbills?\b/.test(low)) return show(4);
     if (/\b(send|transfer|pay)\b/.test(low) || (n && (account || /\bto [a-z]/.test(low)))) {
-      const who = Object.values(PEOPLE).find(p => p.name.toLowerCase().split(' ').some(w => low.split(/[^a-z\d]+/).includes(w)) || low.includes(p.acct));
+      const all = Object.values(PEOPLE).filter(p => p.name.toLowerCase().split(' ').some(w => low.split(/[^a-z\d]+/).includes(w)) || low.includes(p.acct)), who = all[0];
       if (!n) return show(2);
+      if (all.length > 1) return () => tip('One person at a time on this page.');
       return () => (!who ? tip(account ? KNOWN : 'This page knows four people: Ada, Chinedu, Kemi and Tunde. Try “3k to Kemi”.') : n < 50 ? reply(f, 'Minimum transfer is ₦50.') : offer(f, transfer(who, n)));
     }
     return null;

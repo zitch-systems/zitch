@@ -54,7 +54,13 @@
     const e = make('span.za-mid.za-logo', { 'aria-hidden': 'true' }, (/\((\w\w)/.exec(name) || /^(\w)\w* (\w)/.exec(name) || [0, name.slice(0, 2)]).slice(1).join('').toUpperCase());
     e.style.fontSize = type / 16 + 'em';
     e.style.setProperty('--s', size / type + 'em');
-    e.style.background = BANKS[name] || DISCOS[name];
+    e.style.background = DISCOS[name];
+    return e;
+  }
+  /* A bank's own logo on a white tile (size dp), as the app shows it. */
+  function bankLogo(name, size) {
+    const e = make('span.za-mid.za-own', make('img', { src: `assets/banks/${BANKS[name]}.png`, alt: '' }));
+    e.style.setProperty('--s', size / 16 + 'em');
     return e;
   }
   const button = (text, press, extra) => make('button.za-mid.za-btn', { onclick: press }, extra, text);
@@ -64,8 +70,8 @@
   const clock = p => p.at.replace(/^0/, '').replace(' ', '').toLowerCase();
   const when = p => (['Today', 'Yesterday'][p.back] || day(A.day(p.back))) + ' · ' + clock(p);
 
-  const BANKS = { 'Access Bank': '#f68b1f', GTBank: '#dd4f05', 'Zenith Bank': '#e31b23', UBA: '#da291c', 'First Bank': '#003b65', FCMB: '#5c2d91', 'Fidelity Bank': '#232e83', 'Wema Bank': '#990d81', OPay: '#1dcf9f', PalmPay: '#6c25d9', Kuda: '#40196d', 'Moniepoint MFB': '#0357ee', 'Sterling Bank': '#d6001c', 'Union Bank': '#009fdf', 'Stanbic IBTC': '#0033a1', Ecobank: '#0066b3' };
-  const DISCOS = { 'Ikeja (IKEDC)': '#e08a00', 'Eko (EKEDC)': '#1e5bb8', 'Abuja (AEDC)': '#0b7a3b', 'Kano (KEDCO)': '#7a1fa2', 'P/H (PHED)': '#c0392b', 'Jos (JED)': '#16667e', 'Kaduna (KAEDCO)': '#0b4da2', 'Enugu (EEDC)': '#1a8e5f', 'Ibadan (IBEDC)': '#6c2fb3' };
+  const BANKS = { 'Access Bank': 'access-bank', GTBank: 'guaranty-trust-bank', 'Zenith Bank': 'zenith-bank', UBA: 'united-bank-for-africa', 'First Bank': 'first-bank-of-nigeria', FCMB: 'first-city-monument-bank', 'Fidelity Bank': 'fidelity-bank', 'Wema Bank': 'wema-bank', OPay: 'paycom', PalmPay: 'palmpay', Kuda: 'kuda-bank', 'Moniepoint MFB': 'moniepoint-mfb-ng', 'Sterling Bank': 'sterling-bank', 'Union Bank': 'union-bank-of-nigeria', 'Stanbic IBTC': 'stanbic-ibtc-bank', Ecobank: 'ecobank-nigeria' };
+  const DISCOS = { 'Ikeja (IKEDC)': '#e08a00', 'Eko (EKEDC)': '#1e5bb8', 'Abuja (AEDC)': '#0b7a3b', 'Kano (KEDCO)': '#7a1fa2', 'P/H (PHED)': '#c0392b', 'Jos (JED)': '#16667e', Kaduna: '#0b4da2', 'Enugu (EEDC)': '#1a8e5f', 'Ibadan (IBEDC)': '#6c2fb3' };
   /* The icon and colour of a payment, from its name. */
   const LOOKS = [[/airtime/i, 'airtime', 'teal'], [/data/i, 'data', 'blue'], [/cable|tv/i, 'tv', 'violet'], [/elect/i, 'bills', 'gold'], [/transfer/i, 'send', 'teal'], [/fund/i, 'deposit', 'leaf'], [/./, 'wallet', 'leaf']];
 
@@ -163,8 +169,7 @@
 
   const title = text => make('h3.za-title', { tabIndex: -1 }, text);
   const page = (name, text, right, ...inside) => make('.za-page', { 'data-screen': name },
-    make('.za-row.za-head', make('button.za-mid.za-ib', { 'aria-label': 'Go back', onclick: back }, icon('left', 20)), title(text), right),
-    make('.za-fill.za-body', inside));
+    make('.za-fill.za-body', make('.za-row.za-head', make('button.za-mid.za-ib', { 'aria-label': 'Go back', onclick: back }, icon('left', 20)), title(text), right), inside));
   /* A sheet over the screen. A tap on the dark area closes it, as its button does. */
   const sheet = (name, text, ...inside) => make('.za-over', { 'data-screen': name, role: 'dialog', 'aria-modal': 'true', 'aria-label': text },
     make('.za-veil', { onclick: back }),
@@ -402,8 +407,8 @@
     }
     /* The banks that match what is typed in the Bank box, and the people paid before. */
     function suggest() {
-      const text = bankBox.raw.trim(), near = Object.keys(BANKS).filter(b => b.toLowerCase().includes(text.toLowerCase())).slice(0, 6);
-      ideas.replaceChildren(...near.length ? near.map(b => choice(logo(b, 32), b, '', () => { bankBox.put(''); check(b); focus(all); })) : [make('p.za-none', `No bank matches “${text}”.`)]);
+      const text = bankBox.raw.trim(), near = banksLike(text).slice(0, 6);
+      ideas.replaceChildren(...near.length ? near.map(b => choice(bankLogo(b, 32), b, '', () => { bankBox.put(''); check(b); focus(all); })) : [make('p.za-none', `No bank matches “${text}”.`)]);
     }
     function listed() {
       const few = saved ? [] : people.filter(p => (p.name + ' ' + p.acct).toLowerCase().includes(search.raw.trim().toLowerCase()));
@@ -414,12 +419,12 @@
     function draw() {
       const now = document.activeElement, typing = now === bankBox || (!!bankBox.raw && (now === all || ideas.contains(now))), name = to ? [make('b', '✓ ' + to.name)] : [];
       toBank.hidden = zitch || picked;
-      toZitch.hidden = !zitch;
+      toZitch.hidden = !zitch || picked;
       card.hidden = !picked;
-      book.hidden = zitch || picked;
+      book.hidden = picked;
       if (!typing) bankBox.put('');
       bankBox.placeholder = said === LOADING ? said : !typing ? 'Select bank' : bank ? bank + ' · type to change' : 'Type a bank name';
-      mark.replaceChildren(bank && !typing ? logo(bank, 26) : icon(typing ? 'search' : 'bank', 18));
+      mark.replaceChildren(bank && !typing ? bankLogo(bank, 26) : icon(typing ? 'search' : 'bank', 18));
       ideas.hidden = !typing || !bankBox.raw.trim();
       status.className = 'za-status' + (said && said !== LOADING ? ' za-row za-no' : '');
       status.replaceChildren(...said ? [make('span.za-fill', said), ...said === LOADING ? [] : [make('button.za-link', { onclick: () => { focus(za); check(bank); } }, 'Try again')]] : zitch ? [] : name);
@@ -429,12 +434,12 @@
       refresh();
     }
     function next() {
-      const fee = zitch ? 0 : Z.fee(n()).total, total = Z.round2(n() + fee), more = words.raw.trim(), at = zitch ? [tag.raw, 'Zitch'] : [to.acct, to.bank];
+      const own = zitch && !picked, fee = own ? 0 : Z.fee(n()).total, total = Z.round2(n() + fee), more = words.raw.trim(), at = own ? [tag.raw, 'Zitch'] : [to.acct, to.bank];
       if (total > A.balance) return note('Error', `You need ${naira(total)} for this transfer: ${naira(n())} plus the ${naira(fee)} bank fee. Your balance is ${naira(A.balance)}.`);
       confirm({ kind: 'transfer', amount: n(), total, lines: [[n(), 'Transfer to ' + to.name], ...fee ? [[fee, FEE]] : []],
-        title: 'Confirm transfer', rows: [['To', to.name], ['Account', at[0]], ['Bank', at[1]], ...zitch ? [] : [['Amount', naira(n())], ['Bank fee', naira(fee)]]],
+        title: 'Confirm transfer', rows: [['To', to.name], ['Account', at[0]], ['Bank', at[1]], ...own ? [] : [['Amount', naira(n())], ['Bank fee', naira(fee)]]],
         pin: `Confirm transfer of ${naira(n())}${fee ? ` + ${naira(fee)} bank fee` : ''}`, wait: 'Sending…', head: 'Money sent', text: `${naira(n())} sent to ${to.name}.`,
-        tell: [['Recipient', to.name, at[1] + ' · ' + at[0]], SENDER(), ...more ? [['Note', more]] : [], ...zitch ? [] : [['Bank fee', naira(fee)], ['Total debited', naira(total)]]] });
+        tell: [['Recipient', to.name, at[1] + ' · ' + at[0]], SENDER(), ...more ? [['Note', more]] : [], ...own ? [] : [['Bank fee', naira(fee)], ['Total debited', naira(total)]]] });
     }
     s.el = page('send', 'Send money', null, either('', ['To Bank', 'To Zitch'], i => { zitch = !!i; picked = false; acct.put(''); tag.put(''); check(''); }), toBank, toZitch, card,
       field(sum, make('b', '₦')), make('.za-note', addNote, line), notes, go, book);
@@ -447,12 +452,19 @@
     open(s);
   }
 
+  /* The app's own bank search. Capitals, spaces and dots don't count; a name that starts with it comes first, then a word or an official name that does. */
+  function banksLike(typed) {
+    const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), t = plain(typed), tight = t.replace(/ /g, '');
+    const rank = b => (plain(b).replace(/ /g, '').startsWith(tight) ? 0 : ` ${plain(b)}`.includes(' ' + t) || plain(BANKS[b]).startsWith(t) ? 1 : plain(b).includes(t) ? 2 : 3);
+    return Object.keys(BANKS).filter(b => rank(b) < 3).sort((a, b) => rank(a) - rank(b));
+  }
+
   /* Every bank, with a box to search them. */
   function banks(now, chosen) {
     const list = make('.za-pick'), search = box('Search banks', 'Search banks', v => v, draw);
     function draw() {
-      const few = Object.keys(BANKS).filter(b => b.toLowerCase().includes(search.raw.trim().toLowerCase()));
-      list.replaceChildren(...few.length ? few.map(b => make('button.za-row', { onclick: () => { back(); chosen(b); } }, logo(b, 36), make('b.za-fill', b), b === now && icon('check', 18))) : [make('p.za-none', `No bank matches “${search.raw}”.`)]);
+      const few = banksLike(search.raw);
+      list.replaceChildren(...few.length ? few.map(b => make('button.za-row', { onclick: () => { back(); chosen(b); } }, bankLogo(b, 36), make('b.za-fill', b), b === now && icon('check', 18))) : [make('p.za-none', `No bank matches “${search.raw}”.`)]);
     }
     draw();
     open({ el: sheet('banks', 'Select bank', finder(search), list), next: () => list.querySelector('button') });
@@ -467,7 +479,7 @@
   function recent(input, tag, before, menu, contacts) {
     const down = make('button.za-mid.za-mini', { 'aria-label': 'Recent numbers', 'aria-expanded': 'false', onclick: () => toggle(list.hidden) }, icon('down', 20));
     const line = make('span.za-row.za-box.za-rec' + (before ? '.za-pre' : ''), before, typed(input), down, contacts && make('button.za-mid.za-mini', { 'aria-label': 'Choose from contacts', onclick: () => say('Your contacts') }, icon('contacts', 20)));
-    const list = make('.za-menu', { hidden: true }, make('p', menu.title), choice(menu.mark, menu.name, menu.sub, () => { toggle(false); menu.pick(); focus(down); }, tick(20)), make('button.za-row.za-link', { onclick: () => { toggle(false); input.put(''); input.oninput(); focus(input); } }, icon('plus', 22), menu.other));
+    const list = make('.za-menu', { hidden: true }, make('p', menu.title), choice(menu.mark, menu.name, menu.sub, () => { toggle(false); menu.pick(); focus(down); }, tick(20)), make('hr'), make('button.za-row.za-link', { onclick: () => { toggle(false); input.put(''); input.oninput(); focus(input); } }, icon('plus', 20.6), menu.other));
     function toggle(on) {
       list.hidden = !on;
       line.classList.toggle('za-open', on);
@@ -510,7 +522,7 @@
     phone.raw = A.phone;
     phone.onblur();
     s.el = page('airtime', 'Airtime', null, label('Select network'), make('.za-nets', { role: 'radiogroup', 'aria-label': 'Network' }, nets),
-      recent(phone, tag, dot, { title: "Numbers you've topped up", mark: net(own, 30), name: spaced(A.phone), sub: 'My number', other: 'Use another number', pick: () => { phone.put(A.phone); id = own; draw(); } }, true), wrong,
+      recent(phone, tag, dot, { title: "Numbers you've topped up", mark: net(own, 34), name: spaced(A.phone), sub: A.nets[own].name + ' · My number', other: 'Use another number', pick: () => { phone.put(A.phone); id = own; draw(); } }, true), wrong,
       label('Amount', 26), make('.za-sums', sums), make('.za-soft', field(sum, make('b', '₦'))), line, go);
     for (const e of ['focus', 'blur']) phone.addEventListener(e, () => draw());
     s.draw = draw;
@@ -521,12 +533,13 @@
   }
 
   function electricity() {
-    let disco = '', post = false, who = null, busy = false, failed = false;
+    const first = Object.keys(DISCOS)[0];
+    let disco = first, post = false, who = null, busy = false, failed = false;
     const s = { step: () => (who ? 2 : 1) }, FEE = A.billFee;
     const meter = number('Meter number', 'Enter meter number', digits(13), look), tag = make('span.za-tag', 'Last used');
     const sum = Object.assign(number('Amount', 'Enter amount (min 1,000)', amount, draw, grouped), { withGo: true }), n = () => Number(sum.raw) || 0;
     const known = make('div', { 'aria-live': 'polite' }), fee = make('p.za-fee'), line = make('p'), go = button('Continue', next);
-    const tiles = Object.keys(DISCOS).map(d => make('button', { role: 'radio', onclick: () => { disco = d; look(); } }, logo(d, 42, 14), make('small', d), tick(16)));
+    const tiles = Object.keys(DISCOS).map(d => make('button', { role: 'radio', onclick: () => { disco = d; meter.put(d === first ? A.meter.number : ''); look(); } }, logo(d, 42, 14), make('small', d), tick(16)));
     const side = make('.za-side', { role: 'radiogroup', 'aria-label': 'Disco' }, tiles);
     const more = make('.za-fade', make('button.za-mid', { 'aria-label': 'Scroll to see more discos', onclick: () => side.scrollBy({ left: side.clientWidth * .66, behavior: calm() ? 'auto' : 'smooth' }) }, icon('right', 18, 2.4)));
     side.onscroll = () => { more.hidden = side.scrollLeft + side.clientWidth > side.scrollWidth - 8; };
@@ -540,7 +553,7 @@
       busy = !!disco && meter.raw.length > 7;
       if (busy) s.timer = setTimeout(() => {
         busy = false;
-        if (meter.raw === A.meter.number) who = A.meter;
+        if (disco === first && meter.raw === A.meter.number) who = A.meter;
         failed = !who;
         draw();
         if (failed) note('Error', 'Could not verify meter number.');
@@ -566,15 +579,14 @@
     }
     meter.raw = A.meter.number;
     meter.onblur();
-    const first = Object.keys(DISCOS)[0];
     s.el = page('light', 'Electricity', null, label('Select disco', 6), make('.za-discos', side, more), either('', ['Prepaid', 'Postpaid'], i => { post = !!i; look(); }),
-      recent(meter, tag, null, { title: 'Recent meter numbers', mark: logo(first), name: A.meter.number, sub: 'Ikeja Electric · ' + A.meter.name, other: 'Use another meter number', pick: () => { meter.put(A.meter.number); disco = first; look(); } }),
+      recent(meter, tag, null, { title: 'Recent meter numbers', mark: logo(first, 34, 12), name: A.meter.number, sub: 'Ikeja Electric · ' + A.meter.name, other: 'Use another meter number', pick: () => { meter.put(A.meter.number); disco = first; look(); } }),
       known, label('Amount', 19), make('.za-side.za-sumline', sums), make('.za-soft.za-bare', field(sum, make('b', '₦'))), fee, line, go);
     for (const e of ['focus', 'blur']) meter.addEventListener(e, () => draw());
     s.draw = draw;
     s.next = () => (!disco ? tiles[0] : busy ? null : !who ? meter.closest('.za-box') : !go.disabled && s.refused !== sum.raw ? go : n() ? sum.closest('.za-box') : sums[3]);
     pick('light');
-    draw();
+    look();
     open(s);
   }
 
@@ -643,15 +655,24 @@
     open(s);
   }
 
+  /* The bar under the app's own pages, with Wallet as the open one. */
+  function lowBar() {
+    const bar = home.querySelector('.za-foot').cloneNode(true);
+    bar.onclick = tap;
+    [...bar.querySelectorAll('button')].forEach((b, i) => b.classList.toggle('za-at', i === 1));
+    return bar;
+  }
+
   /* ---------- the receipt ---------- */
 
   /* An earlier payment, with what the list knows about it. */
   function old(p) {
-    const to = people.find(x => p.what.endsWith(x.name)), sent = naira(p.amount);
+    const to = people.find(x => p.what.endsWith(x.name)), sent = naira(p.amount), fee = to ? Z.fee(p.amount).total : 0;
     if (!refs.has(p)) refs.set(p, A.ref());
     return { old: true, amount: p.amount, date: A.day(p.back), at: p.at, ref: refs.get(p), head: !p.out ? 'Money received' : to ? 'Money sent' : 'Payment successful',
       text: to ? `${sent} sent to ${to.name}.` : `${sent} ${p.out ? 'paid' : 'received'} · ${p.what}`,
-      tell: [to ? ['Recipient', to.name, to.bank + ' · ' + to.acct] : ['Description', p.what], ...p.out ? [SENDER()] : []] };
+      tell: [...to ? [['Recipient', to.name, to.bank + ' · ' + to.acct]] : [], ...p.out ? [SENDER()] : [],
+        ...to ? [['Fee', naira(fee)], ['Total debited', naira(Z.round2(p.amount + fee))]] : [['Description', p.what]]] };
   }
   function receipt(r) {
     const date = day(r.date) + ' ' + r.date.getFullYear();
@@ -662,20 +683,21 @@
     const ghost = icon('coil', 16);
     ghost.setAttribute('class', 'za-ghost');
     const paper = make('.za-paper', make('.za-row.za-brand', ghost, icon('coil', 36), make('b.za-fill', 'zitch'), r.old ? make('p', r.head) : title(r.head)), ticket,
-      make('.za-row.za-chat', make('.za-fill', make('.za-row', make('span.za-mid', icon('#i-wa', 12)), make('span', 'ZITCH WHATSAPP BANKING')), make('b', 'Bank wherever you chat'), make('p', 'Send money, buy airtime and check your balance on WhatsApp.'), make('p', make('b', 'zitch.ng'), '  ·  +234 906 283 1750')),
+      make('.za-row.za-chat', make('.za-fill', make('.za-row', make('span.za-mid', icon('#i-wa', 12)), make('span', 'ZITCH WHATSAPP BANKING')), make('b', 'Bank wherever you chat'), make('p', 'Send money, buy airtime and check your balance on WhatsApp.'), make('p', make('b', 'zitch.ng'), '\u00a0 · \u00a0+234 906 283 1750')),
         make('.', make('img', { src: 'assets/landing-v3/start-chat-qr.svg', alt: 'Code that opens the Zitch chat', width: 60, height: 60 }), make('small', 'Scan to start'))),
       make('.za-help', make('p', 'Need help? support@zitch.ng'), make('p', 'Keep this receipt for your records.')));
     const act = (name, mark, press) => make('button.za-row', { onclick: press }, icon(mark, 17), make('b', name));
     const done = !r.old && button('Back to home', () => goHome(true));
     const under = [make('.za-row.za-do', act('Save', 'download', () => say('Save it in the app.')), act('Share', 'share', () => say('Share it in the app.')), act('Copy ref', 'copy', () => note('Copied', 'Reference copied', true))), done && make('.za-done', done)];
     const el = r.old ? page('receipt', 'Transaction receipt', null, paper, under) : make('.za-page.za-slip', { 'data-screen': 'receipt' }, make('.za-fill.za-body', paper), under);
+    if (r.old) el.append(lowBar());
     open({ el, step: r.old ? () => 0 : n => n - 1, next: () => done || el.querySelector('.za-ib') });
   }
 
   /* ---------- History and Add money ---------- */
 
   function history() {
-    const all = make('.'), bar = home.querySelector('.za-foot').cloneNode(true);
+    const all = make('.');
     const total = (all, out) => naira(Z.round2(all.filter(p => p.out === out).reduce((n, p) => n + p.amount, 0)));
     const month = m => {
       const rows = make('.', m.all.map(p => row(p))), head = make('button.za-row', { 'aria-expanded': 'true', onclick: () => { rows.hidden = !rows.hidden; head.setAttribute('aria-expanded', !rows.hidden); } }, make('b', m.name), icon('down', 16, 2.4));
@@ -692,10 +714,8 @@
       all.replaceChildren(...Object.values(months).map(month));
     };
     s.draw();
-    bar.onclick = tap;
-    [...bar.querySelectorAll('button')].forEach((b, i) => b.classList.toggle('za-at', i === 1));
     s.el = page('history', 'Transactions', make('button.za-link', { onclick: () => say('Statement') }, 'Download'), make('.za-row.za-filters', filter('All categories', 'Categories'), filter('All statuses', 'Statuses')), all);
-    s.el.append(bar);
+    s.el.append(lowBar());
     open(s);
   }
 
