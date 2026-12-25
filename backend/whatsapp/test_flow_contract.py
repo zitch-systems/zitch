@@ -274,7 +274,7 @@ class FlowFileContractTests(SimpleTestCase):
     #: published before RESULT). The chat also carries it (router.PARTNER_NOTICE).
     NOTICE_SCREENS = {"PRIVACY_NOTICE", "RESULT", "SUCCESS"}
     NOTICE = ("Zitch is in partnership with a CBN-licensed bank to provide secure banking services, with "
-              "deposits insured by the NDIC. All data is collected in line with NDPC rules.")
+              "deposits insured by the NDIC. All data is collected in line with NDPC guidelines.")
 
     def _notice(self, screen):
         children = screen["layout"]["children"]

@@ -169,7 +169,7 @@ class DesignReviewTests(TestCase):
     def test_the_privacy_page_carries_the_bank_notice_without_naming_the_bank(self):
         texts = [c.get("text") for c in _BY_ID["PRIVACY_NOTICE"]["layout"]["children"]]
         self.assertIn("Zitch is in partnership with a CBN-licensed bank to provide secure banking services, "
-                      "with deposits insured by the NDIC. All data is collected in line with NDPC rules.",
+                      "with deposits insured by the NDIC. All data is collected in line with NDPC guidelines.",
                       texts)
         self.assertNotIn("Wema", str(_BY_ID["PRIVACY_NOTICE"]))
 

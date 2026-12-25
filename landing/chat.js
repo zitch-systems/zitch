@@ -654,7 +654,7 @@
     return s;
   }
 
-  const result = (status, message) => ({ title: 'Request status', done: true, parts: [['h', status], ['txt', message], ['cap', 'Zitch is in partnership with a CBN-licensed bank to provide secure banking services, with deposits insured by the NDIC. All data is collected in line with NDPC rules.'], ['learn']], cta: 'Done' });
+  const result = (status, message) => ({ title: 'Request status', done: true, parts: [['h', status], ['txt', message], ['cap', 'Zitch is in partnership with a CBN-licensed bank to provide secure banking services, with deposits insured by the NDIC. All data is collected in line with NDPC guidelines.'], ['learn']], cta: 'Done' });
   function pinForm(p) {
     if (p.left !== undefined) return result('✅ Successful', p.result);
     return {

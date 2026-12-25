@@ -299,7 +299,7 @@ def menu_text(header: bool = True) -> str:
 #: Small print under the menu: who holds the money, and who regulates them.
 PARTNER_NOTICE = ("🛡️ _Zitch is in partnership with a CBN-licensed bank to provide secure banking "
                   "services, with deposits insured by the NDIC. All data is collected in line with "
-                  "NDPC rules._\nhttps://zitch.ng/partnership")
+                  "NDPC guidelines._\nhttps://zitch.ng/partnership")
 WELCOME = "👋 Welcome to *Zitch* - banking right here on WhatsApp."
 UNLINKED = (
     "👋 Welcome to *Zitch* - banking right here on WhatsApp.\n\n"
