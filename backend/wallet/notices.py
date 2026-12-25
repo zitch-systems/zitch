@@ -18,11 +18,18 @@ details. ..."). A notice goes out as that template when the customer has not
 written to us within the window (read from the inbound audit log), or when a
 send was refused or failed for being outside it. Inside the window it goes as
 the richer free-form message, with the same fallbacks transaction alerts use.
+
+The how-to video a new customer gets is the one notice with no template form: it
+waits for the window to open instead (``_welcome_video_owed``).
 """
 import hashlib
 import logging
+from datetime import timedelta
+from functools import lru_cache
+from pathlib import Path
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction as db_transaction
 from django.utils import timezone
 
@@ -34,6 +41,21 @@ NOTICE_SKIP_REASONS = frozenset({"no_longer_owed", "chat_already_announced",
                                  "account_unavailable"})
 
 ACCOUNT_READY_INTRO = "✅ *Your Zitch account number is ready*"
+#: The how-to video every new customer gets (``queue_welcome_video``). Replacing the
+#: file is enough: its content is part of the key its Meta upload is remembered by.
+WELCOME_VIDEO_PATH = (Path(__file__).resolve().parent.parent
+                      / "whatsapp" / "assets" / "zitch-how-to.mp4")
+WELCOME_VIDEO_CAPTION = ("🎬 *How to use Zitch on WhatsApp*\n\n"
+                         "Watch how to send money, buy airtime, pay bills, check your balance "
+                         "and see your history, all in this chat.")
+#: The video follows the message with the account number. When the chat never shows
+#: the number (sign-up finished in the app), it goes on its own after this long.
+WELCOME_VIDEO_NUMBER_WAIT = timedelta(minutes=30)
+#: How long it waits for the customer to finish sign-up or write to us again. A
+#: "welcome" that arrives later than this is noise.
+WELCOME_VIDEO_WAIT = timedelta(days=7)
+#: Meta deletes an uploaded file after 30 days, so its id is remembered for less.
+WELCOME_VIDEO_MEDIA_LIFE = timedelta(days=25)
 PIN_STEP_TEXT = ("🔐 One step left: set your 6-digit transaction PIN to make payments. "
                  "Reply *set pin* to set it now.")
 
@@ -117,6 +139,7 @@ def notice_unavailable(row) -> str:
         CustomerNotice.DISPUTE_RESOLVED: _dispute_owed,
         CustomerNotice.TIER3_REFUSED: _tier3_owed,
         CustomerNotice.FACE_RETRY: _face_retry_owed,
+        CustomerNotice.WELCOME_VIDEO: _welcome_video_owed,
     }.get(notice.kind, lambda _row, _notice: "")(row, notice)
     if owed:
         return owed
@@ -157,6 +180,34 @@ def _account_ready_owed(row, notice) -> str:
         # The chat showed the number after the bank sent it (the sign-up
         # welcome, or the customer asking to add money).
         return "chat_already_announced"
+    return ""
+
+
+def _welcome_video_owed(row, notice) -> str:
+    from whatsapp.models import WaMessageLog
+
+    from .alerts import _active_msisdn, whatsapp_window_open
+
+    waited = timezone.now() - notice.created
+    if waited > WELCOME_VIDEO_WAIT:
+        return "no_longer_owed"
+    number = _funding(notice.user).get("account_number")
+    if not number:
+        return "account_unavailable"
+    if not notice.user.transaction_pin:
+        # The bank often issues the number while the customer is still signing up.
+        return "signup_in_progress"
+    msisdn = _active_msisdn(notice.user_id)
+    if not msisdn:
+        return "no_active_link"
+    if not whatsapp_window_open(msisdn):
+        # The approved template cannot carry a video. The next message the
+        # customer sends opens the window, and the video follows it.
+        return "chat_window_closed"
+    if waited < WELCOME_VIDEO_NUMBER_WAIT and not WaMessageLog.objects.filter(
+            msisdn=msisdn, direction=WaMessageLog.OUT, processing_error="",
+            created__gte=notice.created, text__contains=number).exists():
+        return "account_number_first"
     return ""
 
 
@@ -219,6 +270,7 @@ def send_notice(row):
     """Send one notice delivery; return the provider outcome for the outbox."""
     from .alerts import (WINDOW_CLOSED, _active_msisdn, _window_closed, push_to_user,
                          send_alert_template, whatsapp_window_open)
+    from .models import CustomerNotice
 
     notice = row.notice
     if row.channel == "push":
@@ -228,6 +280,8 @@ def send_notice(row):
     msisdn = _active_msisdn(notice.user_id)
     if not msisdn:
         return {"success": False, "not_dispatched": True, "code": "no_active_link"}
+    if notice.kind == CustomerNotice.WELCOME_VIDEO:
+        return _send_welcome_video(row, msisdn)
     summary, reference = _template_text(notice)
     if row.error_code == WINDOW_CLOSED or not whatsapp_window_open(msisdn):
         # No message from the customer in the last day: free-form text would be
@@ -263,6 +317,32 @@ def _send_chat(notice, msisdn):
             notice.user, notice.context.get("kind", ""),
             page_fault=bool(notice.context.get("page_fault"))))
     return reply(msisdn, face_retry_text(notice.context.get("kind", "")))
+
+
+@lru_cache(maxsize=1)
+def _welcome_video_digest() -> str:
+    return hashlib.sha256(WELCOME_VIDEO_PATH.read_bytes()).hexdigest()[:16]
+
+
+def _send_welcome_video(row, msisdn):
+    """Send the how-to video, uploading it to Meta only when there is no upload to
+    reuse. A second try uploads it again: Meta may have dropped the first one."""
+    from whatsapp.providers import send_video_media, upload_media
+    from whatsapp.router import _log_out
+
+    sender = (getattr(settings, "WHATSAPP", {}) or {}).get("PHONE_NUMBER_ID", "")
+    key = f"whatsapp-media:{sender}:{_welcome_video_digest()}"
+    media_id = cache.get(key) if row.attempts <= 1 else None
+    if not media_id:
+        media_id = upload_media(WELCOME_VIDEO_PATH.read_bytes(), "video/mp4",
+                                WELCOME_VIDEO_PATH.name)
+        if not media_id:
+            log.warning("welcome_video_upload_failed notice=%s", row.notice_id)
+            return {"success": False, "retryable": True, "error_code": "media_upload_failed"}
+        cache.set(key, media_id, timeout=int(WELCOME_VIDEO_MEDIA_LIFE.total_seconds()))
+    result = send_video_media(msisdn, media_id, caption=WELCOME_VIDEO_CAPTION)
+    _log_out(msisdn, f"[video] {WELCOME_VIDEO_CAPTION}", result)
+    return result
 
 
 def _account_ready_text(user) -> str:
@@ -429,6 +509,25 @@ def queue_account_ready(user) -> list:
     if not number:
         return []
     return queue_notice(user, CustomerNotice.ACCOUNT_READY, number)
+
+
+def queue_welcome_video(user) -> list:
+    """Owe a new customer the how-to video: once ever, when their number is issued.
+
+    Only on WhatsApp, and only to someone who has not used Zitch yet: a customer
+    whose old account is being replaced already knows how it works. Never raises:
+    the account is already attached.
+    """
+    from .alerts import _active_msisdn
+    from .models import CustomerNotice, Transaction
+
+    try:
+        if not _active_msisdn(user.pk) or Transaction.objects.filter(user=user).exists():
+            return []
+    except Exception:  # noqa: BLE001
+        log.warning("welcome_video_queue_failed user=%s", user.pk, exc_info=True)
+        return []
+    return queue_notice(user, CustomerNotice.WELCOME_VIDEO, "how-to")
 
 
 def queue_dispute_resolved(dispute) -> list:

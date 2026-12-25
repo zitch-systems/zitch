@@ -539,6 +539,17 @@ def send_image_media(msisdn: str, media_id: str, caption: str = "") -> dict:
     return _send_payload(msisdn, {"type": "image", "image": image}, "[image] receipt")
 
 
+def send_video_media(msisdn: str, media_id: str, caption: str = "") -> dict:
+    """Send a previously-uploaded MP4 by media id, so it plays INLINE in the chat.
+
+    WhatsApp takes H.264 video with AAC sound up to 16 MB, and Android does not
+    play the High profile or B-frames."""
+    video = {"id": media_id}
+    if caption:
+        video["caption"] = caption[:1024]
+    return _send_payload(msisdn, {"type": "video", "video": video}, "[video]")
+
+
 def send_document(msisdn: str, media_id: str, filename: str, caption: str = "") -> dict:
     """Send a previously-uploaded document (e.g. a receipt JPEG) as a downloadable
     file with `filename` and an optional caption."""

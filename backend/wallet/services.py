@@ -4078,6 +4078,8 @@ def provision_wema_account(user, *, account_number: str, account_name: str = "",
     # A customer given a new account number usually pays into it at once.
     from wallet.deposit_sync import expect_deposit
     expect_deposit(wallet=wallet, minutes=30)
+    from .notices import queue_welcome_video
+    queue_welcome_video(user)
     return wallet, "provisioned"
 
 
