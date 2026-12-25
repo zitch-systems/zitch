@@ -34,6 +34,9 @@ _FONT_DIR = os.path.join(_ASSETS, "fonts")
 # still at 4x and trimmed to its edges). Brand teal: see _white_coil for the
 # white version the receipts actually draw.
 _COIL_PATH = os.path.join(_ASSETS, "zitch-coil.png")
+# The full logo, for a teal ground: the coil in white, "Zitch", and "Banking on
+# WhatsApp" as a sent message (landing/assets/brand/zitch-whatsapp-*-2.svg).
+_LOGO_PATH = os.path.join(_ASSETS, "zitch-logo-teal.png")
 
 # Brand teal, matching the app's receipt (lib/receipt.ts) exactly. Also used by
 # the statement below.
@@ -128,6 +131,25 @@ def _load_coil(height_px: int):
         return None
     w = max(1, int(round(coil.width * (height_px / coil.height))))
     return coil.resize((w, height_px), Image.LANCZOS)
+
+
+@functools.lru_cache(maxsize=1)
+def _logo():
+    """The full logo for a teal ground, once per process (None if missing)."""
+    try:
+        with Image.open(_LOGO_PATH) as art:
+            return art.convert("RGBA")
+    except (OSError, ValueError):
+        return None
+
+
+def _load_logo(height_px: int):
+    """The logo at this height; None if the asset is missing (a missing logo
+    must never stop a receipt)."""
+    logo = _logo()
+    if logo is None:
+        return None
+    return logo.resize((round(logo.width * height_px / logo.height), height_px), Image.LANCZOS)
 
 
 def _faded(img: Image.Image, opacity: float) -> Image.Image:
@@ -864,7 +886,6 @@ def _draw_receipt(title: str, rows: list, ref: str, *, status: str = "Successful
     # --- the sheet ------------------------------------------------------------
     img = Image.new("RGBA", (W, H), tuple(_PAPER) + (255,))
     img.paste(_diagonal(W, band_h, _BRAND, _TEAL_800), (0, 0))
-    mark = _load_coil(_px(48))
     big = _load_coil(_px(300))
     if big is not None:
         # A large ghost of the coil on the band's right, cut off by its edges:
@@ -873,18 +894,15 @@ def _draw_receipt(title: str, rows: list, ref: str, *, status: str = "Successful
                            (W - big.width + _px(26), -_px(46)), clip=(0, 0, W, band_h))
     d = ImageDraw.Draw(img)
 
-    # Header: the white coil and the wordmark on the left, straight on the teal
-    # (no disc behind the coil), "WhatsApp Banking" under the wordmark, and the
-    # receipt's title on the right.
+    # Header: the logo on the left, straight on the teal, and the receipt's
+    # title on the right.
     row_mid = _px(64)
-    x = left
-    if mark is not None:
-        img.alpha_composite(mark, (int(x), int(row_mid - mark.height / 2)))
-        x += mark.width + _px(14)
-    word_base = row_mid + _cap_height(wordmark) / 2 + _px(1)
-    d.text((x, word_base), "zitch", font=wordmark, fill=(255, 255, 255), anchor="ls")
-    d.text((x + _px(2), word_base + _px(30)), "WhatsApp Banking", font=_font(_BOLD, 21),
-           fill=(255, 255, 255), anchor="ls")
+    logo = _load_logo(_px(80))
+    if logo is not None:
+        img.alpha_composite(logo, (int(left), int(row_mid - logo.height // 2)))
+    else:
+        d.text((left, row_mid + _cap_height(wordmark) / 2), "Zitch", font=wordmark,
+               fill=(255, 255, 255), anchor="ls")
     title = layout["title"]
     d.text((right - _text_width(title, header), row_mid + _cap_height(header) / 2),
            title, font=header, fill=_TEAL_50, anchor="ls")
@@ -1082,20 +1100,19 @@ def _statement_page(rows, *, total, page_no, page_count, fonts, dims, id_lines,
     d = ImageDraw.Draw(img)
 
     # --- header band ---------------------------------------------------------
-    mark = _load_coil(_px(62))
-    x = pad
-    if mark:
-        img.paste(mark, (x, (band_h - mark.height) // 2 - _px(8)), mark)
-        x += mark.width + _px(20)
+    logo = _load_logo(_px(96))
+    if logo:
+        img.paste(logo, (pad, (band_h - logo.height) // 2), logo)
+    else:
+        _draw_text(d, pad, band_h // 2 + _px(14), "Zitch", wordmark, (255, 255, 255))
 
     def right(edge, baseline, text, font, fill):
         _draw_text(d, edge - _text_width(text, font), baseline, text, font, fill)
 
     pale = (226, 246, 243)
-    _draw_text(d, x, band_h // 2 + _px(2), "zitch", wordmark, (255, 255, 255))
-    _draw_text(d, x + _px(2), band_h // 2 + _px(30),
-               "Account statement" if id_lines else "Transaction history", tiny, pale)
-    right(W - pad, band_h // 2 + _px(2), "zitch.ng", small, pale)
+    right(W - pad, band_h // 2 - _px(4), "Account statement" if id_lines else "Transaction history",
+          small, (255, 255, 255))
+    right(W - pad, band_h // 2 + _px(26), "zitch.ng", tiny, pale)
 
     # --- title / balance -------------------------------------------------
     y = band_h

@@ -1,19 +1,10 @@
 import React from 'react';
-import { View, Text, Image, StyleSheet } from 'react-native';
+import { View, Image, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { font } from '@/lib/theme';
-import { ZCoil } from '@/components/design/Loading';
 
-// The Zitch logo is the coil: the ribbon Z turning on its axis (the same sprite
-// as the loader), on whatever surface it sits on. `size` is the logo's footprint;
-// the coil's cell is drawn a little larger because its frames carry transparent
-// padding round the ribbon. Reduce-motion users get the still Z.
-// `badge` and `glow` are kept so existing callers compile; the coil has no disc
-// or halo behind it (review, Nov 2026).
-export const ZMark = ({ size = 40 }: { size?: number; badge?: boolean; glow?: boolean }) => (
-  <ZCoil height={Math.round(size * 1.3)} box={size} />
-);
+// The logo lives beside the turning coil it is built on.
+export { ZLockup } from '@/components/design/Loading';
 
 // The previous PNG mark, still used where the logo must be a flat tinted shape
 // (the receipt's watermark pattern).
@@ -44,12 +35,6 @@ export const ZMarkStill = ({ size = 40, badge = false, glow = false }: { size?: 
     />
   );
 };
-
-export const ZWordmark = ({ size = 20, color = '#000' }: { size?: number; color?: string }) => (
-  <Text style={{ fontFamily: font.bold, fontSize: size, letterSpacing: size * 0.16, color }}>
-    ZITCH
-  </Text>
-);
 
 // Avatar — gradient disc with a simple person silhouette (matches prototype).
 export const Avatar = ({ size = 44, ring, surface = '#fff', uri }: { size?: number; ring?: string; surface?: string; uri?: string }) => {

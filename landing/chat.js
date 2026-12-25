@@ -18,7 +18,7 @@
   if (!account || !phone) return;
 
   const { money, calm, round2 } = Z;
-  const ART = 'assets/landing-v3/';
+  const ART = 'assets/landing-v6/';
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const screen = $('.screen', phone), thread = $('.wa-thread', phone);

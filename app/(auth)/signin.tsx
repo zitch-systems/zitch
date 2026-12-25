@@ -9,7 +9,7 @@ import { publicPost } from '@/lib/api';
 import { EDGE_BLOCK_USER_MESSAGE, isEdgeBlockMessage } from '@/lib/netPatch';
 import { isBiometricAvailable, isBiometricEnabled, authenticate } from '@/lib/biometrics';
 import ZIcon from '@/components/design/ZIcon';
-import { ZMark } from '@/components/design/Brand';
+import { ZLockup } from '@/components/design/Brand';
 import { Loading } from '@/components/design/Loading';
 import { Screen, Field, Btn } from '@/components/design/ui';
 import { Hero } from '@/components/design/widgets';
@@ -147,7 +147,7 @@ const Signin = () => {
   return (
     <Screen>
       <View style={{ alignItems: 'center', marginTop: 18, marginBottom: 26 }}>
-        <ZMark size={56} />
+        <ZLockup height={76} />
         <Text style={{ fontSize: 26, fontFamily: font.extrabold, color: c.ink1, marginTop: 16, textAlign: 'center' }}>Welcome back</Text>
         <Text style={{ fontSize: 14, color: c.ink3, marginTop: 6, fontFamily: font.regular, textAlign: 'center' }}>
           Sign in to continue to Zitch

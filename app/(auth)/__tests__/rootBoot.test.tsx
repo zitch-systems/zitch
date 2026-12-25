@@ -28,7 +28,7 @@ jest.mock('@/lib/secureStore', () => ({ getSessionGeneration: () => mockGenerati
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: (...args: unknown[]) => mockRead(...args), removeItem: (...args: unknown[]) => mockRemove(...args) } }));
 jest.mock('@/components/design/ZIcon', () => () => null);
 jest.mock('@/components/design/WhatsAppGlyph', () => ({ WhatsAppGlyph: () => null }));
-jest.mock('@/components/design/Brand', () => ({ ZMark: () => null }));
+jest.mock('@/components/design/Brand', () => ({ ZLockup: () => null }));
 jest.mock('@/components/design/Naira', () => ({ NText: ({ children }: { children: ReactNode }) => children }));
 jest.mock('expo-linear-gradient', () => ({ LinearGradient: ({ children }: { children: ReactNode }) => children }));
 jest.mock('@/components/design/ui', () => {

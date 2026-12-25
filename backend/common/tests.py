@@ -17,6 +17,25 @@ class EmailBrandTests(TestCase):
         self.assertIn("support@zitch.ng", html)
         self.assertIn("123456", html)
 
+    def test_the_logos_are_files_the_website_serves(self):
+        """An email loads its logo from zitch.ng: a name with no file there is a
+        broken picture in every inbox."""
+        import pathlib
+
+        from common.emails import LOGO_URL, RECEIPT_LOGO_URL
+
+        site = pathlib.Path(__file__).resolve().parents[2] / "landing"
+        for url in (LOGO_URL, RECEIPT_LOGO_URL):
+            self.assertTrue(url.startswith("https://zitch.ng/assets/") and url.endswith(".png"))
+            if site.is_dir():
+                self.assertTrue((site / url.removeprefix("https://zitch.ng/")).is_file(), url)
+
+    def test_a_blocked_logo_still_names_zitch(self):
+        from common.emails import branded_message, receipt_shell
+
+        for html in (branded_message("t", "i"), receipt_shell("Credit alert", "")):
+            self.assertIn('alt="Zitch"', html)
+
     def test_socials_render_only_when_configured(self):
         from django.test import override_settings
 
@@ -31,7 +50,7 @@ class EmailBrandTests(TestCase):
     def test_the_alert_uses_the_same_shell(self):
         from decimal import Decimal
 
-        from common.emails import LOGO_URL
+        from common.emails import RECEIPT_LOGO_URL
         from wallet.alerts import _email_alert_html
         from wallet.services import credit, get_or_create_wallet
         from wallet.models import Transaction
@@ -43,7 +62,7 @@ class EmailBrandTests(TestCase):
         credit(u, Decimal("4300"), "Transfer from YUSUFF")
         txn = Transaction.objects.filter(user=u).first()
         html = _email_alert_html(txn)
-        self.assertIn(LOGO_URL, html)
+        self.assertIn(RECEIPT_LOGO_URL, html)
         self.assertIn("Zitch team", html)
         self.assertIn("Credit alert", html)
         self.assertIn("4,300", html)

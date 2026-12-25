@@ -711,7 +711,7 @@
       make('.za-tell', r.token && make('.za-token', make('p', 'TOKEN'), make('b', r.token)), [...r.tell, ['Reference', r.ref]].map(line)));
     const ghost = icon('coil', 16);
     ghost.setAttribute('class', 'za-ghost');
-    const paper = make('.za-paper', make('.za-row.za-brand', ghost, icon('coil', 36), make('b.za-fill', 'zitch'), r.old ? make('p', r.head) : title(r.head)), ticket,
+    const paper = make('.za-paper', make('.za-row.za-brand', ghost, make('img.za-logo', { src: 'assets/brand/zitch-whatsapp-teal.png', alt: 'Zitch: Banking on WhatsApp', width: 598, height: 220 }), make('.za-fill'), r.old ? make('p', r.head) : title(r.head)), ticket,
       make('.za-row.za-chat', make('.za-fill', make('.za-row', make('span.za-mid', icon('#i-wa', 12)), make('span', 'ZITCH WHATSAPP BANKING')), make('b', 'Bank wherever you chat'), make('p', 'Send money, buy airtime and check your balance on WhatsApp.'), make('p', make('b', 'zitch.ng'), '\u00a0 · \u00a0+234 906 283 1750')),
         make('.', make('img', { src: 'assets/landing-v3/start-chat-qr.svg', alt: 'Code that opens the Zitch chat', width: 60, height: 60 }), make('small', 'Scan to start'))),
       make('.za-help', make('p', 'Need help? support@zitch.ng'), make('p', 'Keep this receipt for your records.')));

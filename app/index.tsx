@@ -1,12 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, Animated, Easing, ScrollView } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, Pressable, ScrollView } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ZIcon from '@/components/design/ZIcon';
 import { WhatsAppGlyph } from '@/components/design/WhatsAppGlyph';
-import { ZMark } from '@/components/design/Brand';
+import { ZLockup } from '@/components/design/Brand';
 import { NText } from '@/components/design/Naira';
 import { Btn } from '@/components/design/ui';
 import { getSessionGeneration, getToken } from '@/lib/secureStore';
@@ -20,29 +20,6 @@ const SLIDES = [
 
 // Dark brand gradient for the splash (design AuthShell `dark`).
 const SPLASH_GRADIENT = ['#0C4D47', '#063A34', '#04221F'] as const;
-
-// Coin-flip loader: the badge mark flips in 3D, rotateY 0→360 looping ~1.9s.
-const CoinFlip = () => {
-  const spin = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(spin, {
-        toValue: 1,
-        duration: 1900,
-        easing: Easing.inOut(Easing.ease),
-        useNativeDriver: true,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [spin]);
-  const rotateY = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
-  return (
-    <Animated.View style={{ transform: [{ perspective: 600 }, { rotateY }] }}>
-      <ZMark size={104} badge glow />
-    </Animated.View>
-  );
-};
 
 const Index = () => {
   const { c } = useTheme();
@@ -73,14 +50,12 @@ const Index = () => {
     return () => { active = false; };
   }, []);
 
-  // Coin-flip brand loader on open (instead of a blank flash) while we decide.
+  // The logo, its ribbon turning, on open (instead of a blank flash) while we decide.
   if (!ready) {
     return (
       <LinearGradient colors={SPLASH_GRADIENT} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <CoinFlip />
-        <View style={{ height: 22 }} />
-        <Text style={{ fontSize: 30, fontFamily: font.extrabold, letterSpacing: 30 * 0.18, color: '#fff' }}>ZITCH</Text>
-        <Text style={{ fontSize: 14, color: 'rgba(255,255,255,.7)', marginTop: 8, fontFamily: font.regular }}>Pay. Send. Grow.</Text>
+        <ZLockup height={92} onDark />
+        <Text style={{ fontSize: 14, color: 'rgba(255,255,255,.7)', marginTop: 20, fontFamily: font.regular }}>Pay. Send. Grow.</Text>
         <Text style={{ position: 'absolute', bottom: 36, fontSize: 11.5, color: 'rgba(255,255,255,.45)', fontFamily: font.regular }}>Your account. Protected.</Text>
       </LinearGradient>
     );

@@ -7,7 +7,7 @@ import { usePinScreenProtection } from '@/lib/screenCapture';
 import { apiPost } from '@/lib/api';
 import { EP } from '@/lib/endpoints';
 import { notify } from '@/components/design/Notify';
-import { ZMark } from '@/components/design/Brand';
+import { ZLockup } from '@/components/design/Brand';
 import { Screen, Btn } from '@/components/design/ui';
 import { Keypad } from '@/components/design/Keypad';
 import { useTheme, font } from '@/lib/theme';
@@ -95,7 +95,7 @@ const SetPin = () => {
     <Screen>
       <View style={{ flex: 1, alignItems: 'center' }}>
         <View style={{ marginTop: 26 }}>
-          <ZMark size={44} />
+          <ZLockup height={52} />
         </View>
         <Text style={{ fontSize: 22, fontFamily: font.extrabold, color: c.ink1, marginTop: 20 }}>
           {confirm === null ? `Create a ${TRANSACTION_PIN_LENGTH}-digit PIN` : 'Confirm your PIN'}

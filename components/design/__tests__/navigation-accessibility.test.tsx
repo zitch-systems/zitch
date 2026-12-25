@@ -12,7 +12,7 @@ jest.mock('@/lib/screenCapture', () => ({ usePinScreenProtection: jest.fn() }));
 jest.mock('@/lib/device', () => ({ useRailWidth: () => 200 }));
 jest.mock('@/components/design/ZIcon', () => () => null);
 jest.mock('@/components/design/WhatsAppGlyph', () => ({ WhatsAppGlyph: () => null }));
-jest.mock('@/components/design/Brand', () => ({ ZMark: () => null, ZWordmark: () => null, Avatar: () => null }));
+jest.mock('@/components/design/Brand', () => ({ ZLockup: () => null, Avatar: () => null }));
 jest.mock('@/components/design/Loading', () => ({ Loading: () => null, LoadingMark: () => null }));
 jest.mock('@react-native-async-storage/async-storage', () => ({ getItem: jest.fn(async () => null), setItem: jest.fn(async () => {}) }));
 

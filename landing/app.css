@@ -281,8 +281,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 .za-paper { margin-top: .25em; padding-bottom: 1em; border-radius: 1.5em; background: var(--pale); }
 .za-brand { position: relative; align-items: flex-start; gap: .5em; height: 8.75em; padding: 1.12em; border-radius: 1.5em 1.5em 0 0; overflow: hidden; background: linear-gradient(113.6deg, #0fa295, #0c5249); color: #fff; }
 .za-brand .za-ghost { inset: -4.75em -2.69em auto auto; width: 11.69em; height: 17.81em; opacity: .08; filter: brightness(0) invert(1); }
-.za-ghost + svg { width: 1.69em; height: 2.19em; margin-top: -.22em; }
-.za-brand b { font-size: 1.31em; font-weight: 800; line-height: 1.33em; letter-spacing: -.014em; }
+.za-brand .za-logo { width: 7.5em; height: auto; margin-top: -.44em; }
 .za-brand p, .za-brand .za-title { font-size: .78em; font-weight: 700; line-height: 2.24em; color: #e6f7f4; }
 .za-ticket { position: relative; margin: -4.75em .75em 0; border-radius: 1.25em; overflow: hidden; background: #fff; box-shadow: 0 .38em .88em rgba(12, 82, 73, .12); }
 .za-top { display: grid; justify-items: center; padding: 1.12em 1.12em .75em; }

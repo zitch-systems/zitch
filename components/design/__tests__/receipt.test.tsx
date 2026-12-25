@@ -4,7 +4,7 @@ import { Image, StyleSheet, Text } from 'react-native';
 import Receipt from '../Receipt';
 import { BANK_WHATSAPP_DISPLAY, SUPPORT_EMAIL } from '@/components/configFiles/links';
 import { RECEIPT_COLORS, statusTone } from '@/lib/receipt';
-import { MARK_WHITE_PNG } from '@/lib/receiptArt';
+import { LOGO_TEAL_PNG, MARK_WHITE_PNG } from '@/lib/receiptArt';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
@@ -101,13 +101,21 @@ it('never dresses a pending transaction in success green', () => {
   act(() => tree.unmount());
 });
 
+it('heads the card with the full logo', () => {
+  const tree = render({ reference: 'ZT-1', rows: [['Amount', '₦500.00']] });
+  const logo = tree.root.findAllByType(Image).filter((image) => image.props.source?.uri === LOGO_TEAL_PNG);
+  expect(logo).toHaveLength(1);
+  expect(logo[0].props.accessibilityLabel).toBe('Zitch: Banking on WhatsApp');
+  act(() => tree.unmount());
+});
+
 it('marks the card with the white 3D coil, not the old flat mark', () => {
   const tree = render({ reference: 'ZT-1', rows: [['Amount', '₦500.00']] });
   const all = tree.root.findAllByType(Image);
   // The old flat mark is gone from the card altogether.
   for (const image of all) expect(JSON.stringify(image.props.source ?? '')).not.toContain('zitch-mark');
-  // The ghost and the texture are the coil the PDF carries (the header logo
-  // beside the wordmark is the ZCoil sprite, drawn separately).
+  // The ghost and the texture are the coil the PDF carries (the header
+  // logo is its own picture).
   const images = all.filter((image) => image.props.source?.uri === MARK_WHITE_PNG);
   const flat = (image: ReactTestInstance) => StyleSheet.flatten(image.props.style);
   // The header ghost: the white coil as it is (untinted, so its shading

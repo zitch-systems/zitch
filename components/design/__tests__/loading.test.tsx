@@ -42,9 +42,9 @@ describe('Loading (Zitch coil)', () => {
 
   it('shows the wordmark splash only when full-screen without a label', async () => {
     const splash = await mount(<Loading />);
-    expect(JSON.stringify(splash.toJSON())).toContain('ZITCH');
+    expect(JSON.stringify(splash.toJSON())).toContain('Zitch: Banking on WhatsApp');
     const inline = await mount(<Loading full={false} />);
-    expect(JSON.stringify(inline.toJSON())).not.toContain('ZITCH');
+    expect(JSON.stringify(inline.toJSON())).not.toContain('Zitch: Banking on WhatsApp');
     await act(async () => { splash.unmount(); inline.unmount(); });
   });
 

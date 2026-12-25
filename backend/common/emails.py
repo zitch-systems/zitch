@@ -23,7 +23,10 @@ what a squatter turns into a phishing surface.
 """
 from django.conf import settings
 
-LOGO_URL = "https://zitch.ng/assets/brand/zitch-icon.png?v=coil"
+# The logo, one picture for each header colour. PNG, because email clients draw
+# no SVG; each is 598 x 220, shown smaller so it stays sharp.
+LOGO_URL = "https://zitch.ng/assets/brand/zitch-whatsapp-dark.png"
+RECEIPT_LOGO_URL = "https://zitch.ng/assets/brand/zitch-whatsapp-teal.png"
 
 # Palette — mirrors the app/receipt brand. Restated inline at every use because
 # email clients do not cascade.
@@ -99,10 +102,8 @@ def email_shell(content: str, *, preheader: str = "") -> str:
 <table role="presentation" width="460" cellpadding="0" cellspacing="0"
        style="max-width:460px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid {_HAIRLINE}">
   <tr><td style="background:{_HEADER};padding:20px 28px">
-    <img src="{LOGO_URL}" alt="Zitch" width="34" height="34"
-         style="vertical-align:middle;border-radius:9px">
-    <span style="color:#ffffff;font-size:20px;font-weight:700;letter-spacing:.4px;
-                 vertical-align:middle;margin-left:10px;{_FONT}">Zitch</span>
+    <img src="{LOGO_URL}" alt="Zitch" width="136" height="50"
+         style="display:block;border:0;color:#ffffff;font-size:20px;font-weight:700;{_FONT}">
   </td></tr>
   {content}
   <tr><td style="background:#f6faf9;border-top:1px solid {_HAIRLINE};padding:20px 28px;text-align:center">
@@ -153,10 +154,8 @@ def receipt_shell(title: str, ticket: str, *, below: str = "", preheader: str = 
   <tr><td style="background-color:{_RECEIPT_DEEP};background-image:linear-gradient(180deg,{_RECEIPT_TOP} 0%,{_RECEIPT_DEEP} 100%);border-radius:16px 16px 0 0;padding:22px 26px 24px">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
       <td align="left" style="{_FONT}">
-        <img src="{LOGO_URL}" alt="" width="32" height="32"
-             style="vertical-align:middle;border-radius:9px">
-        <span style="color:#ffffff;font-size:22px;font-weight:700;letter-spacing:.2px;
-                     vertical-align:middle;margin-left:9px;{_FONT}">zitch</span>
+        <img src="{RECEIPT_LOGO_URL}" alt="Zitch" width="136" height="50"
+             style="display:block;border:0;color:#ffffff;font-size:22px;font-weight:700;{_FONT}">
       </td>
       <td align="right" style="color:#ffffff;font-size:14px;font-weight:700;{_FONT}">{title}</td>
     </tr></table>

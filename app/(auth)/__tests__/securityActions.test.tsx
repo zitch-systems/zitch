@@ -44,7 +44,7 @@ jest.mock('@/lib/session', () => ({ unlockSession: () => mockUnlock() }));
 jest.mock('@/lib/screenCapture', () => ({ usePinScreenProtection: jest.fn() }));
 jest.mock('@/components/AuthGuard', () => ({ __esModule: true, default: ({ children }: { children: ReactNode }) => children }));
 jest.mock('@/components/design/Notify', () => ({ notify: (...args: unknown[]) => mockNotify(...args) }));
-jest.mock('@/components/design/Brand', () => ({ ZMark: () => null }));
+jest.mock('@/components/design/Brand', () => ({ ZLockup: () => null }));
 jest.mock('@/components/design/ZIcon', () => () => null);
 jest.mock('@/lib/biometrics', () => ({
   isBiometricAvailable: (...args: unknown[]) => mockAvailable(...args),
