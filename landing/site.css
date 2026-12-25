@@ -109,7 +109,8 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .rates td { padding: .8rem 0; border-top: 1px solid #c6d9d6; }
 .rates :is(th, td):last-child { text-align: right; }
 .rates td:last-child { font-weight: 700; }
-.ticket { position: relative; background: #fff; border-radius: 28px; filter: drop-shadow(0 26px 34px rgba(7, 58, 52, .13)); padding: 32px clamp(22px, 3vw, 36px) 34px; }
+/* box-shadow and not a filter: with drop-shadow() WebKit, Safari's engine, draws a black box at the top of the page. */
+.ticket { position: relative; background: #fff; border-radius: 28px; box-shadow: 0 26px 68px rgba(7, 58, 52, .13); padding: 32px clamp(22px, 3vw, 36px) 34px; }
 .ticket-top label { display: block; color: var(--ink-3); font-weight: 500; }
 .ticket-amt { display: flex; align-items: baseline; gap: .08em; font-size: clamp(2.7rem, 2rem + 2.6vw, 3.7rem); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; border-bottom: 2px solid transparent; transition: border-color .15s; }
 .ticket-amt:focus-within { border-color: var(--teal); }
