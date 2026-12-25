@@ -1217,15 +1217,16 @@ def together(browser):
     a.tap("Add a note")
     a.fill("Note (optional)", "Rent <b>x</b>")
     page.keyboard.press("Enter")
-    c.say("2k airtime", "Use PIN")
-    c.button("Use PIN")
-    c.form("Airtime: MTN")
-    c.go("✅ Successful")
+    c.say("bill", "Pay a bill")
+    c.button("Pay a bill")
+    c.form("Which bill?")
+    for then in ("Your meter", "How much?", "Total: ₦5,100.00", "✅ Successful"):
+        c.go(then)
     c.go()
     a.stand()
-    a.on("send", f"Balance: {naira(had - 2000)}")
+    a.on("send", f"Balance: {naira(had - 5100)}")
     a.tap("Continue")
-    a.on("confirm", f"Available {naira(had - 2000)}")
+    a.on("confirm", f"Available {naira(had - 5100)}")
     a.tap("Pay ₦5,010.75")
     a.pin()
     a.on("receipt", "Note Rent <b>x</b>")
@@ -1235,15 +1236,15 @@ def together(browser):
     a.on("home")
     assert a.za.locator(".za-bal").inner_text().strip() == "₦ ••••••", "paying shows the balance that was hidden"
     a.tap("Show balance")
-    assert a.balance() == had - 2000 - Decimal("5010.75")
+    assert a.balance() == had - 5100 - Decimal("5010.75")
     # Opened from Home, the receipt says the same as right after paying.
     a.tap(a.top.locator(".za-txn").first)
     a.on("receipt")
     assert says() == paid, f"one payment has two receipts: {paid!r} {says()!r}"
-    # And a payment from the chat has the chat's own reference in the app.
+    # And a payment from the chat has the chat's own token and reference in the app.
     a.tap("Go back")
-    a.tap(a.top.locator(".za-txn", has_text="Airtime").first)
-    a.on("receipt", page.evaluate("Zitch.account.past.find(p => p.kind === 'airtime').of.receipt.slice(-1)[0]"))
+    a.tap(a.top.locator(".za-txn", has_text="Electricity").first)
+    a.on("receipt", "TOKEN 4821 0937 5520 1846 7713", page.evaluate("Zitch.account.past.find(p => p.kind === 'electricity').of.receipt.slice(-1)[0]"))
     close(page)
 
 
@@ -1277,6 +1278,11 @@ def anyhow(browser):
     a.fill("Account number", "2186540397")
     page.keyboard.press("Enter")
     a.on("send", "✓ KEMI BALOGUN")
+    for bank, says in (("GTBank", "Couldn't verify this account at that bank."), ("Zenith Bank", "✓ KEMI BALOGUN")):
+        a.tap("Select bank")
+        a.tap(bank)
+        a.on("send", says)
+        assert a.field("Bank").get_attribute("placeholder") == bank or a.field("Bank").input_value() == bank, bank
 
     def paste(name, text):
         box = a.field(name)
@@ -1601,6 +1607,8 @@ def look(browser):
     dp = page.evaluate("document.querySelector('#chat .screen').getBoundingClientRect().width") / 360
 
     def measures(sizes):
+        # Without movement a form still spends its first frame where it would have come from.
+        page.evaluate("Promise.all(document.querySelector('#chat').getAnimations({ subtree: true }).map(a => a.finished.catch(() => 0))).then(() => 0)")
         for part, side, due in sizes:
             got = page.locator("#chat").locator(part).last.evaluate("""(e, side) => { const r = e.getBoundingClientRect();
               return side === 'top' ? r.top - e.closest('.screen').getBoundingClientRect().top : r[side]; }""", side) / dp
@@ -2119,6 +2127,14 @@ def app(browser):
     a.tap("History")
     a.on("history")
     assert a.top.locator(".za-txn").evaluate_all("e => e.slice(0, 2).map(x => x.innerText.replace(/\\s+/g, ' '))") == paid, a.text()
+    # The token of an earlier electricity payment can still be found, with the meter it is for.
+    a.tap(a.top.locator(".za-txn", has_text="Electricity - Ikeja"))
+    a.on("receipt", "₦10,100 paid · Electricity - Ikeja TOKEN", "Description Electricity - Ikeja Meter 45082716394 Meter type prepaid Customer WILLIAM ADEYEMI Address 12 Unity Road, Ikeja Reference")
+    a.tap("Copy electricity token")
+    a.on("note", "Copied", "Electricity token copied.")
+    a.tap("OK")
+    a.tap("Go back")
+    a.on("history")
     a.tap("Go back")
     c.say("2k airtime", "Use PIN")
     c.button("Use PIN")

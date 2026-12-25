@@ -694,11 +694,14 @@
   function old(p) {
     if (kept.has(p)) return { ...kept.get(p), old: true };
     const to = people.find(x => p.what.endsWith(x.name)), sent = naira(p.amount), fee = to ? Z.fee(p.amount).total : 0;
+    const light = /^Electricity/.test(p.what), post = p.kind === 'postpaid';
     if (!refs.has(p)) refs.set(p, p.of && p.of.receipt ? p.of.receipt.slice(-1)[0] : A.ref()); // the chat's own receipt ends with its reference
     return { old: true, amount: p.amount, date: A.day(p.back), at: p.at, ref: refs.get(p), head: !p.out ? 'Money received' : to ? 'Money sent' : 'Payment successful',
       text: to ? `${sent} sent to ${to.name}.` : `${sent} ${p.out ? 'paid' : 'received'} · ${p.what}`,
+      token: light && !post && (p.of ? A.token : A.token.split(' ').reverse().join(' ')), // an earlier payment had another token
       tell: [...to ? [['Recipient', to.name, to.bank + ' · ' + to.acct]] : [], ...p.out ? [SENDER()] : [],
-        ...to ? [['Fee', naira(fee)], ['Total debited', naira(Z.round2(p.amount + fee))]] : [['Description', p.what]]] };
+        ...to ? [['Fee', naira(fee)], ['Total debited', naira(Z.round2(p.amount + fee))]] : [['Description', p.what]],
+        ...light ? [['Meter', A.meter.number], ['Meter type', post ? 'postpaid' : 'prepaid'], ['Customer', A.meter.name], ['Address', A.meter.address]] : []] };
   }
   function receipt(r) {
     const date = day(r.date) + ' ' + r.date.getFullYear();
@@ -714,7 +717,8 @@
       make('.za-help', make('p', 'Need help? support@zitch.ng'), make('p', 'Keep this receipt for your records.')));
     const act = (name, mark, press) => make('button.za-row', { onclick: press }, icon(mark, 17), make('b', name));
     const done = !r.old && button('Back to home', () => goHome(true));
-    const under = [make('.za-row.za-do', act('Save', 'download', () => say('Save it in the app.')), act('Share', 'share', () => say('Share it in the app.')), act('Copy ref', 'copy', () => note('Copied', 'Reference copied', true))), done && make('.za-done', done)];
+    const copy = r.old && r.token && button('Copy electricity token', () => note('Copied', 'Electricity token copied.'), icon('copy', 20, 2.2));
+    const under = [copy, make('.za-row.za-do', act('Save', 'download', () => say('Save it in the app.')), act('Share', 'share', () => say('Share it in the app.')), act('Copy ref', 'copy', () => note('Copied', 'Reference copied', true))), done && make('.za-done', done)];
     const el = r.old ? page('receipt', 'Transaction receipt', null, paper, under) : make('.za-page.za-slip', { 'data-screen': 'receipt' }, make('.za-fill.za-body', paper), under);
     if (r.old) el.append(lowBar());
     open({ el, step: r.old ? () => 0 : n => n - 1, next: () => done || el.querySelector('.za-ib') });

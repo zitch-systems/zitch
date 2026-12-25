@@ -91,14 +91,14 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 }
 .za input::placeholder { color: var(--ink3); opacity: 1; font-weight: 500; }
 .za-soft .za-box, .za-rec { border: .14em solid transparent; background: var(--tint); }
-.za-rec { gap: .5em; min-height: 3.62em; padding: 0 .25em 0 1em; }
+.za-rec { gap: .5em; min-height: 3.62em; padding: 0 .38em 0 1em; }
 .za-pre { padding-left: .75em; }
 .za-rec input { font-weight: 700; }
 .za-box:focus-within, .za-open { border-color: var(--brand); background: #fff; }
 .za-mini { width: 2em; height: 2em; }
 .za-rec .za-mini { width: 2.38em; height: 2.38em; color: #000; }
-.za-rec .za-mini + .za-mini { position: relative; width: 2.75em; color: var(--brand); }
-.za-rec .za-mini + .za-mini::before { content: ""; position: absolute; left: 0; top: .44em; width: .08em; height: 1.5em; background: var(--hair); }
+.za-rec .za-mini + .za-mini { position: relative; margin-left: .56em; color: var(--brand); }
+.za-rec .za-mini + .za-mini::before { content: ""; position: absolute; inset: .44em 0 .44em -.56em; border-left: .08em solid var(--hair); }
 .za-tag { padding: .27em .73em; border-radius: 1.09em; background: rgba(15, 162, 149, .14); font-size: .69em; font-weight: 700; color: var(--brand); }
 .za-overline { justify-content: space-between; min-height: 1.75em; padding-bottom: .5em; }
 .za-overline .za-lab { margin: 0; }
@@ -258,7 +258,8 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 .za-way .za-i { --r: 50%; }
 .za-sub { margin: -.7em 0 1.22em; font-size: .84em; }
 .za-dots { display: flex; justify-content: center; gap: 1em; margin: .5em 0 1.62em; }
-.za-dots i { width: 1em; height: 1em; border: .14em solid rgba(6, 110, 102, .34); border-radius: 50%; }
+/* Whole pixels, or some of the six are drawn wider than the others. */
+.za-dots i { width: 1em; width: round(1em, 1px); height: 1em; height: round(1em, 1px); border: .14em solid rgba(6, 110, 102, .34); border-radius: 50%; }
 .za-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: .62em; }
 .za-keys button { height: 3.88em; border-radius: 1em; }
 .za-keys b { font-size: 1.5em; }
@@ -276,7 +277,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 
 /* ---------- the receipt ---------- */
 .za-tile, .za-tile svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .2; }
-.za-slip .za-body { margin: .5em 1.25em 0; padding: 0; border-radius: 1.5em 1.5em 0 0; }
+.za-slip .za-body { padding: .5em 1.25em; }
 .za-paper { margin-top: .25em; padding-bottom: 1em; border-radius: 1.5em; background: var(--pale); }
 .za-brand { position: relative; align-items: flex-start; gap: .5em; height: 8.75em; padding: 1.12em; border-radius: 1.5em 1.5em 0 0; overflow: hidden; background: linear-gradient(113.6deg, #0fa295, #0c5249); color: #fff; }
 .za-brand .za-ghost { inset: -4.75em -2.69em auto auto; width: 11.69em; height: 17.81em; opacity: .08; filter: brightness(0) invert(1); }
@@ -315,7 +316,8 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 .za-help { padding-top: .67em; font-size: .75em; }
 .za-help p + p { margin-top: .18em; font-size: .92em; }
 .za-do { gap: .62em; padding: .75em 1.25em .62em; }
-.za-body .za-do { padding: 1em 0 0; }
+.za-paper + .za-btn { margin: 1em 0 -.38em; }
+.za-body .za-do { padding: 1.75em 0 0; }
 .za-do button { flex: 1; justify-content: center; gap: .44em; padding: .69em 0; border-radius: 1em; color: var(--brand); }
 .za-do b { font-size: .78em; font-weight: 600; color: var(--ink2); }
 .za-done { padding: 0 1.25em 2.5em; }
@@ -375,9 +377,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
   .app-in { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .app-text > p { margin-top: .75rem; font-size: 1.0625rem; }
   .tabs { margin-top: 20px; }
-}
-/* On a phone only the current step shows. All of them share one place, so nothing moves when it changes. */
-@media (max-width: 759px) {
+  /* On a phone only the current step shows. All of them share one place, so nothing moves when it changes. */
   .app-steps { margin: 16px 0 0; }
   .app-steps li { grid-area: 1 / 1; gap: 12px; padding: 0; visibility: hidden; transition: none; }
   .app-steps [aria-current] { visibility: visible; background: none; }
