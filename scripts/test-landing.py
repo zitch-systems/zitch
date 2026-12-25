@@ -1859,13 +1859,6 @@ def motion(browser):
     """Every animation in the stylesheets has really run, and a visitor can cut in on the film."""
     page = visit(browser, "/", 1440, 900, wait="commit")
     c = Chat(page)
-    page.wait_for_selector(".logo canvas", state="attached")
-    frame = "() => document.querySelector('.logo canvas').toDataURL()"
-    first = page.evaluate(frame)
-    until("the logo's coil turns", lambda: page.evaluate(frame) != first)
-    dots = page.evaluate("(c => c.width / c.getBoundingClientRect().width)(document.querySelector('.logo canvas'))")
-    assert dots >= 3, f"the drawn logo has only {dots:.1f} dots for each point, and is not sharp"
-
     # Someone sends a message while it plays: their message is answered instead.
     page.wait_for_selector(".bub-btn", state="attached")
     page.locator(".wa-bar input").click()
@@ -1888,6 +1881,7 @@ def motion(browser):
     App(page).tap("Transfer")  # with the whole phone in view: its lights rest while less than half of it can be seen
     until("the next screen opens, and what to press there glows", lambda: page.evaluate("window.glows") == "send")
     # Then it rests. Whatever moves by itself stops within five seconds, so that nobody has to read beside it.
+    # Only the small logo goes on: the owner wants it to. See "logo".
     page.wait_for_timeout(5000)
     still = "document.getAnimations().filter(a => a.playState === 'running').map(a => a.animationName || a.transitionProperty)"
     assert page.evaluate(still) == [], f"still moving after five seconds: {page.evaluate(still)}"
@@ -1909,19 +1903,73 @@ def motion(browser):
     assert named - {"late"} <= ran, f"never ran: {named - ran - {'late'}}"
     close(page, expected=(".mp4 net::ERR_ABORTED",))
 
-    # The logo is a picture first and a drawing after that. Nobody should see it change its size.
-    high = []
-    for calm in ("reduce", "no-preference"):
-        page = visit(browser, "/partnership", 1366, 768, reduced_motion=calm, device_scale_factor=2)
-        if calm != "reduce":
-            page.wait_for_selector(".logo canvas")
-            seen = [""]
-            until("the coil comes to rest", lambda: seen.append(page.evaluate(frame)) or page.wait_for_timeout(300) or seen[-1] == page.evaluate(frame))  # noqa: B023
-        high.append(page.evaluate("async png => { " + PIXELS + """const { data: d, width: w } = await read(png), rows = [];
-          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 660) rows.push(Math.floor(i / 4 / w));
-          return (Math.max(...rows) - Math.min(...rows) + 1) / 2; }""", base64.b64encode(page.locator(".logo-mark").screenshot()).decode()))
+
+@group
+def logo(browser):
+    """The logo on every page: the light one at the top and the dark one at the end, whole, sharp and in its own shape."""
+    for path in PAGES:
+        for width in (1440, 1024, 390, 360, 320):
+            page = visit(browser, path, width, 800, reduced_motion="reduce")
+            page.locator(".foot .logo").scroll_into_view_if_needed()
+            until("both logos are there", lambda: page.locator(".logo img").evaluate_all("i => i.length === 2 && i.every(x => x.complete && x.naturalWidth > 0)"))  # noqa: B023
+            seen = page.evaluate("""() => { const box = e => e.getBoundingClientRect(), row = [...document.querySelector('.top-row').children].map(box).filter(r => r.width);
+              return { files: [...document.querySelectorAll('.logo img')].map(i => i.src.split('/').pop()),
+                shapes: [...document.querySelectorAll('.logo img')].map(i => box(i).width / box(i).height),
+                wide: box(document.querySelector('.top .logo img')).width,
+                gaps: row.slice(1).map((r, i) => r.left - row[i].right), right: innerWidth - row[row.length - 1].right, over: document.documentElement.scrollWidth - innerWidth }; }""")
+            assert seen["files"] == ["zitch-whatsapp-light.svg", "zitch-whatsapp-dark.svg"], (path, width, seen)
+            assert all(abs(s - 586 / 218) < .05 for s in seen["shapes"]), ("the logo is squeezed", path, width, seen)
+            assert seen["wide"] >= 125, ("the logo is too small to read", path, width, seen)
+            assert min(seen["gaps"]) >= 6 and seen["right"] >= 16 and seen["over"] <= 0, ("the header is too full", path, width, seen)
+            words = page.locator(".top-row > .btn").inner_text().strip()
+            assert words == ("Chat" if width < 480 else "Start a chat"), (path, width, words)
+            if path == "/":
+                shot(page, f"logo-foot-{width}")
+                page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+                page.wait_for_timeout(250)
+                shot(page, f"logo-top-{width}")
+            assert "Zitch, Banking on WhatsApp" in page.locator(".top .logo").get_attribute("aria-label")
+            close(page, expected=("status of 404",) if path == "/not-a-page" else ())
+
+    # The coil turns and rests as the picture shows it, the message is sent anew, and its blue ticks bounce, for as long as the logo can be seen.
+    # Compared in squares of 4 by 4 dots, because the edges of a drawing and of a picture are smoothed differently.
+    unlike = "async pair => { " + PIXELS + """const a = await read(pair[0]), b = await read(pair[1]), w = a.width, h = a.height, n = [0, 0];
+      for (let y = 0; y + 4 <= h; y += 4) for (let x = 0; x + 4 <= w; x += 4) { const sum = [0, 0, 0];
+        for (let i = 0; i < 16; i++) for (let k = 0; k < 3; k++) { const at = ((y + (i >> 2)) * w + x + i % 4) * 4 + k; sum[k] += a.data[at] - b.data[at]; }
+        if (sum.some(v => Math.abs(v) / 16 > 60)) n[x < w * .28 ? 0 : 1]++; }
+      return n; }"""
+    for where in (".top", ".foot"):
+        page = visit(browser, "/terms", 1440, 900, device_scale_factor=2, reduced_motion="reduce")
+        page.locator(f"{where} .logo").scroll_into_view_if_needed()
+        until("the logo is there", lambda: page.locator(f"{where} .logo img").evaluate("i => i.complete && i.naturalWidth > 0"))  # noqa: B023
+        take = lambda: base64.b64encode(page.locator(f"{where} .logo").screenshot()).decode()  # noqa: B023, E731
+        picture = take()
+        assert page.locator(".logo canvas").count() == 0, "the logo moves for someone who asked for no movement"
+        page.emulate_media(reduced_motion="no-preference")
+        page.wait_for_selector(f"{where} .logo.moves canvas")
+        page.wait_for_timeout(5000)  # past the first message: this is about the ones after it
+        seen = []
+        for what, check in (("the coil turns", lambda: max(a for a, b in seen) > 300), ("the message is sent again", lambda: max(b for a, b in seen) > 120),  # noqa: B023
+                            ("the logo then rests as in the picture", lambda: sum(seen[-1]) <= 60)):  # noqa: B023
+            until(f"{what} ({where})", lambda: seen.append(page.evaluate(unlike, [picture, take()])) or check(), 40)  # noqa: B023
+        hops = page.evaluate("""async c => { const tops = [], x = Math.round(c.width * 540 / 586), w = Math.round(c.width * 34 / 586), dots = c.width / c.clientWidth;
+          for (let i = 0; i < 240; i++) { await new Promise(requestAnimationFrame);
+            const d = c.getContext('2d').getImageData(x, 0, w, c.height).data;
+            for (let at = 0; at < d.length; at += 4) if (d[at + 2] - d[at] > 120 && d[at + 3] > 200) { tops.push(Math.floor(at / 4 / w) / dots); break; } }
+          let turns = 0, way = 0; // how often they go from up to down or back
+          for (let i = 1; i < tops.length; i++) { const now = Math.sign(tops[i] - tops[i - 1]); if (now && now !== way) { turns++; way = now; } }
+          return [Math.max(...tops) - Math.min(...tops), turns]; }""", page.locator(f"{where} .logo canvas").element_handle())
+        assert hops[0] >= 2 and hops[1] >= 5, f"the blue ticks do not go on bouncing: {hops}"
+        dots = page.evaluate(f"(c => c.width / c.getBoundingClientRect().width)(document.querySelector('{where} .logo canvas'))")
+        assert dots >= 2.99, f"the drawn logo has only {dots:.1f} dots for each point, and is not sharp"
+        page.emulate_media(reduced_motion="reduce")
+        until("the picture is back", lambda: page.locator(f"{where} .logo canvas").count() == 0)  # noqa: B023
         close(page)
-    assert abs(high[0] - high[1]) < 1, f"the logo is {high[0]} pixels high as a picture and {high[1]} as a drawing"
+
+    # The files hold their letters as shapes: nothing in them may ask for a font, a script or another file.
+    for name in ("light", "dark"):
+        svg = (SITE / f"assets/brand/zitch-whatsapp-{name}.svg").read_text(encoding="utf-8")
+        assert not re.search(r"<(text|image|style|script|use)|href|https?://(?!www\.w3\.org/2000/svg)", svg), f"{name} is not complete in itself"
 
 
 class App:
