@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import ZIcon from '@/components/design/ZIcon';
-import { ZMark } from '@/components/design/Brand';
+import { ZLockup } from '@/components/design/Brand';
 import { Screen, Btn } from '@/components/design/ui';
 import { useTheme, font } from '@/lib/theme';
 import AuthGuard from '@/components/AuthGuard';
@@ -49,7 +49,7 @@ const Setup = () => {
     <Screen>
       <View style={{ flex: 1, alignItems: 'stretch' }}>
         <View style={{ alignItems: 'center', marginTop: 30 }}>
-          <ZMark size={48} />
+          <ZLockup height={56} />
         </View>
         <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: 'rgba(0,160,26,0.12)', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginTop: 26 }}>
           <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#00A01A', alignItems: 'center', justifyContent: 'center' }}>

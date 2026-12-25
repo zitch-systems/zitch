@@ -22,7 +22,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import qrcode from 'qrcode-generator';
 import { BANK_WHATSAPP, BANK_WHATSAPP_DISPLAY, SUPPORT_EMAIL } from '@/components/configFiles/links';
-import { MARK_TEAL_PNG, MARK_WHITE_PNG } from '@/lib/receiptArt';
+import { LOGO_TEAL_PNG, MARK_TEAL_PNG } from '@/lib/receiptArt';
 import { transactionStatusPresentation, type TxnState } from '@/lib/transactionStatus';
 import { WHATSAPP_GLYPH_PATH, WHATSAPP_GLYPH_VIEWBOX } from '@/lib/whatsappGlyph';
 
@@ -323,10 +323,8 @@ export const receiptHtml = ({
   body { margin: 0; font-family: -apple-system, "Helvetica Neue", Roboto, sans-serif;
          color: ${C.ink}; background: ${C.paper}; -webkit-font-smoothing: antialiased; }
   .band { background: linear-gradient(135deg, ${C.brand}, ${C.brandDeep}); color: #fff;
-          padding: 30px 44px 120px; display: flex; align-items: center; justify-content: space-between; }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .brand img { height: 40px; }
-  .mark { font-size: 34px; font-weight: 800; letter-spacing: -.5px; }
+          padding: 24px 44px 116px; display: flex; align-items: center; justify-content: space-between; }
+  .brand img { display: block; height: 64px; }
   .kind { font-size: 15px; font-weight: 700; color: ${C.brandTint}; }
   .ticket { margin: -96px 34px 0; background: ${C.card}; border-radius: 22px; padding: 30px 34px 18px;
             box-shadow: 0 10px 30px rgba(12, 82, 73, .12); position: relative; }
@@ -376,7 +374,7 @@ export const receiptHtml = ({
 </style></head><body>
 <div class="wm"></div>
 <div class="band">
-  <div class="brand"><img src="${MARK_WHITE_PNG}" alt=""><span class="mark">zitch</span></div>
+  <div class="brand"><img src="${LOGO_TEAL_PNG}" alt="Zitch: Banking on WhatsApp"></div>
   <div class="kind">${esc(layout.title)}</div>
 </div>
 <div class="ticket">

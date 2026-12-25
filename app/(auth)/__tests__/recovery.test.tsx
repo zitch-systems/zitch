@@ -20,7 +20,7 @@ jest.mock('@/lib/notifications', () => ({ registerForPushNotifications: async ()
 jest.mock('@/lib/screenCapture', () => ({ usePinScreenProtection: jest.fn() }));
 jest.mock('@/components/design/Notify', () => ({ notify: jest.fn() }));
 jest.mock('@/components/design/ZIcon', () => () => null);
-jest.mock('@/components/design/Brand', () => ({ ZMark: () => null }));
+jest.mock('@/components/design/Brand', () => ({ ZLockup: () => null }));
 jest.mock('@/lib/theme', () => ({ useTheme: () => ({ c: {} }), font: {} }));
 jest.mock('@/components/design/ui', () => {
   const R = jest.requireActual<typeof import('react')>('react');

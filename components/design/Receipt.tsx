@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import * as Clipboard from 'expo-clipboard';
 import ZIcon from '@/components/design/ZIcon';
-import { LoadingMark, ZCoil } from '@/components/design/Loading';
+import { LoadingMark } from '@/components/design/Loading';
 import { Btn } from '@/components/design/ui';
 import { NText } from '@/components/design/Naira';
 import { flash, notifyError } from '@/components/design/Notify';
@@ -28,7 +28,7 @@ import {
 import { useTheme, font } from '@/lib/theme';
 import { useWallet } from '@/lib/wallet';
 import { transactionStatusPresentation } from '@/lib/transactionStatus';
-import { MARK_WHITE_PNG } from '@/lib/receiptArt';
+import { LOGO_TEAL_PNG, MARK_WHITE_PNG } from '@/lib/receiptArt';
 
 // The white 3D coil the receipt PDF and the WhatsApp receipt carry (one image,
 // lib/receiptArt): drawn as it is for the header's faint ghost, and tinted to a
@@ -199,17 +199,20 @@ export const ReceiptTicket = React.forwardRef<View, {
         colors={[C.brand, C.brandDeep]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={{ height: 140, paddingHorizontal: 18, paddingTop: 18, overflow: 'hidden' }}
+        style={{ height: 140, paddingHorizontal: 18, paddingTop: 11, overflow: 'hidden' }}
       >
         {/* A large ghost of the coil, cut off by the band: the white coil
             itself (not tinted, so its shading is kept), faded right back,
             as on the WhatsApp receipt. */}
         <Image source={COIL} resizeMode="contain" style={{ position: 'absolute', right: -30, top: -36, width: Math.round(206 * COIL_RATIO), height: 206, opacity: 0.08 }} />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <ZCoil height={36} box={27} />
-            <Text style={{ fontSize: 21, fontFamily: font.extrabold, color: '#fff', letterSpacing: -0.3 }}>zitch</Text>
-          </View>
+          <Image
+            source={{ uri: LOGO_TEAL_PNG }}
+            accessible
+            accessibilityLabel="Zitch: Banking on WhatsApp"
+            resizeMode="contain"
+            style={{ width: 120, height: 44 }}
+          />
           <Text numberOfLines={1} style={{ flexShrink: 1, marginLeft: 12, fontSize: 12.5, fontFamily: font.bold, color: C.brandTint }}>
             {layout.title}
           </Text>

@@ -162,7 +162,7 @@ class OpenPhotoTests(SimpleTestCase):
 
     def test_nothing_else_opens_a_picture(self):
         """A new upload that calls Image.open itself has none of these limits."""
-        own_artwork = {("whatsapp/receipt.py", "_COIL_PATH"), ("whatsapp/receipt.py", "_GLYPH_PATH")}
+        own_artwork = {("whatsapp/receipt.py", p) for p in ("_COIL_PATH", "_GLYPH_PATH", "_LOGO_PATH")}
         found = set()
         for path in BACKEND.rglob("*.py"):
             name = path.relative_to(BACKEND).as_posix()

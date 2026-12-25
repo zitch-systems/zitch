@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Animated, Easing, AccessibilityInfo, PixelRatio } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { useTheme, font } from '@/lib/theme';
+import {
+  LOGO_BUBBLE, LOGO_COLORS, LOGO_H, LOGO_NAME, LOGO_RIBBON, LOGO_TICKS, LOGO_W, LOGO_WORDS,
+} from '@/lib/logoArt';
 
 // Direct (relative) require so the sprite always resolves in the bundle,
 // independent of path-alias handling — the loader's mark must never be missing.
@@ -115,11 +119,57 @@ export const ZCoil = ({ height, box }: { height: number; box: number }) => {
   );
 };
 
+// The ribbon inside a sprite cell at rest, in the sheet's pixels.
+const REST = { x: 13, y: 45, h: 233 };
+
+/**
+ * The Zitch logo: the turning ribbon, "Zitch", and "Banking on WhatsApp" as a
+ * sent message under it, as on the website. `height` is the whole logo's. It
+ * follows the theme; `onDark` is for a screen that is dark in both.
+ */
+export const ZLockup = ({ height, onDark }: { height: number; onDark?: boolean }) => {
+  const { theme } = useTheme();
+  const k = height / LOGO_H;
+  const width = LOGO_W * k;
+  const colors = onDark || theme === 'dark' ? LOGO_COLORS.dark : LOGO_COLORS.light;
+  const cell = (LOGO_RIBBON.h * k) / REST.h;    // one sheet pixel, on screen
+  const cellW = FRAME_W * cell;
+  const cellH = FRAME_H * cell;
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel="Zitch: Banking on WhatsApp" style={{ width, height }}>
+      {/* ZCoil centres its cell in its box, so the box is placed by its middle. */}
+      <View
+        style={{
+          position: 'absolute',
+          left: LOGO_RIBBON.x * k - REST.x * cell + (cellW - cellH) / 2,
+          top: LOGO_RIBBON.y * k - REST.y * cell,
+        }}
+      >
+        <ZCoil height={cellH} box={cellH} />
+      </View>
+      <Svg width={width} height={height} viewBox={`0 0 ${LOGO_W} ${LOGO_H}`}>
+        <Path d={LOGO_NAME} fill={colors.name} />
+        <Path d={LOGO_BUBBLE} fill={colors.bubble} />
+        <Path d={LOGO_WORDS} fill={colors.words} />
+        <Path
+          d={LOGO_TICKS.d}
+          fill="none"
+          stroke={colors.ticks}
+          strokeWidth={LOGO_TICKS.width}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          transform={`translate(${LOGO_TICKS.x} ${LOGO_TICKS.y}) scale(${LOGO_TICKS.scale})`}
+        />
+      </Svg>
+    </View>
+  );
+};
+
 /**
  * Branded loading indicator — the Zitch coil turning on its axis, so loading is
  * unmistakably active and on-brand (never blank).
  *
- *   <Loading />                        // full-screen splash (coil + ZITCH wordmark)
+ *   <Loading />                        // full-screen splash (the logo and tagline)
  *   <Loading label="Processing…" />    // full-screen with a status label
  *   <Loading full={false} />           // inline block (coil only)
  */
@@ -139,19 +189,18 @@ export const Loading = ({ label, full = true }: { label?: string; full?: boolean
           : { alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 28 }
       }
     >
+      {full && !label ? <ZLockup height={84} /> : (
       <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
         {/* A cell slightly taller than the box: its transparent padding overflows,
             leaving the ribbon itself comfortably inside the box. */}
         <ZCoil height={size * 1.1} box={size} />
       </View>
+      )}
       {label ? (
         <Text style={{ fontSize: 14, color: c.ink3, fontFamily: font.medium }}>{label}</Text>
       ) : full ? (
-        // No status label → show the wordmark + tagline splash treatment.
-        <View style={{ alignItems: 'center', gap: 4 }}>
-          <Text style={{ fontSize: 22, fontFamily: font.extrabold, letterSpacing: 6, color: c.ink1 }}>ZITCH</Text>
-          <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.medium, letterSpacing: 0.3 }}>Pay. Send. Grow.</Text>
-        </View>
+        // No status label → the splash treatment: the logo and the tagline.
+        <Text style={{ fontSize: 12.5, color: c.ink3, fontFamily: font.medium, letterSpacing: 0.3 }}>Pay. Send. Grow.</Text>
       ) : null}
     </View>
   );

@@ -9,7 +9,7 @@ import { EP } from '@/lib/endpoints';
 import { notify } from '@/components/design/Notify';
 import { PRIVACY_URL, TERMS_URL } from '@/components/configFiles/links';
 import ZIcon from '@/components/design/ZIcon';
-import { ZMark } from '@/components/design/Brand';
+import { ZLockup } from '@/components/design/Brand';
 import { Screen, Header, Field, Btn } from '@/components/design/ui';
 import { useTheme, font } from '@/lib/theme';
 
@@ -86,8 +86,8 @@ const SetPassword = () => {
   return (
     <Screen>
       {changing && <Header onBack={() => router.back()} />}
-      <View style={{ marginTop: changing ? 6 : 14, marginBottom: 8 }}>
-        <ZMark size={44} />
+      <View style={{ marginTop: changing ? 6 : 14, marginBottom: 16 }}>
+        <ZLockup height={52} />
       </View>
       <Text style={{ fontSize: 22, fontFamily: font.extrabold, color: c.ink1 }}>{changing ? 'Change password' : 'Set up password'}</Text>
       <Text style={{ fontSize: 14, color: c.ink3, marginTop: 6, marginBottom: 22, fontFamily: font.regular }}>

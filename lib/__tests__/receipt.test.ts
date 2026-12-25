@@ -3,7 +3,7 @@ import {
   receiptStamp, senderRows, shareReceipt,
 } from '@/lib/receipt';
 import { BANK_WHATSAPP, BANK_WHATSAPP_DISPLAY, SUPPORT_EMAIL } from '@/components/configFiles/links';
-import { MARK_TEAL_PNG, MARK_WHITE_PNG } from '@/lib/receiptArt';
+import { LOGO_TEAL_PNG, MARK_TEAL_PNG, MARK_WHITE_PNG } from '@/lib/receiptArt';
 
 // Dates are built with the local-time constructor on purpose: the stamp is
 // deliberately local (it is what the person holding the phone saw), so a test
@@ -278,7 +278,7 @@ describe('receiptHtml typography', () => {
 
   it('makes the amount the largest thing on the page', () => {
     expect(sizeOf('.amount')).toBeGreaterThan(sizeOf('  td'));
-    expect(sizeOf('.amount')).toBeGreaterThan(sizeOf('.mark'));
+    expect(sizeOf('.amount')).toBeGreaterThan(sizeOf('.kind'));
   });
 
   it('leaves no text below 12px, the floor for the footer and labels', () => {
@@ -301,8 +301,15 @@ const pngInfo = (uri: string) => {
 describe('receiptHtml logo', () => {
   const html = receiptHtml({ title: 'T', message: 'm', rows: [['k', 'v']] });
 
-  it('puts the white coil on the teal header, beside the wordmark, with no disc behind it', () => {
-    expect(html).toContain(`<div class="brand"><img src="${MARK_WHITE_PNG}" alt=""><span class="mark">zitch</span></div>`);
+  it('puts the full logo on the teal header', () => {
+    expect(html).toContain(`<div class="brand"><img src="${LOGO_TEAL_PNG}" alt="Zitch: Banking on WhatsApp"></div>`);
+  });
+
+  it('carries the logo see-through, in its own proportions', () => {
+    const { width, height, colourType } = pngInfo(LOGO_TEAL_PNG);
+    expect(colourType).toBe(6);
+    expect(width / height).toBeCloseTo(598 / 220, 2);
+    expect(height).toBeGreaterThanOrEqual(3 * 64); // shown at 64px tall
   });
 
   it('is the 3D coil, with transparency, drawn sharp enough for print', () => {

@@ -5,7 +5,7 @@ import { publicPost } from '@/lib/api';
 import { getSessionGeneration } from '@/lib/secureStore';
 import ZIcon from '@/components/design/ZIcon';
 import { notify } from '@/components/design/Notify';
-import { ZMark } from '@/components/design/Brand';
+import { ZLockup } from '@/components/design/Brand';
 import { Screen, Header, Field, Btn } from '@/components/design/ui';
 import { useTheme, font } from '@/lib/theme';
 
@@ -60,8 +60,8 @@ const ForgotPassword = () => {
   return (
     <Screen>
       <Header onBack={() => router.back()} />
-      <View style={{ marginTop: 6, marginBottom: 8 }}>
-        <ZMark size={44} />
+      <View style={{ marginTop: 6, marginBottom: 16 }}>
+        <ZLockup height={52} />
       </View>
       <Text style={{ fontSize: 24, fontFamily: font.extrabold, color: c.ink1 }}>Reset password</Text>
       <Text style={{ fontSize: 14, color: c.ink3, marginTop: 6, marginBottom: 24, fontFamily: font.regular }}>

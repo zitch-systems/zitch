@@ -67,7 +67,7 @@ The receipts are the bot's own pictures, with the changing parts drawn over them
 
 | Script | Makes |
 | --- | --- |
-| `scripts/build-landing-images.cjs` | `share.jpg` (what WhatsApp and X show for a link to the site) and the receipt shown without JavaScript |
+| `scripts/build-landing-images.cjs` | `share-2.jpg` (what WhatsApp and X show for a link to the site) and the receipt shown without JavaScript |
 | `scripts/build-landing-receipts.py` | The blank receipts that `chat.js` fills in |
 
 ## The photos and the videos
@@ -127,7 +127,8 @@ uses `assets/landing-v1/zitch-coil.v3.js`.
 ## The logo
 
 `assets/brand/zitch-whatsapp-light-2.svg` is for light backgrounds, `zitch-whatsapp-dark-2.svg` for dark ones. Their letters are
-shapes, so they need no font. `site.js` draws over them, with the same lengths, to turn the coil and send the message.
+shapes, so they need no font. The emails use the PNG copies, `zitch-whatsapp-dark.png` and, on the receipts' teal,
+`zitch-whatsapp-teal.png`; so does the app phone's receipt. `site.js` draws over them, with the same lengths, to turn the coil and send the message.
 Browsers keep the files for a year: give a changed logo a new file name.
 
 ## Hosting

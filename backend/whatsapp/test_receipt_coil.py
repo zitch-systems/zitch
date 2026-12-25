@@ -72,8 +72,35 @@ class WhiteCoilTests(SimpleTestCase):
         self.assertTrue(pdf.startswith(b"%PDF"))
 
 
+class LogoAssetTests(SimpleTestCase):
+    """The full logo: white coil, "Zitch", and "Banking on WhatsApp" as a sent message."""
+
+    def setUp(self):
+        receipt._logo.cache_clear()
+        self.addCleanup(receipt._logo.cache_clear)
+
+    def test_the_logo_is_committed_see_through_and_small(self):
+        self.assertLess(os.path.getsize(receipt._LOGO_PATH), 200 * 1024)
+        logo = Image.open(receipt._LOGO_PATH).convert("RGBA")
+        self.assertAlmostEqual(logo.width / logo.height, 598 / 220, places=2)
+        self.assertEqual(logo.getpixel((logo.width // 2, 1))[3], 0)
+
+    def test_load_scales_to_the_height_asked_for(self):
+        logo = receipt._load_logo(110)
+        self.assertEqual(logo.size, (299, 110))
+
+    def test_a_missing_logo_still_draws_a_receipt(self):
+        with patch.object(receipt, "_LOGO_PATH", "/nonexistent/logo.png"):
+            receipt._logo.cache_clear()
+            self.assertIsNone(receipt._load_logo(100))
+            jpeg = receipt._draw_receipt("Airtime receipt", [("Amount", "₦500.00")], "R1")
+            pdf = receipt.render_statement_pdf([], balance="₦0.00", generated="now")
+        self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
+
 class ReceiptHeaderTests(SimpleTestCase):
-    """The white coil sits straight on the teal band, left of the wordmark."""
+    """The logo sits straight on the teal band, clear of the ticket."""
 
     @classmethod
     def setUpClass(cls):
@@ -81,39 +108,27 @@ class ReceiptHeaderTests(SimpleTestCase):
         jpeg = receipt._draw_receipt("Transfer receipt", [("Amount", "₦25,000.00"),
                                                           ("Reference", "ZTC-1")], "ZTC-1")
         cls.img = Image.open(io.BytesIO(jpeg)).convert("RGB")
-        coil = receipt._load_coil(receipt._px(48))
-        left = receipt._px(34 + 44)
-        top = receipt._px(64) - coil.height // 2
-        cls.coil = coil
-        cls.box = (left, top, left + coil.width, top + coil.height)
+        cls.logo = receipt._load_logo(receipt._px(80))
+        cls.at = (receipt._px(34 + 44), receipt._px(64) - cls.logo.height // 2)
 
-    def _pixels_under(self, alpha_test):
-        x0, y0 = self.box[:2]
-        alpha = self.coil.getchannel("A")
-        out = []
-        for y in range(self.coil.height):
-            for x in range(self.coil.width):
-                if alpha_test(alpha.getpixel((x, y))):
-                    out.append(self.img.getpixel((x0 + x, y0 + y)))
-        return out
+    def _seen(self, u, v):
+        """The receipt's pixel at (u, v) of the logo's own 598 x 220 drawing."""
+        k = self.logo.height / 220
+        return self.img.getpixel((round(self.at[0] + u * k), round(self.at[1] + v * k)))
 
-    def test_the_coil_is_drawn_in_white(self):
-        covered = self._pixels_under(lambda a: a == 255)
-        light = [p for p in covered if min(p) >= 185 and max(p) - min(p) <= 16]
-        self.assertGreater(len(light) / len(covered), 0.9)
+    def test_the_name_is_white(self):
+        # Inside the top bar of the capital Z.
+        self.assertGreater(min(self._seen(230, 38)), 235)
 
-    def test_its_shading_survives(self):
-        covered = self._pixels_under(lambda a: a == 255)
-        levels = sorted(sum(p) / 3 for p in covered)
-        # The darkest tenth (the inner face) sits well under the lightest tenth.
-        tenth = len(levels) // 10
-        dark = sum(levels[:tenth]) / tenth
-        lit = sum(levels[-tenth:]) / tenth
-        self.assertGreater(lit - dark, 15)
+    def test_the_message_is_whatsapps_green(self):
+        r, g, b = self._seen(585, 185)
+        for got, want in zip((r, g, b), (0xD9, 0xFD, 0xD3)):
+            self.assertAlmostEqual(got, want, delta=10)
 
-    def test_there_is_no_disc_behind_it(self):
-        # Outside the coil, inside its box, the band shows through: teal.
-        bare = self._pixels_under(lambda a: a == 0)
-        self.assertTrue(bare)
-        teal = [p for p in bare if p[1] - p[0] > 40 and p[2] - p[0] > 30]
-        self.assertGreater(len(teal) / len(bare), 0.95)
+    def test_the_coil_is_white_with_no_disc_behind_it(self):
+        self.assertGreater(min(self._seen(80, 190)), 180)
+        r, g, b = self._seen(110, 150)     # between two turns: the teal band
+        self.assertGreater(g - r, 40)
+
+    def test_the_logo_ends_above_the_ticket(self):
+        self.assertLessEqual(self.at[1] + self.logo.height, receipt._px(126 - 16))

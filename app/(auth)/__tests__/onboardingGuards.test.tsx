@@ -24,7 +24,7 @@ jest.mock('@/lib/session', () => ({
 jest.mock('@/lib/notifications', () => ({ registerForPushNotifications: (...args: unknown[]) => mockPushRegistration(...args) }));
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: (...args: unknown[]) => mockRead(...args) } }));
 jest.mock('@/components/design/ZIcon', () => () => null);
-jest.mock('@/components/design/Brand', () => ({ ZMark: () => null }));
+jest.mock('@/components/design/Brand', () => ({ ZLockup: () => null }));
 jest.mock('@/components/design/Loading', () => ({ Loading: () => null }));
 jest.mock('@/lib/theme', () => ({ useTheme: () => ({ c: {} }), font: {} }));
 jest.mock('@/components/design/ui', () => ({

@@ -9,7 +9,7 @@ draws the values for the payment being shown.
 Run it again after the backend's receipt design changes, from backend/, with the
 backend's own environment:
 
-    DJANGO_ALLOW_SQLITE=true DJANGO_SECRET_KEY=local python ../scripts/build-landing-receipts.py ../landing/assets/landing-v3
+    DJANGO_ALLOW_SQLITE=true DJANGO_DEBUG=true DJANGO_SECRET_KEY=local python ../scripts/build-landing-receipts.py ../landing/assets/landing-v6
 
 A changed drawing needs a new assets folder: files under /assets/ are cached for
 a year (see landing/README.md).

@@ -44,7 +44,7 @@ jest.mock('@/lib/biometrics', () => ({
 }));
 jest.mock('@/components/design/Notify', () => ({ notify: jest.fn() }));
 jest.mock('@/components/design/ZIcon', () => () => null);
-jest.mock('@/components/design/Brand', () => ({ ZMark: () => null }));
+jest.mock('@/components/design/Brand', () => ({ ZLockup: () => null }));
 jest.mock('@/components/design/Loading', () => ({ Loading: () => null }));
 jest.mock('@/components/design/widgets', () => ({ Hero: ({ children }: { children: ReactNode }) => children }));
 jest.mock('@/lib/theme', () => ({

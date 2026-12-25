@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import ZIcon from '@/components/design/ZIcon';
-import { ZMark, ZWordmark, Avatar } from '@/components/design/Brand';
+import { ZLockup, Avatar } from '@/components/design/Brand';
 import { useTheme, font } from '@/lib/theme';
 import { useRailWidth } from '@/lib/device';
 import { BANKING_TABS, selectedBankingTab } from '@/components/navigation/bankingTabs';
@@ -30,9 +30,8 @@ const Sidebar = ({ state, navigation, width }: BottomTabBarProps & { width?: num
     // tabBar at the bottom of a column, so absolute positioning is what lifts it
     // into a side rail; the scene is padded by railW in the Tabs layout.
     <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: railW, backgroundColor: c.surface, borderRightWidth: 1, borderRightColor: c.line, paddingTop: insets.top + 18, paddingHorizontal: 16, paddingBottom: 18, zIndex: 20 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8, paddingBottom: 22 }}>
-        <ZMark size={26} />
-        <ZWordmark size={17} color={c.ink1} />
+      <View style={{ paddingHorizontal: 8, paddingBottom: 22 }}>
+        <ZLockup height={50} />
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 4, paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
