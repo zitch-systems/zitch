@@ -5,7 +5,7 @@
 Zitch is run by Zitch Technologies Ltd (RC 6920451) in partnership with Wema Bank Plc. Banking services by Wema Bank Plc, licensed by the CBN. Deposits insured by NDIC.
 
 ## What you can do
-- Send money to any Nigerian bank. You see the account name and the fee before you approve.
+- Send money to any Nigerian bank. You see the account name before you approve.
 - Buy airtime and data for MTN, Airtel, Glo and T2 (formerly 9mobile), for yourself or someone else.
 - Pay for prepaid and postpaid electricity. The token arrives in the chat and is printed on the receipt.
 - Pay for DStv, GOtv and StarTimes.
@@ -19,13 +19,6 @@ Zitch does not do saving, borrowing or currency exchange yet.
 2. Open your account: a private form for your details, then a secure page that verifies your BVN and NIN and takes a quick face check.
 3. Text what you want, for example "send 5k to Ada", "2k airtime" or "bill". For a transfer you can also send a photo or a screenshot of the account details, with the amount typed under it.
 4. Check the details, then approve with your PIN on a private form. The PIN never goes in the chat.
-
-## Fees
-- Transfers to another bank, VAT included: ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000, ₦53.75 above that.
-- Transfers of ₦10,000 or more to another bank also carry ₦50 stamp duty.
-- Transfers to Wema Bank, ALAT or another Zitch account: no fee.
-- Electricity and cable TV: ₦100 bank fee on each payment.
-- Airtime and data: no fee.
 
 ## Contact
 - Support on WhatsApp: https://wa.me/2348166938327

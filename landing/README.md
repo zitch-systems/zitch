@@ -9,7 +9,7 @@ this folder from `main`, and every branch gets its own preview address.
 | `terms.html`, `privacy.html`, `partnership.html` | Legal pages. The app, the emails and the WhatsApp sign-up form link to them |
 | `pay.html` | Where a payment-request link opens (`/pay?account=…&phone=…`) |
 | `404.html` | Any address that doesn't exist |
-| `site.css`, `site.js` | What every page shares: styles, the menu, the fee calculator |
+| `site.css`, `site.js` | What every page shares: styles, the menu, amounts of money |
 | `home.css` | The home page's own styles: the top, the phone, the WhatsApp example, the photos |
 | `account.js` | The made-up account that the WhatsApp example and the app example share |
 | `chat.js` | The WhatsApp example |
@@ -96,9 +96,10 @@ The type in the WhatsApp phone is Roboto (SIL Open Font License), and the emoji 
 
 - **WhatsApp:** every "Start a chat" button opens the bot, `https://wa.me/2349062831750?text=Hi` (`BANK_WHATSAPP` in
   `components/configFiles/links.ts`). People answer on +234 816 693 8327 (`SUPPORT_WHATSAPP`).
-- **Fees:** the table and the calculator are checked against `backend/wallet/transfer_fees.py`. The ₦100 on electricity and
+- **Fees:** the page itself says nothing about them. The payments in the two phones show the bank's charge, as the bot and
+  the app do, and `Zitch.fee` in `site.js` is checked against `backend/wallet/transfer_fees.py`. The ₦100 on electricity and
   TV is the bank's charge on each bill. The bot and the app read it from the bank's list (`charge` in the deploy log), so if
-  the bank changes it, change `billFee` in `account.js`, and the wording in `index.html` and `llms.txt`.
+  the bank changes it, change `billFee` in `account.js`.
 - **Claims:** `backend/portal/test_landing_claims.py` stops user counts, ratings and services that aren't live from
   coming back. Add a store badge only once there is a verified link to the listing.
 - **Legal:** Zitch Technologies Ltd (RC 6920451), 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel

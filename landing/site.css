@@ -30,7 +30,6 @@
   --night: #04221f;
   --cyan: #5cf5eb;
   --wa: #25d366;
-  --bad: #b3261e;
 
   --top: 72px;
   --max: 1320px;
@@ -97,45 +96,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .menu-btn { display: none; min-height: 44px; padding: 0 4px 0 12px; font-weight: 600; }
 .menu { display: grid; max-height: calc(100vh - var(--top)); max-height: calc(100dvh - var(--top)); overflow-y: auto; padding: 4px var(--pad) 20px; background: #fff; }
 .menu a { padding: 15px 0; border-top: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; font-weight: 600; letter-spacing: -.015em; }
-
-
-/* ---------- fees ---------- */
-.fees { background: var(--mist); padding-block: clamp(76px, 9.4vw, 148px); }
-.fees-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 27.5rem); gap: 56px clamp(48px, 8vw, 128px); align-items: center; }
-.fees-words > p { margin-top: 1.25rem; color: var(--ink-2); max-width: 35em; font-size: 1.125rem; }
-.rates { width: 100%; max-width: 32rem; margin-top: 2.2rem; border-collapse: collapse; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
-.rates caption { text-align: left; font-weight: 600; padding-bottom: .7rem; }
-.rates th { text-align: left; font-weight: 400; font-size: .9375rem; color: var(--ink-3); padding-bottom: .5rem; }
-.rates td { padding: .8rem 0; border-top: 1px solid #c6d9d6; }
-.rates :is(th, td):last-child { text-align: right; }
-.rates td:last-child { font-weight: 700; }
-/* box-shadow and not a filter: with drop-shadow() WebKit, Safari's engine, draws a black box at the top of the page. */
-.ticket { position: relative; background: #fff; border-radius: 28px; box-shadow: 0 26px 68px rgba(7, 58, 52, .13); padding: 32px clamp(22px, 3vw, 36px) 34px; }
-.ticket-top label { display: block; color: var(--ink-3); font-weight: 500; }
-.ticket-amt { display: flex; align-items: baseline; gap: .08em; font-size: clamp(2.7rem, 2rem + 2.6vw, 3.7rem); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; border-bottom: 2px solid transparent; transition: border-color .15s; }
-.ticket-amt:focus-within { border-color: var(--teal); }
-.ticket-amt input { width: 100%; min-width: 0; border: 0; padding: 0; background: none; outline: 0; font-weight: inherit; font-variant-numeric: tabular-nums; }
-.ticket-range { appearance: none; -webkit-appearance: none; width: 100%; height: 32px; margin: 10px 0 0; background: none; cursor: pointer; --at: 50%; }
-.ticket-range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--teal) var(--at), #d6e3e1 var(--at)); }
-.ticket-range::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--teal) var(--at), #d6e3e1 var(--at)); }
-.ticket-range::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px; border-radius: 50%; background: #fff; border: 7px solid var(--teal); transition: transform .15s; }
-.ticket-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 7px solid var(--teal); }
-.ticket-range:active::-webkit-slider-thumb { transform: scale(1.15); }
-.ticket-err { min-height: 1.5em; font-size: .9375rem; color: var(--bad); font-weight: 600; }
-.tear { display: block; height: 2px; margin: 8px 0 24px; background: repeating-linear-gradient(90deg, #bcd2ce 0 7px, transparent 7px 14px); }
-.ticket-to { border: 0; display: grid; grid-template-columns: 1.12fr 1.18fr .6fr; gap: 0; padding: 4px; border-radius: 14px; background: var(--mist); }
-.ticket-to legend { padding: 0; position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
-.ticket-to label { position: relative; }
-.ticket-to input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.ticket-to span { display: grid; place-items: center; min-height: 44px; padding: 0 6px; border-radius: 10px; font-weight: 600; font-size: .9688rem; color: var(--ink-2); text-align: center; line-height: 1.15; transition: background-color .15s, color .15s; }
-.ticket-to :checked + span { background: #fff; color: var(--teal); box-shadow: 0 1px 3px rgba(7, 58, 52, .16); }
-.ticket-to :focus-visible + span { outline: 3px solid var(--teal); outline-offset: 2px; }
-.ticket-rows { margin-top: 18px; font-variant-numeric: tabular-nums; }
-.ticket-rows div { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; color: var(--ink-2); }
-.ticket-rows div + div { border-top: 1px solid #e4eeec; }
-.ticket-rows dd { font-weight: 600; color: var(--ink); }
-.ticket-rows .sum { padding-top: 15px; color: var(--ink); font-weight: 700; font-size: 1.25rem; letter-spacing: -.02em; }
-.ticket-rows .sum dd { font-weight: 800; }
 
 /* ---------- security ---------- */
 .safe-grid { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); gap: clamp(40px, 6vw, 104px); padding-left: 0; }
@@ -227,7 +187,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 @media (max-width: 1120px) {
   .top-nav { gap: 0; }
   .top-nav a { padding: 10px 9px; }
-  .fees-grid { gap: 48px; }
 }
 @media (max-width: 999px) {
   :root { --top: 64px; }
@@ -237,9 +196,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   .menu-btn { display: block; }
   .safe-grid { grid-template-columns: minmax(0, 1fr); gap: 0; padding-right: 0; }
   .safe-words { padding: clamp(72px, 10vw, 104px) var(--pad) clamp(40px, 6vw, 64px); }
-  .fees-grid, .faq-grid, .doc-grid { grid-template-columns: minmax(0, 1fr); }
-  .fees-words, .rates, .ticket { max-width: 35rem; }
-  .ticket { width: 100%; }
+  .faq-grid, .doc-grid { grid-template-columns: minmax(0, 1fr); }
   .faq-head, .doc-nav { position: static; max-height: none; }
   .doc-nav { padding: 1.2rem 1.4rem; background: var(--mist); border-radius: 16px; }
   .doc-nav ol { columns: 2; column-gap: 32px; }
@@ -254,17 +211,14 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   .foot-top { grid-template-columns: 1fr 1fr; gap: 36px 24px; }
   .doc-nav ol { columns: 1; }
   .doc-page .hero-act .btn { flex: 1 1 100%; }
-  .ticket-to span { padding: 0 4px; font-size: .9063rem; }
 }
 /* In em, so that a page with larger letters counts as a narrow one. */
 @media (max-width: 22.4375em) {
   .top-row .btn { font-size: .9rem; padding: 0 .9em; }
   .top-row .btn svg { display: none; }
-  .ticket-to { grid-template-columns: 1fr; }
 }
 @media (max-width: 18em) {
   .btn { padding-inline: 1em; white-space: normal; }
-  .ticket-rows div { flex-wrap: wrap; row-gap: 0; }
   .top-row .btn { display: none; }
   .menu-btn { margin-left: auto; }
   .foot-top { grid-template-columns: minmax(0, 1fr); }
@@ -276,11 +230,11 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 @media (scripting: none) { /* nothing to press that would not answer */
-  .menu-btn, .ticket, .with-js { display: none; }
+  .menu-btn, .with-js { display: none; }
 }
 @media (forced-colors: active) {
-  .btn, .ticket-to :checked + span { border: 1px solid; }
-  .ticket-range, .qa summary::after { forced-color-adjust: none; } /* drawn with backgrounds */
+  .btn { border: 1px solid; }
+  .qa summary::after { forced-color-adjust: none; } /* drawn with backgrounds */
 }
 @media print {
   .top, .field, .menu, .end, .skip, .doc-nav, .hero-act, .foot nav { display: none !important; }

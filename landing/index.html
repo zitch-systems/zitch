@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Zitch: send money, buy airtime and pay bills on WhatsApp</title>
-<meta name="description" content="Text Zitch on WhatsApp to send money to any Nigerian bank, buy airtime and data, or pay for electricity and cable TV. See the name and the fee first, then approve with your PIN." />
+<meta name="description" content="Text Zitch on WhatsApp to send money to any Nigerian bank, buy airtime and data, or pay for electricity and cable TV. See the name first, then approve with your PIN." />
 <link rel="canonical" href="https://zitch.ng/" />
 <link rel="icon" type="image/png" sizes="48x48" href="assets/landing-v2/favicon-48.png?v=coil" />
 <link rel="apple-touch-icon" href="assets/landing-v2/apple-touch-180.png?v=coil" />
@@ -22,16 +22,16 @@
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="expect" href="#chat" blocking="render" />
 <link rel="preload" href="assets/fonts-v2/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-<link rel="stylesheet" href="site.css?v=91f48c83" />
+<link rel="stylesheet" href="site.css?v=db6b82c9" />
 <link rel="stylesheet" href="home.css?v=3875b7cc" />
 <link rel="stylesheet" href="app.css?v=97fbcef2" />
 <link rel="stylesheet" href="stories.css?v=d5454d4c" />
 <script src="assets/landing-v1/zitch-coil.v3.js" defer></script>
-<script src="site.js?v=f38fc3b9" defer></script>
+<script src="site.js?v=a6200b13" defer></script>
 <script src="account.js?v=568c778e" defer></script>
 <script src="chat.js?v=681581eb" defer></script>
 <script src="app.js?v=ed034ee1" defer></script>
-<script src="stories.js?v=96997b42" defer></script>
+<script src="stories.js?v=89162ca2" defer></script>
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -100,18 +100,10 @@
     },
     {
      "@type": "Question",
-     "name": "What does it cost?",
-     "acceptedAnswer": {
-      "@type": "Answer",
-      "text": "Sending to another bank costs ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000 and ₦53.75 above that, VAT included. Transfers of ₦10,000 or more also carry ₦50 stamp duty. Sending to Wema Bank, ALAT or another Zitch account has no fee. Electricity and cable TV carry a ₦100 bank fee. Airtime and data have no fee."
-     }
-    },
-    {
-     "@type": "Question",
      "name": "Can I send a picture of the account details?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes. Send a photo or a screenshot that shows the account number and the bank, and type the amount under it. You see the account name and the fee before you approve. If Zitch can’t read the picture, it asks you to type the details."
+      "text": "Yes. Send a photo or a screenshot that shows the account number and the bank, and type the amount under it. You see the account name before you approve. If Zitch can’t read the picture, it asks you to type the details."
      }
     },
     {
@@ -225,7 +217,6 @@
     <a class="logo" href="#top" aria-label="Zitch, back to the top"><span class="logo-mark" data-coil data-h="41" aria-hidden="true"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" /></span>zitch</a>
     <nav class="top-nav" aria-label="Main">
       <a href="#app">The app</a>
-      <a href="#fees">Fees</a>
       <a href="#security">Security</a>
       <a href="#faq">Questions</a>
     </nav>
@@ -234,7 +225,6 @@
   </div>
   <nav class="menu" id="menu" aria-label="Menu" hidden>
     <a href="#app">The app</a>
-    <a href="#fees">Fees</a>
     <a href="#security">Security</a>
     <a href="#faq">Questions</a>
     <a href="https://wa.me/2348166938327">Get help</a>
@@ -390,7 +380,7 @@
             <li aria-current="step">Tap Transfer.</li>
             <li>Pick someone you’ve paid before, or type an account number.</li>
             <li>Check the amount, or change it. A note is optional.</li>
-            <li>Check the name, the fee and the total.</li>
+            <li>Check the name and the total.</li>
             <li>Enter your PIN. Here, any six digits will do.</li>
             <li>Your receipt is ready to save or share.</li>
           </ol>
@@ -402,7 +392,7 @@
             <li>Your number and network are filled in. Choose an amount.</li>
             <li>The total is the amount you chose.</li>
             <li>Enter your PIN. Here, any six digits will do.</li>
-            <li>Topped up, with no fee.</li>
+            <li>Topped up. Your receipt is ready.</li>
           </ol>
         </div>
         <div id="flow-light" role="tabpanel" aria-labelledby="tab-light" hidden>
@@ -411,7 +401,7 @@
             <li aria-current="step">Tap Electricity.</li>
             <li>Your last disco and meter number are filled in.</li>
             <li>The name on the meter comes back. Check it’s the right one.</li>
-            <li>Check the meter, the fee and the total.</li>
+            <li>Check the meter and the total.</li>
             <li>Enter your PIN. Here, any six digits will do.</li>
             <li>Your token is on the receipt.</li>
           </ol>
@@ -476,47 +466,6 @@
     </div>
   </section>
 
-  <section class="fees" id="fees" aria-labelledby="fees-h">
-    <div class="wrap fees-grid">
-      <div class="fees-words">
-        <h2 id="fees-h">You see the fee before you pay</h2>
-        <p>Sending to another bank carries the bank’s own transfer charge, VAT included.<span class="with-js"> Type an amount to see the total.</span></p>
-        <table class="rates">
-          <caption>Transfers to another bank</caption>
-          <thead><tr><th scope="col">You send</th><th scope="col">Bank fee</th></tr></thead>
-          <tbody>
-            <tr><td>Up to ₦5,000</td><td>₦10.75</td></tr>
-            <tr><td>₦5,001 to ₦50,000</td><td>₦26.88</td></tr>
-            <tr><td>Above ₦50,000</td><td>₦53.75</td></tr>
-          </tbody>
-        </table>
-        <p>Transfers of ₦10,000 or more also carry ₦50 stamp duty. Sending to Wema Bank, ALAT or another Zitch account has no fee.</p>
-        <p>Electricity and cable TV carry a ₦100 bank fee. Airtime and data have no fee.</p>
-      </div>
-      <form class="ticket" id="fee" method="dialog" aria-label="Transfer fee calculator">
-        <div class="ticket-top">
-          <label for="fee-amount">You send</label>
-          <div class="ticket-amt"><span aria-hidden="true">₦</span><input id="fee-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" value="20,000" maxlength="14" aria-describedby="fee-err" /></div>
-          <input class="ticket-range" type="range" min="0" max="100" step="1" value="52" aria-label="Amount to send" />
-          <p class="ticket-err" id="fee-err" role="alert"></p>
-        </div>
-        <i class="tear" aria-hidden="true"></i>
-        <fieldset class="ticket-to">
-          <legend>Where to</legend>
-          <label><input type="radio" name="to" value="bank" checked /><span>Another bank</span></label>
-          <label><input type="radio" name="to" value="wema" /><span>Wema or ALAT</span></label>
-          <label><input type="radio" name="to" value="zitch" /><span>Zitch</span></label>
-        </fieldset>
-        <dl class="ticket-rows" aria-live="polite">
-          <div><dt>They receive</dt><dd data-fee="get">₦20,000.00</dd></div>
-          <div><dt>Bank fee</dt><dd data-fee="nip">₦26.88</dd></div>
-          <div><dt>Stamp duty</dt><dd data-fee="duty">₦50.00</dd></div>
-          <div class="sum"><dt>You pay</dt><dd data-fee="total">₦20,076.88</dd></div>
-        </dl>
-      </form>
-    </div>
-  </section>
-
   <section class="safe" id="security" aria-labelledby="safe-h">
     <div class="wrap safe-grid">
       <div class="safe-chat" role="img" aria-label="Someone types a PIN in the chat. Zitch replies: That looks like a PIN or code. We never ask for your PIN in this chat, please delete that message.">
@@ -545,8 +494,7 @@
       <div class="faq-list">
           <details class="qa"><summary>What is Zitch?</summary><div class="qa-a"><p>Zitch lets you send money, buy airtime and data, and pay for electricity and cable TV by texting a WhatsApp number. There’s also an app for the same account. Banking services are provided by Wema Bank Plc.</p></div></details>
           <details class="qa"><summary>How do I open an account?</summary><div class="qa-a"><p>Say “Hi” to <a href="https://wa.me/2349062831750?text=Hi">+234 906 283 1750</a> on WhatsApp and fill in a private form. Zitch then sends you a link to a secure page, where you verify your BVN and NIN, take a quick face check, add your address and create your PIN. Your Wema Bank account number then arrives in the chat.</p></div></details>
-          <details class="qa"><summary>What does it cost?</summary><div class="qa-a"><p>Sending to another bank costs ₦10.75 for up to ₦5,000, ₦26.88 for up to ₦50,000 and ₦53.75 above that, VAT included. Transfers of ₦10,000 or more also carry ₦50 stamp duty. Sending to Wema Bank, ALAT or another Zitch account has no fee.</p><p>Electricity and cable TV carry a ₦100 bank fee. Airtime and data have no fee.</p></div></details>
-          <details class="qa"><summary>Can I send a picture of the account details?</summary><div class="qa-a"><p>Yes. Send a photo or a screenshot that shows the account number and the bank, and type the amount under it. You see the account name and the fee before you approve. If Zitch can’t read the picture, it asks you to type the details.</p></div></details>
+          <details class="qa"><summary>Can I send a picture of the account details?</summary><div class="qa-a"><p>Yes. Send a photo or a screenshot that shows the account number and the bank, and type the amount under it. You see the account name before you approve. If Zitch can’t read the picture, it asks you to type the details.</p></div></details>
           <details class="qa"><summary>Is it safe to use my PIN on WhatsApp?</summary><div class="qa-a"><p>Your PIN goes on a private form that opens over the chat. It never appears in the conversation. If you type it in the chat by mistake, Zitch asks you to delete the message.</p><p>Nobody from Zitch will ask for your PIN or a one-time code.</p></div></details>
           <details class="qa"><summary>Can I use my fingerprint instead of a PIN?</summary><div class="qa-a"><p>In the Zitch app, yes: turn it on, then approve payments there with your fingerprint or Face ID. In WhatsApp, you approve with your PIN.</p></div></details>
           <details class="qa"><summary>How much can I send in a day?</summary><div class="qa-a"><p>It depends on how much of your identity is verified. Reply <b>8</b> in the chat to see your limit and raise it.</p></div></details>
@@ -588,7 +536,7 @@
   <div class="wrap">
     <div class="foot-top">
       <a class="logo" href="#top" aria-label="Zitch, back to the top"><img src="assets/landing-v2/ribbon-s.webp?v=coil" alt="" width="87" height="120" loading="lazy" />zitch</a>
-      <nav aria-label="Zitch"><h2>Zitch</h2><a href="#app">The app</a><a href="#fees">Fees</a><a href="#security">Security</a></nav>
+      <nav aria-label="Zitch"><h2>Zitch</h2><a href="#app">The app</a><a href="#security">Security</a></nav>
       <nav aria-label="Help"><h2>Help</h2><a href="#faq">Questions</a><a href="https://wa.me/2348166938327">Support on WhatsApp</a><!--email_off--><a href="mailto:support@zitch.ng">support@zitch.ng</a><!--/email_off--><a href="https://instagram.com/zitchng" rel="noopener">Instagram</a><a href="https://facebook.com/zitchng" rel="noopener">Facebook</a></nav>
       <nav aria-label="Legal"><h2>Legal</h2><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/terms#refunds">Refunds and disputes</a><a href="/partnership">Wema Bank partnership</a></nav>
     </div>

@@ -257,7 +257,7 @@ def words(source):
 
 @group
 def files(_):
-    """Without a browser: stamps, links, headings, structured data, and the fees against the backend."""
+    """Without a browser: stamps, links, headings, and structured data."""
     stamps = subprocess.run([sys.executable, str(REPO / "scripts/stamp-landing.py"), "--check"],
                             capture_output=True, text=True)
     assert stamps.returncode == 0, stamps.stdout
@@ -318,11 +318,10 @@ def files(_):
     mark = base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode()
     assert mark in headers_for("/prototype")["content-security-policy"], f"_headers needs 'sha256-{mark}'"
 
-    bands, _, duty, threshold = fee_rules()
-    rows = [words(r) for r in re.findall(r"<td>(₦[\d.,]+)</td></tr>", home)]
-    assert rows == [naira(fees_for(int(up_to or 10**9))[0]) for up_to, _ in bands], rows
-    for text in (home, (SITE / "llms.txt").read_text(encoding="utf-8")):
-        assert f"₦{threshold:,.0f} or more" in text and f"₦{duty:,.0f} stamp duty" in text
+    # The page itself says nothing about fees. The payments in the two phones show the bank's charge, as the real ones do.
+    for text in (re.sub(r"<br />Bank fee ₦10\.75(?=</span>)", "", home), (SITE / "llms.txt").read_text(encoding="utf-8")):
+        said = re.findall(r"(?i).{0,40}(?:\bfees?\b|stamp duty|\bVAT\b|does it cost).{0,40}", text)
+        assert not said, said
 
     # The TV packages in the chat are the ones on sale, at the same prices.
     seeds = (REPO / "backend/utility/management/commands/seed_plans.py").read_text(encoding="utf-8")
@@ -2028,7 +2027,7 @@ class App:
 GUIDES = {
     "send": {
         "steps": ("Tap Transfer.", "Pick someone you’ve paid before, or type an account number.", "Check the amount, or change it. A note is optional.",
-                  "Check the name, the fee and the total.", "Enter your PIN. Here, any six digits will do.", "Your receipt is ready to save or share."),
+                  "Check the name and the total.", "Enter your PIN. Here, any six digits will do.", "Your receipt is ready to save or share."),
         "press": (("Transfer", 1), ("ADA OBI", 2), ("Continue", 3), ("Pay ₦5,010.75", 4)),
         "sheet": ("Confirm transfer", "To ADA OBI", "Account 0142867395", "Bank GTBank", "Amount ₦5,000", "Bank fee ₦10.75", "Total ₦5,010.75"),
         "pin": "Confirm transfer of ₦5,000 + ₦10.75 bank fee",
@@ -2038,7 +2037,7 @@ GUIDES = {
     },
     "airtime": {
         "steps": ("Tap Airtime.", "Your number and network are filled in. Choose an amount.", "The total is the amount you chose.",
-                  "Enter your PIN. Here, any six digits will do.", "Topped up, with no fee."),
+                  "Enter your PIN. Here, any six digits will do.", "Topped up. Your receipt is ready."),
         "press": (("Airtime", 1), ("₦2,000", 1), ("Continue", 2), ("Pay ₦2,000", 3)),
         "sheet": ("Confirm airtime", "Network MTN", "Phone 09062831750", "Amount ₦2,000", "Total ₦2,000"),
         "pin": "Confirm payment of ₦2,000",
@@ -2048,7 +2047,7 @@ GUIDES = {
     },
     "light": {
         "steps": ("Tap Electricity.", "Your last disco and meter number are filled in.", "The name on the meter comes back. Check it’s the right one.",
-                  "Check the meter, the fee and the total.", "Enter your PIN. Here, any six digits will do.", "Your token is on the receipt."),
+                  "Check the meter and the total.", "Enter your PIN. Here, any six digits will do.", "Your token is on the receipt."),
         "press": (("Electricity", 1), ("₦10,000", 2), ("Continue", 3), ("Pay ₦10,100", 4)),
         "sheet": ("Confirm payment", "Customer WILLIAM ADEYEMI", "Disco Ikeja (IKEDC)", "Meter 45082716394", "Type Prepaid", "Amount ₦10,000",
                   "Bank fee ₦100", "Total ₦10,100"),
@@ -2546,36 +2545,12 @@ def tryout(browser):
 
 @group
 def fees(browser):
-    """The calculator gives the backend's fee for every band, however the amount is entered."""
+    """The two phones charge what the backend charges, in every band."""
     page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
-    get = lambda name: page.locator(f'[data-fee="{name}"]').inner_text()  # noqa: E731
     for amount in (50, 5000, 5001, 9999, 10000, 50000, 50001, 5000000):
-        page.fill("#fee-amount", str(amount))
+        got = page.evaluate("n => (f => [f.bank, f.duty, f.total])(Zitch.fee(n))", amount)
         bank, duty = fees_for(amount)
-        assert page.input_value("#fee-amount") == f"{amount:,}"
-        assert [get(k) for k in ("get", "nip", "duty", "total")] == [
-            naira(amount), naira(bank), naira(duty), naira(amount + bank + duty)], amount
-    page.fill("#fee-amount", "")
-    page.locator("#fee-amount").press_sequentially("1500.50")
-    assert page.input_value("#fee-amount") == "1,500.50" and get("get") == "₦1,500.50" and get("total") == "₦1,511.25", ("kobo", get("total"))
-    page.keyboard.type("7")
-    assert page.input_value("#fee-amount") == "1,500.50", "there are 100 kobo in a naira"
-    page.fill("#fee-amount", "5000000")
-    for where in ("wema", "zitch"):
-        page.locator(f"#fee label:has([value={where}])").click()
-        assert get("nip") == get("duty") == "₦0.00" and get("total") == "₦5,000,000.00", where
-    page.locator("#fee label:has([value=bank])").click()
-    for wrong, note in (("49", "smallest transfer is ₦50"), ("5000001", "The most a fully verified account can send in a day is ₦5,000,000")):
-        page.fill("#fee-amount", wrong)
-        assert note in page.locator("#fee-err").inner_text() and get("total") == "₦0.00", wrong
-    page.locator(".ticket-range").focus()
-    page.keyboard.press("Home")
-    assert page.input_value("#fee-amount") == "50" and page.locator("#fee-err").inner_text() == ""
-    page.keyboard.press("End")
-    assert page.input_value("#fee-amount") == "5,000,000"
-    page.fill("#fee-amount", "")
-    page.keyboard.press("Tab")
-    assert page.input_value("#fee-amount") == "50"
+        assert got == [float(bank), float(duty), float(bank + duty)], (amount, got)
     close(page)
 
 
@@ -2706,7 +2681,7 @@ def quiet(browser):
     assert page.locator(".logo canvas").count() == 0 and page.locator("[data-play]").is_hidden()
     late = page.evaluate("""() => { document.querySelector('#tab-light').click(); return getComputedStyle(document.querySelector('#flow-light li')).visibility; }""")
     assert late == "visible", "without movement, what is chosen shows a moment late"
-    assert page.get_by_text("Tap the phone to try it.").is_visible() and page.get_by_text("Type an amount to see the total.").is_visible()
+    assert page.get_by_text("Tap the phone to try it.").is_visible()
     Chat(page).balance("337797.87")
     close(page)
     with_script, plain = browser, browser.browser_type.launch(
@@ -2717,12 +2692,10 @@ def quiet(browser):
         page.goto(BASE + "/")
         for text in ("Confirm payment", "Your Zitch balance is now ₦337,797.87."):
             assert page.locator(".wa-thread").get_by_text(text).first.is_visible(), (width, text)
-        for useless in (".ctl", ".tabs", ".menu-btn", ".ticket"):
+        for useless in (".ctl", ".tabs", ".menu-btn"):
             assert page.locator(useless).first.is_hidden(), (width, useless)
-        assert page.locator(".rates").is_visible(), width
         assert page.locator("#app .za-bal").text_content() == "₦337,797.87", (width, "the two phones do not show one balance")
-        for words in ("Tap the phone to try it.", "Type an amount to see the total."):
-            assert page.get_by_text(words).is_hidden(), (width, "asks for something that does not answer without JavaScript", words)
+        assert page.get_by_text("Tap the phone to try it.").is_hidden(), (width, "asks for something that does not answer without JavaScript")
         used = page.locator(".bub-btn").first.evaluate("e => getComputedStyle(e).color")
         assert used == "rgb(158, 158, 158)", (width, "its answer stands below it, so the button is used up", used)
         assert page.locator("[role=tabpanel]:visible").count() == 3, width
@@ -2742,12 +2715,6 @@ def quiet(browser):
     page.goto(BASE + "/")
     assert not page.locator(".wa-thread").get_by_text("Confirm payment").first.is_visible()
     until("the chat appears without its script", lambda: page.locator(".wa-thread").get_by_text("Confirm payment").first.is_visible(), 7)
-    page.route("**/site.js*", lambda r: r.abort())  # as before it arrives on a slow line
-    page.goto(BASE + "/")
-    page.locator("#fee [name=amount]").fill("75000")
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(300)
-    assert page.url == BASE + "/" and page.input_value("#fee [name=amount]") == "75000", ("Enter in the fee box opens the page again", page.url)
     context.close()
 
 
@@ -2915,13 +2882,14 @@ def settings(browser):
           return b.width > 0 && [...document.querySelectorAll('.story')].some(e => box(e).bottom > b.top && box(e).top < b.bottom); }""")
         assert not crossed, (width, height, size, "the names of the videos lie on the line about the bank")
         close(page)
-    # A phone on its side is too low for the whole menu. The menu moves under a finger, and the page behind it does not.
-    page = visit(browser, "/", 667, 331, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    # A small phone on its side is too low for the whole menu. The menu moves under a finger, and the page behind it does not.
+    page = visit(browser, "/", 568, 232, has_touch=True, is_mobile=True, reduced_motion="reduce")
     page.locator(".menu-btn").click()
-    swipe(page, 300, 300)
+    assert page.locator("#menu").evaluate("m => m.scrollHeight > m.clientHeight + 40"), "this screen is not too low for the menu, so it checks nothing"
+    swipe(page, 300, 210)
     page.wait_for_timeout(300)
     last = page.locator("#menu a").last.bounding_box()
-    assert last["y"] + last["height"] <= 331, ("the end of the menu cannot be reached", last)
+    assert last["y"] + last["height"] <= 232, ("the end of the menu cannot be reached", last)
     assert page.evaluate("scrollY") == 0, "the page moves behind the open menu"
     close(page)
 
@@ -2938,13 +2906,12 @@ def settings(browser):
 
     # Windows' high contrast: what is drawn with a background has to stay.
     page = visit(browser, "/", 1280, 900, forced_colors="active", color_scheme="dark", reduced_motion="reduce")
-    for part, box in ((".qa summary", "e => { const r = e.getBoundingClientRect(); return { x: r.right - 34, y: r.top, width: 34, height: r.height }; }"),
-                      (".ticket-range", "e => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width / 4, height: r.height }; }")):
-        page.locator(part).first.scroll_into_view_if_needed()
-        ink = page.evaluate("async png => { " + PIXELS + """const { data: d } = await read(png); let n = 0;
-          for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 90) n++; return n; }""",
-                            base64.b64encode(page.screenshot(clip=page.locator(part).first.evaluate(box))).decode())
-        assert ink > 20, (part, "cannot be seen in high contrast", ink)
+    page.locator(".qa summary").first.scroll_into_view_if_needed()
+    plus = page.locator(".qa summary").first.evaluate("e => { const r = e.getBoundingClientRect(); return { x: r.right - 34, y: r.top, width: 34, height: r.height }; }")
+    ink = page.evaluate("async png => { " + PIXELS + """const { data: d } = await read(png); let n = 0;
+      for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 90) n++; return n; }""",
+                        base64.b64encode(page.screenshot(clip=plus)).decode())
+    assert ink > 20, ("the plus of a question cannot be seen in high contrast", ink)
     close(page)
 
     # An iPhone on its side has the camera 59 pixels into the page.
@@ -3239,7 +3206,7 @@ def videos(browser):
     # Forward leads to a step without a viewer, and so does loading the page again with a video open. It goes back by itself, or the next Back would seem dead.
     page.evaluate("window.steps = 0; addEventListener('popstate', () => steps++); history.forward()")
     until("Forward goes back by itself", lambda: page.evaluate("[steps, history.state]") == [2, None], 3)
-    page.evaluate("document.querySelector('#fees').scrollIntoView({ behavior: 'instant' })")
+    page.evaluate("document.querySelector('#security').scrollIntoView({ behavior: 'instant' })")
     high = page.evaluate("scrollY")
     page.evaluate("document.querySelector('.story').click()")
     v.reaches("play")
@@ -3267,7 +3234,7 @@ def videos(browser):
     # The button on a photo opens its video. The page behind stays where it is, also for somebody who used the menu before.
     page = visit(browser, "/", 1280, 800)  # a new page: the browser jumps to the place in the address only once
     v = Viewer(page)
-    page.locator('.top a[href="#fees"]:visible').click()
+    page.locator('.top a[href="#security"]:visible').click()
     page.wait_for_timeout(1200)
     watch = page.locator("a.watch").first
     watch.scroll_into_view_if_needed()
@@ -3281,7 +3248,7 @@ def videos(browser):
         shut()
         v.closed(watch.get_attribute("data-video"))
         page.wait_for_timeout(300)
-        assert behind() == before and before[0] == "#fees", ("the page behind the viewer moved", before, behind())
+        assert behind() == before and before[0] == "#security", ("the page behind the viewer moved", before, behind())
     close(page, expected=dropped)
 
     # A slow line: the cover, and a spinner after half a second. No line: say so, and try again.

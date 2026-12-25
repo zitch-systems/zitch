@@ -234,7 +234,7 @@
   document.addEventListener('visibilitychange', () => { if (box && box.open && document.hidden) film.pause(); });
 
   /* ---- closing it, and the phone's Back button ---- */
-  // On the step back the browser must leave the page alone. With an address like /#fees it would go there, and drop the focus.
+  // On the step back the browser must leave the page alone. With an address like /#security it would go there, and drop the focus.
   function enter() {
     history.scrollRestoration = 'manual';
     history.pushState({ video: true }, '');

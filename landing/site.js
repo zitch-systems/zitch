@@ -1,4 +1,4 @@
-/* zitch.ng: the header, the fee calculator and what the two phones share.
+/* zitch.ng: the header and what the two phones share.
    The two phones use Zitch.fee and Zitch.money from here, so load this file first. */
 (function () {
   'use strict';
@@ -82,48 +82,4 @@
       (box.closest('a') || box).addEventListener('pointerenter', function () { if (coil.replay) coil.replay(1); });
     } catch (e) { /* the picture stays */ }
   });
-
-  /* ---- fees ---- */
-  var form = $('#fee');
-  if (form) {
-    var MIN = 50, MAX = 5000000;
-    var amt = form.elements.amount, range = $('.ticket-range', form), err = $('.ticket-err', form);
-    var out = function (k, v) { $('[data-fee="' + k + '"]', form).textContent = v; };
-    var toAmount = function (p) {
-      var raw = MIN * Math.pow(MAX / MIN, p / 100), step = Math.pow(10, Math.floor(Math.log10(raw))) / 2;
-      return Math.min(MAX, Math.max(MIN, Math.round(raw / step) * step));
-    };
-    var toRange = function (n) { return 100 * Math.log(Math.min(MAX, Math.max(MIN, n)) / MIN) / Math.log(MAX / MIN); };
-    var show = function (from) {
-      var n = Number(amt.value.replace(/[^\d.]/g, '')) || 0;
-      var note = n > MAX ? 'The most a fully verified account can send in a day is ₦5,000,000.' : n && n < MIN ? 'The smallest transfer is ₦50.' : '';
-      if (err.textContent !== note) err.textContent = note;
-      amt.setAttribute('aria-invalid', String(!!note));
-      var ok = n && !note;
-      var f = form.elements.to.value === 'bank' ? fee(n) : { bank: 0, duty: 0, total: 0 };
-      out('get', ok ? money(n) : '₦0.00');
-      out('nip', ok ? money(f.bank) : '₦0.00');
-      out('duty', ok ? money(f.duty) : '₦0.00');
-      out('total', ok ? money(n + f.total) : '₦0.00');
-      if (from !== 'range') range.value = toRange(n || MIN);
-      range.style.setProperty('--at', range.value + '%');
-      range.setAttribute('aria-valuetext', '₦' + (amt.value || 0));
-    };
-    amt.addEventListener('input', function () {
-      // Keep the thousands separators, two digits of kobo, and the cursor beside the digit it was next to.
-      var left = amt.value.slice(0, amt.selectionStart).replace(/[^\d.]/g, '').length;
-      var parts = /^(\d*)(\.\d{0,2})?/.exec(amt.value.replace(/[^\d.]/g, ''));
-      var digits = parts[1].replace(/^0+/, '').slice(0, 9);
-      amt.value = digits ? whole(Number(digits)) + (parts[2] || '') : '';
-      var pos = 0;
-      while (left > 0 && pos < amt.value.length) { if (/[\d.]/.test(amt.value[pos])) left--; pos++; }
-      amt.setSelectionRange(pos, pos);
-      show('text');
-    });
-    amt.addEventListener('blur', function () { if (!amt.value) { amt.value = whole(MIN); show('text'); } });
-    range.addEventListener('input', function () { amt.value = whole(toAmount(Number(range.value))); show('range'); });
-    form.addEventListener('change', function (e) { if (e.target.name === 'to') show('to'); });
-    form.addEventListener('submit', function (e) { e.preventDefault(); });
-    show('text');
-  }
 })();
