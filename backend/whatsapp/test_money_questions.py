@@ -170,9 +170,10 @@ class PeriodTests(SimpleTestCase):
 class MoneyChatCase(TestCase):
     def setUp(self):
         cache.clear()
-        self.user = _make_user()
-        # The opening balance, put where no question below looks.
-        Transaction.objects.filter(user=self.user).update(created=at(1, 1, year=2020))
+        # The opening balance goes where no question below looks. A ledger row's
+        # date can't be changed once it is saved, so the clock is set instead.
+        with patch.object(timezone, "now", return_value=at(1, 1, year=2020)):
+            self.user = _make_user()
         clock = patch.object(timezone, "now", return_value=NOW)
         clock.start()
         self.addCleanup(clock.stop)
@@ -183,11 +184,10 @@ class MoneyChatCase(TestCase):
 
     def row(self, service, amount, when, direction="out", status="Successful", **extra):
         self.n += 1
-        t = Transaction.objects.create(
-            user=extra.pop("user", self.user), service=service, amount=Decimal(str(amount)),
-            direction=direction, transaction_status=status, reference=f"MQ{self.n}", **extra)
-        Transaction.objects.filter(pk=t.pk).update(created=when)
-        return t
+        with patch.object(timezone, "now", return_value=when):
+            return Transaction.objects.create(
+                user=extra.pop("user", self.user), service=service, amount=Decimal(str(amount)),
+                direction=direction, transaction_status=status, reference=f"MQ{self.n}", **extra)
 
     def say(self, text):
         seen = WaMessageLog.objects.filter(msisdn=MSISDN, direction=WaMessageLog.OUT).count()
