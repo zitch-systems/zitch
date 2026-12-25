@@ -124,14 +124,12 @@ def _support_wa_link() -> str:
 
 
 def _more_info_block() -> str:
-    """The footer shown under the menu and by \"help\" - website, app, support.
+    """The footer shown under the menu and by \"help\" - website and support.
     Each line is omitted when unconfigured, so the block never shows a dead link."""
     L = _links()
     lines = []
     if L.get("WEBSITE"):
         lines.append(f"🌐 More information: {L['WEBSITE']}")
-    if L.get("APP"):
-        lines.append(f"📲 Get the Zitch app: {L['APP']}")
     support = _support_block()
     if support:
         lines.extend(support.splitlines())
