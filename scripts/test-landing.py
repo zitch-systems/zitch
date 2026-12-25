@@ -291,7 +291,8 @@ def files(_):
     # The TV packages in the chat are the ones on sale, at the same prices.
     seeds = (REPO / "backend/utility/management/commands/seed_plans.py").read_text(encoding="utf-8")
     on_sale = set(re.findall(r'\("([^"]+)", "[^"]*", "[^"]*", (\d+)\)', seeds[seeds.index("\nCABLE = "):seeds.index("\nRETIRED_CABLE")]))
-    in_chat = set(re.findall(r"\['([^']+)', (\d+)\]", (SITE / "chat.js").read_text(encoding="utf-8")))
+    packs = " ".join(re.findall(r"packs: (.*)", (SITE / "chat.js").read_text(encoding="utf-8")))
+    in_chat = set(re.findall(r"\['([^']+)', (\d+)\]", packs))
     assert len(in_chat) > 12 and in_chat <= on_sale, f"not on sale at this price: {in_chat - on_sale}"
 
 
@@ -358,7 +359,7 @@ def every_page(browser, *sizes):
             spilled = page.evaluate("""[...document.querySelectorAll('body *')].filter(e => {
                 const s = getComputedStyle(e), r = e.getBoundingClientRect();
                 if (!r.width || !/static|relative/.test(s.position) || s.display === 'inline' || parseFloat(s.marginLeft) < 0 || parseFloat(s.marginRight) < 0
-                  || e.closest('.strip, .phone, svg, #root')) return false;
+                  || e.closest('.strip, .stories, .phone, svg, #root')) return false;
                 let box = e.parentElement;
                 while (getComputedStyle(box).display === 'inline') box = box.parentElement;
                 const b = box.getBoundingClientRect();
@@ -449,12 +450,12 @@ def chat(browser):
 
     rows = {
         "send 5k to Ada": ("Confirm payment", "Send ₦5,000.00 to", "ADA OBI", "Bank fee ₦10.75", f"Available balance {naira(money)}"),
-        "2k airtime": ("₦2,000.00 MTN airtime", "08030000000 (you)"),
+        "2k airtime": ("₦2,000.00 MTN airtime", "09062831750 (you)"),
         "data for 08030000000": ("MTN · 08030000000", "Which plan? For more, type a size, for example 3GB.", "Choose a plan"),
         "bill": ("Pay a bill", "electricity", "cable"),
         "balance": (f"💰 Your Zitch balance is {naira(money)}.",),
         "history": ("Your last 7 transactions", "Zitch-Statement-", "Transfer to ADA OBI", f"Balance: {naira(money)}"),
-        "add money": ("Add money to your wallet", "0123456789", "Wema Bank"),
+        "add money": ("Add money to your wallet", "8137025496", "Wema Bank"),
         "Hi": ("what would you like to do?", "11.", "My saved people"),
     }
     for text, wanted in rows.items():
@@ -463,8 +464,8 @@ def chat(browser):
     # Pay with the PIN.
     c.say("send 5k to Ada", "Use PIN")
     c.button("Use PIN")
-    c.form("Confirm payment", "₦5,000.00", "To: ADA OBI", "Account: GTBank · 0123456789", "Bank fee: ₦10.75", "Total: ₦5,010.75", "PIN")
-    c.go("✅ Successful", "₦5,000.00 sent to ADA OBI. Receipt sent to your chat.")
+    c.form("Confirm payment", "₦5,000.00", "To: ADA OBI", "Account: GTBank · 0142867395", "Bank fee: ₦10.75", "Total: ₦5,010.75", "PIN")
+    c.go("✅ Successful", "₦5,000.00 sent to ADA OBI · GTBank 0142867395. Receipt sent to your chat.")
     c.go()
     money -= Decimal("5010.75")
     c.balance(money)
@@ -472,16 +473,26 @@ def chat(browser):
       const d = c.getContext('2d').getImageData(150, 220, 800, 100).data; let dark = 0;
       for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 90) dark++; return dark; }""")
     assert drawn > 3000, f"the amount is missing from the receipt ({drawn})"
-    # A paid request says so instead of paying twice.
-    page.locator(".wa-thread .bub-btn", has_text="Use PIN").last.click()
-    c.form("✅ Successful")
+    # As on a phone: the button is used up, WhatsApp says the form was sent, and then the receipt and the balance arrive.
+    end = page.locator(".wa-thread .msg").evaluate_all("m => m.slice(-4).map(x => x.innerText.replace(/\\s+/g, ' '))")
+    assert ["Use PIN" in end[0], "Use PIN Response sent 9:41 AM View response" in end[1], "Transfer receipt ₦5,000.00 to ADA OBI" in end[2]] == [True] * 3, end
+    used = page.locator(".wa-thread .bub-btn", has_text="Use PIN").last
+    assert used.get_attribute("aria-disabled") == "true", "a paid request can be paid again"
+    page.locator(".wa-thread .bub-view").last.click()
+    c.form("✅ Successful", "₦5,000.00 sent to ADA OBI")
     c.go()
     assert c.last().startswith("💰 Your Zitch balance is now " + naira(money))
+    # It is the same account as in the app: what is paid here shows there, and the other way round.
+    shared = page.evaluate("[Zitch.account.balance, Zitch.account.past[1].what, Zitch.account.past[0].what]")
+    assert shared == [float(money), "Transfer to ADA OBI", "Transfer fee"], shared
+    page.evaluate("Zitch.account.pay({ kind: 'transfer', amount: 100, total: 100, lines: [[100, 'Transfer to TUNDE BELLO']] })")
+    money -= 100
+    c.say("balance", f"💰 Your Zitch balance is {naira(money)}.")
 
     # The PIN is the only way to pay in the chat.
     c.say("send 1k to Kemi Balogun", "KEMI BALOGUN", "Zenith Bank")
     card = c.thread.locator(".msg", has_text="KEMI BALOGUN").last
-    assert card.get_by_role("button").all_inner_texts() == ["Use PIN"] and card.locator(".lnk").count() == 0
+    assert card.get_by_role("button").all_inner_texts() == ["Use PIN"] and card.locator("a").count() == 0
     assert not re.search("fingerprint|face id", c.thread.inner_text(), re.I), "the chat offers a fingerprint"
     c.button("Use PIN")
     c.form("Confirm payment", "To: KEMI BALOGUN")
@@ -502,8 +513,8 @@ def chat(browser):
     # Every form.
     c.say("2k airtime", "Use PIN")
     c.button("Use PIN")
-    c.form("Airtime: MTN", "Phone: 08030000000 (you)", "Total (no fee): ₦2,000.00")
-    c.go("✅ Successful", "Airtime - MTN successful")
+    c.form("Airtime: MTN", "Phone: 09062831750 (you)", "Total (no fee): ₦2,000.00")
+    c.go("✅ Successful", "₦2,000.00 MTN airtime sent to 09062831750. Receipt sent to your chat.")
     c.go()
     money -= 2000
     c.balance(money)
@@ -515,7 +526,7 @@ def chat(browser):
     c.go("GLO data plans", "10GB · 30 days", "₦3,000.00 · 8GB + 2GB Night")
     c.pick("10GB · 30 days")
     c.go("₦3,000.00", "Plan: 10GB (8GB + 2GB Night) · 30 days", "Network: GLO", "Phone: 08051234567", "Total (no fee): ₦3,000.00")
-    c.go("✅ Successful", "Data - GLO 10GB (8GB + 2GB Night) successful")
+    c.go("✅ Successful", "10GB (8GB + 2GB Night) (GLO) sent to 08051234567 · ₦3,000.00. Receipt sent to your chat.")
     c.go()
     money -= 3000
     c.balance(money)
@@ -524,21 +535,22 @@ def chat(browser):
     c.button("Pay a bill")
     c.form("Which bill?")
     c.go("Your meter", "Ikeja Electric (IKEDC)")
-    c.go("✓ Meter verified · ADEYEMI WILLIAM", "How much?")
-    c.go("₦5,000.00", "Biller: Ikeja Electric · Prepaid", "Meter: 04123456789", "Bank fee: ₦100.00 Total: ₦5,100.00")
-    c.go("✅ Successful", "Electricity - Ikeja successful")
+    c.go("✓ Meter verified · WILLIAM ADEYEMI", "12 Unity Road, Ikeja", "How much?")
+    c.go("₦5,000.00", "Biller: Ikeja Electric · Prepaid", "Meter: 45082716394 · WILLIAM ADEYEMI", "Bank fee: ₦100.00 Total: ₦5,100.00")
+    c.go("✅ Successful", "₦5,000.00 paid to Ikeja Electric for meter 45082716394.",
+         "Your token: 4821 0937 5520 1846 7713. Receipt sent to your chat.")
     c.go()
     money -= 5100
     c.balance(money)
     c.inked(1834, 733, 847, 923, 999, 1075, 1151, 1227, 1303)
     assert "🔑 Token: 4821 0937 5520 1846 7713" in c.thread.inner_text()
-    c.say("dstv", "This example carries on in the form. Tap Pay a bill.")
+    c.say("dstv", "On this page, it carries on in the form. Tap Pay a bill.")
     c.button("Pay a bill")
     c.sheet.locator("[name=bill][value=cable]").check()
     c.go("Your decoder")
-    c.go("✓ Smartcard verified · ADEYEMI WILLIAM", "DStv · Smartcard 7012345678", "DStv Starter", "₦6,000.00")
+    c.go("✓ Smartcard verified · WILLIAM ADEYEMI", "DStv · Smartcard 7038452916", "DStv Starter", "₦6,000.00")
     c.go("Package: DStv Starter", "Bank fee: ₦100.00 Total: ₦6,100.00")
-    c.go("✅ Successful", "Cable - DStv Starter successful")
+    c.go("✅ Successful", "₦6,000.00 paid to DStv Starter for smartcard 7038452916. Receipt sent to your chat.")
     c.go()
     money -= 6100
     c.balance(money)
@@ -549,7 +561,7 @@ def chat(browser):
     c.form("Account number", "Bank", "Amount (₦)", "Note")
     c.sheet.locator("[name=account]").fill("123")
     c.go("⚠️ The account number should be exactly 10 digits.")
-    c.sheet.locator("[name=account]").fill("0123456789")
+    c.sheet.locator("[name=account]").fill("0142867395")
     c.sheet.locator("[name=amount]").fill("20")
     c.go("⚠️ Minimum transfer is NGN 50.")
     c.sheet.locator("[name=amount]").fill("60000")
@@ -561,7 +573,7 @@ def chat(browser):
     until("Escape closes the form", lambda: page.locator(".sheet").count() == 0)
 
     # The menu, typed and tapped.
-    for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "exam PINs",
+    for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs aren’t on this page.",
                          "6": "Add money to your wallet", "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
                          "10": "Scan a payment code", "11": "My saved people"}.items():
         c.say(item, wanted)
@@ -570,16 +582,16 @@ def chat(browser):
     c.form("What would you like to do?", "My saved people")
     icons_fit(page, "a form")
     c.sheet.locator("[name=item][value='7']").check()
-    c.go("👤 William Adeyemi", "🔢 0123456789")
+    c.go("👤 William Adeyemi", "🔢 8137025496")
     c.go()
 
-    # Limits, mistakes and odd input. ₦27,200 has left the account today.
-    c.say("send 15k to Tunde", "This would pass your bank account's daily limit of ₦30,000 — ₦2,800 left today.", "Reply 8")
-    c.say("5k airtime", "This would pass your bank account's daily limit of ₦30,000 — ₦2,800 left today.")
+    # Limits, mistakes and odd input. ₦27,300 has left the account today.
+    c.say("send 15k to Tunde", "This would pass your bank account's daily limit of ₦30,000 — ₦2,700 left today.", "Reply 8")
+    c.say("5k airtime", "This would pass your bank account's daily limit of ₦30,000 — ₦2,700 left today.")
     c.say("send 60k to Ada", "This exceeds your Tier 1 limit of ₦30,000.")
     c.say("send 20 to Ada", "Minimum transfer is ₦50.")
     c.say("482615", "That looks like a PIN or code")
-    c.say("send 2k to Zainab", "This example knows four people")
+    c.say("send 2k to Zainab", "This page knows four people: Ada, Chinedu, Kemi and Tunde.")
     c.say("what is love", "Sorry, I didn't get that.")
     c.say("cancel", "Okay, cancelled.")
     c.say("help", "Zitch help & information", "https://wa.me/2348166938327")
@@ -591,12 +603,11 @@ def chat(browser):
     shot(page, "chat-end")
     close(page)
 
-    # On a phone, "Watch a payment" brings the chat into view.
+    # On a phone the whole chat fits the screen, and typing in it does not zoom the page.
     page = visit(browser, "/", 390, 844, reduced_motion="reduce", has_touch=True, is_mobile=True)
-    page.locator("[data-film]").tap()
-    Chat(page).hears("Confirm payment")
-    box = page.locator("#chat").bounding_box()
-    assert box["y"] > -60 and box["y"] + box["height"] < 844 + 60, box
+    page.locator("#chat").scroll_into_view_if_needed()
+    assert page.locator("#chat").bounding_box()["height"] < 844 - 64, "the phone is taller than the screen"
+    page.locator(".wa-bar input").tap()
     size = page.locator(".wa-bar input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
     assert size >= 16, f"typing would zoom the page ({size}px text)"
     close(page)
@@ -657,13 +668,13 @@ def plans(browser):
     assert not wide, f"too wide for the receipt: {wide}"
 
     # Tapped in the list, typed as a size, typed as a number, and typed as something else.
-    ask = "data for 08030000000"
+    ask = "data for 09062831750"
     c.say(ask, "Which plan?")
     c.button("Choose a plan")
     c.form("Choose a plan")
     c.pick("3GB · 30 days")
     c.go()
-    c.hears("Confirm payment", "3GB · 30 days (MTN)", "08030000000 (you)", "₦2,000.00", "Use PIN")
+    c.hears("Confirm payment", "3GB · 30 days (MTN)", "09062831750 (you)", "₦2,000.00", "Use PIN")
     assert "3GB · 30 days\n₦2,000.00" in c.thread.locator(".msg.out").last.inner_text()
     c.say(ask, "Which plan?")
     assert "Okay - leaving that purchase." in c.thread.inner_text()
@@ -707,7 +718,7 @@ def plans(browser):
     c.go("Your meter")
     c.sheet.locator("[name=meter]").fill("0412")
     c.go("⚠️ Enter a valid meter number.")
-    c.sheet.locator("[name=meter]").fill("04123456789")
+    c.sheet.locator("[name=meter]").fill("45082716394")
     c.go("How much?")
     c.sheet.locator("[name=amount]").fill("500")
     c.go("⚠️ Enter a valid amount, at least ₦1,000.")
@@ -722,14 +733,22 @@ def film(browser):
     """The payment that plays by itself, from the first letter to the receipt, and its controls."""
     page = visit(browser, "/", 1440, 900)
     c = Chat(page)
+    up = lambda: page.locator(".kb").evaluate_all("k => k.filter(e => e.getBoundingClientRect().top < e.closest('.screen').getBoundingClientRect().bottom - 60).map(e => e.dataset.kb)")  # noqa: E731
+    until("the keyboard comes up", lambda: up() == ["abc"])
+    until("its keys light up", lambda: page.locator(".kb .dn").count() == 1)
     until("the film types its message", lambda: page.input_value(".wa-bar input").startswith("send 5k"))
     until("the chat shows it is writing", lambda: page.locator(".msg.dots").count() == 1)
     until("the confirm card arrives", lambda: page.locator(".bub-btn").count() == 1)
+    until("the keyboard goes away", lambda: up() == [])
     until("the PIN form opens", lambda: page.locator(".sheet .pin").count() == 1)
+    until("the number pad comes up", lambda: up() == ["num"])
     until("the PIN fills in", lambda: page.locator(".pin i.on").count() == 6)
     until("the payment succeeds", lambda: "✅ Successful" in (page.locator(".sheet").inner_text() if page.locator(".sheet").count() else ""))
     c.balance("337797.87")
     until("the film ends", lambda: page.locator("[data-play] span").inner_text() == "Play again" and page.locator(".sheet").count() == 0)
+    assert up() == [] and "Response sent" in c.thread.inner_text()
+    assert page.evaluate("Zitch.account.balance") == 337797.87, "the app does not know about the payment"
+    assert sum(j[0] for j in page.evaluate("jumps")) < 0.01, ("things jump while the payment plays", page.evaluate("jumps"))
     shot(page, "film-end")
 
     # Pause holds it, and so does scrolling away. Coming back lets it finish.
@@ -756,48 +775,189 @@ def film(browser):
     close(page)
 
 
+#: The WCAG contrast between a colour and a picture, at the worst tenth of the picture.
+STANDS_OUT = """async ([png, colour]) => {
+  const light = rgb => { const [r, g, b] = rgb.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
+  const g = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
+  g.drawImage(image, 0, 0);
+  const d = g.getImageData(0, 0, image.width, image.height).data, own = light(colour.match(/[\\d.]+/g).slice(0, 3).map(Number)), all = [];
+  for (let i = 0; i < d.length; i += 4) { const l = light([d[i], d[i + 1], d[i + 2]]); all.push((Math.max(l, own) + 0.05) / (Math.min(l, own) + 0.05)); }
+  return all.sort((a, b) => a - b)[Math.floor(all.length / 10)];
+}"""
+
+
+#: The box around an element's own words, without the pictures beside them.
+WORDS_BOX = """e => { const all = [], walk = document.createTreeWalker(e, 4);
+  while (walk.nextNode()) if (walk.currentNode.data.trim()) { const r = document.createRange(); r.selectNodeContents(walk.currentNode); all.push(...r.getClientRects()); }
+  const x = Math.min(...all.map(r => r.left)), y = Math.min(...all.map(r => r.top));
+  return { x, y, width: Math.max(...all.map(r => r.right)) - x, height: Math.max(...all.map(r => r.bottom)) - y }; }"""
+
+
+def contrast(page, selector):
+    """How clearly words stand out from what is really behind them, photo included: 1 is not at all, 21 is black on white."""
+    words = page.locator(selector).first
+    colour = words.evaluate("e => { const c = getComputedStyle(e).color; e.style.setProperty('color', 'transparent', 'important'); return c; }")
+    try:
+        behind = page.screenshot(clip=words.evaluate(WORDS_BOX), animations="disabled")
+    finally:
+        words.evaluate("e => e.style.removeProperty('color')")
+    return page.evaluate(STANDS_OUT, [base64.b64encode(behind).decode(), colour])
+
+
 @group
-def places(browser):
-    """The photo behind the phone goes with the message, and only the photos somebody asks for are downloaded."""
-    for width, height in ((1440, 900), (390, 844)):
-        page = visit(browser, "/", width, height)
-        here = lambda: page.evaluate("[...document.querySelectorAll('.place.on')].map(p => p.dataset.place).join()")  # noqa: E731
-        fetched = lambda: set(page.evaluate("performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/landing-v4/'))"  # noqa: E731
-                                            ".map(n => n.split('/').pop().split('-')[0])"))
-        assert here() == "send" and "market" in fetched(), (width, here(), fetched())
-        others = {"street", "friends", "home", "wall", "camera", "tailor"}
-        assert not fetched() & others, (width, "photos nobody asked for", fetched())
-        for text, place in (("2k airtime", "airtime"), ("data for 08030000000", "data"), ("bill", "bill"),
-                            ("balance", "balance"), ("history", "history"), ("add money", "add"), ("send 5k to Ada", "send")):
-            Chat(page).say(text)
-            until(f"{text!r} changes the photo", lambda: here() == place)  # noqa: B023
-            face = page.evaluate("""() => { const p = document.querySelector('.place.on img').getBoundingClientRect(),
-                f = document.querySelector('#chat').getBoundingClientRect();
-              return innerWidth < 1000 ? f.top - p.top : f.left - p.left; }""")
-            assert face > 140, (width, place, f"the phone leaves {face:.0f}px of the photo")
-            if text in ("2k airtime", "bill", "add money"):
-                page.wait_for_timeout(800)
-                shot(page, f"place-{place}-{width}")
-        Chat(page).say("Hi")
-        page.wait_for_timeout(300)
-        assert here() == "send", "a greeting has no place of its own"
-        Chat(page).say("how much do i have, my balance?")
-        until("the same thing in other words changes it too", lambda: here() == "balance")
-        page.locator("[data-play]").click()
-        until("the film goes back to the market", lambda: here() == "send")
+def first(browser):
+    """The first screen: the lagoon, the words, the videos and, on a computer, the whole phone. Nothing else is fetched."""
+    for width, height in ((360, 640), (390, 844), (820, 1180), (1024, 768), (1280, 720), (1366, 768), (1440, 900), (1536, 864), (1920, 1080)):
+        page = visit(browser, "/", width, height, device_scale_factor=1 if width > 999 else 2)
+        where = f"{width}x{height}"
+        until("the photo is there", lambda: page.evaluate("document.querySelector('.talk-pic img').naturalWidth") > 0)
+        box = lambda selector: page.locator(selector).first.bounding_box()  # noqa: E731
+        for part in ("#h1", ".hero .btn-wa"):
+            assert box(part)["y"] >= 60 and box(part)["y"] + box(part)["height"] < height, (where, part, box(part))
+        if height > 700:
+            assert box(".story")["y"] + box(".story")["height"] < height, (where, "the videos are below the first screen", box(".story"))
+        if width > 999:
+            phone = box("#chat")
+            assert phone["y"] >= 60 and phone["y"] + phone["height"] < height, (where, "the phone is cut off", phone)
+            assert phone["x"] > box("#h1")["x"] + box("#h1")["width"], (where, "the phone covers the headline")
+        photo = page.evaluate(r"""() => { const i = document.querySelector('.talk-pic img'), r = i.getBoundingClientRect();
+          const file = i.currentSrc.split('/').pop(), shown = Math.max(r.width, r.height * i.naturalWidth / i.naturalHeight) * devicePixelRatio;
+          return [file, +file.match(/-(\d+)\./)[1] / shown]; }""")
+        assert "lagoon" in photo[0] and photo[1] > (0.95 if width > 999 else 0.7), (where, "the photo is not the lagoon, or is blurred", photo)
+        got = page.evaluate("performance.getEntriesByType('resource').map(r => r.name.split('/').pop())")
+        far = page.evaluate("""() => { const name = i => i.currentSrc.split('/').pop(), all = [...document.images].filter(i => i.currentSrc && !/ribbon/.test(i.src));
+          const near = all.filter(i => i.getBoundingClientRect().top < innerHeight + 1400).map(name); return all.map(name).filter(n => !near.includes(n)); }""")
+        extra = [n for n in got if ".mp4" in n or n in far]
+        assert len([n for n in got if "lagoon" in n]) == 1 and not extra, (where, "pictures and videos nobody has reached yet", extra)
+        # Every word on the photo can be read.
+        for part, least in {"#h1": 3, ".lede": 4.5, ".hero-bank": 4.5, ".story": 4.5, ".ctl p": 4.5, ".top-nav a:nth-child(3)": 4.5, ".menu-btn": 4.5}.items():
+            if page.locator(part).count() and page.locator(part).first.is_visible() and box(part)["y"] < height:
+                assert contrast(page, part) >= least, (where, part, "is hard to read on the photo", round(contrast(page, part), 2))
+        shot(page, f"first-{width}")
+        page.evaluate("scrollTo({ top: 400, behavior: 'instant' })")
+        until("the bar turns white over the page", lambda: page.evaluate("getComputedStyle(document.querySelector('.top')).backgroundColor") == "rgb(255, 255, 255)")
         close(page)
-    # A photo that never arrives leaves the one before it.
+
+
+@group
+def look(browser):
+    """The chat is WhatsApp on an Android phone: the sizes, colours and type measured on a real one."""
+    page = visit(browser, "/", 1440, 900, reduced_motion="reduce")
+    c = Chat(page)
+    c.balance("337797.87")
+    dp = page.evaluate("document.querySelector('#chat .screen').getBoundingClientRect().width") / 360
+    top = page.evaluate("document.querySelector('#chat .screen').getBoundingClientRect().top")
+
+    def measures(sizes):
+        for part, side, due in sizes:
+            r = page.locator("#chat").locator(part).last.bounding_box()
+            got = (r["y"] - top if side == "top" else r[side]) / dp
+            assert abs(got - due) < 0.9, f"{part}: its {side} is {got:.1f}, WhatsApp's is {due}"
+
+    def styles(wanted):
+        for part, name, due in wanted:
+            got = page.locator("#chat").locator(part).last.evaluate("(e, n) => getComputedStyle(e).getPropertyValue(n)", name)
+            if isinstance(due, (int, float)):
+                assert abs(float(got.replace("px", "")) / dp - due) < 0.3, f"{part}: {name} is {got}, WhatsApp's is {due} dp"
+            else:
+                assert got == due, f"{part}: {name} is {got}, WhatsApp's is {due}"
+
+    c.say("send 1k to Ada", "Use PIN")
+    measures([(".screen", "height", 800), (".wa-head", "top", 36), (".wa-head", "height", 56), (".wa-head img", "width", 36),
+              (".wa-field", "height", 48.2), (".wa-send", "width", 48), (".bub-card", "width", 261.5), (".bub-btn", "height", 48.85),
+              (".bub-pic", "width", 276), (".bub-sent", "width", 236.9), (".bub-view", "height", 45.5), (".msg.out .t", "height", 14)])
+    styles([(".msg.in .bub", "font-size", 16), (".msg.in .bub", "line-height", 18.75), (".t", "font-size", 12), (".wa-head b", "font-size", 18),
+            (".msg.out .bub", "background-color", "rgb(217, 253, 211)"), (".msg.in .bub", "background-color", "rgb(255, 255, 255)"),
+            (".bub-btn", "color", "rgb(27, 135, 85)"), (".wa-send", "background-color", "rgb(29, 170, 97)"),
+            (".wa", "background-color", "rgb(245, 241, 235)"), (".bub-view", "color", "rgb(13, 81, 204)")])
+    assert page.evaluate("document.fonts.check('16px \"Zitch Chat\"', '₦5,000.00')"), "WhatsApp's own type did not load"
+    assert re.fullmatch(r"\d\d?:\d\d [AP]M", page.locator(".t").last.inner_text().strip()), page.locator(".t").last.inner_text()
+    # The tail is at the top, on the first message of a run only.
+    tails = page.locator(".wa-thread .msg").evaluate_all("""m => m.map(x => [x.className.includes('out'),
+      getComputedStyle(x.querySelector('.bub'), '::before').content !== 'none'])""")
+    for (out, tail), (was, _) in zip(tails[1:], tails):
+        assert tail == (out != was), f"tails: {tails}"
+    # Emoji are pictures, so they look the same on every computer, and they are still text for a screen reader.
+    emoji = page.locator(".wa-thread .em").last
+    assert "emoji.webp" in emoji.evaluate("e => getComputedStyle(e).backgroundImage") and emoji.inner_text() == "💰"
+
+    c.button("Use PIN")
+    c.form("Confirm payment")
+    measures([(".sheet", "top", 80), (".sheet .cta", "height", 40), (".sheet .pin", "height", 56), (".sheet-foot", "height", 121)])
+    styles([(".sheet h3", "font-size", 23.4), (".sheet .txt", "font-size", 15.6), (".sheet .cta:not([aria-disabled=true])", "background-color", "rgb(29, 170, 97)")])
+    shot(page, "look-form")
+    c.go("Request status")
+    shot(page, "look-done")
+    # Back to the page before, as the arrow in the corner promises.
+    c.go()
+    c.say("bill", "Pay a bill")
+    c.button("Pay a bill")
+    c.form("Which bill?")
+    c.go("Your meter")
+    page.get_by_label("Back", exact=True).click()
+    c.form("Which bill?")
+    page.get_by_label("Close the form").click()
+    until("the form closes", lambda: page.locator(".sheet").count() == 0)
+    c.say("Hi", "what would you like to do?")
+    missing = page.evaluate(r"""() => { const text = document.querySelector('.wa-thread').innerText.match(/\p{Extended_Pictographic}/gu) || [];
+      return text.length - document.querySelectorAll('.wa-thread .em').length; }""")
+    assert missing == 0, f"{missing} emoji are not drawn"
+    shot(page, "look-menu")
+    close(page)
+
+
+@group
+def keys(browser):
+    """The keyboard in the phone: it answers a visitor on a computer, and stays away on a real phone."""
     page = visit(browser, "/", 1440, 900)
-    page.route("**/landing-v4/street-*", lambda r: r.abort())
-    Chat(page).say("2k airtime", "Use PIN")
-    page.wait_for_timeout(300)
-    assert page.evaluate("document.querySelector('.place.on').dataset.place") == "send"
-    close(page, expected=("street-", "ERR_FAILED"))
+    c = Chat(page)
+    board = page.locator(".kb[data-kb=abc]")
+    is_up = lambda: page.locator(".wa.abc-up").count() == 1  # noqa: E731
+    page.locator(".wa-bar input").click()
+    until("the keyboard opens for a visitor", is_up)
+    page.wait_for_timeout(400)
+    page.keyboard.down("h")
+    until("a key pressed on the computer lights up", lambda: board.locator(".dn").count() == 1)
+    page.keyboard.up("h")
+    until("and goes out when it is let go", lambda: board.locator(".dn").count() == 0)
+    board.locator('[data-k="e"]').click()
+    board.locator('[data-k="l"]').click()
+    board.locator('[data-k="p"]').click()
+    assert page.input_value(".wa-bar input") == "help" and page.evaluate("document.activeElement.name") == "message"
+    board.locator('[data-k="del"]').click()
+    assert page.input_value(".wa-bar input") == "hel"
+    page.fill(".wa-bar input", "")
+    board.locator(".words i", has_text="2k airtime").click()
+    assert page.input_value(".wa-bar input") == "2k airtime"
+    shot(page, "keys")
+    board.locator('[data-k="ok"]').click()
+    c.hears("₦2,000.00 MTN airtime", "Use PIN")
+    until("it goes away after the message is sent", lambda: not is_up())
+    # With the keyboard open, a button in the chat still takes the first click.
+    page.keyboard.type("x")
+    until("typing brings it back", is_up)
+    page.wait_for_timeout(350)
+    c.button("Use PIN")
+    c.form("Airtime: MTN")
+    assert not is_up()
+    close(page)
+
+    page = visit(browser, "/", 390, 844, has_touch=True, is_mobile=True)
+    page.locator("#chat").scroll_into_view_if_needed()
+    until("the film ends", lambda: page.locator("[data-play] span").inner_text() == "Play again", 30)
+    assert sum(j[0] for j in page.evaluate("jumps")) < 0.01, ("things jump on a phone while the payment plays", page.evaluate("jumps"))
+    page.locator(".wa-bar input").tap()
+    page.keyboard.type("bill")
+    page.wait_for_timeout(400)
+    assert page.locator(".wa.abc-up").count() == 0, "a phone has a keyboard of its own"
+    close(page)
 
 
 @group
 def motion(browser):
-    """Every animation in site.css has really run, and a visitor can cut in on the film."""
+    """Every animation in the stylesheets has really run, and a visitor can cut in on the film."""
     page = visit(browser, "/", 1440, 900, wait="commit")
     c = Chat(page)
     page.wait_for_selector(".logo canvas", state="attached")
@@ -806,9 +966,11 @@ def motion(browser):
     until("the logo's coil turns", lambda: page.evaluate(frame) != first)
 
     # Someone sends a message while it plays: their message is answered instead.
-    page.wait_for_selector(".finger", state="attached")
+    page.wait_for_selector(".bub-btn", state="attached")
+    page.locator(".wa-bar input").click()
+    page.wait_for_timeout(700)  # nobody types at once
     c.say("balance", "💰 Your Zitch balance is ₦342,808.62.")
-    assert page.locator(".wa-thread .msg.out").count() == 1, "the film left its messages behind"
+    assert page.locator(".wa-thread .msg.out:not(.old)").count() == 1, "the film left its messages behind"
 
     # The parts of the chat that move: the form and its PIN, and the receipt.
     c.say("2k airtime", "Use PIN")
@@ -830,7 +992,7 @@ def motion(browser):
       return seen.size; }""")
     assert heights > 5, f"answers jump open instead of sliding ({heights} steps)"
 
-    named = set(re.findall(r"@keyframes ([\w-]+)", (SITE / "site.css").read_text(encoding="utf-8")))
+    named = set(re.findall(r"@keyframes ([\w-]+)", "".join((SITE / f).read_text(encoding="utf-8") for f in ("site.css", "home.css"))))
     ran = set(page.evaluate("[...ran]"))
     # "late" only runs when chat.js has not: it is the fallback that shows the finished chat.
     assert named - {"late"} <= ran, f"never ran: {named - ran - {'late'}}"
@@ -961,7 +1123,8 @@ def keyboard(browser):
           const s = getComputedStyle(e), r = e.getBoundingClientRect(), p = getComputedStyle(e.closest('label') || e.parentElement);
           return { what: (e.tagName + ' ' + (e.id || e.className.baseVal || e.className || e.textContent.trim().slice(0, 30))).trim(),
             ring: s.outlineStyle !== 'none' || s.boxShadow !== 'none' || p.outlineStyle !== 'none' || p.boxShadow !== 'none' || e.type === 'radio'
-              || (parseFloat(p.borderBottomWidth) > 1 && p.borderBottomColor !== 'rgba(0, 0, 0, 0)'),
+              || (parseFloat(p.borderBottomWidth) > 1 && p.borderBottomColor !== 'rgba(0, 0, 0, 0)')
+              || !!(e.closest('.wa-bar') && e.closest('.abc-up')),  // the phone's own keyboard comes up
             on: r.bottom > 0 && r.top < innerHeight, last: !!e.closest('.foot') && e.textContent.includes('partnership') }; }"""
     for _ in range(90):
         page.keyboard.press("Tab")
