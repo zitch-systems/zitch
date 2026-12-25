@@ -52,7 +52,7 @@ BANNED = {
     "bvn or nin": "sign-up asks for both numbers (whatsapp/signup_web.LINK_BODY)",
 }
 #: The Terms and Privacy Policy are legal wording: only their owner changes them.
-LEGAL = {"terms.html": {"cashback"}, "privacy.html": {"cashback", "loans", "bvn or nin"}}
+LEGAL = {"terms.html": {"cashback"}, "privacy.html": {"cashback", "loans"}}
 
 
 class LandingClaimsTests(TestCase):
@@ -84,6 +84,8 @@ class LandingClaimsTests(TestCase):
         for asked in ("BVN and NIN", "quick face check", "add your address", "create your PIN"):
             self.assertIn(asked, LINK_BODY)
             self.assertIn(asked, answer)
+        # New customers get a link to a page, and customers who upgrade get a form in WhatsApp (router._send_identity_flow).
+        self.assertIn("Enter them only on Zitch’s own form or secure page, never in the chat.", page)
         self.assertEqual((User.PIN_MAX_ATTEMPTS, User.PIN_LOCKOUT_MINUTES, User.PIN_LOCKOUT_ESCALATED_MINUTES), (5, 30, 24 * 60))
         self.assertIn("Five wrong tries stop payments for 30 minutes. If it happens again, for 24 hours.", page)
 

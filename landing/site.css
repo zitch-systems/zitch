@@ -18,6 +18,7 @@
 @font-face { font-family: "Zitch Receipt"; src: url(assets/fonts-v1/manrope-latin-wght.woff2) format("woff2"); font-weight: 200 800; font-display: block; }
 
 :root {
+  color-scheme: only light; /* or phones with a dark theme recolour the page */
   --ink: #04201c;
   --ink-2: #3c5652;
   --ink-3: #566d69;
@@ -33,7 +34,7 @@
 
   --top: 72px;
   --max: 1320px;
-  --pad: clamp(20px, 4.2vw, 64px);
+  --pad: max(clamp(20px, 4.2vw, 64px), env(safe-area-inset-left), env(safe-area-inset-right)); /* clear of a camera, when the phone lies on its side */
   --edge: max(var(--pad), calc((100% - var(--max)) / 2));
   --ease: cubic-bezier(.2, .8, .2, 1);
 }
@@ -92,7 +93,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .top-nav { display: flex; gap: 4px; margin-inline: auto 12px; }
 .top-nav a { padding: 10px 14px; border-radius: 8px; text-decoration: none; font-weight: 500; color: var(--ink-2); transition: color .15s; }
 .top-nav a:hover, .top-nav a[aria-current] { color: var(--ink); }
-.top-nav a[aria-current] { box-shadow: inset 0 -2px 0 -0px var(--teal); border-radius: 0; }
+.top-nav a[aria-current] { box-shadow: inset 0 -2px 0 var(--teal); border-radius: 0; }
 .menu-btn { display: none; min-height: 44px; padding: 0 4px 0 12px; font-weight: 600; }
 .menu { display: grid; padding: 4px var(--pad) 20px; background: #fff; }
 .menu a { padding: 15px 0; border-top: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; font-weight: 600; letter-spacing: -.015em; }
@@ -120,9 +121,9 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .ticket-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 7px solid var(--teal); }
 .ticket-range:active::-webkit-slider-thumb { transform: scale(1.15); }
 .ticket-err { min-height: 1.5em; font-size: .9375rem; color: var(--bad); font-weight: 600; }
-.tear { position: relative; display: block; height: 2px; margin: 8px calc(clamp(22px, 3vw, 36px) * -1) 24px; background: repeating-linear-gradient(90deg, #bcd2ce 0 7px, transparent 7px 14px) 24px 0 / calc(100% - 48px) no-repeat; }
+.tear { display: block; height: 2px; margin: 8px 0 24px; background: repeating-linear-gradient(90deg, #bcd2ce 0 7px, transparent 7px 14px); }
 .ticket-to { border: 0; display: grid; grid-template-columns: 1.12fr 1.18fr .6fr; gap: 0; padding: 4px; border-radius: 14px; background: var(--mist); }
-.ticket-to legend { float: left; width: 100%; grid-column: 1 / -1; padding: 0; position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+.ticket-to legend { padding: 0; position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
 .ticket-to label { position: relative; }
 .ticket-to input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .ticket-to span { display: grid; place-items: center; min-height: 44px; padding: 0 6px; border-radius: 10px; font-weight: 600; font-size: .9688rem; color: var(--ink-2); text-align: center; line-height: 1.15; transition: background-color .15s, color .15s; }
@@ -198,8 +199,8 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .doc-body h3 { font-size: 1.1875rem; letter-spacing: -.015em; line-height: 1.3; margin-top: 1.8rem; }
 .doc-body p, .doc-body li { color: var(--ink-2); }
 .doc-body p { margin-top: .9rem; }
-.doc-body strong, .doc-body b { color: var(--ink); font-weight: 650; }
-.doc-body ul, .doc-body ol { margin-top: .9rem; padding-left: 1.3rem; display: grid; gap: .55rem; }
+.doc-body strong { color: var(--ink); font-weight: 650; }
+.doc-body ul { margin-top: .9rem; padding-left: 1.3rem; display: grid; gap: .55rem; }
 .doc-body li::marker { color: var(--teal); }
 .doc-note { margin-top: 1.4rem; padding: 1.2rem 1.4rem; background: var(--mist); border-radius: 16px; }
 .doc-note > :first-child { margin-top: 0; }
@@ -254,10 +255,16 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   .doc-page .hero-act .btn { flex: 1 1 100%; }
   .ticket-to span { padding: 0 4px; font-size: .9063rem; }
 }
-@media (max-width: 359px) {
+/* In em, so that a page with larger letters counts as a narrow one. */
+@media (max-width: 22.4375em) {
   .top-row .btn { font-size: .9rem; padding: 0 .9em; }
   .top-row .btn svg { display: none; }
   .ticket-to { grid-template-columns: 1fr; }
+}
+@media (max-width: 18em) {
+  .top-row .btn { display: none; }
+  .menu-btn { margin-left: auto; }
+  .foot-top { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- people who prefer less movement, more contrast, or paper ---------- */
@@ -266,10 +273,11 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 @media (scripting: none) { /* nothing to press that would not answer */
-  .menu-btn { display: none; }
+  .menu-btn, .ticket { display: none; }
 }
 @media (forced-colors: active) {
   .btn, .ticket-to :checked + span { border: 1px solid; }
+  .ticket-range, .qa summary::after { forced-color-adjust: none; } /* drawn with backgrounds */
 }
 @media print {
   .top, .field, .menu, .end, .skip, .doc-nav, .hero-act, .foot nav { display: none !important; }

@@ -54,7 +54,7 @@ sizes are in dp, 360 to the width of the phone (`calc(12 * var(--dp))` is 12 dp)
 
 `app.js` repeats the screens of the real app (`app/`, `components/design/`). When those change, change it here too.
 
-The data plans are the bank's own list on 22 December 2026, and the TV packages are the ones in
+The data plans are the bank's own list on 23 December 2026, and the TV packages are the ones in
 `backend/utility/management/commands/seed_plans.py`. The page says which month the prices are from. To bring the data
 plans up to date, run this in the API's Render shell, paste what it prints into `PLANS` in `chat.js`, and change the month
 in `index.html`:
@@ -83,7 +83,8 @@ quote, a name or a "customer" label. A company's sign on the tower by the lagoon
 | `landing-v4/sofa-*` | "Or send a picture" | https://www.pexels.com/photo/17792262/ |
 | `landing-v5/end-*` | The end of the page | https://www.pexels.com/photo/38632982/ |
 
-Only the top photo is fetched with the page. The rest wait until a visitor is near them.
+The top photo is fetched first, and small phones get a smaller one. Browsers fetch the others a little before a visitor
+reaches them.
 
 The videos in `landing-v5/video/` are small copies of the ads (720 pixels wide, 1 to 3 MB). Each has a first picture, a
 round picture for its circle, and subtitles. Nothing of a video is fetched before a visitor opens it.
@@ -118,7 +119,8 @@ lines Cloudflare's AI crawler setting puts in front of `robots.txt`. Both can be
 ## The loader
 
 `assets/zitch-loader.v1.js` is the turning coil, `ZitchLoader.mount(el, { height })`. The demo, the staff console and the
-mobile app's loading picture (`scripts/bake-loader-sprite.cjs`) all come from it.
+mobile app's loading picture (`scripts/bake-loader-sprite.cjs`) all come from it. The logo on the website's own pages uses
+`assets/landing-v1/zitch-coil.v3.js`.
 
 ## Hosting
 

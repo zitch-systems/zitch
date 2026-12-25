@@ -145,7 +145,7 @@
     if (calm.matches) ms = Math.min(ms, 30);
     let last = performance.now();
     while (ms > 0 && !f.hurry) {
-      await nap(Math.min(ms, 40));
+      await nap(f.film && held() ? 250 : Math.min(ms, 40));
       if (f.dead) throw STOP;
       const t = performance.now();
       if (!(f.film && held())) ms -= t - last;
@@ -473,7 +473,7 @@
     h: t => el('h3', '', words(t)),
     cap: t => el('p', 'cap', t),
     txt: t => el('p', 'txt', words(t)),
-    learn: () => { const a = el('a', 'learn', icon('i-open'), 'Learn more'); a.href = 'partnership.html'; return a; },
+    learn: () => { const a = el('a', 'learn', icon('i-open'), 'Learn more'); a.href = '/partnership'; return a; },
     text: o => {
       const i = el('input');
       i.type = 'text'; i.value = o.value || ''; i.maxLength = o.max || 40; i.autocomplete = 'off'; i.placeholder = ' ';

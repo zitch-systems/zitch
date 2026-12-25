@@ -346,7 +346,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 
 /* ---------- smaller screens, and people who prefer it another way ---------- */
 @media (max-width: 999px) {
-  .app { padding-block: 52px; }
+  .app { padding-block: 64px 52px; }
   .phone-app { --pw: min(320px, 78vw); }
   .tabs { display: flex; }
   .tabs button { flex: 1; padding: 0 6px; }
@@ -370,6 +370,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
   .app-steps { margin-top: 8px; }
   .app-steps [aria-current] { background: none; }
 }
+@media (max-width: 22.4375em) { .tabs button { flex: 1 1 auto; min-width: 0; padding: 0 1vw; font-size: min(1em, 4.9vw); } }
 @media (forced-colors: active) {
   .tabs [aria-selected="true"], .app-steps [aria-current] { border: 1px solid; }
   .za-next { outline: 3px solid Highlight; }

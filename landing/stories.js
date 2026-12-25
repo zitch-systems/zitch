@@ -28,7 +28,7 @@
 
   let box, film, words, stage, bars, face, name, sound, run, after; // the parts of the viewer
   let only = {};                       // and those that show in one state only
-  let at = 0, from = null, opened = 0; // the video on show, what was pressed to open the viewer, and when
+  let at = 0, from = null, opened = 0, last = null; // the video on show, what was pressed to open the viewer and when, and the click that closed it
   let press = null, moved = false;     // a finger (or the mouse) on the picture, and whether it was more than a tap
   let quiet = false;                   // the visitor's own choice about the sound
   let stuck = false, slow, emptying, frame;
@@ -98,9 +98,10 @@
     box = el('dialog', 'vid', bars, el('div', 'vid-head', face, name, el('div', 'vid-tools', sound, run, shut)), stage, chat);
     box.setAttribute('aria-labelledby', name.id);
     // Many people double-click everything. The second click is not meant for the viewer.
-    box.addEventListener('click', e => { if (performance.now() - opened < 400) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    box.addEventListener('click', e => { if (e.timeStamp - opened < 400) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     box.addEventListener('close', closed);
     box.addEventListener('click', e => { if (e.target === box) box.close(); }); // the dark space around it
+    box.addEventListener('click', e => { if (!box.open) last = e; });
     box.addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays on play and pause
     document.body.append(box);
   }
@@ -123,6 +124,7 @@
     box.style.setProperty('--x', `${r.left + r.width / 2}px`);
     box.style.setProperty('--y', `${r.top + r.height / 2}px`);
     still(true);
+    loose();
     box.showModal();
     if (!entry && !leaving) enter();
     show(i);
@@ -190,14 +192,18 @@
   }
 
   /* ---- fingers and the mouse: tap, hold, swipe ---- */
+  // Made larger with two fingers, one finger moves the picture about, as everywhere else.
+  const view = window.visualViewport, large = () => Boolean(view) && view.scale > 1.01;
+  const loose = () => { if (box) box.style.touchAction = large() ? 'auto' : ''; };
+  if (view) view.addEventListener('resize', loose);
   function down(e) {
-    if (e.button || !e.isPrimary || e.target.closest('button')) return;
+    if (e.button || !e.isPrimary || large() || e.target.closest('button')) return;
     stage.setPointerCapture(e.pointerId);
-    press = { x: e.clientX, y: e.clientY, time: e.timeStamp, ran: !film.paused };
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp, ran: !film.paused };
     film.pause();
   }
   function drag(e) {
-    if (!press) return;
+    if (!press || e.pointerId !== press.id) return; // another finger
     const x = e.clientX - press.x, y = e.clientY - press.y;
     if (!press.way && Math.hypot(x, y) > 10) press.way = Math.abs(x) > Math.abs(y) ? 'x' : 'y';
     if (press.way === 'y' && e.pointerType === 'touch') pull(Math.max(0, y));
@@ -205,7 +211,7 @@
   // The viewer follows the finger down, and gets smaller on the way.
   const pull = y => Object.assign(box.style, y ? { translate: `0 ${y}px`, scale: 1 - y / 1600, borderRadius: '28px', transition: 'none' } : { translate: '', scale: '', borderRadius: '', transition: '' });
   function up(e) {
-    if (!press) return;
+    if (!press || e.pointerId !== press.id) return;
     const { x, y, time, ran, way } = press, dx = e.clientX - x, dy = e.clientY - y, long = e.timeStamp - time;
     press = null;
     moved = Boolean(way) || long > 250;
@@ -224,6 +230,7 @@
 
   document.addEventListener('keydown', e => {
     if (!box || !box.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.repeat && e.key === 'Enter') return e.preventDefault(); // kept down, it would press the button again and again
     const act = { ArrowRight: ahead, ArrowLeft: back, m: hush, ' ': e.target.closest('button') ? null : toggle }[e.key.length > 1 ? e.key : e.key.toLowerCase()];
     if (!act) return;
     e.preventDefault();
@@ -243,12 +250,15 @@
     setTimeout(() => { history.scrollRestoration = 'auto'; }); // later: the browser looks at it after this message
     if (leaving) {
       leaving = false;
-      if (box.open) enter(); // opened again before the step back arrived
+      if (box && box.open) enter(); // opened again before the step back arrived
     } else if (entry) {
       entry = false;
       box.close();
-    }
+    } else lost();
   });
+  // Forward, or loading the page again while a video was open, leads to a step without a viewer. Back would seem dead there.
+  function lost() { if (history.state && history.state.video) { leaving = true; history.back(); } }
+  lost();
   function closed() {
     if (box.open) return; // opened again before this message arrived
     film.pause();
@@ -266,6 +276,13 @@
   }
 
   /* ---- the row, and every link with a video ---- */
+  // The cross lies over "Start a chat" at the top of the page. The second click of a double click on it, or one tap too many
+  // after the last video, is not meant for the page behind.
+  ['mousedown', 'click'].forEach(k => document.addEventListener(k, e => {
+    if (!last || !e.detail || e.timeStamp - last.timeStamp > 600 || Math.hypot(e.clientX - last.clientX, e.clientY - last.clientY) > 40) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true));
   // By keyboard a circle at the edge comes in whole. The browser alone leaves it half out of sight.
   const row = list[0].link.closest('.stories');
   row.addEventListener('focusin', ({ target }) => {
