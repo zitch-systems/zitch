@@ -341,9 +341,21 @@ def icons_fit(page, where):
     assert not big, (where, "an icon is larger than its button", big)
 
 
+def fitting(browser):
+    """A tablet shows both photos of "Or send a picture" next to each other, and fetches the files for that size."""
+    page = visit(browser, "/", 820, 1180, device_scale_factor=2, reduced_motion="reduce")
+    page.locator(".snap").scroll_into_view_if_needed()
+    until("both photos are there", lambda: page.evaluate("[...document.querySelectorAll('.snap-pic > img')].every(i => i.complete && i.naturalWidth)"))
+    for photo in page.evaluate(r"""() => [...document.querySelectorAll('.snap-pic > img')].map(i => { const r = i.getBoundingClientRect(), file = i.currentSrc.split('/').pop();
+          return [file, +file.match(/-(\d+)\./)[1] / (Math.max(r.width, r.height * i.naturalWidth / i.naturalHeight) * devicePixelRatio)]; })"""):
+        assert 0.95 < photo[1] < 1.6, ("the file is too small or too large for a tablet", photo)
+    close(page)
+
+
 @group
 def phones(browser):
     """Every page on phones and tablets: nothing broken, nothing blocked, nothing sticking out."""
+    fitting(browser)
     every_page(browser, (320, 640), (390, 844), (768, 1024))
 
 
@@ -417,6 +429,17 @@ def old(browser):
     assert wide() == 375, f"the page is {wide()}px wide after a payment"
     shot(page, "old-phone", full_page=True)
     close(page)
+    # Until the chat's script is here, the payment it is going to play is not shown.
+    page, held = visit(browser, "/", 390, 844, extra_http_headers={"X-Old": "1"}), []
+    page.route("**/chat.js*", lambda route: held.append(route))
+    page.reload(wait_until="commit")
+    page.wait_for_selector(".wa-thread .msg:last-child", state="attached")
+    until("the chat's script is asked for", lambda: page.wait_for_timeout(50) or held)
+    early = page.evaluate("[...document.querySelectorAll('.wa-thread .msg:not(.old)')].filter(e => getComputedStyle(e).visibility === 'visible').length")
+    assert early == 0, f"{early} messages of the film show before it starts, and then go away again"
+    held[0].continue_()
+    until("the film starts", lambda: page.locator(".wa-thread.live").count() == 1)
+    close(page)
 
 
 @group
@@ -424,16 +447,11 @@ def scroll(browser):
     """The page moves on under a finger and under a wheel, also over the parts that have a list of their own."""
     def moved(page, part, finger):
         page.locator(part).first.evaluate("e => scrollTo({ top: e.getBoundingClientRect().top + scrollY - 120, behavior: 'instant' })")
-        box, at, touch = page.locator(part).first.bounding_box(), page.evaluate("scrollY"), page.context.new_cdp_session(page)
+        box, at = page.locator(part).first.bounding_box(), page.evaluate("scrollY")
         x, y = box["x"] + box["width"] / 2, min(box["y"] + box["height"] * 0.6, page.viewport_size["height"] - 40)
-        send = lambda kind, *at: touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": v} for v in at]})  # noqa: E731
         for _ in range(4):  # the part's own list may move first
             if finger:
-                send("touchStart", y)
-                for i in range(1, 9):
-                    send("touchMove", y - 30 * i)
-                    page.wait_for_timeout(16)
-                send("touchEnd")
+                swipe(page, x, y)
             else:
                 page.mouse.move(x, y)
                 page.mouse.wheel(0, 240)
@@ -473,6 +491,17 @@ def scroll(browser):
     far = moved(page, ".doc-nav", False)
     assert far > 100, f"the page is stuck under a wheel over the list on the terms page; it moved by {far}"
     close(page)
+
+
+def swipe(page, x, y, up=240):
+    """One finger that moves up by this much."""
+    touch = page.context.new_cdp_session(page)
+    send = lambda kind, *at: touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": v} for v in at]})  # noqa: E731
+    send("touchStart", y)
+    for i in range(1, 9):
+        send("touchMove", y - up * i / 8)
+        page.wait_for_timeout(16)
+    send("touchEnd")
 
 
 def every_page(browser, *sizes):
@@ -1189,7 +1218,7 @@ def contrast(page, selector):
 def first(browser):
     """The first screen: the lagoon, the words, the videos and, on a computer, the whole phone. Nothing else is fetched."""
     # Laptops as people have them: about 130 pixels of the screen go to the browser and the taskbar.
-    for width, height in ((360, 712), (390, 844), (700, 360), (844, 390), (932, 430), (820, 1180), (1024, 600), (1024, 768), (1280, 585), (1280, 720), (1366, 633),
+    for width, height in ((360, 712), (412, 760), (390, 844), (700, 360), (844, 390), (932, 430), (820, 1180), (1024, 600), (1024, 768), (1280, 585), (1280, 720), (1366, 633),
                           (1440, 900), (1536, 730), (1920, 945), (2560, 1300)):
         page = visit(browser, "/", width, height, device_scale_factor=1 if width > 999 else 2)
         where = f"{width}x{height}"
@@ -1217,7 +1246,8 @@ def first(browser):
           const file = i.currentSrc.split('/').pop(), shown = Math.max(r.width, r.height * i.naturalWidth / i.naturalHeight) * devicePixelRatio;
           return [file, +file.match(/-(\d+)\./)[1] / shown]; }""")
         assert "lagoon" in photo[0] and photo[1] > (0.9 if width > 999 else 0.7), (where, "the photo is not the lagoon, or is blurred", photo)
-        assert width > 360 or "840" in photo[0], (where, "a small phone fetches a photo that is larger than it can show", photo)
+        assert width > 412 or height > 780 or "840" in photo[0], (where, "a small phone fetches a photo that is larger than it can show", photo)
+        assert width not in (1536, 1920) or photo[1] < 1.1, (where, "a common computer screen fetches a photo that is larger than it can show", photo)
         got = page.evaluate("performance.getEntriesByType('resource').map(r => r.name.split('/').pop())")
         far = page.evaluate("""() => { const name = i => i.currentSrc.split('/').pop(), all = [...document.images].filter(i => i.currentSrc && !/ribbon/.test(i.src));
           const near = all.filter(i => i.getBoundingClientRect().top < innerHeight + 1400).map(name); return all.map(name).filter(n => !near.includes(n)); }""")
@@ -1498,6 +1528,8 @@ def motion(browser):
     frame = "() => document.querySelector('.logo canvas').toDataURL()"
     first = page.evaluate(frame)
     until("the logo's coil turns", lambda: page.evaluate(frame) != first)
+    dots = page.evaluate("(c => c.width / c.getBoundingClientRect().width)(document.querySelector('.logo canvas'))")
+    assert dots >= 3, f"the drawn logo has only {dots:.1f} dots for each point, and is not sharp"
 
     # Someone sends a message while it plays: their message is answered instead.
     page.wait_for_selector(".bub-btn", state="attached")
@@ -1541,6 +1573,20 @@ def motion(browser):
     # "late" only runs when chat.js has not: it is the fallback that shows the finished chat.
     assert named - {"late"} <= ran, f"never ran: {named - ran - {'late'}}"
     close(page, expected=(".mp4 net::ERR_ABORTED",))
+
+    # The logo is a picture first and a drawing after that. Nobody should see it change its size.
+    high = []
+    for calm in ("reduce", "no-preference"):
+        page = visit(browser, "/partnership", 1366, 768, reduced_motion=calm, device_scale_factor=2)
+        if calm != "reduce":
+            page.wait_for_selector(".logo canvas")
+            seen = [""]
+            until("the coil comes to rest", lambda: seen.append(page.evaluate(frame)) or page.wait_for_timeout(300) or seen[-1] == page.evaluate(frame))  # noqa: B023
+        high.append(page.evaluate("async png => { " + PIXELS + """const { data: d, width: w } = await read(png), rows = [];
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 660) rows.push(Math.floor(i / 4 / w));
+          return (Math.max(...rows) - Math.min(...rows) + 1) / 2; }""", base64.b64encode(page.locator(".logo-mark").screenshot()).decode()))
+        close(page)
+    assert abs(high[0] - high[1]) < 1, f"the logo is {high[0]} pixels high as a picture and {high[1]} as a drawing"
 
 
 class App:
@@ -1849,6 +1895,9 @@ def tryout(browser):
     for typed, bank in (("gt bank", "GTBank"), ("palm pay", "PalmPay"), ("guaranty", "GTBank"), ("ECO", "Ecobank"), ("bank", "Access Bank")):  # as people write them
         a.fill("Bank", typed)
         until(f"{bank} comes first for {typed!r}", lambda: a.top.locator(".za-sug button").first.inner_text().strip() == bank)  # noqa: B023
+    gap = a.top.evaluate("""e => { const box = p => e.querySelector(p).getBoundingClientRect(), dp = box('.za-body').width / 360;
+      return (box('.za-sug + .za-status').top - box('.za-sug').bottom) / dp; }""")
+    assert 7 < gap < 9, f"what the bank said stands {gap:.1f} dp under the list of banks, not 8 as in the app"
     a.fill("Bank", "zen")
     a.tap("Zenith Bank")
     a.on("send", "Couldn't verify this account at that bank.")
@@ -2281,6 +2330,7 @@ def quiet(browser):
     moving = page.evaluate("document.getAnimations().filter(a => a.effect.getComputedTiming().duration > 1).map(a => a.animationName || a.transitionProperty)")
     assert not moving, moving
     assert page.locator(".logo canvas").count() == 0 and page.locator("[data-play]").is_hidden()
+    assert page.get_by_text("Tap the phone to try it.").is_visible() and page.get_by_text("Type an amount to see the total.").is_visible()
     Chat(page).balance("337797.87")
     close(page)
     with_script, plain = browser, browser.browser_type.launch(
@@ -2294,6 +2344,8 @@ def quiet(browser):
         for useless in (".ctl", ".tabs", ".menu-btn", ".ticket"):
             assert page.locator(useless).first.is_hidden(), (width, useless)
         assert page.locator(".rates").is_visible(), width
+        for words in ("Tap the phone to try it.", "Type an amount to see the total."):
+            assert page.get_by_text(words).is_hidden(), (width, "asks for something that does not answer without JavaScript", words)
         used = page.locator(".bub-btn").first.evaluate("e => getComputedStyle(e).color")
         assert used == "rgb(158, 158, 158)", (width, "its answer stands below it, so the button is used up", used)
         assert page.locator("[role=tabpanel]:visible").count() == 3, width
@@ -2439,6 +2491,31 @@ def settings(browser):
             assert page.locator("#menu a").first.is_visible(), (width, size)
             close(page)
     large.close()
+    # On the first screen the headline stays below the header, the last line is not cut off, and all of it can be read on the photo.
+    for size, width, height in ((20, 320, 568), (24, 360, 640), (20, 700, 1000), (24, 820, 1180), (24, 1024, 600), (24, 1280, 600), (20, 1366, 768), (32, 1366, 768), (24, 1920, 945)):
+        page = visit(browser, "/", width, height, reduced_motion="reduce")
+        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": size, "fixed": size}})
+        until("the letters are larger", lambda: page.evaluate("parseFloat(getComputedStyle(document.documentElement).fontSize)") == size)  # noqa: B023
+        bar, head, last, end = page.evaluate("""() => { const box = e => e.getBoundingClientRect(), all = [...document.querySelectorAll('.hero *')].map(e => box(e).bottom);
+          return [box(document.querySelector('.top')).bottom, box(document.querySelector('#h1')).top, Math.max(...all), box(document.querySelector('.talk')).bottom]; }""")
+        assert head >= bar - 1 and last <= end + 1, (width, height, size, "the words of the first screen do not fit in it", dict(header=bar, headline=head, last=last, end=end))
+        for part, least in (("#h1", 3), (".lede", 4.5)):
+            b = page.locator(part).first.bounding_box()
+            if b["y"] + b["height"] < height:
+                assert contrast(page, part) >= least, (width, height, size, part, "is hard to read on the photo", round(contrast(page, part), 2))
+        crossed = page.evaluate("""() => { const box = e => e.getBoundingClientRect(), b = box(document.querySelector('.hero-bank'));
+          return b.width > 0 && [...document.querySelectorAll('.story')].some(e => box(e).bottom > b.top && box(e).top < b.bottom); }""")
+        assert not crossed, (width, height, size, "the names of the videos lie on the line about the bank")
+        close(page)
+    # A phone on its side is too low for the whole menu. The menu moves under a finger, and the page behind it does not.
+    page = visit(browser, "/", 667, 331, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    page.locator(".menu-btn").click()
+    swipe(page, 300, 300)
+    page.wait_for_timeout(300)
+    last = page.locator("#menu a").last.bounding_box()
+    assert last["y"] + last["height"] <= 331, ("the end of the menu cannot be reached", last)
+    assert page.evaluate("scrollY") == 0, "the page moves behind the open menu"
+    close(page)
 
     # Chrome and Samsung Internet can darken every site that does not say it is a light one. WhatsApp's screen would be spoilt.
     page = visit(browser, "/", 390, 844, reduced_motion="reduce", color_scheme="dark")

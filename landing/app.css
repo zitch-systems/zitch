@@ -191,6 +191,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 .za-status b { color: #0c5249; }
 .za-status.za-row { align-items: flex-start; font-weight: 600; }
 .za-sug { margin-top: -.38em; padding: 0 .75em; border-radius: 1em; }
+.za-sug:not([hidden]) + .za-status:not(:empty) { margin-top: .64em; font-size: .78em; }
 .za-sug button { padding: .62em 0; }
 .za-sure { width: 100%; min-height: 3.14em; margin: -.43em 0 .57em; padding: 0 1.14em; border: .11em solid rgba(6, 110, 102, .34); border-radius: 1.57em; background: #fff; font-size: .88em; font-weight: 700; color: #000; }
 .za-note { display: flex; gap: .75em; }

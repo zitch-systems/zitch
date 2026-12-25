@@ -88,14 +88,14 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .top-row { height: var(--top); padding-inline: var(--edge); display: flex; align-items: center; gap: 28px; }
 .logo { display: inline-flex; align-items: center; gap: .32em; font-weight: 800; font-size: 1.62rem; letter-spacing: -.045em; line-height: 1; text-decoration: none; color: var(--ink); }
 .logo img { width: auto; height: 1.24em; }
-.logo-mark { display: grid; place-items: center; width: 25px; height: 36px; }
+.logo-mark { display: grid; place-content: center; place-items: center; width: 25px; height: 36px; }
 .logo-mark canvas { display: block; }
 .top-nav { display: flex; gap: 4px; margin-inline: auto 12px; }
 .top-nav a { padding: 10px 14px; border-radius: 8px; text-decoration: none; font-weight: 500; color: var(--ink-2); transition: color .15s; }
 .top-nav a:hover, .top-nav a[aria-current] { color: var(--ink); }
 .top-nav a[aria-current] { box-shadow: inset 0 -2px 0 var(--teal); border-radius: 0; }
 .menu-btn { display: none; min-height: 44px; padding: 0 4px 0 12px; font-weight: 600; }
-.menu { display: grid; padding: 4px var(--pad) 20px; background: #fff; }
+.menu { display: grid; max-height: calc(100vh - var(--top)); max-height: calc(100dvh - var(--top)); overflow-y: auto; padding: 4px var(--pad) 20px; background: #fff; }
 .menu a { padding: 15px 0; border-top: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; font-weight: 600; letter-spacing: -.015em; }
 
 
@@ -273,7 +273,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 @media (scripting: none) { /* nothing to press that would not answer */
-  .menu-btn, .ticket { display: none; }
+  .menu-btn, .ticket, .with-js { display: none; }
 }
 @media (forced-colors: active) {
   .btn, .ticket-to :checked + span { border: 1px solid; }

@@ -58,7 +58,7 @@
     try {
       var still = box.firstElementChild;
       box.textContent = '';
-      var coil = window.ZitchLoader.mount(box, { height: Number(box.dataset.h) || 36, decorative: true, loops: 1, fps: 30, maxDensity: 3 });
+      var coil = window.ZitchLoader.mount(box, { height: Number(box.dataset.h) || 36, decorative: true, loops: 1, fps: 30 });
       if (!coil || !box.firstElementChild) { box.replaceChildren(still); return; }
       (box.closest('a') || box).addEventListener('pointerenter', function () { if (coil.replay) coil.replay(1); });
     } catch (e) { /* the picture stays */ }
@@ -107,12 +107,4 @@
     form.addEventListener('submit', function (e) { e.preventDefault(); });
     show('text');
   }
-
-  // A link straight to one question opens it.
-  function openTarget() {
-    var t = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
-    if (t && t.tagName === 'DETAILS') t.open = true;
-  }
-  window.addEventListener('hashchange', openTarget);
-  openTarget();
 })();

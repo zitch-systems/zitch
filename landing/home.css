@@ -8,6 +8,7 @@
   /* a bubble's tail, drawn once and mirrored */
   --tail-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-2 0 9.1 13.4' preserveAspectRatio='none'%3E%3Cpath d='M-2 0H5.14A1.9 1.9 0 0 1 6.6 3.11L.9 9.98Q0 11.07 0 12.6H-2Z'/%3E%3C/svg%3E");
   --hero: clamp(640px, 100vh, 1440px);
+  --more: max(0px, 1rem - 16px); /* how much larger the letters are than usual */
 }
 @supports (height: 100svh) { :root { --hero: clamp(640px, 100svh, 1440px); } }
 
@@ -16,13 +17,13 @@
 .top::before { content: ""; position: absolute; z-index: -1; inset: 0 0 -36px; background: linear-gradient(rgba(255, 255, 255, .86) 30%, rgba(255, 255, 255, 0)); transition: opacity .2s; pointer-events: none; }
 .top:is(.moved, .open) { background: #fff; }
 .top:is(.moved, .open)::before { opacity: 0; }
-.talk { --pw: clamp(224px, calc((var(--hero) - var(--top) - 100px) * .4688), 560px); position: relative; isolation: isolate; overflow: hidden; overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr) max(var(--pw), 20.25rem); column-gap: clamp(28px, 4vw, 84px); padding-inline: var(--edge); height: var(--hero); background: var(--night); color: #fff; }
+.talk { --pw: clamp(224px, calc((var(--hero) - var(--top) - 100px) * .4688), 560px); position: relative; isolation: isolate; overflow: hidden; overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr) max(var(--pw), 20.25rem); column-gap: clamp(28px, 4vw, 84px); padding-inline: var(--edge); min-height: var(--hero); background: var(--night); color: #fff; }
 .talk-pic { position: absolute; z-index: -2; inset: 0; }
 .talk-pic img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 78%; background: linear-gradient(#e8f5f6, #e2f1f1 22%, #cfdccd 36%, #8f9079 48%, #7b8574 72%, #5a675d); /* its own sky and water, until it is here */ }
 /* The water darkens behind the words and leaves the boat alone. */
-.talk::before { content: ""; position: absolute; z-index: -1; inset: 26% 0 0; background: radial-gradient(84% 124% at 0 100%, rgba(3, 30, 26, .95) 26%, rgba(3, 30, 26, .66) 52%, rgba(3, 30, 26, 0) 80%); }
+.talk::before { content: ""; position: absolute; z-index: -1; inset: auto 0 0; height: calc(74% + var(--more) * 60); background: radial-gradient(84% 124% at 0 100%, rgba(3, 30, 26, .95) calc(26% + var(--more) * 14), rgba(3, 30, 26, .66) calc(52% + var(--more) * 18), rgba(3, 30, 26, 0) calc(80% + var(--more) * 18)); }
 .talk :focus-visible { outline-color: #fff; }
-.hero { align-self: end; padding-bottom: clamp(24px, 4.4vh, 52px); }
+.hero { align-self: end; padding-block: calc(var(--top) + 12px) clamp(24px, 4.4vh, 52px); }
 .hero h1 { font-size: clamp(3rem, min(5.9vw, 11.6vh), 7.2rem); line-height: .95; letter-spacing: -.045em; font-weight: 800; text-shadow: 0 0 .5em rgba(3, 30, 26, .5); }
 .hero .lede { margin-top: .9em; max-width: 29em; font-size: clamp(1.1rem, .95rem + .55vw, 1.4rem); line-height: 1.45; color: #e9f6f3; text-shadow: 0 0 .8em rgba(3, 30, 26, .7); }
 .hero-act { display: flex; flex-wrap: wrap; align-items: center; gap: 18px clamp(20px, 2.4vw, 40px); margin-top: clamp(18px, 3vh, 34px); }
@@ -329,13 +330,14 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .f input[type="text"], .f select { --s: var(--k, 1); font-size: 16px; }
 }
 /* The page carries the finished conversation. With scripting it waits for chat.js to play it; if chat.js never runs, it appears by itself. */
-@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) {
   .wa-thread:not(.live) .msg:not(.old) { animation: late 0s 5s both; }
   @keyframes late { from { visibility: hidden; } to { visibility: visible; } }
   /* The button keeps its place, so the phone stays put when chat.js shows it. */
   .ctl-btn[hidden] { display: grid !important; visibility: hidden; }
   .ctl { padding-left: 5px; }
 }
+@media (scripting: none) { .wa-thread:not(.live) .msg:not(.old) { animation: none; } }
 
 /* ---------- a picture instead of words ---------- */
 .snap { --dp: clamp(.62px, .2px + .042vw, .9px); --side: max(var(--pad), calc((100vw - var(--max)) / 2)); display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); grid-template-areas: "shop words" "shop sofa"; grid-template-rows: auto 1fr; column-gap: clamp(48px, 7vw, 120px); padding-bottom: clamp(72px, 9vw, 136px); }
@@ -395,13 +397,13 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 @media (min-width: 1000px) and (max-width: 1199px) and (max-height: 700px) { /* a low window: the words stand in front of the buildings */
   .top { background: #fff; }
   .top::before { opacity: 0; }
-  .talk::before { inset: 0; background: linear-gradient(90deg, rgba(3, 30, 26, .82) 34%, rgba(3, 30, 26, .66) 58%, rgba(3, 30, 26, 0) 76%), linear-gradient(rgba(3, 30, 26, 0) 40%, rgba(3, 30, 26, .5) 90%); }
+  .talk::before { height: 100%; background: linear-gradient(90deg, rgba(3, 30, 26, .82) 34%, rgba(3, 30, 26, .66) 58%, rgba(3, 30, 26, 0) 76%), linear-gradient(rgba(3, 30, 26, 0) 40%, rgba(3, 30, 26, .5) 90%); }
 }
 
 /* ---------- smaller screens ---------- */
 @media (hover: none) and (pointer: coarse) { .end-scan { display: none; } } /* the code is for a phone in the other hand */
 @media (min-width: 700px) and (max-aspect-ratio: 3/2) { /* the words start higher up the photo */
-  .talk::before { inset: 0; background: linear-gradient(rgba(3, 30, 26, 0) 26%, rgba(3, 30, 26, .58) 50%, rgba(3, 30, 26, .9) 86%); }
+  .talk::before { height: 100%; background: linear-gradient(rgba(3, 30, 26, 0) calc(26% - var(--more) * 40), rgba(3, 30, 26, .58) calc(50% - var(--more) * 44), rgba(3, 30, 26, .9) 86%); }
 }
 @media (max-width: 1279px) {
   .end p { max-width: 20em; }
@@ -416,10 +418,10 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .safe-chat { --dp: clamp(.9px, .6px + .1vw, 1.3px); order: 2; min-height: 0; padding: clamp(40px, 8vw, 72px) var(--pad); }
 }
 @media (min-width: 700px) and (max-width: 999px) { /* the videos run under both the words and the phone */
-  .hero { padding-bottom: 186px; }
-  .hero-act .stories { position: absolute; inset: auto calc(var(--edge) - 8px) 58px; margin-inline: 0; padding-inline: 8px; } /* room for the ring of the first circle */
+  .hero { padding-bottom: calc(186px + var(--more) * 5); }
+  .hero-act .stories { position: absolute; inset: auto calc(var(--edge) - 8px) calc(58px + var(--more) * 5); margin-inline: 0; padding-inline: 8px; } /* room for the ring of the first circle */
   .hero-bank { position: absolute; left: var(--edge); bottom: 24px; }
-  .field { padding-bottom: 176px; }
+  .field { padding-bottom: calc(176px + var(--more) * 5); }
   /* Both pictures and their words end on one line. */
   .snap-shop { display: flex; flex-direction: column; }
   .snap-shop .snap-pic { flex: 1; }
@@ -430,17 +432,17 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .top { background: #fff; }
   .top::before { opacity: 0; }
   .hero { align-self: start; padding: calc(var(--top) + 14px) 0 0; }
-  .talk::before { inset: 0; background: linear-gradient(90deg, rgba(3, 30, 26, .88) 20%, rgba(3, 30, 26, .72) 46%, rgba(3, 30, 26, 0) 74%), linear-gradient(rgba(3, 30, 26, 0) 50%, rgba(3, 30, 26, .85) 88%); }
+  .talk::before { height: 100%; background: linear-gradient(90deg, rgba(3, 30, 26, .88) 20%, rgba(3, 30, 26, .72) 46%, rgba(3, 30, 26, 0) 74%), linear-gradient(rgba(3, 30, 26, 0) 50%, rgba(3, 30, 26, .85) 88%); }
 }
 @media (max-width: 699px) {
-  .talk { --hero: clamp(600px, 100vh, 860px); --pw: min(86vw, 380px); display: block; height: auto; padding-inline: 0; }
+  .talk { --hero: clamp(600px, 100vh, 860px); --pw: min(86vw, 380px); display: block; min-height: 0; padding-inline: 0; }
   /* The photo ends in the page's own dark green, so the phone can follow it down. */
   .talk-pic { inset: 0 0 auto; height: calc(var(--hero) * .88); }
   .talk-pic img { object-position: 65% 100%; }
   /* It darkens from just above the words, wherever they start. */
   .talk::before { display: none; }
   .hero h1::before { content: ""; position: absolute; z-index: -1; inset: -2.6em -100vw -60em; background: linear-gradient(rgba(4, 34, 31, 0), rgba(4, 34, 31, .7) 2.6em, rgba(4, 34, 31, .82) 4.4em, var(--night) 8.2em); pointer-events: none; }
-  .hero { display: flex; flex-direction: column; justify-content: flex-end; height: var(--hero); padding: calc(var(--top) + 12px) var(--pad) 20px; }
+  .hero { display: flex; flex-direction: column; justify-content: flex-end; min-height: var(--hero); padding: calc(var(--top) + 12px) var(--pad) 20px; }
   .hero h1 { position: relative; font-size: clamp(2.9rem, 13.6vw, 4.2rem); }
   .hero .lede { margin-top: .8em; font-size: 1.0938rem; }
   .hero-act { margin-top: 18px; }
@@ -471,7 +473,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
   .snap-shop figcaption { min-height: 0; margin-top: 118px; padding-right: var(--pad); }
 }
 @media print {
-  .talk { display: block; height: auto; background: none; color: inherit; }
+  .talk { display: block; min-height: 0; background: none; color: inherit; }
   .talk-pic, .talk::before, .hero h1::before, .hero-act { display: none; }
   .hero h1, .hero .lede { color: inherit; text-shadow: none; }
 }
