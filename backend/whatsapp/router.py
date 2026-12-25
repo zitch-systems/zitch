@@ -6575,6 +6575,28 @@ _FORM_OWN_WORDS = {
 }
 #: Typed pieces kept while a form is open. Enough for "amount, number, bank".
 _FORM_TYPED_MAX = 4
+#: What people write around an amount and a name: "abeg send me 5k naira to ada".
+_FORM_NAME_FILLER = frozenset(
+    "please pls plz kindly abeg can could you i want help me send pay transfer trf move "
+    "money naira to give".split())
+
+
+def _named_beside_form(joined: str) -> tuple[str, str]:
+    """(who, what for) in what was typed beside the send-money form, once its amount
+    has been read: "send 5k to ada for rent" is ("ada", "rent"). ("", "") when it
+    names nobody: only an amount, an account number, or a bank waiting for one."""
+    from .flows import clean_narration
+    from .people import names_a_bank
+
+    if re.search(r"\d{10,}", joined):
+        return "", ""
+    words = [w for w in joined.split() if parse_amount(w) is None]
+    low = [w.lower() for w in words]
+    cut = low.index("for") if "for" in low else len(words)
+    who = " ".join(w for w in words[:cut] if w.lower() not in _FORM_NAME_FILLER).strip(" .,!")
+    if not who or names_a_bank(who):
+        return "", ""
+    return who, clean_narration(" ".join(words[cut + 1:]))
 
 
 def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
@@ -6629,6 +6651,13 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
                              f"(or \"me\") - e.g. \"{'data for 08166938327' if kind == 'data' else '500 for me'}\" - "
                              "or use the secure *Airtime & data* form above. Reply \"cancel\" to stop.")
 
+    # "send 2k to bola", then "send 5k to ada": the second is an instruction of its
+    # own, not one more piece of the first.
+    whole = low if parse_amount(low.split()[0]) is None else f"send {low}"
+    named = _named_send(whole) is not None and not re.search(r"\d{10,}", joined)
+    if named:
+        typed = typed[-1:]
+        joined = typed[0]
     reading = f"send {joined}"
     acct, amount = _paste_parts(reading)
     if acct:
@@ -6636,8 +6665,27 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if _start_transfer_from_paste(user, msisdn, reading, last_resort=True):
             PendingAction.objects.filter(pk=form_id).delete()
             return None
+    who, purpose = _named_beside_form(joined) if amount is not None else ("", "")
+    if who:
+        # "send 5k to Ada" is the card's own example, and paid Ada when the card
+        # was not open; beside it, it was answered with "Now send the 10-digit
+        # account number" (Dec 2026). Someone they have paid is paid the same way
+        # here: the bank's name check and the PIN on the confirm card still follow.
+        form_id = pa.pk
+        token = _ai_narration.set(purpose)
+        try:
+            if _pay_named(user, msisdn, amount, who):
+                PendingAction.objects.filter(pk=form_id).delete()
+                return None
+        finally:
+            _ai_narration.reset(token)
     pa.payload["typed"] = typed
     _touch(pa, payload=pa.payload)
+    if who and named:
+        name = "your" + who.lower()[2:] if who.lower().startswith("my ") else who.title()
+        return reply(msisdn, f"💸 I don't have an account for *{name}* yet. Send the 10-digit "
+                             "account number and the bank - e.g. \"0123456789 GTBank\" - or fill the "
+                             "secure *Send money* form above. Reply \"cancel\" to stop.")
     need = []
     if not acct:
         need.append("the 10-digit account number")
