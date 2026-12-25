@@ -242,9 +242,8 @@ class FlowFileContractTests(SimpleTestCase):
 
     def test_the_logo_is_the_same_bytes_on_every_screen(self):
         # The Zitch logo is on every screen. The Wema / CBN / NDIC logo strip
-        # is only on the privacy notice (the outcome screens carry the
-        # partnership caption and link instead), which also keeps the Flow JSON
-        # under the upload limit. Each image must be identical wherever it appears.
+        # is on none of them, which also keeps the Flow JSON under the upload
+        # limit. Each image must be identical wherever it appears.
         def srcs(node, alt):
             if isinstance(node, dict):
                 if node.get("type") == "Image" and node.get("alt-text") == alt:
@@ -262,16 +261,12 @@ class FlowFileContractTests(SimpleTestCase):
                           for alt in ("CBN and NDIC", "Wema Bank, CBN and NDIC")
                           if list(srcs(screen["layout"], alt))], [])
 
-    #: Where the bank / CBN / NDIC notice and its "Learn more" link are shown.
-    #:
-    #: Release 3's approved design took the notice off the FORM screens: on a
-    #: phone it pushed the fields - and on the PIN pages the amount and the
-    #: recipient - below the fold, on every page of every journey. It stays where
-    #: it is read rather than scrolled past: PRIVACY_NOTICE, where an account is
-    #: opened and the partnership is explained, and the two
-    #: outcome screens every journey ends on (RESULT, and SUCCESS on a Flow
-    #: published before RESULT). The chat also carries it (router.PARTNER_NOTICE).
-    NOTICE_SCREENS = {"PRIVACY_NOTICE", "RESULT", "SUCCESS"}
+    #: Where the bank / CBN / NDIC notice is shown: only where an account is
+    #: opened. It pushed the fields below the fold on the form screens, and on
+    #: the outcome screens it competed with the result. The chat also carries it
+    #: (router.PARTNER_NOTICE).
+    NOTICE_SCREENS = {"PRIVACY_NOTICE"}
+    OUTCOME_SCREENS = {"RESULT", "SUCCESS"}
     NOTICE = ("Zitch is in partnership with a CBN-licensed bank to provide secure banking services, with "
               "deposits insured by the NDIC. All data is collected in line with NDPC guidelines.")
 
@@ -282,17 +277,29 @@ class FlowFileContractTests(SimpleTestCase):
                  and (c.get("on-click-action") or {}).get("url") == "https://zitch.ng/partnership"]
         return captions, links
 
-    def test_the_partnership_notice_is_on_the_privacy_notice_and_the_outcome_screens(self):
-        for sid in sorted(self.NOTICE_SCREENS):
-            with self.subTest(screen=sid):
-                screen = BY_ID[sid]
+    def test_the_partnership_notice_is_only_on_the_privacy_notice(self):
+        for screen in FLOW["screens"]:
+            with self.subTest(screen=screen["id"]):
                 captions, links = self._notice(screen)
-                self.assertEqual(len(captions), 1)
+                self.assertEqual(len(captions), int(screen["id"] in self.NOTICE_SCREENS))
                 # The privacy notice links to the Terms and the Privacy Policy instead.
-                self.assertEqual(len(links), 0 if sid == "PRIVACY_NOTICE" else 1)
-                kinds = [c.get("type") for c in screen["layout"]["children"]]
-                # The footer button stays last: the notice sits above it.
-                self.assertIn(kinds[-1], ("Form", "Footer"))
+                self.assertEqual(links, [])
+
+    def test_a_success_is_a_centred_picture_and_any_other_result_is_text(self):
+        """WhatsApp centres pictures, not text, and allows three on a screen. The
+        picture shows only for the exact heading the server sends for a success."""
+        for sid in sorted(self.OUTCOME_SCREENS):
+            with self.subTest(screen=sid):
+                logo, heading, message, done = BY_ID[sid]["layout"]["children"]
+                self.assertEqual(logo["alt-text"], "Zitch")
+                self.assertEqual((heading["type"], heading["condition"]),
+                                 ("If", "${data.status} == '%s'" % F._STATUS_HEADINGS["success"]))
+                (picture,), (text,) = heading["then"], heading["else"]
+                self.assertEqual((picture["type"], picture["alt-text"], picture["scale-type"]),
+                                 ("Image", "Successful", "contain"))
+                self.assertEqual(text, {"type": "TextHeading", "text": "${data.status}"})
+                self.assertEqual(message, {"type": "TextBody", "text": "${data.message}"})
+                self.assertEqual((done["type"], done["label"]), ("Footer", "Done"))
 
     def test_the_privacy_notice_links_to_the_terms_and_the_privacy_policy(self):
         """WhatsApp allows two links on a screen."""
@@ -317,7 +324,7 @@ class FlowFileContractTests(SimpleTestCase):
     def test_no_form_screen_carries_the_partnership_notice(self):
         """Every other screen is a form, and the design removed it from forms."""
         for screen in FLOW["screens"]:
-            if screen["id"] in self.NOTICE_SCREENS:
+            if screen["id"] in self.NOTICE_SCREENS | self.OUTCOME_SCREENS:
                 continue
             with self.subTest(screen=screen["id"]):
                 self.assertEqual(self._notice(screen), ([], []))
