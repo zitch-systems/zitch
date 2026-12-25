@@ -64,7 +64,17 @@
       account.balance = Z.round2(account.balance - p.total);
       account.sent += account.counts(p);
       if (kind !== 'transfer') account.bills += account.counts(p);
-      p.lines.forEach(([amount, what]) => account.past.unshift({ out: true, amount, what, kind, back: 0, at: '09:41 AM' }));
+      p.lines.forEach(([amount, what]) => account.past.unshift({ out: true, amount, what, kind, back: 0, at: '09:41 AM', of: p }));
+      tell();
+    },
+    // Take one payment back, as if it had not been made. The chat does this with the one it plays by itself.
+    undo(p) {
+      const left = account.past.filter(line => line.of !== p);
+      if (!p || left.length === account.past.length) return;
+      account.past = left;
+      account.balance = Z.round2(account.balance + p.total);
+      account.sent -= account.counts(p);
+      if (p.kind !== 'transfer') account.bills -= account.counts(p);
       tell();
     },
     // Run this whenever the balance or the list changes.

@@ -150,12 +150,13 @@
     drop(s);
     now.el.inert = false;
     if (now.away) now.away(false);
+    if (now.el === home && A.past.some(p => !seen.has(p))) drawHome(); // only for new payments: a row that was pressed keeps the focus
     focus(s.from && s.from.isConnected && now.el.contains(s.from) && !s.from.disabled ? s.from : now.el.querySelector('.za-title'));
-    if (now.el === home) drawHome();
     refresh();
   }
   /* Straight to Home, from wherever the visitor is. After a payment its new rows come into view, under the new balance. */
   function goHome(paid) {
+    const inside = stack.length > 1 && za.contains(document.activeElement); // pressed in the phone, and not on a tab beside it
     rest();
     shutPad();
     while (stack.length > 1) drop(stack.pop(), stack.length > 1);
@@ -164,14 +165,14 @@
     refresh();
     const fresh = paid === true && [...home.querySelectorAll('.za-new')].pop();
     roll.scrollTo({ top: fresh ? roll.scrollTop + fresh.getBoundingClientRect().bottom - roll.getBoundingClientRect().bottom + 10 : 0, behavior: calm() ? 'auto' : 'smooth' });
-    if (paid === true) focus(home.querySelector('.za-title'));
+    if (inside) focus(home.querySelector('.za-title'));
   }
 
   const title = text => make('h3.za-title', { tabIndex: -1 }, text);
   const page = (name, text, right, ...inside) => make('.za-page', { 'data-screen': name },
     make('.za-fill.za-body', make('.za-row.za-head', make('button.za-mid.za-ib', { 'aria-label': 'Go back', onclick: back }, icon('left', 20)), title(text), right), inside));
   /* A sheet over the screen. A tap on the dark area closes it, as its button does. */
-  const sheet = (name, text, ...inside) => make('.za-over', { 'data-screen': name, role: 'dialog', 'aria-modal': 'true', 'aria-label': text },
+  const sheet = (name, text, ...inside) => make('.za-over', { 'data-screen': name, role: 'dialog', 'aria-label': text },
     make('.za-veil', { onclick: back }),
     make('.za-sheet', make('.za-row.za-head', title(text), make('button.za-mid.za-shut', { 'aria-label': 'Close', onclick: back }, icon('x', 20))), inside));
 
@@ -186,7 +187,7 @@
   /* The app's own notice: a sheet with OK, or a short one that goes by itself. */
   function note(head, text, short) {
     const bad = head === 'Error', ok = !short && button('OK', back);
-    const s = { el: make('.za-over', { 'data-screen': 'note', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': head }, make('.za-veil', { onclick: back }),
+    const s = { el: make('.za-over', { 'data-screen': 'note', role: 'alertdialog', 'aria-label': head }, make('.za-veil', { onclick: back }),
       make('.za-sheet.za-pop', make(`span.za-mid.za-i${bad ? '.za-bad' : ''}`, make('span.za-mid', icon(bad ? 'x' : 'bell', 26, 2.8))), title(head), make('p', text), ok)), next: () => ok };
     open(s);
     if (short) s.timer = setTimeout(back, 1600);
@@ -215,8 +216,18 @@
   /* The same for numbers: the phone's number pad comes up instead of the visitor's own keyboard. */
   const number = (...of) => Object.assign(box(...of), { inputMode: 'none', pad: true });
   const digits = max => v => v.replace(/\D/g, '').slice(0, max);
+  /* A phone number, also one that comes as +234 906 283 1750, the way the app takes it. */
+  const cell = v => v.replace(/\D/g, '').replace(/^(2340?)?(?=[789]\d{9}$)/, '0').slice(0, v.replace(/\D/g, '')[0] === '2' ? 14 : 11);
   /* An amount as the app takes it: 5000, 5,000 or 50.25, and never a zero in front. */
-  const amount = v => (!v ? '' : v.length < 13 && /^(\d+(\.\d{0,2})?|\.\d{0,2}|\d{1,3}(,\d{3})+(\.\d{0,2})?)$/.test(v) ? v.replace(/,/g, '').replace(/^0+(?=\d)/, '') : null);
+  const amount = t => {
+    const v = t.trim().replace(/^(₦|NGN|N)\s*/i, '');
+    return !v ? '' : v.replace(/,/g, '').length < 13 && /^(\d+(\.\d{0,2})?|\.\d{0,2}|\d{1,3}(,\d{3})+(\.\d{0,2})?)$/.test(v) ? v.replace(/,/g, '').replace(/^0+(?=\d)/, '') : null;
+  };
+  /* Fill a line anew only when it says something else: a button in it that is being pressed, or has the focus, has to stay the one it is. */
+  function renew(line, ...inside) {
+    const next = make('p', ...inside);
+    if (next.innerHTML !== line.innerHTML) line.replaceChildren(...next.childNodes);
+  }
   const typed = input => make('span.za-type', input);
   /* A label, and how far (dp) it stands below what comes before it. */
   function label(text, gap = 0) {
@@ -232,15 +243,15 @@
   function hint(line, sum, least, total = sum) {
     const low = sum > 0 && sum < least, over = !low && total > A.balance;
     line.className = 'za-hint' + (low || over ? ' za-no' : '');
-    line.replaceChildren(...low ? ['Minimum amount is ', make('b', naira(least))]
+    renew(line, ...low ? ['Minimum amount is ', make('b', naira(least))]
       : over ? ['Insufficient balance', make('button.za-link', { 'aria-label': 'Add money', onclick: addMoney }, '+ Add money')]
         : ['Balance: ', make('b', naira(A.balance))]);
     return sum >= least && !over;
   }
   /* Two choices side by side. */
-  function either(kind, names, chosen) {
+  function either(what, kind, names, chosen) {
     const all = names.map((n, i) => make('button.za-mid', { role: 'radio', 'aria-checked': String(!i), onclick: () => { all.forEach((b, j) => b.setAttribute('aria-checked', i === j)); chosen(i); } }, n));
-    return make('.za-seg' + kind, { role: 'radiogroup' }, all);
+    return make('.za-seg' + kind, { role: 'radiogroup', 'aria-label': what }, all);
   }
   /* A bordered row of someone or something to pick. */
   const choice = (mark, name, sub, press, end) => make('button.za-row', { onclick: press }, mark, make('span.za-fill', make('b', name), sub && make('small', sub)), end);
@@ -289,13 +300,13 @@
   /* Done: the pad goes, and Continue is the next thing a keyboard reaches. */
   function leave() {
     const go = top().el.querySelector('.za-btn');
-    if (go && !go.disabled) focus(go);
-    else focus(za);
+    if (go && !go.disabled) focus(go); // or the box keeps it, and a press on the box brings the pad back
     rest();
     shutPad();
   }
   // The pad stays until a press is over, or the button under the finger would move away before the click.
   za.addEventListener('focusin', e => { if (e.target.pad) openPad(e.target); else if (!held) shutPad(); });
+  za.addEventListener('click', e => { if (!pad && e.target.pad && e.target === document.activeElement) openPad(e.target); });
   document.addEventListener('pointerdown', () => { held = true; }, true);
   document.addEventListener('click', () => { held = false; if (pad && document.activeElement !== padFor) shutPad(); });
   document.addEventListener('keydown', () => { held = false; }, true);
@@ -303,7 +314,7 @@
   /* ---------- Home ---------- */
 
   let hidden = false, started = false, copying;
-  const roll = home.querySelector('.za-roll'), seen = new WeakSet(), refs = new WeakMap();
+  const roll = home.querySelector('.za-roll'), seen = new WeakSet(), refs = new WeakMap(), kept = new WeakMap(); // kept: the receipts of what was paid here
   const named = b => b.getAttribute('aria-label') || b.textContent.trim();
   const tile = name => [...home.querySelectorAll('button')].find(b => named(b) === name);
 
@@ -321,7 +332,7 @@
     const all = past(), rows = all.slice(0, 4).map(p => row(p, icon('right', 15)));
     home.querySelector('.za-act').replaceChildren(...rows);
     if (top().el !== home) return; // a payment lights its rows when Home is back
-    all.forEach((p, i) => { if (!seen.has(p) && rows[i] && started) rows[i].classList.add('za-new'); seen.add(p); });
+    all.forEach((p, i) => { if (!seen.has(p) && !p.back && rows[i] && started) rows[i].classList.add('za-new'); seen.add(p); });
   }
   function copied() {
     if (copying) return;
@@ -372,7 +383,7 @@
       listed();
       if (!find.hidden) focus(search);
     } }, icon('search', 19));
-    const book = make('.', make('.za-row.za-book', either('.za-fill', ['Recent transfers', 'Saved beneficiaries'], i => { saved = !!i; listed(); }), glass), find, list);
+    const book = make('.', make('.za-row.za-book', either('People to pay', '.za-fill', ['Recent transfers', 'Saved beneficiaries'], i => { saved = !!i; listed(); }), glass), find, list);
     notes.hidden = find.hidden = true;
 
     /* Ask for the name on the account, as the app does at ten digits: at every bank, or at the one chosen. */
@@ -391,11 +402,13 @@
     }
     function confirmed() {
       if (tag.raw.length < 4) return note('Error', 'Enter the recipient phone number.');
-      to = A.people[tag.raw.toLowerCase().replace('@', '')] || null;
+      const name = tag.raw.toLowerCase().replace('@', '');
+      to = Object.keys(A.people).includes(name) ? A.people[name] : null;
       if (!to) note('Not found', 'No Zitch user with that detail.');
       draw();
     }
     function choose(p) {
+      clearTimeout(s.timer); // or the name of a number typed just before would take this one's place
       to = p;
       picked = !!p;
       if (p) {
@@ -424,10 +437,10 @@
       book.hidden = picked;
       if (!typing) bankBox.put('');
       bankBox.placeholder = said === LOADING ? said : !typing ? 'Select bank' : bank ? bank + ' · type to change' : 'Type a bank name';
-      mark.replaceChildren(bank && !typing ? bankLogo(bank, 26) : icon(typing ? 'search' : 'bank', 18));
+      renew(mark, bank && !typing ? bankLogo(bank, 26) : icon(typing ? 'search' : 'bank', 18));
       ideas.hidden = !typing || !bankBox.raw.trim();
       status.className = 'za-status' + (said && said !== LOADING ? ' za-row za-no' : '');
-      status.replaceChildren(...said ? [make('span.za-fill', said), ...said === LOADING ? [] : [make('button.za-link', { onclick: () => { focus(za); check(bank); } }, 'Try again')]] : zitch ? [] : name);
+      renew(status, ...said ? [make('span.za-fill', said), ...said === LOADING ? [] : [make('button.za-link', { onclick: () => { focus(za); check(bank); } }, 'Try again')]] : zitch ? [] : name);
       sure.hidden = !!to;
       found.replaceChildren(...zitch ? name : []);
       go.disabled = !hint(line, n(), 50) || !to;
@@ -441,7 +454,7 @@
         pin: `Confirm transfer of ${naira(n())}${fee ? ` + ${naira(fee)} bank fee` : ''}`, wait: 'Sending…', head: 'Money sent', text: `${naira(n())} sent to ${to.name}.`,
         tell: [['Recipient', to.name, at[1] + ' · ' + at[0]], SENDER(), ...more ? [['Note', more]] : [], ...own ? [] : [['Bank fee', naira(fee)], ['Total debited', naira(total)]]] });
     }
-    s.el = page('send', 'Send money', null, either('', ['To Bank', 'To Zitch'], i => { zitch = !!i; picked = false; acct.put(''); tag.put(''); check(''); }), toBank, toZitch, card,
+    s.el = page('send', 'Send money', null, either('Send to', '', ['To Bank', 'To Zitch'], i => { zitch = !!i; picked = false; acct.put(''); tag.put(''); check(''); }), toBank, toZitch, card,
       field(sum, make('b', '₦')), make('.za-note', addNote, line), notes, go, book);
     for (const e of ['focusin', 'focusout']) toBank.addEventListener(e, () => setTimeout(draw));
     s.draw = draw;
@@ -495,7 +508,7 @@
     const spaced = v => v.replace(/^(\d{4})(\d{3})(\d+)$/, '$1 $2 $3'), own = A.netOf(A.phone);
     let id = own, chosen = false;
     const s = { step: () => 1 };
-    const phone = number('Phone number', '0801 234 5678', digits(11), () => { if (!chosen && phone.raw.length > 3) id = A.netOf(phone.raw); draw(); }, spaced);
+    const phone = number('Phone number', '0801 234 5678', cell, () => { if (!chosen && phone.raw.length > 3) id = A.netOf(phone.raw); draw(); }, spaced);
     const sum = Object.assign(number('Or enter amount', 'Enter amount', amount, draw), { withGo: true }), n = () => Number(sum.raw) || 0;
     const tag = make('span.za-tag', 'My number'), dot = make('span'), line = make('p'), wrong = make('p.za-moved', { role: 'status' }), go = button('Continue', next);
     const nets = Object.keys(A.nets).map(k => make('button', { role: 'radio', onclick: () => { id = k; chosen = true; draw(); } }, net(k, k === '2' ? 34 : 40, 'span.za-mid'), make('b', k === '2' ? 'Glo' : A.nets[k].name)));
@@ -505,7 +518,7 @@
     function draw() {
       const good = /^0[789]\d{9}$/.test(phone.raw), meant = A.netOf(phone.raw);
       nets.forEach((b, i) => b.setAttribute('aria-checked', String(i + 1) === id));
-      dot.replaceChildren(net(id, id < 3 ? 30 : 24));
+      renew(dot, net(id, id < 3 ? 30 : 24));
       tag.hidden = phone.raw !== A.phone || document.activeElement === phone;
       wrong.hidden = !good || meant === id;
       wrong.textContent = `Check the network. This number suggests ${A.nets[meant].name}. Keep ${A.nets[id].name} if the number was ported.`;
@@ -556,14 +569,14 @@
         if (disco === first && meter.raw === A.meter.number) who = A.meter;
         failed = !who;
         draw();
-        if (failed) note('Error', 'Could not verify meter number.');
+        if (failed && top() === s) note('Error', 'Could not verify meter number.');
       }, meter.raw.length > 9 ? 900 : 1600);
       draw();
     }
     function draw() {
       tiles.forEach(b => b.setAttribute('aria-checked', b.querySelector('small').textContent === disco));
       tag.hidden = meter.raw !== A.meter.number || document.activeElement === meter;
-      known.replaceChildren(...who ? [make('.za-row.za-known', tick(18), make('span.za-fill', make('b', who.name), make('small', who.address)))] : busy ? [make('p.za-status', 'Checking…')] : failed ? [make('button.za-link', { onclick: () => { focus(za); look(); } }, 'Try again')] : []);
+      renew(known, ...who ? [make('.za-row.za-known', tick(18), make('span.za-fill', make('b', who.name), make('small', who.address)))] : busy ? [make('p.za-status', 'Checking…')] : failed ? [make('button.za-link', { onclick: () => { focus(za); look(); } }, 'Try again')] : []);
       sums.forEach(b => b.classList.toggle('za-on', b.textContent === naira(n())));
       fee.hidden = !n();
       fee.textContent = `Bank fee ${naira(FEE)} · Total ${naira(n() + FEE)}`;
@@ -579,7 +592,7 @@
     }
     meter.raw = A.meter.number;
     meter.onblur();
-    s.el = page('light', 'Electricity', null, label('Select disco', 6), make('.za-discos', side, more), either('', ['Prepaid', 'Postpaid'], i => { post = !!i; look(); }),
+    s.el = page('light', 'Electricity', null, label('Select disco', 6), make('.za-discos', side, more), either('Meter type', '', ['Prepaid', 'Postpaid'], i => { post = !!i; look(); }),
       recent(meter, tag, null, { title: 'Recent meter numbers', mark: logo(first, 34, 12), name: A.meter.number, sub: 'Ikeja Electric · ' + A.meter.name, other: 'Use another meter number', pick: () => { meter.put(A.meter.number); disco = first; look(); } }),
       known, label('Amount', 19), make('.za-side.za-sumline', sums), make('.za-soft.za-bare', field(sum, make('b', '₦'))), fee, line, go);
     for (const e of ['focus', 'blur']) meter.addEventListener(e, () => draw());
@@ -595,12 +608,15 @@
   /* job: the payment for account.pay() and account.stop(), and the words for the sheets and the receipt */
   function confirm(job) {
     const form = top();
-    function pay() {
-      const why = A.stop(job);
-      if (!why) return pin(job, s);
+    function refuse(why) {
       back();
       form.refused = String(job.amount); // the amount is what has to change
       note('Error', why);
+    }
+    function pay() {
+      const why = A.stop(job);
+      if (why) refuse(why);
+      else pin(job, s);
     }
     const go = button('Pay ' + naira(job.total), pay, icon('lock', 20, 2.2)), has = make('small');
     const s = { step: n => n - 3, next: () => go, draw: () => { has.textContent = 'Available ' + naira(A.balance); } };
@@ -610,6 +626,7 @@
       make('.za-facts', [...job.rows, ['Total', naira(job.total)]].map(([k, v], i) => make('.za-row', make('p.za-fill', k), !i && job.mark, make('b', v)))),
       label('Payment method'), make('.za-row.za-way', make('span.za-mid.za-i', icon('wallet', 20)), make('span.za-fill', make('b', 'Zitch Wallet'), has), tick(22, 3, 12)), go);
     s.away = on => { s.el.lastChild.hidden = on; };
+    s.refuse = refuse;
     open(s);
   }
 
@@ -620,7 +637,7 @@
     const dots = make('.za-dots', { role: 'img', 'aria-label': 'PIN' }, Array.from({ length: 6 }, () => make('i')));
     const key = (name, mark, by) => make('button.za-mid', { 'aria-label': name, onclick: () => tap(by) }, mark);
     const keys = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map(d => key('Digit ' + d, make('b', String(d)), 1));
-    const under6 = make('.za-keys', keys, key('Delete digit', icon('left', 24), -1)), sub = make('p.za-sub', job.pin);
+    const under6 = make('.za-keys', keys, key('Delete digit', icon('left', 24), -1)), sub = make('p.za-sub', { 'aria-live': 'polite' }, job.pin);
     function tap(by) {
       if (s.busy || taps + by < 0 || taps + by > 6) return;
       taps += by;
@@ -642,10 +659,18 @@
       s.timer = setTimeout(done, calm() ? 700 : 1700);
     }
     function done() {
+      const why = A.stop(job); // the WhatsApp phone may have paid while this sheet was open
+      if (why) {
+        s.busy = false;
+        back();
+        return under.refuse(why);
+      }
+      const paid = { ...job, date: new Date(), at: '09:41 AM', ref: A.ref() };
       A.pay(job); // before Home is on top again, so that its new rows wait for the visitor
+      kept.set(A.past.find(p => p.what === job.lines[0][1]), paid);
       const gone = stack.splice(1);
       gone.forEach(x => { x.el.inert = true; });
-      receipt({ ...job, date: new Date(), at: '09:41 AM', ref: A.ref() });
+      receipt(paid);
       setTimeout(() => gone.forEach(x => x.el.remove()), calm() ? 0 : 300);
     }
     s.tap = tap;
@@ -667,8 +692,9 @@
 
   /* An earlier payment, with what the list knows about it. */
   function old(p) {
+    if (kept.has(p)) return { ...kept.get(p), old: true };
     const to = people.find(x => p.what.endsWith(x.name)), sent = naira(p.amount), fee = to ? Z.fee(p.amount).total : 0;
-    if (!refs.has(p)) refs.set(p, A.ref());
+    if (!refs.has(p)) refs.set(p, p.of && p.of.receipt ? p.of.receipt.slice(-1)[0] : A.ref()); // the chat's own receipt ends with its reference
     return { old: true, amount: p.amount, date: A.day(p.back), at: p.at, ref: refs.get(p), head: !p.out ? 'Money received' : to ? 'Money sent' : 'Payment successful',
       text: to ? `${sent} sent to ${to.name}.` : `${sent} ${p.out ? 'paid' : 'received'} · ${p.what}`,
       tell: [...to ? [['Recipient', to.name, to.bank + ' · ' + to.acct]] : [], ...p.out ? [SENDER()] : [],
@@ -737,6 +763,11 @@
     if (typing && (e.key === 'Escape' || e.key === 'Enter')) {
       e.preventDefault(); // or this same Enter would press the button that gets the focus
       leave();
+    } else if (e.target.getAttribute('role') === 'radio' && /^Arrow/.test(e.key)) {
+      e.preventDefault();
+      const all = [...e.target.parentNode.children], to = all[(all.indexOf(e.target) + (/Right|Down/.test(e.key) ? 1 : -1) + all.length) % all.length];
+      to.click();
+      focus(to);
     } else if (e.key === 'Escape' && stack.length > 1) {
       e.preventDefault();
       back();

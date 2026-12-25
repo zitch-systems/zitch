@@ -411,6 +411,7 @@ def old(browser):
     page.set_viewport_size({"width": 375, "height": 812})  # so that the whole phone fits
     a = App(page)
     a.on("home")
+    assert page.locator("#app .app-steps li:visible").count() == 1, "all the steps show at once"
     scrolls(".wa-thread")
     scrolls(".za-roll")
     a.tap("Electricity")
@@ -1125,6 +1126,334 @@ def plans(browser):
     close(page)
 
 
+#: Two rows of the app's Recent transfers.
+ADA, KEMI = "ADA OBI GTBank · 0142867395", "KEMI BALOGUN Zenith Bank · 2186540397"
+
+
+def both(browser, width=1280, height=900, at="/", **options):
+    """The page with both of its phones."""
+    page = visit(browser, at, width, height, **{"reduced_motion": "reduce", **options})
+    return page, Chat(page), App(page)
+
+
+@group
+def together(browser):
+    """The two phones on one account: one pays while the other is in the middle of something."""
+    # ---- the chat pays while the app's PIN sheet is open: the day's limit is asked again, and nothing more is paid
+    page, c, a = both(browser)
+    a.tap("Transfer")
+    a.tap(KEMI)
+    a.fill("Amount", "20000")
+    page.keyboard.press("Enter")
+    a.tap("Continue")
+    a.tap("Pay ₦20,076.88")
+    c.say("send 15k to Ada", "Use PIN")
+    c.button("Use PIN")
+    c.go("✅ Successful")
+    c.go()
+    had = a.balance()
+    a.stand()
+    a.pin()
+    a.on("note", "Error", "₦10,000 left today")
+    assert a.balance() == had, "a payment that was refused took money"
+    a.tap(a.lit("OK"))
+    a.on("send")
+    close(page)
+
+    # ---- a payment made in the app stays when the visitor then takes over from the chat's film
+    page, c, a = both(browser, reduced_motion="no-preference")
+    page.wait_for_timeout(700)  # the film has begun, and stands still while the chat is out of sight
+    a.stand()
+    for name in ("Airtime", "₦2,000", "Continue", "Pay ₦2,000"):
+        a.tap(name)
+    a.pin()
+    a.on("receipt")
+    a.tap("Back to home")
+    had = a.balance()
+    page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+    c.say("balance", f"Your Zitch balance is {naira(had)}.")
+    assert a.balance() == had and a.recent()[0].startswith("Airtime - MTN"), ("the payment made in the app is gone", a.balance(), had, a.recent())
+    close(page)
+
+    # ---- the app uses up the day's limit before the film has paid: the film says so, the chat still answers, and nothing is wiped
+    page, c, a = both(browser, at="/#app", reduced_motion="no-preference")
+    page.wait_for_timeout(500)
+    a.stand()
+    a.tap("Transfer")
+    a.tap(KEMI)
+    a.fill("Amount", "28000")
+    page.keyboard.press("Enter")
+    a.tap("Continue")
+    a.tap("Pay ₦28,076.88")
+    a.pin()
+    a.on("receipt")
+    a.tap("Back to home")
+    had = a.balance()
+    page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+    until("the film says that the limit is used up", lambda: "₦2,000 left today" in c.last(), 20)
+    until("the film is over", lambda: page.locator("[data-play] span").inner_text() == "Play again")
+    c.say("balance", f"Your Zitch balance is {naira(had)}.")
+    close(page)
+
+    # ---- a payment that the visitor leaves while it goes through is not made
+    page, c, a = both(browser, reduced_motion="no-preference")
+    had = a.balance()
+    for name in ("Airtime", "₦500", "Continue", "Pay ₦500"):
+        a.tap(name)
+    a.pin()
+    until("the payment goes through", lambda: "Authorizing" in a.text())
+    page.locator("#tab-send").click()
+    page.wait_for_timeout(2300)
+    a.on("home")
+    assert a.balance() == had, "a payment that was left went through"
+    close(page)
+
+    # ---- what the chat pays reaches the screen that is open; a hidden balance stays hidden; a note is only text
+    page, c, a = both(browser)
+    had = a.balance()
+    a.tap("Hide balance")
+    a.tap("Transfer")
+    a.tap(ADA)
+    a.tap("Add a note")
+    a.fill("Note (optional)", "Rent <b>x</b>")
+    page.keyboard.press("Enter")
+    c.say("2k airtime", "Use PIN")
+    c.button("Use PIN")
+    c.form("Airtime: MTN")
+    c.go("✅ Successful")
+    c.go()
+    a.stand()
+    a.on("send", f"Balance: {naira(had - 2000)}")
+    a.tap("Continue")
+    a.on("confirm", f"Available {naira(had - 2000)}")
+    a.tap("Pay ₦5,010.75")
+    a.pin()
+    a.on("receipt", "Note Rent <b>x</b>")
+    says = lambda: a.top.locator(".za-tell").inner_text()  # noqa: E731
+    paid = says()
+    a.tap("Back to home")
+    a.on("home")
+    assert a.za.locator(".za-bal").inner_text().strip() == "₦ ••••••", "paying shows the balance that was hidden"
+    a.tap("Show balance")
+    assert a.balance() == had - 2000 - Decimal("5010.75")
+    # Opened from Home, the receipt says the same as right after paying.
+    a.tap(a.top.locator(".za-txn").first)
+    a.on("receipt")
+    assert says() == paid, f"one payment has two receipts: {paid!r} {says()!r}"
+    # And a payment from the chat has the chat's own reference in the app.
+    a.tap("Go back")
+    a.tap(a.top.locator(".za-txn", has_text="Airtime").first)
+    a.on("receipt", page.evaluate("Zitch.account.past.find(p => p.kind === 'airtime').of.receipt.slice(-1)[0]"))
+    close(page)
+
+
+@group
+def anyhow(browser):
+    """The app phone in other hands: quicker than its answers, with pasted numbers, a press on small words, a keyboard."""
+    # ---- somebody is picked while the name of a typed account number is still on its way: the money goes to the one on the card
+    page, c, a = both(browser)
+    for number in ("2186540397", "1234567890"):
+        a.tap("Transfer")
+        a.fill("Account number", number)
+        page.keyboard.press("Enter")
+        a.tap(ADA)
+        page.wait_for_timeout(1000)
+        a.on("send", "ADA OBI")
+        a.tap("Continue")
+        a.on("confirm", "To ADA OBI", "Account 0142867395")
+        page.keyboard.press("Escape")
+        a.tap("Go back")
+        a.on("home")
+
+    # ---- searching, the saved people, a bank from the long list, and what is pasted the way it was written down
+    a.tap("Transfer")
+    a.tap("Search by name or account")
+    a.fill("Search by name or account", "kemi")
+    names = a.top.locator(".za-list:visible button b")
+    assert names.all_inner_texts() == ["KEMI BALOGUN"], names.all_inner_texts()
+    page.keyboard.press("Enter")
+    a.tap("Saved beneficiaries")
+    a.on("send", "No saved beneficiaries yet")
+    a.fill("Account number", "2186540397")
+    page.keyboard.press("Enter")
+    a.on("send", "✓ KEMI BALOGUN")
+
+    def paste(name, text):
+        box = a.field(name)
+        a.tap(box)
+        box.press("Control+a")
+        page.evaluate("text => document.execCommand('insertText', false, text)", text)
+        page.keyboard.press("Enter")
+        return box.input_value()
+
+    for text, sum_ in (("₦5,000", "5000"), ("NGN 12,500.50", "12500.50"), (" 5000 ", "5000"), ("₦ 1,000,000", "1000000")):
+        got = paste("Amount", text)
+        assert got.replace(",", "") == sum_, (text, got)
+    a.tap("To Zitch")
+    a.fill("Zitch tag or phone", "constructor")
+    page.keyboard.press("Enter")
+    a.tap("Confirm recipient")
+    a.on("note", "Not found", "No Zitch user with that detail.")
+    a.tap("OK")
+    a.tap("Go back")
+    a.tap("Airtime")
+    a.tap("Recent numbers")
+    a.on("airtime", "Use another number")
+    a.tap("Use another number")
+    for text in ("+234 805 123 4567", "2348051234567", "08051234567", "8051234567", "(0805) 123-4567"):
+        got = paste("Phone number", text)
+        assert got.replace(" ", "") == "08051234567", (text, got)
+    a.tap("Go back")
+
+    # ---- a meter's bad news comes over the meter's own screen only
+    a.tap("Electricity")
+    a.on("light", "WILLIAM ADEYEMI")
+    a.fill("Meter number", "12345678901")
+    page.keyboard.press("Enter")
+    a.tap("Go back")
+    page.wait_for_timeout(1500)
+    a.on("home")
+    a.tap("Electricity")
+    side = a.top.locator(".za-side").first
+    a.tap("Scroll to see more discos")
+    until("the row of discos moves on", lambda: side.evaluate("e => e.scrollLeft") > 50)
+    a.tap("Go back")
+
+    # ---- one press is enough on a small button in the line under the amount, also while the cursor is still in another box
+    for way, box, text, amount in ((("Electricity", "Eko (EKEDC)"), "Meter number", "1234", "Amount"), (("Transfer",), "Account number", "1234", "Amount"),
+                                   (("Airtime",), "Phone number", "0803", "Or enter amount")):
+        for name in way:
+            a.tap(name)
+        a.fill(amount, "400000")
+        page.keyboard.press("Enter")
+        a.on(a.top.get_attribute("data-screen"), "Insufficient balance")
+        a.fill(box, text)
+        page.wait_for_timeout(450)
+        link = a.top.get_by_role("button", name="Add money")
+        link.evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+        page.wait_for_timeout(80)
+        r = link.bounding_box()
+        assert page.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('.za-link')", [r["x"] + r["width"] / 2, r["y"] - 5]), "the small words have no wider place to press"
+        page.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(90)
+        page.mouse.up()
+        a.on("add")
+        a.tap("Go back")
+        a.tap("Go back")
+        a.on("home")
+    close(page)
+
+    # ---- the keyboard stays in the phone, and brings the pad back
+    page, c, a = both(browser)
+    where = lambda: page.evaluate("""() => { const e = document.activeElement;
+      return [!!e.closest('.za [data-screen]:not([inert])'), e.getAttribute('aria-label') || e.innerText || e.className]; }""")  # noqa: E731
+    a.top.locator(".za-txn").first.press("Enter")
+    a.on("receipt")
+    page.keyboard.press("Escape")
+    a.on("home")
+    assert where()[0], ("after a receipt from Home", where())
+    a.top.get_by_role("button", name="History", exact=True).press("Enter")
+    a.on("history")
+    a.top.get_by_role("button", name="Home", exact=True).press("Enter")
+    a.on("home")
+    assert where()[0], ("after Home in the bar", where())
+    a.tap("Transfer")
+    box, pad = a.field("Account number"), a.za.locator(".za-pad:not([inert])")
+    a.fill("Account number", "123")
+    page.keyboard.press("Enter")
+    assert where() == [True, "Account number"], ("after Enter in a box while Continue is not ready", where())
+    until("the pad has gone", lambda: pad.count() == 0)
+    a.tap(box)
+    until("a press on the box brings the pad back", lambda: pad.count() == 1)
+    page.keyboard.press("Enter")
+    # Choices have a name, and arrow keys go through them, as in any app.
+    groups = a.top.locator("[role=radiogroup]")
+    assert all(groups.evaluate_all("l => l.map(e => e.getAttribute('aria-label') || e.getAttribute('aria-labelledby'))")), "a group of choices without a name"
+    a.top.get_by_role("radio", name="To Bank").focus()
+    page.keyboard.press("ArrowRight")
+    assert where() == [True, "To Zitch"] and a.top.get_by_role("radio", name="To Zitch").get_attribute("aria-checked") == "true", where()
+    page.keyboard.press("ArrowRight")
+    assert a.top.get_by_role("radio", name="To Bank").get_attribute("aria-checked") == "true", where()
+    a.tap(ADA)
+    a.tap("Continue")
+    # What lies around the phone can still be used, so nothing may say that it cannot.
+    assert not page.locator("#app [aria-modal]").count(), "a sheet in the phone says that the rest of the page is closed"
+    a.tap("Pay ₦5,010.75")
+    assert a.top.locator(".za-sub").get_attribute("aria-live") == "polite", "a screen reader does not hear that the payment goes through"
+    close(page)
+
+
+@group
+def anywhere(browser):
+    """The app phone on other screens: narrow, low, in high contrast, with very large letters, or without its script."""
+    # ---- the visitor's own colours (Windows high contrast): a screen hides the one below, and what is chosen is marked
+    page, c, a = both(browser, forced_colors="active")
+    ground = "e => getComputedStyle(e).backgroundColor"
+    a.tap("Transfer")
+    assert not a.top.evaluate(ground).endswith(", 0)"), "Home shows through the screen above it"
+    ways = a.top.get_by_role("radio")
+    marked = "e => { const s = getComputedStyle(e); return [s.backgroundColor, s.borderTopWidth, s.borderTopColor, s.outlineStyle].join(); }"
+    assert ways.nth(0).evaluate(marked) != ways.nth(1).evaluate(marked), "nothing marks the way that is chosen"
+    a.tap(ADA)
+    a.tap("Continue")
+    a.tap("Pay ₦5,010.75")
+    a.pin("12")
+    dots = a.top.locator(".za-dots i")
+    assert dots.nth(0).evaluate(ground) != dots.nth(5).evaluate(ground), "nothing shows how many digits are in"
+    close(page)
+
+    # ---- on every screen all of the text is on the phone's screen, and choosing another payment moves nothing on the page
+    past = """() => { const za = document.querySelector('#app .za'), z = za.getBoundingClientRect(), s = [...za.querySelectorAll(':scope > [data-screen]:not([inert])')].pop();
+      return [...s.querySelectorAll('b, p, small, h3, button, input')].filter(e => { const r = e.getBoundingClientRect();
+        return r.width && !e.closest('.za-side') && (r.left < z.left - 1 || r.right > z.right + 1); }).map(e => e.textContent.slice(0, 40)); }"""
+    for width, height in ((320, 640), (768, 1024), (1280, 900)):
+        page, c, a = both(browser, width, height, has_touch=width < 700)
+        place = lambda: page.locator("#app, #app h2, #app .tabs, #app .phone-in").evaluate_all(  # noqa: B023, E731
+            "l => l.map(e => { const r = e.getBoundingClientRect(); return [r.top + scrollY, r.height].map(Math.round); })")
+        was = place()
+        for tab in ("airtime", "light", "send"):
+            page.locator(f"#tab-{tab}").click()
+            page.wait_for_timeout(60)
+            assert place() == was, f"choosing {tab} moves the page at {width}px: {was} {place()}"
+        a.stand()
+        for name in (None, "Add Money", "Go back", "History", "Go back", "Airtime", "₦5,000", "Continue", "Pay ₦5,000", "Close", "Close", "Go back", "Electricity",
+                     "Ikeja (IKEDC)", "₦10,000", "Continue", "Close", "Go back", "Transfer", "Select bank", "Close", KEMI, "Continue", "Pay ₦5,010.75", "pin", "Back to home"):
+            if name == "pin":
+                a.pin()
+                a.on("receipt")
+            elif name:
+                a.tap(name)
+            page.wait_for_timeout(40)
+            assert not page.evaluate(past), (width, "after", name, "sticks out:", page.evaluate(past))
+        # With the browser's letters set to twice their size everything stays inside the page.
+        page.context.new_cdp_session(page).send("Page.setFontSizes", {"fontSizes": {"standard": 32, "fixed": 32}})
+        page.wait_for_timeout(150)
+        out = page.evaluate("""() => { const w = document.documentElement.clientWidth, wide = [...document.querySelectorAll('main :is(.btn, dd, dt, h2, h3, p), .tabs button, header :is(a, button)')]
+            .filter(e => e.getClientRects().length && !e.closest('.phone, .stories') && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().right > w + 1);
+          return [document.documentElement.scrollWidth - w, ...wide.map(e => e.textContent.trim().slice(0, 30))]; }""")
+        assert out == [0], (width, "large letters stick out of the page", out)
+        close(page)
+
+    # ---- a low window: the phone never gets so small that nobody can read it
+    for height in (500, 585, 900):
+        page = visit(browser, "/", 1024, height, reduced_motion="reduce")
+        wide = page.evaluate("document.querySelector('#app .phone-in').getBoundingClientRect().width")
+        assert wide >= 239, (height, wide)
+        close(page)
+
+    # ---- a script that cannot be had: the section reads as it does without JavaScript
+    for gone in ("app.js", "account.js"):
+        for width, height in ((390, 844), (1280, 900)):
+            context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
+            page = context.new_page()
+            page.route(f"**/{gone}*", lambda r: r.abort())
+            page.goto(BASE + "/")
+            until(f"without {gone} all steps can be read at {width}px", lambda: page.locator("#app .app-steps li:visible").count() == 17)  # noqa: B023
+            assert page.locator("#app .tabs").is_hidden() and not page.get_by_text("Tap the phone to try it.").is_visible(), (gone, width)
+            context.close()
+
+
 @group
 def film(browser):
     """The payment that plays by itself, from the first letter to the receipt, and its controls."""
@@ -1270,12 +1599,11 @@ def look(browser):
     c = Chat(page)
     c.balance("337797.87")
     dp = page.evaluate("document.querySelector('#chat .screen').getBoundingClientRect().width") / 360
-    top = page.evaluate("document.querySelector('#chat .screen').getBoundingClientRect().top")
 
     def measures(sizes):
         for part, side, due in sizes:
-            r = page.locator("#chat").locator(part).last.bounding_box()
-            got = (r["y"] - top if side == "top" else r[side]) / dp
+            got = page.locator("#chat").locator(part).last.evaluate("""(e, side) => { const r = e.getBoundingClientRect();
+              return side === 'top' ? r.top - e.closest('.screen').getBoundingClientRect().top : r[side]; }""", side) / dp
             assert abs(got - due) < 0.9, f"{part}: its {side} is {got:.1f}, WhatsApp's is {due}"
 
     def styles(wanted):
@@ -1638,7 +1966,10 @@ class App:
         at = self.page.evaluate("scrollY")
         for i in range(times):
             self.page.wait_for_timeout(90 if i else 0)
-            (self.page.touchscreen.tap if self.finger else self.page.mouse.click)(*spot)
+            if self.finger:
+                self.page.touchscreen.tap(*spot)
+            else:
+                self.page.mouse.click(*spot, delay=60)  # as long as a person holds it: what is under it must not be drawn anew meanwhile
         now = self.page.evaluate("scrollY")
         assert now == at, f"the page moved by {now - at}px on this press: {target}"
 
@@ -2344,6 +2675,7 @@ def quiet(browser):
         for useless in (".ctl", ".tabs", ".menu-btn", ".ticket"):
             assert page.locator(useless).first.is_hidden(), (width, useless)
         assert page.locator(".rates").is_visible(), width
+        assert page.locator("#app .za-bal").text_content() == "₦337,797.87", (width, "the two phones do not show one balance")
         for words in ("Tap the phone to try it.", "Type an amount to see the total."):
             assert page.get_by_text(words).is_hidden(), (width, "asks for something that does not answer without JavaScript", words)
         used = page.locator(".bub-btn").first.evaluate("e => getComputedStyle(e).color")

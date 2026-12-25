@@ -137,7 +137,7 @@
 
   /* ---- timing. One exchange runs at a time. A new one lets the last reply land first. ---- */
   const STOP = {};
-  let now = { done: Promise.resolve() }, paused = false, seen = 0;
+  let now = { done: Promise.resolve() }, paused = false, seen = 0, filmed; // the payment the film makes
   const nap = ms => new Promise(r => setTimeout(r, ms));
   // The film stands still while nobody can see it: paused, scrolled away, or behind one of the videos.
   const held = () => paused || document.hidden || seen < (now.need || 0.2) || !!document.querySelector('.vid[open]');
@@ -159,8 +159,8 @@
     const cut = f.fresh && before.film && (!before.over || before.halfway);
     if (cut) before.dead = true; else before.hurry = true;
     now = f;
-    f.done = before.done.then(async () => {
-      if (cut) { clear(); account.reset(); }
+    f.done = before.done.catch(() => {}).then(async () => { // an error in one answer must not silence all the next ones
+      if (cut) { clear(); account.undo(filmed); } // its own payment only: the app phone may have made others
       try { await job(f); } catch (e) { if (e !== STOP) throw e; f.halfway = true; } finally { f.over = true; controls(); }
     });
     controls();
@@ -1069,7 +1069,9 @@
   async function film(f) {
     const p = transfer(PEOPLE.ada, 5000);
     clear();
-    if (f.again || account.stop(p)) account.reset();
+    account.undo(filmed);
+    filmed = p;
+    if (f.again && account.stop(p)) account.reset(); // Play again was pressed, and the day's limit has no room for it
     // Until its message is sent, it stops where it is when a visitor touches the phone.
     const beat = async ms => { await wait(f, ms); if (f.hurry) throw STOP; };
     try {
@@ -1091,6 +1093,7 @@
     await send(f, outgoing(FILM));
     lift('');
     const asked = await offer(f, p);
+    if (!asked.buttons.length) return; // the app phone has used up the day's limit, and the answer says so
     // The first message shows as soon as the phone peeks into view. The form waits until most of it is on screen.
     f.need = Math.min(0.5, 0.8 * innerHeight / phone.offsetHeight);
     await wait(f, 1900);

@@ -19,6 +19,17 @@
   }
   window.Zitch = { money: money, whole: whole, fee: fee, round2: round2, calm: calm };
 
+  /* ---- the app phone. If its script cannot be had, its section reads as it does without JavaScript. ---- */
+  $$('script[src^="account.js"], script[src^="app.js"]').forEach(function (s) {
+    s.addEventListener('error', function () {
+      $$('link[href^="app.css"]').forEach(function (link) {
+        Array.prototype.forEach.call(link.sheet.cssRules, function (r) {
+          if (r.media && /scripting/.test(r.media.mediaText)) r.media.mediaText = /none/.test(r.media.mediaText) ? 'all' : 'not all';
+        });
+      });
+    });
+  });
+
   /* ---- header ---- */
   var top = $('.top'), menuBtn = $('.menu-btn'), menu = $('#menu');
   function edge() { if (top) top.classList.toggle('moved', window.scrollY > 4); }

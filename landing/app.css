@@ -8,7 +8,7 @@
 .app-in { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: clamp(32px, 5vw, 88px); }
 .app-text > p { max-width: 27em; text-wrap: balance; margin-top: 1rem; font-size: 1.1875rem; color: #b5cfca; }
 .app-text h3 { display: none; }
-.phone-app { --pw: min(348px, (100vh - var(--top) - 56px) / 2.1331); justify-self: center; }
+.phone-app { --pw: clamp(240px, (100vh - var(--top) - 56px) / 2.1331, 348px); justify-self: center; }
 .tabs { display: inline-flex; margin-top: 28px; padding: 5px; border-radius: 16px; background: rgba(255, 255, 255, .1); }
 .tabs button { min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; color: #cfe3df; white-space: nowrap; }
 .tabs button:hover { color: #fff; }
@@ -18,6 +18,11 @@
 .app-steps li::before { content: counter(step); flex: none; width: 32px; border-radius: 50%; background: rgba(255, 255, 255, .1); font-size: .9375rem; font-weight: 700; line-height: 32px; text-align: center; color: #cfe3df; }
 .app-steps [aria-current] { background: rgba(255, 255, 255, .1); color: #fff; }
 .app-steps [aria-current]::before { background: var(--cyan); color: var(--night); }
+/* The three lists share one place, as tall as the longest, so nothing moves when another payment is chosen. */
+.app-flows { display: grid; }
+.app-flows > div { grid-area: 1 / 1; }
+.app-flows > [hidden] { display: block !important; }
+.app-flows > [hidden], .app-flows > [hidden] * { visibility: hidden !important; }
 
 /* ---------- what every screen of the app uses ---------- */
 .za {
@@ -42,7 +47,7 @@
 .za-fill { flex: 1; min-width: 0; min-height: 0; }
 .za svg { flex: none; }
 .za-fill > b, .za-fill > small, .za-end > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.za-page { position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: 2.25em; background: radial-gradient(circle at 88% 2%, rgba(6, 110, 102, .1), transparent 13.94em), radial-gradient(circle at 2% 100%, rgba(92, 245, 235, .12), transparent 14.88em), linear-gradient(#ddf3ef, #eff7f5, #f5faf9); }
+.za-page { position: absolute; inset: 0; display: flex; flex-direction: column; padding-top: 2.25em; background: radial-gradient(circle at 88% 2%, rgba(6, 110, 102, .1), transparent 13.94em), radial-gradient(circle at 2% 100%, rgba(92, 245, 235, .12), transparent 14.88em), linear-gradient(#ddf3ef, #eff7f5, #f5faf9) #eff7f5; }
 .za-body, .za-roll, .za-pick { overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
 .za-side { display: flex; gap: .5em; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .za ::-webkit-scrollbar { display: none; }
@@ -53,6 +58,8 @@
 .za-ib { --s: 2.75em; --r: .81em; }
 .za-ib, .za-box, .za-list, .za-who, .za-month, .za-fund, .za-later, .za-act, .za-bar, .za-quick button, .za-sumline button, .za-keys button, .za-do button { border: .09em solid var(--hair); background: #fff; }
 .za-link, .za-lab { font-size: .81em; font-weight: 700; color: var(--brand); }
+.za button.za-link, .za-sec button { position: relative; } /* the app gives small words a wider place to press too */
+.za button.za-link::before, .za-sec button::before { content: ""; position: absolute; inset: -.92em -.62em; }
 .za-btn { grid-auto-flow: column; place-content: center; gap: .56em; width: 100%; min-height: 3.5em; border-radius: 1.75em; font-weight: 700; }
 button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 .za-lab { margin-bottom: .77em; color: #000; }
@@ -361,7 +368,7 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
 @media (max-width: 999px) {
   .app { padding-block: 64px 52px; }
   .phone-app { --pw: min(320px, 78vw); }
-  .tabs { display: flex; }
+  .tabs { display: flex; flex-wrap: wrap; }
   .tabs button { flex: 1; padding: 0 6px; }
 }
 @media (max-width: 759px) {
@@ -370,22 +377,27 @@ button.za-pale { background: rgba(6, 110, 102, .1); color: #000; }
   .tabs { margin-top: 20px; }
 }
 /* On a phone only the current step shows. All of them share one place, so nothing moves when it changes. */
-@media (max-width: 759px) and (scripting: enabled) {
+@media (max-width: 759px) {
   .app-steps { margin: 16px 0 0; }
   .app-steps li { grid-area: 1 / 1; gap: 12px; padding: 0; visibility: hidden; transition: none; }
   .app-steps [aria-current] { visibility: visible; background: none; }
 }
+/* Without JavaScript, or without this phone's own script (see site.js), all three lists can be read. */
 @media (scripting: none) {
-  .tabs { display: none; }
+  .tabs, .app-text .with-js { display: none; }
   .app-in { align-items: start; }
-  .app-text [hidden] { display: block !important; }
+  .app-flows { display: block; }
+  .app-flows > [hidden], .app-flows > [hidden] * { visibility: visible !important; }
   .app-text h3 { display: block; margin-top: 26px; font-size: 1.1875rem; }
   .app-steps { margin-top: 8px; }
+  .app-steps li { grid-area: auto; padding: 9px 18px 9px 10px; visibility: visible; }
   .app-steps [aria-current] { background: none; }
 }
 @media (max-width: 22.4375em) { .tabs button { flex: 1 1 auto; min-width: 0; padding: 0 1vw; font-size: min(1em, 4.9vw); } }
 @media (forced-colors: active) {
   .tabs [aria-selected="true"], .app-steps [aria-current] { border: 1px solid; }
-  .za-next { outline: 3px solid Highlight; }
+  .za-next:not(:focus-visible) { outline: 2px dashed Highlight; }
+  .za [aria-checked="true"], .za-sums .za-on, .za-sumline .za-on { outline: 2px solid Highlight; outline-offset: -2px; }
+  .za-dots .za-on { background: Highlight; }
 }
 @media print { .app { display: none; } }
