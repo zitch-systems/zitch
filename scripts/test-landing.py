@@ -663,7 +663,7 @@ def chat(browser):
     page.locator(".wa-thread .bub-view").last.click()
     c.form("✅ Successful", "₦5,000.00 sent to ADA OBI")
     c.go()
-    assert c.last().startswith("💰 Your Zitch balance is now " + naira(money))
+    assert re.match(r"Zitch:\s*💰 Your Zitch balance is now " + naira(money), c.last()), c.last()
     # It is the same account as in the app: what is paid here shows there, and the other way round.
     shared = page.evaluate("[Zitch.account.balance, Zitch.account.past[1].what, Zitch.account.past[0].what]")
     assert shared == [float(money), "Transfer to ADA OBI", "Transfer fee"], shared
@@ -760,9 +760,10 @@ def chat(browser):
     until("Escape closes the form", lambda: page.locator(".sheet").count() == 0)
 
     # The menu, typed and tapped.
-    for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs aren’t on this page.",
+    for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs are not available right now.",
                          "6": "Add money to your wallet", "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
                          "10": "Scan a payment code", "11": "My saved people"}.items():
+        c.say("menu", "what would you like to do?")  # with a card open, a number is an answer to that card
         c.say(item, wanted)
     c.say("menu", "what would you like to do?")
     c.button("Menu")
@@ -786,7 +787,6 @@ def chat(browser):
     assert page.locator('.wa-thread img[src="x"]').count() == 0
     c.say("send 1k to Ada", "Use PIN")
     c.say("2k airtime", "₦2,000.00 MTN airtime")
-    assert "Okay - leaving that transfer." in c.thread.inner_text()
     shot(page, "chat-end")
     close(page)
 
@@ -815,6 +815,147 @@ def chat(browser):
     page.locator(".wa-bar input").tap()
     size = page.locator(".wa-bar input").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
     assert size >= 16, f"typing would zoom the page ({size}px text)"
+    close(page)
+
+
+@group
+def talk(browser):
+    """What was said before counts, as with the real bot: an open payment, a list to choose from, half an answer to a card."""
+    page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
+    c = Chat(page)
+    c.balance("337797.87")
+    before = lambda: c.thread.locator(".msg.in").nth(-2).inner_text()  # noqa: E731  what the bot said just before its last message
+
+    # A payment on its card is still open until it is paid, cancelled or left.
+    waits = ("🔐 Your payment is still waiting. Tap Use PIN on the secure screen I sent to enter your PIN - it stays private and never appears in this chat.",
+             'Reply "cancel" to drop it, or send different account details to pay someone else.')
+    c.say("send 5k to Ada", "Use PIN")
+    for text in ("yes", "👍", "ok thanks", "482615"):
+        c.say(text, *waits)
+    c.say("go ahead", "Confirm payment", "₦5,000.00", "ADA OBI")
+    c.say("no", "Okay - I've cancelled that payment. Nothing was sent.")
+    c.button("Use PIN")
+    c.form("Done", "This request has ended. Check the chat for its outcome, or start again there.")
+    c.go()
+    c.say("send 1k to Ada", "Use PIN")
+    c.say("2k airtime", "₦2,000.00 MTN airtime")
+    assert "Okay - leaving that payment unconfirmed." in before(), before()
+    c.thread.locator(".bub-btn", has_text="Use PIN").nth(-2).click()
+    c.form("This request has ended.")
+    c.go()
+    c.button("Use PIN")
+    c.form("Confirm payment", "₦2,000.00", "Airtime: MTN")
+    c.go("✅ Successful")
+    c.go()
+    c.balance("335797.87")
+    c.say("cancel", "Okay, cancelled.")
+
+    # Small talk, and codes.
+    for text in ("ok", "👍", "thanks!", "Thank you", "cool"):
+        c.say(text, '👍 Reply "menu" whenever you need anything.')
+    for text in ("good morning", "Hello!", "hey there", "start"):
+        c.say(text, "what would you like to do?")
+    for text in ("482615", "48 26 15", "*4826*"):
+        c.say(text, "That looks like a PIN or code")
+    c.say("stop", "Done - you're unsubscribed from Zitch promotions.")
+    c.say("5", "Exam PINs are not available right now. Your wallet has not been debited.")
+    c.say("example", "Sorry, I didn't get that.")
+    c.say("I want to go to lagos", "Sorry, I didn't get that.")
+    c.say("send 2k to Zainab", "This page knows four people: Ada, Chinedu, Kemi and Tunde. Try “3k to Kemi”.")
+    c.say("3k to Kemi", "Confirm payment", "KEMI BALOGUN")
+    c.say("cancel", "Okay, cancelled.")
+
+    # An answer in pieces.
+    c.say("send money", "Send money", "secure form")
+    c.say("0142867395", "💸 Got it. Now send the amount", 'fill the secure Send money form above. Reply "cancel" to stop.')
+    c.say("5k", "Confirm payment", "Send ₦5,000.00 to", "ADA OBI")
+    c.say("cancel", "Okay, cancelled.")
+    c.say("airtime", "Airtime / Data", "secure form")
+    c.say("ok", "📱 Got it. Tell me the amount and the phone number")
+    c.say("500", "₦500.00 MTN airtime", "09062831750 (you)")
+    c.say("cancel", "Okay, cancelled.")
+    c.say("send money", "secure form")
+    c.say("balance", "Your Zitch balance is ₦335,797.87.")
+    assert "Okay - leaving that transfer." in before(), before()
+    c.say("11", "My saved people")
+    c.say("2", "In a real chat, this renames or removes someone.")
+    c.say("menu", "what would you like to do?")
+    c.say("data", "Airtime / Data")
+    c.say("data for me", "Which plan?")
+    c.say("yes", 'Reply with a plan number from the list, or "cancel".')
+    c.say("send 1k to Ada", "Confirm payment", "ADA OBI")
+    assert "Okay - leaving that. Starting the new one." in before(), before()
+    c.say("cancel", "Okay, cancelled.")
+
+    # The bot reads a message before it answers, and then every message before it has been read as well.
+    until("every message is read", lambda: page.evaluate("[...document.querySelectorAll('.wa-thread .msg.out .tk')].every(t => t.classList.contains('read'))"))
+    # Somebody who hears the chat is told who says what.
+    said = page.locator(".wa-thread .msg").evaluate_all("m => m.map(x => [x.classList.contains('out'), x.textContent.slice(0, 7)])")
+    assert all(text.startswith("You: " if out else "Zitch: ") for out, text in said), said
+
+    # Forms: the network a number belongs to, the bank an account is with, and the quick amounts.
+    c.say("airtime", "Airtime / Data")
+    c.button("Buy airtime or data")
+    c.form("Phone number")
+    field = lambda name: c.sheet.locator(f"[name={name}]")  # noqa: E731
+    field("amount").fill("2000")
+    assert field("quick").evaluate_all("q => q.filter(r => r.checked).map(r => r.value)") == ["2000"], "the amount is typed, and its button is not marked"
+    field("amount").fill("700")
+    assert field("quick").evaluate_all("q => q.filter(r => r.checked).length") == 0, "another amount than the one typed is marked"
+    field("amount").fill("5k")
+    c.go("⚠️ Enter the amount as a number, e.g. 500.")
+    field("amount").fill("700")
+    field("phone").fill("08051234567")
+    c.go("⚠️ 08051234567 looks like a GLO number, but MTN is selected. Change the network, or tap Continue again to keep MTN.")
+    c.go("Confirm payment", "Airtime: MTN", "Phone: 08051234567")
+    page.keyboard.press("Escape")
+    until("the form closes", lambda: page.locator(".sheet").count() == 0)
+    c.say("send money", "secure form")
+    c.button("Send money")
+    c.form("Account number")
+    field("account").fill("1047382956")
+    assert field("bank").input_value() == "Access Bank", field("bank").input_value()
+    field("account").fill("1234567890")
+    assert field("bank").input_value() == "", "a bank is named for an account nobody knows"
+    c.go("This page knows four accounts, for example 0142867395 (Ada) and 1047382956 (Chinedu).")
+    field("account").fill("1047382956")
+    c.go("Confirm payment", "To: CHINEDU EZE", "Access Bank · 1047382956")
+    corner = c.sheet.locator(".sheet-top button")
+    assert corner.get_attribute("aria-label") == "Back"
+    c.go("✅ Successful")
+    assert corner.get_attribute("aria-label") == "Close the form", "nothing is left to go back to"
+    c.go()
+    close(page)
+
+    # Electricity or cable TV: the form opens on what was asked for.
+    page = visit(browser, "/", 390, 844, reduced_motion="reduce", has_touch=True, is_mobile=True)
+    c = Chat(page)
+    c.say("dstv", "On this page, it carries on in the form. Tap Pay a bill.")
+    c.button("Pay a bill")
+    c.form("Which bill?")
+    assert c.sheet.locator("[name=bill]:checked").get_attribute("value") == "cable"
+    page.keyboard.press("Escape")
+    until("the form closes", lambda: page.locator(".sheet").count() == 0)
+    # Somebody who is reading further up keeps their place when the phone is turned. At the end, the end stays in sight.
+    at = lambda: page.locator(".wa-thread").evaluate("e => [e.scrollTop, e.scrollHeight - e.clientHeight - e.scrollTop]")  # noqa: E731
+    for up in (400, 0):
+        page.locator(".wa-thread").evaluate("(e, up) => { e.scrollTop = e.scrollHeight - e.clientHeight - up; }", up)
+        page.wait_for_timeout(200)
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_timeout(400)
+        assert (at()[1] > 100) == (up > 0) and (up or at()[1] < 2), (up, "when the phone is turned, the chat jumps", at())
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(400)
+    close(page)
+
+    # Words typed before the chat's script has arrived stay in the box.
+    page = visit(browser, "/", 1280, 900, wait="commit", reduced_motion="reduce", extra_http_headers={"X-Late": "chat.js"})
+    page.fill(".wa-bar input", "balance")
+    until("the chat works", lambda: page.locator(".wa-thread.live").count() == 1)
+    assert page.locator(".wa-bar input").input_value() == "balance", "what was typed early is gone"
+    page.press(".wa-bar input", "Enter")
+    c = Chat(page)
+    c.hears("Your Zitch balance is ₦337,797.87.")
     close(page)
 
 
@@ -859,6 +1000,8 @@ def plans(browser):
         c.form("Airtime or data?")
         assert c.sheet.locator("[name=kind][value=data]").is_checked()
         c.sheet.locator("[name=net]").select_option(net)
+        if net != "1":
+            c.go(f"looks like a MTN number, but {label} is selected.", f"tap Continue again to keep {label}.")
         c.go(f"{label} data plans")
         assert listed() == [p.shown for p in short_list(sold[net], 20)], (label, listed())
         page.keyboard.press("Escape")
@@ -882,7 +1025,7 @@ def plans(browser):
     c.hears("Confirm payment", "3GB · 30 days (MTN)", "09062831750 (you)", "₦2,000.00", "Use PIN")
     assert "3GB · 30 days\n₦2,000.00" in c.thread.locator(".msg.out").last.inner_text()
     c.say(ask, "Which plan?")
-    assert "Okay - leaving that purchase." in c.thread.inner_text()
+    assert "Okay - leaving that payment unconfirmed." in c.thread.inner_text()
     c.say("1gb", "Which of these?", "1GB · 30 days - ₦1,000.00", "1GB · 1 day - ₦500.00")
     c.button("1GB · 1 day")
     c.hears("1GB · 1 day (MTN)", "₦500.00", "Use PIN")
@@ -952,7 +1095,7 @@ def film(browser):
     c.balance("337797.87")
     until("the film ends", lambda: page.locator("[data-play] span").inner_text() == "Play again" and page.locator(".sheet").count() == 0)
     assert up() == [] and "Response sent" in c.thread.inner_text()
-    assert not page.locator(".bub-sent .read").count(), "the bot never marks a form's answer as read"
+    assert not page.locator(".bub-sent .read").count(), "the bot does not mark a form's answer as read, until it reads a message after it"
     assert page.evaluate("Zitch.account.balance") == 337797.87, "the app does not know about the payment"
     assert sum(j[0] for j in jumped(page)) < 0.01, ("things jump while the payment plays", jumped(page))
     shot(page, "film-end")
@@ -1105,7 +1248,8 @@ def look(browser):
     assert page.evaluate("document.fonts.check('16px \"Zitch Chat\"', '₦5,000.00')"), "WhatsApp's own type did not load"
     assert re.fullmatch(r"\d\d?:\d\d [AP]M", page.locator(".t").last.inner_text().strip()), page.locator(".t").last.inner_text()
     assert page.locator(".in > .bub-pic").last.evaluate("e => getComputedStyle(e, '::before').backgroundColor") == "rgb(15, 163, 148)", "the tail of a receipt is not the receipt's colour"
-    assert not page.locator(".bub-sent .read").count(), "the bot never marks a form's answer as read"
+    read = lambda: page.locator(".bub-sent").evaluate_all("a => a.map(b => !!b.querySelector('.read'))")  # noqa: E731
+    assert read() == [True], ("once the bot has read a later message, a form's answer before it has been read as well", read())
     assert len(page.evaluate("""async () => { const i = new Image();
       i.src = getComputedStyle(document.querySelector('.wa')).backgroundImage.slice(5, -2); await i.decode();
       const g = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight }).getContext('2d');

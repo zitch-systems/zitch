@@ -75,7 +75,8 @@
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const stamp = () => `${short(day(0))} ${day(0).getFullYear()}, 09:41`;
   const mine = n => (n === MY_PHONE ? n + ' (you)' : n);
-  let waiting = null, picking = null; // a payment on its card, and a list of data plans to choose from
+  // What is still open: a payment on its card, a list of data plans to choose from, or the card of a form with what was answered so far.
+  let waiting = null, picking = null, asked = null;
 
   /* ---- building blocks. Text always goes in as text, never as markup. ---- */
   const el = (tag, cls, ...kids) => {
@@ -228,12 +229,12 @@
     lift('');
     box.value = '';
     typing();
-    waiting = picking = null;
+    waiting = picking = asked = null;
   }
   const clock = kids => el('span', 't', '9:41 AM', kids);
   // A message of the visitor's own. ticks(1) is sent, 2 delivered, 3 read.
   function mark(bubble, tick) {
-    const m = el('div', 'msg out', bubble);
+    const m = el('div', 'msg out', el('span', 'sr', 'You: '), bubble);
     m.ticks = n => { tick.firstChild.setAttribute('href', n > 1 ? '#i-ticks' : '#i-tick'); tick.classList.toggle('read', n > 2); return m; };
     return m;
   }
@@ -260,7 +261,7 @@
     b.append(el('div', 'body',
       m.doc ? el('div', 'doc', el('span', 'doc-ic', 'PDF'), el('span', 'doc-n', el('span', '', m.doc), el('small', '', '1 page · PDF'))) : null,
       m.head ? el('b', 'bub-h', m.head) : null, el('span', 'tx', rich(m.text)), m.foot ? el('span', 'bub-f', m.foot) : null, clock()));
-    const node = el('div', 'msg in', b, m.pic ? el('span', 'fwd', icon('i-fwd')) : null);
+    const node = el('div', 'msg in', el('span', 'sr', 'Zitch: '), b, m.pic ? el('span', 'fwd', icon('i-fwd')) : null);
     node.buttons = (m.buttons || []).map(o => {
       const k = button('bub-btn', '', o.icon ? icon(o.icon) : null, o.label);
       k.addEventListener('click', () => {
@@ -275,9 +276,8 @@
   }
   const used = k => k.getAttribute('aria-disabled') === 'true';
   async function reply(f, m, ms) {
-    // The bot marks a message as read when it starts to write.
-    const last = $$('.msg.out', thread).pop();
-    if (last && last.ticks) last.ticks(3);
+    // The bot marks a message as read when it starts to write, and with it all those before.
+    $$('.msg.out', thread).forEach(m => { if (m.ticks) m.ticks(3); });
     const dots = put(el('div', 'msg in dots', el('div', 'bub', el('i'), el('i'), el('i'))));
     dots.setAttribute('aria-hidden', 'true');
     try { await wait(f, ms || 850); } finally { dots.remove(); }
@@ -376,7 +376,7 @@
   function transfer(to, amount, note) {
     const free = /wema|alat/i.test(to.bank), fee = free ? 0 : Z.fee(amount).total, total = round2(amount + fee);
     return {
-      kind: 'transfer', title: 'Transfer receipt', leave: 'transfer', amount, total,
+      kind: 'transfer', title: 'Transfer receipt', amount, total,
       text: `Send ${money(amount)} to\n${to.name}\n${to.bank} ${to.acct}${fee ? `\nBank fee ${money(fee)}` : ''}`,
       who: `To: ${to.name}`, details: `Account: ${to.bank} · ${to.acct}\n${fee ? `Bank fee: ${money(fee)}\n` : ''}Total: ${money(total)}`, note, cta: 'Send',
       result: `${money(amount)} sent to ${to.name} · ${to.bank} ${to.acct}${sentOn}`,
@@ -388,7 +388,7 @@
   function airtime(amount, to, net) {
     const n = NETS[net].name, what = `${money(amount)} ${n} airtime`;
     return {
-      kind: 'airtime', title: 'Airtime receipt', leave: 'purchase', amount, total: amount, text: `${what}\n${mine(to)}`,
+      kind: 'airtime', title: 'Airtime receipt', amount, total: amount, text: `${what}\n${mine(to)}`,
       who: `Airtime: ${n}`, details: `Phone: ${mine(to)}\nTotal (no fee): ${money(amount)}`, cta: 'Pay',
       result: `${what} sent to ${to}${sentOn}`, caption: `*Airtime receipt*\n${what}`,
       after: `✅ *Airtime sent*\n\n${what} to ${to}`, receipt: [money(amount), stamp(), ME, MY_BANK, n, to, ref()], lines: [[amount, `Airtime - ${n}`]]
@@ -397,7 +397,7 @@
   function data(plan, to, net) {
     const n = NETS[net].name, full = plan.full, on = plan.cut ? [full.slice(0, plan.cut), full.slice(plan.cut + 1)] : [full];
     return {
-      kind: plan.cut ? 'data2' : 'data', title: 'Data receipt', leave: 'purchase', amount: plan.price, total: plan.price, text: `${full} (${n})\n${mine(to)}\n${money(plan.price)}`,
+      kind: plan.cut ? 'data2' : 'data', title: 'Data receipt', amount: plan.price, total: plan.price, text: `${full} (${n})\n${mine(to)}\n${money(plan.price)}`,
       who: `Plan: ${full}`, details: `Network: ${n}\nPhone: ${mine(to)}\nTotal (no fee): ${money(plan.price)}`, cta: 'Pay',
       result: `${plan.name} (${n}) sent to ${to} · ${money(plan.price)}${sentOn}`, caption: `*Data receipt*\n${full} (${n})`,
       after: `✅ *Data sent*\n\n${full} (${n}) to ${to} · ${money(plan.price)}`, receipt: [money(plan.price), stamp(), ME, MY_BANK, n, ...on, to, ref()], lines: [[plan.price, `Data - ${n} ${plan.name}`]]
@@ -407,7 +407,7 @@
   function electricity(amount, disco, meter, prepaid) {
     const long = disco.replace(/ \(.+\)$/, ''), brief = long.replace(/ Electric$/, ''), type = prepaid ? 'Prepaid' : 'Postpaid', total = amount + BILL_FEE;
     return {
-      kind: prepaid ? 'electricity' : 'postpaid', title: 'Electricity receipt', leave: 'purchase', amount, total,
+      kind: prepaid ? 'electricity' : 'postpaid', title: 'Electricity receipt', amount, total,
       who: `Biller: ${long} · ${type}`, details: `Meter: ${meter} · ${METER.name}\nAddress: ${METER.address}\n${withFee(total)}`, cta: 'Pay',
       result: `${money(amount)} paid to ${long} for meter ${meter}${prepaid ? `.\n\nYour token: ${TOKEN}` : ''}${sentOn}`, caption: `*Electricity receipt*\n${money(amount)} · ${long}`,
       after: `✅ *Electricity paid*\n\n${money(amount)} · ${long} · Meter ${meter}${prepaid ? `\n\n🔑 *Token:* ${TOKEN}` : ''}`,
@@ -417,7 +417,7 @@
   function cable(tv, pack, card) {
     const total = pack[1] + BILL_FEE;
     return {
-      kind: 'cable', title: 'Cable receipt', leave: 'purchase', amount: pack[1], total,
+      kind: 'cable', title: 'Cable receipt', amount: pack[1], total,
       who: `Package: ${pack[0]}`, details: `Smartcard: ${card} · ${METER.name}\n${withFee(total)}`, cta: 'Pay',
       result: `${money(pack[1])} paid to ${pack[0]} for smartcard ${card}${sentOn}`, caption: `*Cable receipt*\n${money(pack[1])} · ${pack[0]}`,
       after: `✅ *Subscription paid*\n\n${money(pack[1])} · ${pack[0]} · Smartcard ${card}`, receipt: [money(pack[1]), stamp(), ME, MY_BANK, tv, pack[0], card, money(BILL_FEE), money(total), ref()], lines: [[total, `Cable - ${pack[0]}`]]
@@ -425,18 +425,21 @@
   }
   const available = () => `Available balance ${money(account.balance)}`;
 
-  // The confirm card, whose one button opens the PIN form.
-  const card = p => ({ head: 'Confirm payment', text: p.text, foot: available(), buttons: [{ label: 'Use PIN', tap: from => visitor(g => openSheet(g, pinForm(p), from)) }] });
+  // The confirm card, whose one button opens the PIN form for as long as the payment is open.
+  const ended = () => result('Done', 'This request has ended. Check the chat for its outcome, or start again there.');
+  const card = p => ({ head: 'Confirm payment', text: p.text, foot: available(), buttons: [{ label: 'Use PIN', tap: from => visitor(g => openSheet(g, waiting === p || p.left !== undefined ? pinForm(p) : ended(), from)) }] });
   async function offer(f, p) {
     const no = account.stop(p);
     if (no) return reply(f, `${no}\n\n${UPGRADE}`);
     waiting = p;
+    asked = null;
     blank(p.kind).catch(() => {});
     return reply(f, card(p), 1100);
   }
   // The money moves when the PIN is accepted, so the app on this page shows it at once.
   function settle(p) {
     if (waiting === p) waiting = null;
+    asked = null;
     account.pay(p);
     p.left = account.balance;
   }
@@ -542,7 +545,7 @@
       form.setAttribute('aria-label', d.title);
       form.classList.toggle('plain', !!d.plain);
       x.replaceChildren(icon(trail.length > 1 ? 'i-back' : 'i-close'));
-      x.setAttribute('aria-label', trail.length > 1 ? 'Back' : 'Close the form');
+      x.setAttribute('aria-label', trail.length > 1 && !d.done ? 'Back' : 'Close the form');
       line.style.setProperty('--at', d.done ? 0.646 : [0.32, 0.5, 0.6, 0.62][Math.min(trail.length, 4) - 1]);
       cta.textContent = d.cta;
       if (s.byVisitor) form.focus({ preventScroll: true });
@@ -626,8 +629,13 @@
     });
     x.addEventListener('click', () => s.back());
     form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); yieldToVisitor(); s.byVisitor = true; s.leave(); } });
-    // Picking a quick amount fills the box above it.
-    form.addEventListener('change', e => { if (e.target.name === 'quick') { form.elements.amount.value = e.target.value; } });
+    // Picking a quick amount fills the box above it, and typing one marks it. An account number brings its bank.
+    form.addEventListener('input', ({ target: t }) => {
+      const { amount, quick, bank } = form.elements;
+      if (t.name === 'quick') amount.value = t.value;
+      else if (t === amount && quick) quick.forEach(q => { q.checked = q.value === t.value; });
+      else if (t.name === 'account') bank.value = (holder(t.value) || { bank: '' }).bank;
+    });
     // The number pad covers the bottom of the form, so the page moves up: just enough to show the PIN, and to a whole line.
     s.reveal = () => {
       const b = top().body, dp = b.clientWidth / 360, pin = $('.pin', b).parentNode, least = pin.offsetTop + pin.offsetHeight + 2 * dp - (b.clientHeight - 248 * dp);
@@ -662,17 +670,19 @@
   const digits = v => String(v || '').replace(/\D/g, '');
   // As the backend reads an amount: naira with at most two digits of kobo, and no number at all for "5k". Commas are fine here.
   const sum = v => { const t = v.replace(/[₦,\s]/g, ''); return /^\d+(\.\d*)?$/.test(t) ? Math.floor(Math.round(t * 1000) / 10) / 100 : 0; };
+  const holder = number => Object.values(PEOPLE).find(p => p.acct === digits(number)); // whose account it is
+  const KNOWN = `This page knows four accounts, for example ${PEOPLE.ada.acct} (Ada) and ${PEOPLE.chinedu.acct} (Chinedu).`;
   const sendForm = () => ({
     title: 'Send money', cta: 'Continue',
     parts: [['h', 'Send money'], ['text', { name: 'account', label: 'Account number', help: '10 digits', value: PEOPLE.ada.acct, digits: true, max: 10 }],
       ['text', { name: 'bank', label: 'Bank', help: 'Detected from the account or type to search', value: PEOPLE.ada.bank }],
       ['text', { name: 'amount', label: 'Amount (₦)', help: available(), value: '5000', digits: 'decimal', max: 12 }], ['text', { name: 'note', label: 'Note', help: 'Shows on your receipt', max: 60 }]],
     submit: v => {
-      const to = Object.values(PEOPLE).find(p => p.acct === digits(v.account)), n = sum(v.amount);
+      const to = holder(v.account), n = sum(v.amount);
       if (!n) return '⚠️ Enter the amount as a number, e.g. 5000.';
       if (digits(v.account).length !== 10) return '⚠️ The account number should be exactly 10 digits.';
       if (n < 50) return '⚠️ Minimum transfer is NGN 50.';
-      if (!to) return `This page only has Ada’s account, ${PEOPLE.ada.acct}.`;
+      if (!to) return KNOWN;
       const p = transfer(to, n, v.note.trim()), no = account.stop(p);
       return no ? `⚠️ ${no}` : pinForm(p);
     }
@@ -685,11 +695,16 @@
       ['text', { name: 'amount', label: 'Enter amount (₦)', help: `${available()} · Minimum ₦50`, digits: 'decimal', max: 12 }],
       ['chips', { name: 'quick', label: 'Or pick one', options: [['500', '₦500'], ['1000', '₦1,000'], ['2000', '₦2,000'], ['5000', '₦5,000']] }],
       ['cap', 'For data, leave the amount blank - you\'ll choose a plan next.']],
-    submit: v => {
-      const to = phoneIn(v.phone), n = sum(v.amount);
+    submit: (v, s) => {
+      const to = phoneIn(v.phone), n = sum(v.amount), own = netOf(to), pair = to + v.net;
       if (!to) return '⚠️ Enter a valid phone number, e.g. 08031234567.';
+      // Asked once: a number can have moved to another network and kept its first digits.
+      if (own !== v.net && s.kept !== pair && NETS[own].at.includes(to.slice(0, 4))) {
+        s.kept = pair;
+        return `⚠️ ${to} looks like a ${NETS[own].name} number, but ${NETS[v.net].name} is selected. Change the network, or tap Continue again to keep ${NETS[v.net].name}.`;
+      }
       if (v.kind === 'data') return planForm(to, v.net);
-      if (n < 50) return n ? '⚠️ Minimum airtime is NGN 50.' : '⚠️ Enter the airtime amount, e.g. 500.';
+      if (n < 50) return `⚠️ ${n ? 'Minimum airtime is NGN 50.' : v.amount.trim() ? 'Enter the amount as a number, e.g. 500.' : 'Enter the airtime amount, e.g. 500.'}`;
       return payBill(airtime(n, to, v.net));
     }
   });
@@ -730,9 +745,15 @@
     if (!found.length) return null;
     return found.length === 1 && (!days || exact.length) ? takePlan(f, found[0], to, net) : offerPlans(f, to, net, found, 'Which of these?');
   }
-  const billForm = () => ({
+  // "The cheapest", or "the 1k one". Null unless it can only be one plan.
+  function describedPlan(f, low) {
+    const { to, net } = picking, all = plansOf(net), end = /\b(cheap(est|er)?|lowest|least|smallest|min(imum)?|budget)\b/.test(low) ? Math.min : /\b(biggest|largest|highest|most expensive|max(imum)?)\b/.test(low) ? Math.max : null;
+    const price = end ? end(...all.map(p => p.price)) : /[a-z]/.test(low) ? amountIn(low) : 0, found = all.filter(p => p.price === price);
+    return found.length === 1 ? takePlan(f, found[0], to, net) : null;
+  }
+  const billForm = kind => ({
     title: 'Pay a bill', cta: 'Continue',
-    parts: [['h', 'Which bill?'], ['radio', { name: 'bill', label: 'Choose the bill', options: [['electricity', 'Electricity', 'Prepaid or postpaid meter'], ['cable', 'Cable TV', 'DStv, GOtv, StarTimes']] }]],
+    parts: [['h', 'Which bill?'], ['radio', { name: 'bill', label: 'Choose the bill', options: [['electricity', 'Electricity', 'Prepaid or postpaid meter'], ['cable', 'Cable TV', 'DStv, GOtv, StarTimes']], value: kind }]],
     submit: v => (v.bill === 'cable' ? decoderForm() : meterForm())
   });
   const meterForm = () => ({
@@ -774,7 +795,7 @@
     parts: [['h', 'What would you like to do?'], ['radio', { name: 'item', label: 'Choose one', options: MENU.map((m, i) => [String(i + 1), `${m[0]} ${m[1]}`, m[2]]) }]],
     said: v => MENU[v.item - 1].slice(0, 2).join(' '),
     submit: v => ({
-      1: () => result('💰 Your balance', `💰 Your Zitch balance is ${money(account.balance)}.`), 2: sendForm, 3: airtimeForm, 4: billForm,
+      1: () => result('💰 Your balance', `💰 Your Zitch balance is ${money(account.balance)}.`), 2: sendForm, 3: () => airtimeForm(), 4: () => billForm(),
       7: () => result('🧾 My account details', DETAILS.replace(/[*_]/g, ''))
     }[v.item] || (() => g => choose(g, v.item)))()
   });
@@ -800,10 +821,10 @@
   function choose(f, item, kind) {
     switch (String(item)) {
       case '1': return reply(f, `💰 Your Zitch balance is ${money(account.balance)}.`, 600);
-      case '2': return reply(f, formCard('💸 *Send money*\n\nTap *Send money* to use the secure form, or type it here - "send 5k to Ada" or "3k to opay 8166938327".', 'Send money', sendForm));
-      case '3': return reply(f, formCard('📱 *Airtime / Data*\n\nTap *Buy airtime or data* to use the secure form, or type it here - "1k airtime" or "data for 08166938327".', 'Buy airtime or data', () => airtimeForm(kind)));
-      case '4': return reply(f, formCard('💡 *Pay a bill*\n\nTap *Pay a bill* to use the secure form, or type *electricity* or *cable* to carry on here in the chat.', 'Pay a bill', billForm));
-      case '5': return tip('Exam PINs aren’t on this page. Start a real chat to ask about them.');
+      case '2': asked = { of: 'send', said: '' }; return reply(f, formCard('💸 *Send money*\n\nTap *Send money* to use the secure form, or type it here - "send 5k to Ada" or "3k to opay 8166938327".', 'Send money', sendForm));
+      case '3': asked = { of: 'airtime', said: '' }; return reply(f, formCard('📱 *Airtime / Data*\n\nTap *Buy airtime or data* to use the secure form, or type it here - "1k airtime" or "data for 08166938327".', 'Buy airtime or data', () => airtimeForm(kind)));
+      case '4': asked = { of: 'bill', said: '' }; return reply(f, formCard('💡 *Pay a bill*\n\nTap *Pay a bill* to use the secure form, or type *electricity* or *cable* to carry on here in the chat.', 'Pay a bill', () => billForm(kind)));
+      case '5': return reply(f, 'Exam PINs are not available right now. Your wallet has not been debited.');
       case '6': return reply(f, `🏦 *Add money to your wallet*\n\nTransfer to your dedicated Zitch account from any bank. Your wallet is credited automatically once the transfer arrives.\n\n🔢 *${account.number}*\n🏛️ ${account.bank}\n👤 ${ME}\n\nSend money to it whenever you're ready, then reply *1* to see your balance.`);
       case '7': return reply(f, `🧾 *My account details*\n\n${DETAILS}`);
       case '8': return reply(f, {
@@ -817,65 +838,96 @@
         text: '📷 *Scan a payment code*\n\nTap below to open your camera and point it at any bank\'s QR code. I\'ll read the account and amount off it.\n\n*Or just take a photo of the code here in the chat* and send it - I\'ll read that too.\n\n_The link works for 15 minutes._',
         foot: 'Zitch secure scanner', buttons: [{ label: 'Open camera', icon: 'i-open', tap: only('In a real chat, this opens your phone’s camera.') }]
       });
-      case '11': return reply(f, `⭐ *My saved people*\n\n${Object.values(PEOPLE).map((p, i) => `${i + 1}. *${p.name}* - ${p.bank} ${p.acct}`).join('\n')}\n\nReply with a number to rename or remove someone, or just say "send 5k to ada obi".`);
+      case '11': asked = { of: 'people', said: '' }; return reply(f, `⭐ *My saved people*\n\n${Object.values(PEOPLE).map((p, i) => `${i + 1}. *${p.name}* - ${p.bank} ${p.acct}`).join('\n')}\n\nReply with a number to rename or remove someone, or just say "send 5k to ada obi".`);
       default: return lost(f);
     }
   }
 
+  const CODE = '⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\nWe never ask for your PIN in this chat - please delete that message (press and hold -> Delete -> *Delete for everyone*).\n\n💡 Tip: turn on *disappearing messages* for this chat (tap our name -> Disappearing messages -> 24 hours) so anything sent here expires on its own.\n\nReply "menu" for options.';
+  const WAITS = '🔐 Your payment is still waiting. Tap *Use PIN* on the secure screen I sent to enter your PIN - it stays private and never appears in this chat.\n\nReply "cancel" to drop it, or send different account details to pay someone else.';
+  // Four words at most, all of them only yes or thanks. An emoji alone counts too.
+  const YES = new Set('ok okay okey oki okk k kk yes yeah yea yep yup ya sure done alright all right fine thanks thank you thx cool great noted got it good nice seen sharp'.split(' '));
+  function agrees(low) { const w = low.replace(/[^a-z\d]+/g, ' ').trim().split(' ').filter(Boolean); return w.length < 5 && w.every(x => YES.has(x)); }
+
+  // The bot's own order: the words that always work, then what is still open, then small talk, then requests.
   async function answer(f, raw) {
     await send(f, outgoing(raw));
-    const low = raw.toLowerCase().replace(/\s+/g, ' ').trim();
-    if (/^\d{4,6}$/.test(low)) {
-      return reply(f, '⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\nWe never ask for your PIN in this chat - please delete that message (press and hold -> Delete -> *Delete for everyone*).\n\n💡 Tip: turn on *disappearing messages* for this chat (tap our name -> Disappearing messages -> 24 hours) so anything sent here expires on its own.\n\nReply "menu" for options.');
+    const low = raw.toLowerCase().replace(/\s+/g, ' ').trim(), letters = /[a-z]/.test(low);
+    const drop = () => { waiting = picking = asked = null; }, leave = text => reply(f, `Okay - leaving that${text}`, 500);
+    if (/^(stop|unsubscribe|stop promotions)$/.test(low)) return reply(f, 'Done - you\'re unsubscribed from Zitch promotions. Reply "menu" to keep banking.', 600);
+    if (/^(cancel|quit)$/.test(low)) { drop(); return reply(f, 'Okay, cancelled. Reply "menu" for options.', 600); }
+    if (low === 'help') { drop(); return reply(f, SUPPORT); }
+    if (/^(menu|hi|hello|start)$/.test(low)) { drop(); return reply(f, menuCard()); }
+    if (waiting) {
+      if (!/\d/.test(low)) {
+        if (/\b(cancel|abort|don'?t|never ?mind|wrong|mistake|error|incorrect|no+|nope)\b/.test(low)) { drop(); return reply(f, 'Okay - I\'ve cancelled that payment. Nothing was sent.', 600); }
+        if (/\b(send|pay|proceed|continue|go ahead|process|complete|finish|approve|confirm|transfer|do it)\b/.test(low) && !/\bto (?!it|them|him|her|that|this)\w/.test(low)) return offer(f, waiting);
+      }
+      if (agrees(low) || !letters) return reply(f, WAITS);
+      drop();
+      await leave(' payment unconfirmed.');
     }
-    if (/^(cancel|stop)\b/.test(low)) { waiting = picking = null; return reply(f, 'Okay, cancelled. Reply "menu" for options.', 600); }
-    if (/^(thanks|thank you|thank u|ok|okay|nice|great)\b/.test(low)) return reply(f, '👍 Reply "menu" whenever you need anything.', 600);
-    const plan = picking && typedPlan(f, low);
-    if (plan) return plan;
-    if (/^help\b|\b(support|customer care|human|agent)\b/.test(low)) return reply(f, SUPPORT);
-    if (/^(hi+|hello|hey+|menu|start|good (morning|afternoon|evening))\b/.test(low)) { picking = null; return reply(f, menuCard()); }
-
-    const ask = picking && /^\d+$/.test(low) ? null : asks(f, low);
-    if (!ask) return picking ? reply(f, 'Reply with a plan number from the list, or "cancel".') : lost(f);
-    if (picking) { picking = null; await reply(f, 'Okay - leaving that. Starting the new one.', 500); }
-    if (waiting && ask.pays) { await reply(f, `Okay - leaving that ${waiting.leave}.`, 500); waiting = null; }
-    return ask.run();
+    if (picking) {
+      const plan = typedPlan(f, low);
+      if (plan) return plan;
+      const next = /^\d+$/.test(low) || agrees(low) ? null : asks(f, low);
+      if (!next) return describedPlan(f, low) || reply(f, 'Reply with a plan number from the list, or "cancel".');
+      picking = null;
+      await leave('. Starting the new one.');
+      return next();
+    }
+    if (asked) {
+      // A number, an account or "ok" is a piece of the answer. Anything else leaves the card.
+      const { of } = asked, all = `${asked.said} ${low}`, n = amountIn(all), who = Object.values(PEOPLE).find(p => all.includes(p.acct)), to = phoneIn(all);
+      const piece = agrees(low) || !/[a-z]/.test(low.replace(/\dk\b/g, ''));
+      if (of === 'send' && who && n) return offer(f, transfer(who, n));
+      if (of === 'airtime' && (piece || to) && n >= 50 && n <= 50000) return offer(f, airtime(n, to || MY_PHONE, netOf(to || MY_PHONE)));
+      if (piece) {
+        if (of === 'people') return /^[1-4]$/.test(low) ? tip('In a real chat, this renames or removes someone.') : reply(f, 'Reply with a number from the list above.');
+        if (of === 'bill') return tip('On this page, it carries on in the form. Tap Pay a bill.');
+        asked.said = all;
+        if (of === 'airtime') return reply(f, '📱 Got it. Tell me the amount and the phone number (or "me") - e.g. "500 for me" - or use the secure *Airtime & data* form above. Reply "cancel" to stop.');
+        return reply(f, `💸 Got it. Now send ${[who ? '' : 'the 10-digit account number', n ? '' : 'the amount'].filter(Boolean).join(' and ')} - e.g. "5000 to 0123456789 GTBank" - or fill the secure *Send money* form above. Reply "cancel" to stop.`);
+      }
+      const same = { send: /\b(send|transfer|pay)\b/, airtime: /airtime|recharge|\bdata\b/, bill: /bill|electric|light|nepa|meter|cable|tv|startimes/, people: /^$/ }[of].test(low);
+      asked = null;
+      if (!same) await leave(of === 'people' ? '. Starting the new one.' : ` ${{ send: 'transfer', airtime: 'purchase', bill: 'bill' }[of]}.`);
+    }
+    if (agrees(low)) return reply(f, '👍 Reply "menu" whenever you need anything.', 600);
+    if (/^(hi+|hello+|hey+|hiya|good (morning|afternoon|evening|day))( (there|zitch|team|guys|sir|ma))?[\s!.,]*$/.test(low)) return reply(f, menuCard());
+    if (!letters && /^\D*\d(\s?\d){3,5}\D*$/.test(low) && !/[₦$£]/.test(low)) return reply(f, CODE);
+    const next = asks(f, low);
+    if (next) return next();
+    return /\b(help|support|customer care|human|agent)\b/.test(low) ? reply(f, SUPPORT) : lost(f);
   }
-  // What a message asks for: something to run, and whether it starts a payment. Null when it isn't clear.
+  // What a message asks for, as something to run. Null when it isn't clear.
   function asks(f, low) {
-    const show = item => ({ run: () => choose(f, item) }), pay = run => ({ run, pays: true });
-    const n = amountIn(low), to = phoneIn(low);
-    const isSend = /\b(send|transfer|pay)\b/.test(low), isAir = /airtime|recharge/.test(low), isData = /\bdata\b/.test(low);
-    const isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
+    const show = (item, kind) => () => choose(f, item, kind);
+    const n = amountIn(low), to = phoneIn(low), num = to || MY_PHONE, net = netOf(num), account = /\b\d{10}\b/.test(low);
+    const isAir = /airtime|recharge/.test(low), isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
 
-    if (/^([1-9]|10|11)$/.test(low)) return Object.assign(show(low), { pays: /^[234]$/.test(low) });
-    if (/balance|how much do i have/.test(low)) return show(1);
+    if (/^([1-9]|10|11)$/.test(low)) return show(low);
+    if (/^bal$|balance|how much do i have/.test(low)) return show(1);
     if (/history|transactions?|statement/.test(low)) return show(9);
     if (/^(add money|add cash|fund|top ?up|deposit)\b/.test(low) && !isAir) return show(6);
     if (/saved people|beneficiar|my people/.test(low)) return show(11);
     if (/^account( number)?$/.test(low)) return show(6);
-    if (/account (details|number)|my account/.test(low)) return show(7);
+    if (/^(my )?account (details|number)$|^my account$|\b(show|what'?s|what is|see|get) my account\b/.test(low)) return show(7);
     if (/verif|\btier\b|\bkyc\b|\blimits?\b/.test(low)) return show(8);
-    if (/\bscan\b|qr/.test(low)) return show(10);
-    if (/\bexam|waec|neco|jamb/.test(low)) return show(5);
-    if (low === 'data') return pay(() => choose(f, 3, 'data'));
-    if (isData) {
-      const num = to || MY_PHONE, net = netOf(num);
-      return pay(() => offerPlans(f, num, net, shortList(plansOf(net), 8), 'Which plan? For more, type a size, for example *3GB*.'));
-    }
+    if (/\bscan\b|\bqr\b/.test(low)) return show(10);
+    if (/\b(exams?|waec|neco|jamb)\b/.test(low)) return show(5);
+    if (low === 'data') return show(3, 'data');
+    if (/\bdata\b/.test(low)) return () => offerPlans(f, num, net, shortList(plansOf(net), 8), 'Which plan? For more, type a size, for example *3GB*.');
     if (isAir) {
-      if (!n) return pay(() => choose(f, 3));
-      if (n < 50) return pay(() => reply(f, 'Minimum airtime is ₦50.'));
-      return pay(() => offer(f, airtime(n, to || MY_PHONE, netOf(to || MY_PHONE))));
+      if (!n) return show(3);
+      return () => (n < 50 ? reply(f, 'Minimum airtime is ₦50.') : offer(f, airtime(n, num, net)));
     }
-    if (isLight || isTv) return pay(async () => { await choose(f, 4); tip('On this page, it carries on in the form. Tap Pay a bill.'); });
-    if (/\bbills?\b/.test(low)) return pay(() => choose(f, 4));
-    if (isSend || /\bto [a-z]/.test(low)) {
-      const who = Object.keys(PEOPLE).find(k => PEOPLE[k].name.toLowerCase().split(' ').some(w => low.split(/[^a-z\d]+/).includes(w)) || low.includes(PEOPLE[k].acct));
-      if (!n) return pay(() => choose(f, 2));
-      if (!who) return pay(async () => { tip('This page knows four people: Ada, Chinedu, Kemi and Tunde.'); });
-      if (n < 50) return pay(() => reply(f, 'Minimum transfer is ₦50.'));
-      return pay(() => offer(f, transfer(PEOPLE[who], n)));
+    if (isLight || isTv) return async () => { await choose(f, 4, isLight ? 'electricity' : 'cable'); tip('On this page, it carries on in the form. Tap Pay a bill.'); };
+    if (/\bbills?\b/.test(low)) return show(4);
+    if (/\b(send|transfer|pay)\b/.test(low) || (n && (account || /\bto [a-z]/.test(low)))) {
+      const who = Object.values(PEOPLE).find(p => p.name.toLowerCase().split(' ').some(w => low.split(/[^a-z\d]+/).includes(w)) || low.includes(p.acct));
+      if (!n) return show(2);
+      return () => (!who ? tip(account ? KNOWN : 'This page knows four people: Ada, Chinedu, Kemi and Tunde. Try “3k to Kemi”.') : n < 50 ? reply(f, 'Minimum transfer is ₦50.') : offer(f, transfer(who, n)));
     }
     return null;
   }
@@ -1030,7 +1082,7 @@
     lift('');
     const asked = await offer(f, p);
     // The first message shows as soon as the phone peeks into view. The form waits until most of it is on screen.
-    f.need = 0.5;
+    f.need = Math.min(0.5, 0.8 * innerHeight / phone.offsetHeight);
     await wait(f, 1900);
     await tapAt(f, asked.buttons[0]);
     const s = await openSheet(f, pinForm(p), asked.buttons[0]);
@@ -1108,6 +1160,7 @@
     lift(mouse.matches ? 'abc' : '');
     suggest();
   });
+  box.addEventListener('click', () => { if (mouse.matches) { lift('abc'); suggest(); } });
   box.addEventListener('keydown', e => {
     if (!mouse.matches || e.ctrlKey || e.metaKey || e.altKey || !(KEYS[e.key] || e.key.length === 1)) return;
     lift('abc');
@@ -1140,11 +1193,20 @@
   document.addEventListener('visibilitychange', controls);
 
   // Text boxes are 16px on touch screens (smaller ones make the page zoom) and scaled to the size they should have.
-  if ('ResizeObserver' in window) new ResizeObserver(() => { phone.style.setProperty('--k', String(screen.clientWidth / 360)); thread.scrollTop = thread.scrollHeight; }).observe(screen);
+  // Somebody who reads further up keeps their place when the phone is turned.
+  let scale = 0;
+  if ('ResizeObserver' in window) new ResizeObserver(() => {
+    const k = screen.clientWidth / 360;
+    phone.style.setProperty('--k', String(k));
+    thread.scrollTop = scale && below.classList.contains('on') ? was * k / scale : thread.scrollHeight;
+    scale = k;
+  }).observe(screen);
 
   /* ---- begin ---- */
   thread.classList.add('live');
+  const early = box.value;
   clear();
+  if (early) { box.value = early; typing(); }
   if (calm.matches) {
     // No movement: the finished conversation is there from the start, and works.
     const p = transfer(PEOPLE.ada, 5000);

@@ -37,7 +37,7 @@
 .ctl small { display: block; font-size: .8125rem; color: #cfe3df; }
 @media (min-width: 700px) { .ctl p { white-space: nowrap; } }
 .ctl-btn { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: rgba(255, 255, 255, .16); transition: background-color .15s; }
-.ctl-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sr, .ctl-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* to be heard only */
 .ctl-btn:hover { background: rgba(255, 255, 255, .26); }
 .ctl-btn svg { width: 1.3em; height: 1.3em; }
 
@@ -69,7 +69,7 @@
 .wa-day { width: fit-content; margin: calc(12 * var(--dp)) auto 0; padding: calc(4.5 * var(--dp)) calc(11 * var(--dp)); border-radius: calc(8 * var(--dp)); background: #fff; font-weight: 500; font-size: calc(12.5 * var(--dp)); line-height: calc(16 * var(--dp)); color: #666; box-shadow: 0 calc(.8 * var(--dp)) 0 rgba(0, 0, 0, .05); }
 .wa-note { width: calc(300 * var(--dp)); margin: calc(9.5 * var(--dp)) auto 0; padding: calc(7 * var(--dp)) calc(14 * var(--dp)) calc(8 * var(--dp)); border-radius: calc(12 * var(--dp)); background: #fff0d4; font-size: calc(12.8 * var(--dp)); line-height: calc(17 * var(--dp)); text-align: center; color: #54524c; box-shadow: 0 calc(.8 * var(--dp)) 0 rgba(0, 0, 0, .05); }
 
-.msg { display: flex; margin-top: calc(10.6 * var(--dp)); }
+.msg { position: relative; display: flex; margin-top: calc(10.6 * var(--dp)); }
 .in + .in, .out + .out { margin-top: calc(3.2 * var(--dp)); }
 :is(.wa-day, .wa-note) + .msg { margin-top: calc(9.5 * var(--dp)); }
 .msg.out { justify-content: flex-end; }
