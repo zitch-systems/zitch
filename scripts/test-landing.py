@@ -2587,7 +2587,7 @@ def keyboard(browser):
     page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.className") == "skip"
-    assert page.locator(".skip").bounding_box()["y"] >= 0, "the skip link stays hidden"
+    until("the skip link comes into view", lambda: page.locator(".skip").bounding_box()["y"] >= 0)
     seen, mark = [], """() => { const e = document.activeElement; if (e === document.body) return null;
           const s = getComputedStyle(e), r = e.getBoundingClientRect(), p = getComputedStyle(e.closest('label') || e.parentElement);
           return { what: (e.tagName + ' ' + (e.id || e.className.baseVal || e.className || e.textContent.trim().slice(0, 30))).trim(),
@@ -2631,6 +2631,33 @@ def keyboard(browser):
     page.locator(".qa summary").nth(3).press("Enter")
     assert page.locator(".qa").nth(3).get_attribute("open") is not None
     close(page)
+    # Someone quick presses Tab while the form still slides in: what has the focus ends up in the window, and the page only moves if it must.
+    page, c, a = both(browser, reduced_motion="no-preference")
+    c.say("2k airtime", "Use PIN")
+    a.stand()
+    for name in ("Transfer", ADA):
+        a.tap(name)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Animation.enable")
+    place = """e => { const r = document.activeElement.getBoundingClientRect(); return [Math.round(scrollY), r.top >= 0 && r.bottom <= innerHeight]; }"""
+    for where, press, shut in (("the chat", page.locator(".wa-thread .bub-btn").last, "Close the form"), ("the app", page.locator("#app .za button:visible", has_text="Continue"), "Close")):
+        for top in (60, -370):
+            press.evaluate("(e, top) => scrollTo({ top: scrollY + e.closest('.phone-in').getBoundingClientRect().top - top, behavior: 'instant' })", top)
+            press.evaluate("e => e.focus({ preventScroll: true })")
+            page.wait_for_timeout(300)
+            before = page.evaluate("Math.round(scrollY)")
+            cdp.send("Animation.setPlaybackRate", {"playbackRate": .02})
+            page.keyboard.press("Enter")
+            until(f"{where}: the form opens", lambda: page.locator(f'[aria-label="{shut}"]').count())
+            page.keyboard.press("Tab")
+            cdp.send("Animation.setPlaybackRate", {"playbackRate": 1})
+            page.wait_for_timeout(700)
+            assert page.evaluate("document.activeElement.getAttribute('aria-label')") == shut, (where, top)
+            now, seen = page.evaluate(place)
+            assert seen and (top < 0 or now == before), f"{where}, phone at {top}: Tab during the slide moved the page from {before} to {now}, in the window: {seen}"
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(500)
+    close(page)
     page = visit(browser, "/", 390, 844)
     ask = page.locator(".qa summary")
     ask.nth(3).click()
@@ -2661,6 +2688,8 @@ def quiet(browser):
     moving = page.evaluate("document.getAnimations().filter(a => a.effect.getComputedTiming().duration > 1).map(a => a.animationName || a.transitionProperty)")
     assert not moving, moving
     assert page.locator(".logo canvas").count() == 0 and page.locator("[data-play]").is_hidden()
+    late = page.evaluate("""() => { document.querySelector('#tab-light').click(); return getComputedStyle(document.querySelector('#flow-light li')).visibility; }""")
+    assert late == "visible", "without movement, what is chosen shows a moment late"
     assert page.get_by_text("Tap the phone to try it.").is_visible() and page.get_by_text("Type an amount to see the total.").is_visible()
     Chat(page).balance("337797.87")
     close(page)
@@ -2712,6 +2741,7 @@ class Viewer:
 
     def __init__(self, page):
         self.page, self.box = page, page.locator(".vid")
+        self.tools = page.context.new_cdp_session(page)  # the browser's own: fingers, the notch of an iPhone, what is painted on a video
         self.asked = []  # every file of the videos this page asks for from now on
         page.on("request", lambda r: self.asked.append(r.url.split("/video/")[1]) if "/video/" in r.url else None)
 
@@ -2743,17 +2773,17 @@ class Viewer:
 
     def open(self, file):
         self.page.locator(f'.story[data-video="{file}"]').click()
-        return self.plays(file, 0.2)  # the viewer takes no click in its first 0.4 seconds
+        return self.plays(file, 0.4)  # for 0.6 seconds a second click in the same place does nothing
 
     def press(self, name):
         self.box.get_by_role("button", name=name, exact=True).click()
 
     def caption(self):
-        """The words that are really painted on the video, which only the browser's own tools can see."""
+        """The words that are really painted on the video."""
         def words(n, cue=False):
             cue = cue or "cue" in n.get("attributes", [])
             return [n["nodeValue"]] * (cue and n["nodeName"] == "#text") + [w for k in n.get("children", []) + n.get("shadowRoots", []) for w in words(k, cue)]
-        return " ".join(words(self.page.context.new_cdp_session(self.page).send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]))
+        return " ".join(words(self.tools.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]))
 
     def spot(self, across, down=0.4):
         """A point of the video, as shares of its width and height."""
@@ -2763,12 +2793,15 @@ class Viewer:
     def tap(self, across):
         (self.page.touchscreen.tap if self.page.evaluate("navigator.maxTouchPoints") else self.page.mouse.click)(*self.spot(across))
 
+    def touch(self, kind, fingers={}, **more):
+        """What a touch screen says: these fingers, {number: (x, y)}, come down, move or lift. An end without any lifts them all."""
+        self.tools.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"id": n, "x": x, "y": y} for n, (x, y) in fingers.items()], **more})
+
     def finger(self, kind, dx=0, dy=0):
         """One step of a finger that comes down on the right side of the video."""
         if kind == "touchStart":
-            self.hand, self.start = self.page.context.new_cdp_session(self.page), self.spot(0.7)
-        x, y = self.start
-        self.hand.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if kind == "touchEnd" else [{"x": x + dx, "y": y + dy}]})
+            self.start = self.spot(0.7)
+        self.touch(kind, {} if kind == "touchEnd" else {0: (self.start[0] + dx, self.start[1] + dy)})
 
     def swipe(self, dx, dy):
         self.finger("touchStart")
@@ -2776,6 +2809,32 @@ class Viewer:
             self.finger("touchMove", dx * step / 8, dy * step / 8)
             self.page.wait_for_timeout(16)
         self.finger("touchEnd")
+
+    def pinch(self, start, end):
+        """Two fingers, one above the other, move from so far apart to so far."""
+        for step in range(9):
+            half = (start + (end - start) * step / 8) / 2
+            self.touch("touchMove" if step else "touchStart", {0: (195, 420 - half), 1: (195, 420 + half)})
+            self.page.wait_for_timeout(16)
+        self.touch("touchEnd")
+
+    def keep_down(self, key):
+        """A key kept down: the keyboard says it again and again."""
+        for _ in range(4):
+            self.page.keyboard.down(key)
+            self.page.wait_for_timeout(60)
+        self.page.keyboard.up(key)
+
+    def watch_page(self):
+        """Count the clicks that reach the page behind from now on, and let none of them do anything."""
+        self.page.evaluate("window.stray = 0; addEventListener('click', e => { if (!e.target.closest('.vid')) { stray++; e.preventDefault(); } })")
+
+    def resize(self, width, height):
+        """Another size of window. The browser needs up to four pictures until the circles and the video lie right in it: wait for ten without a change."""
+        self.page.set_viewport_size({"width": width, "height": height})
+        self.page.evaluate("""() => new Promise(done => { let was, same = 0;
+          const look = () => { const now = [...document.querySelectorAll('.story, .vid-film')].map(e => Object.values(e.getBoundingClientRect().toJSON())).join();
+            same = now === was ? same + 1 : 0; was = now; if (same < 10) requestAnimationFrame(look); else done(); }; look(); })""")
 
     def skip_to(self, left):
         """Go to this many seconds before the end."""
@@ -2788,10 +2847,11 @@ class Viewer:
           .some(a => a.playState === 'running' && a.animationName !== 'vid-turn')"""))
         r = self.page.evaluate("""() => { const b = document.querySelector('.vid'), box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(n => +n.toFixed(1)); };
           const shown = e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-          return { film: box(b.querySelector('video')), size: [innerWidth, innerHeight], round: ['.vid-bars', '.vid-head', '.vid-chat'].map(q => box(b.querySelector(q))),
+          return { film: box(b.querySelector('video')), size: [innerWidth, innerHeight], back: getComputedStyle(b).backgroundColor, round: ['.vid-bars', '.vid-head', '.vid-chat'].map(q => box(b.querySelector(q))),
             taps: [...b.querySelectorAll('button:not([aria-hidden]), a')].filter(shown).map(e => [e.getAttribute('aria-label') || e.textContent, ...box(e)]) }; }""")
         left, top, right, bottom = r["film"]
         width, height = r["size"]
+        assert r["back"].startswith("rgb("), ("the page behind shines through", r["back"])
         assert left >= side and top >= up and right <= width - side and bottom <= height - down and abs((bottom - top) * 9 / 16 - (right - left)) < 1.5, ("the video is cut", r)
         assert (bottom - top) / (height - up - down) > (0.9 if width / height >= 4 / 3 else 0.76) or right - left > width - 1, ("the video could be bigger", r)
         for a, b, c, d in r["round"]:
@@ -2904,9 +2964,9 @@ def videos(browser):
 
     # The row: six, in this order, and nothing is fetched but the round pictures.
     page = visit(browser, "/", 320, 900, reduced_motion="reduce")
+    v = Viewer(page)
     for width in (320, 360, 390, 430, 600, 820, 1000, 1280, 1920):
-        page.set_viewport_size({"width": width, "height": 900})
-        page.wait_for_timeout(120)
+        v.resize(width, 900)
         row = page.evaluate("""() => { const list = document.querySelector('ul.stories'), box = e => { const b = e.getBoundingClientRect(); return [b.left, b.right, b.width, b.height]; };
           const text = a => { const r = document.createRange(); r.selectNodeContents(a.lastChild); return [...r.getClientRects()].map(b => [b.left, b.right, b.width]); };
           const all = [...list.querySelectorAll('li > a.story')];
@@ -2921,14 +2981,13 @@ def videos(browser):
         assert all(min(t[2:]) >= 44 for t in row["taps"]) and 13 <= row["size"] <= 14, (width, row["taps"], row["size"])
         assert all(len(w) == 1 for w in row["words"]), (width, "a label takes two lines", row["words"])
         gaps = [b[0][0] - a[0][1] for a, b in zip(row["words"], row["words"][1:])]
-        assert min(gaps) >= 5, (width, "two labels touch", gaps)
+        assert min(gaps) >= 8, (width, "two labels are so close that they read as one", gaps)
         half = [round((row["edge"] - r[0]) / r[2], 2) for r in row["rings"] if r[0] < row["edge"] < r[1]]
         assert half and 0.3 <= half[0] <= 0.75 if row["moves"] else not half, (width, "the last circle should be cut, so people see there is more", half)
         assert row["bar"] == "none", "the row shows a scroll bar"
         page.locator(".stories").screenshot(path=os.path.join(os.environ["SHOTS"], f"row-{width}.png")) if os.environ.get("SHOTS") else None
     # By keyboard each circle comes in whole, with its focus ring, and the page stays where it is.
-    page.set_viewport_size({"width": 390, "height": 900})
-    page.wait_for_timeout(400)
+    v.resize(390, 900)
     page.locator(".story").first.focus()
     for key in ["Tab"] * 5 + ["Shift+Tab"] * 5:
         high = page.evaluate("scrollY")
@@ -2941,12 +3000,18 @@ def videos(browser):
     page.reload()
     page.evaluate("document.fonts.ready.then(() => 1)")
     for width in (320, 375, 414, 1280):
-        page.set_viewport_size({"width": width, "height": 900})
-        page.wait_for_timeout(120)
+        v.resize(width, 900)
         gaps, side = page.evaluate("""() => { const words = [...document.querySelectorAll('.story')].map(a => { const r = document.createRange(); r.selectNodeContents(a.lastChild); return r.getBoundingClientRect(); });
           return [words.slice(1).map((w, i) => w.left - words[i].right), document.documentElement.scrollWidth - innerWidth]; }""")
         assert min(gaps) >= 5 and side <= 0, (width, "in an older browser two labels touch, or the page scrolls sideways", gaps, side)
-    close(page)
+    # Each video starts on the picture of its cover. One that fades in from black would flash when the cover makes way for it.
+    apart = page.evaluate("""names => Promise.all(names.map(async n => { const file = `assets/landing-v5/video/${n}`, g = new OffscreenCanvas(9, 16).getContext('2d');
+      const film = Object.assign(document.createElement('video'), { muted: true, preload: 'auto', src: file + '.mp4' }), cover = Object.assign(new Image(), { src: file + '.webp' });
+      await Promise.all([cover.decode(), new Promise(done => film.addEventListener('loadeddata', done))]);
+      const [a, b] = [film, cover].map(x => { g.drawImage(x, 0, 0, 9, 16); return g.getImageData(0, 0, 9, 16).data; });
+      return [n, Math.round(a.reduce((sum, x, i) => sum + Math.abs(x - b[i]), 0) / a.length)]; }))""", list(names))
+    assert max(n for _, n in apart) < 60, ("a video starts on another picture than its cover", apart)
+    close(page, expected=dropped)
 
     # Without JavaScript a circle is a link to the video.
     page = browser.new_context(java_script_enabled=False).new_page()
@@ -2984,7 +3049,22 @@ def videos(browser):
     v = Viewer(page)
     tint = lambda: page.evaluate("document.querySelector('meta[name=theme-color]').content")
     light = tint()
-    v.open("screenshot")
+    # Two quick taps on a slow phone: the second one is handled when the viewer is already open. On the cross it closes it. In the same
+    # place it does nothing: that was a double tap on the circle. What counts is when the finger came down.
+    page.locator(".stories").scroll_into_view_if_needed()
+    ring = page.locator('.story[data-video="screenshot"]').bounding_box()
+    circle = ring["x"] + 34, ring["y"] + 34
+    for second, state in (((362, 36), "closed"), (circle, "play")):
+        now = time.time()
+        for spot, later in ((circle, 0), (second, 0.15)):
+            v.touch("touchStart", {0: spot}, timestamp=now + later)
+            v.touch("touchEnd", timestamp=now + later + 0.05)
+            if not later:
+                v.reaches("play", "screenshot")
+            page.wait_for_timeout(500)
+        n = v.now()
+        assert (n["state"], n.get("file", "screenshot")) == (state, "screenshot"), ("two quick taps, the second one at", second, "should lead to", state, n)
+    v.plays("screenshot")
     v.fits()
     assert v.box.locator("video").bounding_box()["width"] == 390, "the video should fill the width of a 390 px phone"
     assert tint() == "#04110f", "the phone's own bar should be as dark as the viewer"
@@ -3019,20 +3099,41 @@ def videos(browser):
     v.plays("screenshot")
     v.swipe(0, 260)
     v.closed("screenshot")
-    # A thumb rests on the phone while another finger taps: the viewer stays where it is.
+    # A thumb rests on the phone while another finger taps: the viewer stays where it is, and the video waits for the thumb.
     v.open("voice")
-    hand, thumb, other = page.context.new_cdp_session(page), {"x": 24, "y": 520, "id": 0}, {"x": 120, "y": 700, "id": 1}
-    for kind, points in (("touchStart", [thumb]), ("touchStart", [thumb, other]), ("touchMove", [thumb, {**other, "y": 703}]),
-                         ("touchEnd", [{**other, "y": 703}]), ("touchEnd", [])):
-        hand.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    thumb, place = {0: (24, 520)}, v.box.bounding_box()
+    for kind, fingers in (("touchStart", thumb), ("touchStart", {**thumb, 1: (120, 700)}), ("touchMove", {**thumb, 1: (120, 703)}), ("touchEnd", {1: (120, 703)})):
+        v.touch(kind, fingers)
         page.wait_for_timeout(60)
+        assert (v.now()["state"], v.box.bounding_box()) == ("hold", place), ("the thumb rests, but another finger says", kind, v.now(), v.box.bounding_box())
+    v.touch("touchEnd")
     v.plays("voice")
-    v.press("Close")
+    # Made larger with two fingers, one finger moves the picture about, as everywhere else. At the normal size it closes the viewer again.
+    view = lambda: page.evaluate("[visualViewport.scale, visualViewport.offsetTop]")
+    v.pinch(80, 280)
+    until("two fingers make it larger", lambda: view()[0] > 1.5)
+    seen = []
+    for way in (-200, 200):
+        v.swipe(0, way)
+        page.wait_for_timeout(500)
+        seen.append(view()[1])
+    n = v.now()
+    assert n["state"] == "play" and seen[0] > seen[1] + 40, ("made larger, one finger should move the picture about", seen, n)
+    v.touch("touchStart", {0: (195, 420)})
+    v.reaches("hold", "voice")
+    page.wait_for_timeout(300)
+    v.touch("touchEnd")
+    n = v.plays("voice")
+    page.touchscreen.tap(195, 420)
+    until("holding and tapping work as before: here, near the left edge of the video, back to the start", lambda: v.now()["at"] < n["at"])
+    v.pinch(500, 60)
+    until("and smaller again", lambda: view()[0] == 1)
+    v.swipe(0, 260)
     v.closed("voice")
     # Tapping through to the end, and once more: that tap is not meant for the page behind.
     v.open("join")
-    page.evaluate("""() => { document.querySelectorAll('.story').forEach(a => a.classList.add('seen'));
-      window.stray = 0; addEventListener('click', e => { if (!e.target.closest('.vid')) { stray++; e.preventDefault(); } }); }""")
+    v.watch_page()
+    page.evaluate("document.querySelectorAll('.story').forEach(a => a.classList.add('seen'))")
     spot = v.spot(0.8, 0.5)
     for _ in range(2):
         page.touchscreen.tap(*spot)
@@ -3052,7 +3153,7 @@ def videos(browser):
     v = Viewer(page)
     page.locator('.story[data-video="screenshot"]').focus()
     v.asked.clear()
-    page.keyboard.press("Enter")
+    v.keep_down("Enter")  # it opens the video, and doesn't stop and start it again and again
     v.plays("screenshot")
     v.fits()
     assert page.get_by_role("dialog", name="Screenshot").count() == 1, "the viewer has no name"
@@ -3075,12 +3176,14 @@ def videos(browser):
     shot(page, "video-end")
     page.wait_for_timeout(300)
     assert set(v.asked) == {f"screenshot{e}" for e in (".mp4", ".webp", ".vtt")}, ("at the end of a video nothing else is fetched", v.asked)
-    for width, height in ((390, 844), (320, 568), (844, 390), (667, 375), (1280, 800)):
-        page.set_viewport_size({"width": width, "height": height})
-        page.wait_for_timeout(300)
-        top = page.evaluate("""() => { const f = document.querySelector('.vid-film').getBoundingClientRect();
-          return Math.min(...[...document.querySelectorAll('.vid-end button')].filter(b => b.checkVisibility()).map(b => (b.getBoundingClientRect().top - f.top) / f.height)); }""")
-        assert top > 0.78, (width, height, "a button lies on the words of the closing card", top)
+    # Whatever comes next, the buttons lie below the words of the closing card. Where only one has room there, it is "Next".
+    for width, height in ((390, 844), (320, 568), (360, 560), (320, 460), (640, 320), (844, 390), (932, 430), (1280, 800)):
+        v.resize(width, height)
+        tops = page.evaluate("""titles => { const film = document.querySelector('.vid-film').getBoundingClientRect(), next = document.querySelector('.vid-next'), was = next.textContent;
+          const all = titles.map(t => { next.textContent = 'Next: ' + t;
+            return [t, next.checkVisibility(), Math.min(...[...next.parentNode.children].filter(b => b.checkVisibility()).map(b => +((b.getBoundingClientRect().top - film.top) / film.height).toFixed(2)))]; });
+          next.textContent = was; return all; }""", list(names.values()))
+        assert all(shown and top > 0.78 for _, shown, top in tops), (width, height, "a button lies on the words of the closing card", tops)
     v.press("Watch again")
     assert v.plays("screenshot")["at"] < 3
     v.skip_to(0.4)
@@ -3105,20 +3208,30 @@ def videos(browser):
     v.reaches("end", "join")
     v.press("Next: Send money")
     v.plays("send")
-    v.press("Close")
+    v.box.get_by_role("button", name="Close").focus()
+    v.keep_down("Enter")  # it closes the viewer, and doesn't open it again: Firefox presses a link too for as long as the key is down
     v.closed("join")
+    assert not page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }))"), "Enter kept down opens the viewer again"
     # The cross lies over "Start a chat" at the top of the page. The second click of a double click is not meant for that.
-    page.set_viewport_size({"width": 1280, "height": 720})
+    v.resize(1280, 720)
     v.open("voice")
+    v.watch_page()
     v.box.get_by_role("button", name="Close").dblclick(delay=20)
     page.wait_for_timeout(500)
-    assert page.url == BASE + "/", ("a double click on the cross goes on to the page behind", page.url)
+    assert page.evaluate("stray") == 0, "a double click on the cross goes on to the page behind"
     v.closed("voice")
-    # Forward leads to a step without a viewer, and goes back by itself. Otherwise the next Back would do nothing.
-    page.evaluate("setTimeout(() => history.forward())")
-    page.wait_for_timeout(600)
-    assert page.evaluate("history.state") is None, "a step without a viewer stays behind the Back button"
-    page.set_viewport_size({"width": 1280, "height": 800})
+    # Forward leads to a step without a viewer, and so does loading the page again with a video open. It goes back by itself, or the next Back would seem dead.
+    page.evaluate("window.steps = 0; addEventListener('popstate', () => steps++); history.forward()")
+    until("Forward goes back by itself", lambda: page.evaluate("[steps, history.state]") == [2, None], 3)
+    page.evaluate("document.querySelector('#fees').scrollIntoView({ behavior: 'instant' })")
+    high = page.evaluate("scrollY")
+    page.evaluate("document.querySelector('.story').click()")
+    v.reaches("play")
+    page.reload()
+    until("a page loaded again with a video open goes back by itself", lambda: page.evaluate("history.state") is None, 3)
+    page.wait_for_timeout(300)
+    assert high > 900 and abs(page.evaluate("scrollY") - high) < 3, ("the page loaded again has lost its place", high, page.evaluate("scrollY"))
+    v.resize(1280, 800)
     # Opened and closed ten times, also faster than the browser takes its steps back: nothing is left behind.
     steps = page.evaluate("history.length")
     for i in range(10):
@@ -3232,14 +3345,11 @@ def videos(browser):
     assert not [f for f in v.asked if f.endswith(".mp4")], ("with less movement nothing plays by itself", v.asked)
     shot(page, "video-calm")
     for width, height in ((320, 568), (360, 640), (390, 664), (412, 915), (820, 1180), (1000, 900), (844, 390), (667, 375), (1024, 768), (1280, 800), (1920, 1080)):
-        page.set_viewport_size({"width": width, "height": height})
-        page.wait_for_timeout(400)  # on a busy computer the browser takes some pictures longer to lay out the new size
+        v.resize(width, height)
         v.fits()
-    iphone = page.context.new_cdp_session(page)
-    for width, height, up, side, down in ((390, 844, 47, 0, 34), (844, 390, 0, 47, 21)):
-        page.set_viewport_size({"width": width, "height": height})
-        iphone.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"top": up, "left": side, "right": side, "bottom": down}})
-        page.wait_for_timeout(400)
+    for width, height, up, side, down in ((390, 844, 47, 0, 34), (844, 390, 0, 47, 21)):  # an iPhone, with its notch
+        v.tools.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"top": up, "left": side, "right": side, "bottom": down}})
+        v.resize(width, height)
         v.fits(up, side, down)
     page.route("**/screenshot.mp4", lambda r: r.abort())
     v.press("Play")
@@ -3247,6 +3357,10 @@ def videos(browser):
     page.unroute("**/screenshot.mp4")
     v.press("Play")  # does the same as "Try again"
     v.plays("screenshot")
+    # With the contrast themes of Windows the page has only their few colours. The play marks and the bars are still there.
+    page.emulate_media(forced_colors="active", color_scheme="dark", reduced_motion="reduce")
+    colours = lambda: page.evaluate("[['.story-ring', '::after'], ['.vid-bars b'], ['.vid']].map(([q, part]) => getComputedStyle(document.querySelector(q), part).backgroundColor)")
+    until("with forced colours the play marks are white and the bars can be seen", lambda: (lambda mark, bar, back: mark == "rgb(255, 255, 255)" and bar != back)(*colours()), 3)
     close(page, expected=dropped + ("net::ERR_FAILED",))
 
 

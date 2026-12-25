@@ -16,11 +16,11 @@
 .stories li:last-child { width: auto; }
 .story { display: flex; flex-direction: column; align-items: center; gap: 7px; width: calc(var(--pic) + 11px); border-radius: 12px; font-size: 13.5px; font-weight: 600; line-height: 1.25; white-space: nowrap; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
 .story:focus-visible { outline-color: currentColor; }
-/* A mask cuts a gap around the play mark, out of the ring and the picture. */
-.story-ring { --at: calc(var(--pic) - .5px); --mask: radial-gradient(circle at var(--at) var(--at), #000 9.5px, #0000 10px 12.5px, #000 13px); position: relative; padding: 5.5px; -webkit-mask: var(--mask); mask: var(--mask); transition: transform .18s; }
+/* A mask cuts a gap around the play mark, out of the ring and the picture. It trims the mark too, so that nothing shows at its edge. */
+.story-ring { --at: calc(var(--pic) - .5px); --mask: radial-gradient(circle at var(--at) var(--at), #000 10px, #0000 10.5px 12.5px, #000 13px); position: relative; padding: 5.5px; -webkit-mask: var(--mask); mask: var(--mask); transition: transform .18s; }
 .story-ring img { width: var(--pic); height: var(--pic); border-radius: 50%; }
 .story-ring::before { content: ""; position: absolute; inset: 0; border: 2.5px solid var(--wa); border-radius: 50%; }
-.story-ring::after { content: ""; position: absolute; right: 1.5px; bottom: 1.5px; width: 20px; height: 20px; border-radius: 50%; background: #fff var(--play); }
+.story-ring::after { content: ""; position: absolute; right: .5px; bottom: .5px; width: 22px; height: 22px; border-radius: 50%; background: #fff var(--play) center / 20px; }
 .story:active .story-ring { transform: scale(.95); }
 .story.seen .story-ring::before { border-color: #aab7b4; }
 
@@ -49,7 +49,7 @@
 .vid-btn:focus-visible { outline-offset: -3px; }
 .vid-btn svg { width: 25px; height: 25px; fill: currentColor; }
 .vid-stage { position: relative; display: grid; place-items: center; cursor: pointer; }
-.vid-film { position: relative; width: var(--w); aspect-ratio: 9 / 16; overflow: hidden; background: #0a211d; border-radius: clamp(0px, (100vw - var(--w)) * 99, 16px); } /* square at the edges of a phone */
+.vid-film { container-type: inline-size; position: relative; width: var(--w); aspect-ratio: 9 / 16; overflow: hidden; background: #0a211d; border-radius: clamp(0px, (100vw - var(--w)) * 99, 16px); } /* square at the edges of a phone */
 .vid-film > * { position: absolute; inset: 0; margin: auto; }
 .vid video { width: 100%; height: 100%; pointer-events: none; }
 .vid ::cue { background: #04110fd4; outline: 5px solid #04110fd4; color: #fff; font: 600 17px/1.5 Figtree, sans-serif; }
@@ -62,6 +62,9 @@
 .vid-film .vid-end { inset: auto 6px 3.5%; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .vid-film .btn { padding: 0 calc(var(--w) * .045); font-size: clamp(13px, var(--w) * .043, 16px); background: #fff; color: var(--ink); }
 .vid-film .vid-next ~ .btn { background: #04110f99; color: #fff; box-shadow: inset 0 0 0 1.5px #fff9; }
+/* A small video, as on a phone that lies on its side: only one of the two has room below the words of the closing card. Play at the top does the same. */
+@container (max-width: 250px) { .vid-film .vid-next:not([hidden]) ~ .btn { display: none; } }
+@media (min-aspect-ratio: 4/3) and (max-height: 480px) { .vid-film .vid-next:not([hidden]) ~ .btn { display: none; } } /* iPhones before iOS 16 know no @container */
 .vid-fail { display: grid; place-content: center; justify-items: center; gap: 20px; padding: 28px; background: #0a211d; font-weight: 600; text-align: center; }
 .vid-chat { justify-self: center; width: min(100% - 24px, 400px); min-height: 48px; margin: 8px 0 10px; }
 .vid[data-state=hold] :is(.vid-bars, .vid-head, .vid-chat) { opacity: 0; transition: opacity .2s .25s; }
@@ -80,10 +83,7 @@
   .vid-go { opacity: 1; pointer-events: auto; }
 }
 
-/* On a phone that lies on its side one button fits below the words of the closing card. The one at the top plays it again, too. */
-@media (min-aspect-ratio: 4/3) and (max-height: 480px) { .vid-film .vid-next:not([hidden]) ~ .btn { display: none; } }
-
-@media (forced-colors: active) { /* these are drawn with background colours alone */
+@media (forced-colors: active) { /* drawn with background colours alone, these would be gone */
   .story-ring::after, .watch::before, .vid-spin { forced-color-adjust: none; }
   .vid-bars i { height: 5px; border: 1px solid; }
   .vid-bars b { background: CanvasText; }

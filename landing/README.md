@@ -87,7 +87,8 @@ The top photo is fetched first, and small phones get a smaller one. Browsers fet
 reaches them.
 
 The videos in `landing-v5/video/` are small copies of the ads (720 pixels wide, 1 to 3 MB). Each has a first picture, a
-round picture for its circle, and subtitles. Nothing of a video is fetched before a visitor opens it.
+round picture for its circle, and subtitles. A video has to start on its first picture, not on a fade from black, or it
+flashes when it opens. Nothing of a video is fetched before a visitor opens it.
 
 The type in the WhatsApp phone is Roboto (SIL Open Font License), and the emoji are Microsoft's Fluent set (MIT).
 

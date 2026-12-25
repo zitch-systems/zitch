@@ -272,7 +272,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 /* ---------- people who prefer less movement, more contrast, or paper ---------- */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 @media (scripting: none) { /* nothing to press that would not answer */
   .menu-btn, .ticket, .with-js { display: none; }

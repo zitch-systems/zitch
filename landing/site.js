@@ -1,4 +1,4 @@
-/* zitch.ng: the header and the fee calculator.
+/* zitch.ng: the header, the fee calculator and what the two phones share.
    The two phones use Zitch.fee and Zitch.money from here, so load this file first. */
 (function () {
   'use strict';
@@ -28,6 +28,14 @@
         });
       });
     });
+  });
+
+  /* ---- both phones. Tab takes the page to where the next button is at that moment, so what still slides arrives first. ---- */
+  $$('.screen').forEach(function (phone) {
+    phone.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab' || !phone.getAnimations) return;
+      phone.getAnimations({ subtree: true }).forEach(function (a) { if (a.effect.getComputedTiming().endTime < Infinity) a.finish(); });
+    }, true);
   });
 
   /* ---- header ---- */

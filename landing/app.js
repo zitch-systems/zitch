@@ -164,7 +164,7 @@
     drawHome();
     refresh();
     const fresh = paid === true && [...home.querySelectorAll('.za-new')].pop();
-    roll.scrollTo({ top: fresh ? roll.scrollTop + fresh.getBoundingClientRect().bottom - roll.getBoundingClientRect().bottom + 10 : 0, behavior: calm() ? 'auto' : 'smooth' });
+    roll.scrollTo({ top: fresh ? roll.scrollTop + fresh.getBoundingClientRect().bottom - roll.getBoundingClientRect().bottom + 14 : 0, behavior: calm() ? 'auto' : 'smooth' });
     if (inside) focus(home.querySelector('.za-title'));
   }
 
