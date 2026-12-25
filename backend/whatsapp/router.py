@@ -2069,6 +2069,12 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     """
     whole = f"{earlier['text']} {text}" if earlier else text
     low = text.lower()
+    # "How much have I spent this month?", "what is my limit?": read first, because
+    # "highest transfer to Ada" would otherwise look like a transfer to Ada.
+    money = money_question_intent(user, msisdn, text)
+    if money and dispatch_intent(user, msisdn, money):
+        _record_intent(msisdn, money)
+        return
     # A picture that showed several accounts: the one the customer named, or
     # ask which. Never the first one by default.
     picked, listed = listed_accounts(whole, text if earlier else "")
@@ -6396,8 +6402,11 @@ def _names_another_intent(text: str) -> bool:
     (there is nothing to type) and wrong here, where free text is often the answer:
     a half-typed bank name would cancel the transfer it was meant for.
     """
+    from .money_questions import read_question
+
     low = (text or "").strip().lower()
-    return any(word in low for word in _INTENT_WORDS) or bool(_INTENT_WORDS_WHOLE.search(low))
+    return (any(word in low for word in _INTENT_WORDS) or bool(_INTENT_WORDS_WHOLE.search(low))
+            or read_question(text) is not None)
 
 
 def _reroute_or_reprompt(pa, msisdn: str, text: str, prompt) -> None:
