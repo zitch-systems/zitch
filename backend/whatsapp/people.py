@@ -159,6 +159,11 @@ class _Banks:
         return set(self.named(row.bank_name)), str(row.bank_code or "")
 
 
+def names_a_bank(words) -> bool:
+    """Whether these words are, in full, the name of a bank ("opay", "first bank")."""
+    return bool(_Banks().named(str(words or "")))
+
+
 def _at_bank(row, wanted: dict, banks: _Banks) -> bool:
     pks, code = banks.of(row)
     return bool(pks & set(wanted)) or (
