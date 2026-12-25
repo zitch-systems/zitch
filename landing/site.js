@@ -71,9 +71,9 @@
     links.forEach(function (a) { var t = document.getElementById(a.hash.slice(1)); if (t) spy.observe(t); });
   }
 
-  /* ---- the logo moves: its coil turns, rests as in the picture, and turns again; with every third turn its message is sent anew. ----
+  /* ---- the logo moves: its coil turns, rests as in the picture, and turns again; with every third turn its message is sent anew. The blue ticks bounce all the time. ----
      The ribbon runs from t = 0 to 3π. Its front is where sin(t + turn) > 0. Lengths are those of the picture's coil, 818 × 1052.5. */
-  var PI = Math.PI, END = 3 * PI, WIDE = 192, TURN = 2600, SEND = 2900, ROUND = 3600;
+  var PI = Math.PI, END = 3 * PI, WIDE = 192, TURN = 2600, ROUND = 3600, BEAT = 600;
   var FRONT = [[0, '#14b9cc'], [.2, '#3ce8ec'], [.45, '#24d8e6'], [.78, '#12b0c4'], [1, '#0a869b']];
   var EDGE = [[0, 'rgba(255,255,255,.5)'], [.3, 'rgba(255,255,255,0)'], [.62, 'rgba(4,82,95,0)'], [1, 'rgba(4,82,95,.34)']];
   function radius(t) { return 32 + (t - PI / 2) * 9.2; }
@@ -110,24 +110,24 @@
     }
   }
 
-  // The message, in the picture's own lengths (589 × 199): the bubble, its words as far as they are typed, and the ticks.
-  var LETTERS = [231, 248, 266.3, 283.3, 291.4, 309.6, 329, 336.5, 355.3, 373.6, 381, 413, 431.3, 448.3, 461, 476, 499, 518.3, 540]; // where each one ends
-  function drawMessage(c, img, at, dark) {
+  // The message, in the picture's own lengths (586 × 218): the bubble, its words as far as they are typed, and the ticks.
+  var LETTERS = [228, 245, 263.3, 280.3, 288.4, 306.6, 326, 333.5, 352.3, 370.6, 378, 410, 428.3, 445.3, 458, 473, 496, 515.3, 537]; // where each one ends
+  function drawMessage(c, img, at, dark, beat) {
     var blue = dark ? '#53bdeb' : '#1f9bd1', grey = dark ? '#8fb0a8' : '#8a9a93', n, size;
     size = at < 200 ? 1 - at / 200 : 1 - Math.pow(1 - Math.min(1, (at - 200) / 260), 3); // the one before goes, the next one comes
     if (size < .02) return;
     c.save();
-    c.translate(183, 133); c.scale(size, size); c.translate(-183, -133); // from the tip of its tail
+    c.translate(180, 142.5); c.scale(size, size); c.translate(-180, -142.5); // from the tip of its tail
     c.fillStyle = dark ? '#005c4b' : '#d9fdd3';
     c.beginPath(); // the tail, and the bubble with three round corners
-    c.moveTo(186.7, 133); c.lineTo(569, 133); c.arc(569, 153, 20, -PI / 2, 0); c.arc(569, 179, 20, 0, PI / 2); c.arc(216, 179, 20, PI / 2, PI);
-    c.lineTo(196, 149.7); c.lineTo(184.3, 138.5); c.quadraticCurveTo(181.2, 133, 186.7, 133);
+    c.moveTo(183.7, 142.5); c.lineTo(566, 142.5); c.arc(566, 162.5, 20, -PI / 2, 0); c.arc(566, 188.5, 20, 0, PI / 2); c.arc(213, 188.5, 20, PI / 2, PI);
+    c.lineTo(193, 159.2); c.lineTo(181.3, 148); c.quadraticCurveTo(178.2, 142.5, 183.7, 142.5);
     c.fill();
     n = at < 200 ? LETTERS.length : Math.floor((at - 480) / 75);
-    if (n > 0) { n = LETTERS[Math.min(n, LETTERS.length) - 1] - 208; c.drawImage(img, 208, 140, n, 52, 208, 140, n, 52); }
+    if (n > 0) { n = LETTERS[Math.min(n, LETTERS.length) - 1] - 205; c.drawImage(img, 205, 149.5, n, 52, 205, 149.5, n, 52); }
     n = at < 200 ? 3 : at < 2050 ? 0 : at < 2250 ? 1 : at < 2600 ? 2 : 3; // sent, delivered, read
     if (n) {
-      c.translate(546.77, 157.5); c.scale(.675, .675);
+      c.translate(543.77, 167 - (n === 3 ? 9 * Math.abs(Math.sin(PI * (beat + 400) / BEAT)) : 0)); // on the ground when they turn blue, at 2600 c.scale(.675, .675);
       c.strokeStyle = n === 3 ? blue : grey; c.lineWidth = 3.8; c.lineCap = c.lineJoin = 'round';
       c.beginPath(); c.moveTo(2, 13.5); c.lineTo(9.5, 21); c.lineTo(25, 3);
       if (n > 1) { c.moveTo(17.5, 19.5); c.lineTo(19, 21); c.lineTo(37.5, 3); }
@@ -141,25 +141,27 @@
     if (!img || !c || !window.IntersectionObserver) return; // the picture stays as it is
     var dark = !!logo.closest('.foot'), seen = false, busy = false, start = 0, turns = 0;
     canvas.setAttribute('aria-hidden', 'true');
-    function paint(turn, at) {
+    function paint(turn, at, beat) {
       var w = canvas.clientWidth, h = canvas.clientHeight, d = Math.min(4, Math.max(2, window.devicePixelRatio || 1) * 1.5), k;
       if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) { canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); }
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, canvas.width, canvas.height);
-      k = canvas.width / 589;
-      c.setTransform(k * 155 / 818, 0, 0, k * 199 / 1052.5, 0, k * 6);
+      k = canvas.width / 586;
+      c.setTransform(k * 166 / 818, 0, 0, k * 218 / 1052.5, 0, k * 7);
       drawCoil(c, turn, dark);
-      c.setTransform(k, 0, 0, k, 0, k * 6);
-      drawMessage(c, img, at, dark);
+      c.setTransform(k, 0, 0, k, 0, k * 7);
+      drawMessage(c, img, at, dark, beat);
     }
     function step(now) {
+      if (!seen || calm.matches) { busy = false; go(); return; } // nothing moves that nobody can see, or for someone who wants it still
       if (!start) start = now;
-      var at = now - start, p = Math.min(1, at / TURN), send = turns % 3 === 0, over = at >= (send ? SEND : TURN);
-      paint(p < 1 ? -2 * PI * p * p * (3 - 2 * p) : 0, send && !over ? at : SEND);
-      if (!over) requestAnimationFrame(step);
-      else setTimeout(function () { busy = false; turns++; go(); }, Math.max(0, ROUND - at));
+      var at = now - start, p;
+      if (at >= ROUND) { at %= ROUND; start = now - at; turns++; }
+      p = Math.min(1, at / TURN);
+      paint(p < 1 ? -2 * PI * p * p * (3 - 2 * p) : 0, turns % 3 === 0 ? at : ROUND, at);
+      requestAnimationFrame(step);
     }
-    function go() { // one turn at a time, and none that nobody can see
+    function go() {
       if (calm.matches && canvas.parentNode) { logo.removeChild(canvas); logo.classList.remove('moves'); }
       if (busy || !seen || calm.matches || !img.naturalWidth) return;
       if (!canvas.parentNode) { logo.appendChild(canvas); logo.classList.add('moves'); turns = 0; }

@@ -1918,7 +1918,7 @@ def logo(browser):
                 wide: box(document.querySelector('.top .logo img')).width,
                 gaps: row.slice(1).map((r, i) => r.left - row[i].right), right: innerWidth - row[row.length - 1].right, over: document.documentElement.scrollWidth - innerWidth }; }""")
             assert seen["files"] == ["zitch-whatsapp-light.svg", "zitch-whatsapp-dark.svg"], (path, width, seen)
-            assert all(abs(s - 589 / 199) < .05 for s in seen["shapes"]), ("the logo is squeezed", path, width, seen)
+            assert all(abs(s - 586 / 218) < .05 for s in seen["shapes"]), ("the logo is squeezed", path, width, seen)
             assert seen["wide"] >= 125, ("the logo is too small to read", path, width, seen)
             assert min(seen["gaps"]) >= 6 and seen["right"] >= 16 and seen["over"] <= 0, ("the header is too full", path, width, seen)
             words = page.locator(".top-row > .btn").inner_text().strip()
@@ -1931,7 +1931,7 @@ def logo(browser):
             assert "Zitch, Banking on WhatsApp" in page.locator(".top .logo").get_attribute("aria-label")
             close(page, expected=("status of 404",) if path == "/not-a-page" else ())
 
-    # The coil turns and rests as the picture shows it, and the message is sent anew, for as long as the logo can be seen.
+    # The coil turns and rests as the picture shows it, the message is sent anew, and its blue ticks bounce, for as long as the logo can be seen.
     # Compared in squares of 4 by 4 dots, because the edges of a drawing and of a picture are smoothed differently.
     unlike = "async pair => { " + PIXELS + """const a = await read(pair[0]), b = await read(pair[1]), w = a.width, h = a.height, n = [0, 0];
       for (let y = 0; y + 4 <= h; y += 4) for (let x = 0; x + 4 <= w; x += 4) { const sum = [0, 0, 0];
@@ -1952,6 +1952,14 @@ def logo(browser):
         for what, check in (("the coil turns", lambda: max(a for a, b in seen) > 300), ("the message is sent again", lambda: max(b for a, b in seen) > 120),  # noqa: B023
                             ("the logo then rests as in the picture", lambda: sum(seen[-1]) <= 60)):  # noqa: B023
             until(f"{what} ({where})", lambda: seen.append(page.evaluate(unlike, [picture, take()])) or check(), 40)  # noqa: B023
+        hops = page.evaluate("""async c => { const tops = [], x = Math.round(c.width * 540 / 586), w = Math.round(c.width * 34 / 586), dots = c.width / c.clientWidth;
+          for (let i = 0; i < 240; i++) { await new Promise(requestAnimationFrame);
+            const d = c.getContext('2d').getImageData(x, 0, w, c.height).data;
+            for (let at = 0; at < d.length; at += 4) if (d[at + 2] - d[at] > 120 && d[at + 3] > 200) { tops.push(Math.floor(at / 4 / w) / dots); break; } }
+          let turns = 0, way = 0; // how often they go from up to down or back
+          for (let i = 1; i < tops.length; i++) { const now = Math.sign(tops[i] - tops[i - 1]); if (now && now !== way) { turns++; way = now; } }
+          return [Math.max(...tops) - Math.min(...tops), turns]; }""", page.locator(f"{where} .logo canvas").element_handle())
+        assert hops[0] >= 2 and hops[1] >= 5, f"the blue ticks do not go on bouncing: {hops}"
         dots = page.evaluate(f"(c => c.width / c.getBoundingClientRect().width)(document.querySelector('{where} .logo canvas'))")
         assert dots >= 2.99, f"the drawn logo has only {dots:.1f} dots for each point, and is not sharp"
         page.emulate_media(reduced_motion="reduce")
