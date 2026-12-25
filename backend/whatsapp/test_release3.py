@@ -108,7 +108,9 @@ class Release3FlowJsonTests(SimpleTestCase):
     # 16 Nov 2026: BILL_SCREEN and BILL_CHAIN's `discos` items gained optional
     # `image` and `alt-text` (disco logos). The server sends them only once a logo
     # file exists, and logos are added only after the Flow is republished.
-    OLD_CONTRACT_SHA256 = "44eeda2be6cfddf535b2dcdd3c9006df4bcbf5e6fea70c25cbd68800d02225b1"
+    # 25 Dec 2026: PRIVACY_NOTICE's Continue also sends `notice`, the version of the
+    # wording it showed. The server reads a form that sends none as the one before.
+    OLD_CONTRACT_SHA256 = "6e28c2c8da4fbba590330ce38853d28a124a9bb232d382ed2827203ed6134a63"
 
     def test_the_existing_screens_contract_is_unchanged(self):
         contract = {}

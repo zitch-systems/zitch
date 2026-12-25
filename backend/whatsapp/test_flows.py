@@ -9,6 +9,7 @@ does after decryption).
 """
 import base64
 import json
+from pathlib import Path
 import os
 from datetime import timedelta
 from decimal import Decimal
@@ -1803,6 +1804,26 @@ class PrivacyNoticeTests(TestCase):
         ob.refresh_from_db()
         self.assertTrue(ob.payload.get("privacy_consent_at"))
         self.assertEqual(ob.payload.get("privacy_consent_version"), PRIVACY_NOTICE_VERSION)
+
+    def test_the_consent_names_the_wording_the_customer_saw(self):
+        """The new notice reaches customers when its form is published on Meta, not
+        when this code deploys, and old cards stay in chats. So the form says
+        which notice it showed; one that says nothing is the one before."""
+        published = next(s for s in json.loads(
+            (Path(__file__).parent / "flow_assets" / "pin_flow.json").read_text()
+        )["screens"] if s["id"] == "PRIVACY_NOTICE")
+        button = next(c for c in published["layout"]["children"] if c["type"] == "Footer")
+        for sent, recorded in ((button["on-click-action"]["payload"], "2026-12-25"),
+                               ({"consent": "true"}, "2026-09-05"),
+                               ({"consent": "true", "notice": "made-up"}, "2026-09-05"),
+                               ({"consent": "true", "notice": ["x"]}, "2026-09-05")):
+            with self.subTest(sent=sent):
+                ob = self._ob()
+                self._exchange(ob, **sent)
+                ob.refresh_from_db()
+                version = ob.payload.get("privacy_consent_version")
+                ob.delete()
+                self.assertEqual(version, recorded)
 
     def test_a_form_error_after_consent_stays_on_the_twin(self):
         """Answering with SIGNUP_SCREEN here would be a navigation, and there is

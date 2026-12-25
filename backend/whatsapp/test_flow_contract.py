@@ -301,6 +301,11 @@ class FlowFileContractTests(SimpleTestCase):
         self.assertEqual(links, [
             ("Terms of Service", {"name": "open_url", "url": "https://zitch.ng/terms"}),
             ("Privacy Policy", {"name": "open_url", "url": "https://zitch.ng/privacy"})])
+        # What Continue means is said right above the two links it names.
+        children = BY_ID["PRIVACY_NOTICE"]["layout"]["children"]
+        first = next(i for i, c in enumerate(children) if c["type"] == "EmbeddedLink")
+        self.assertEqual(children[first - 1]["text"],
+                         "By clicking Continue, you agree to our Terms of Service and Privacy Policy.")
 
     def test_the_heading_of_the_privacy_notice_is_a_picture_that_can_be_heard(self):
         """WhatsApp has no centred heading, but it centres pictures. The alt text
