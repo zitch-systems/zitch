@@ -28,7 +28,7 @@
 
   // A Tier 1 account: ₦30,000 a day in all (the bank's rule), ₦20,000 of it on bills.
   const START = 342808.62, ONCE = 50000, DAY = 30000, BILLS = 20000;
-  const whole = n => '₦' + n.toLocaleString('en-NG');
+  const whole = n => '₦' + Z.whole(Z.round2(n));
   const watchers = [];
 
   const account = {

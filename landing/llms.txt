@@ -6,7 +6,7 @@ Zitch is run by Zitch Technologies Ltd (RC 6920451) in partnership with Wema Ban
 
 ## What you can do
 - Send money to any Nigerian bank. You see the account name and the fee before you approve.
-- Buy airtime and data for MTN, Airtel, Glo and 9mobile, for yourself or someone else.
+- Buy airtime and data for MTN, Airtel, Glo and T2 (formerly 9mobile), for yourself or someone else.
 - Pay for prepaid and postpaid electricity. The token arrives in the chat and is printed on the receipt.
 - Pay for DStv, GOtv and StarTimes.
 - Check your balance and history, and get a PDF statement.
@@ -16,7 +16,7 @@ Zitch does not do saving, borrowing or currency exchange yet.
 
 ## How it works
 1. Send "Hi" to +234 906 283 1750 on WhatsApp: https://wa.me/2349062831750?text=Hi
-2. Open your account on a private form that asks for your BVN or NIN.
+2. Open your account: a private form for your details, then a secure page that verifies your BVN and NIN and takes a quick face check.
 3. Text what you want, for example "send 5k to Ada", "2k airtime" or "bill". For a transfer you can also send a photo or a screenshot of the account details, with the amount typed under it.
 4. Check the details, then approve with your PIN on a private form. The PIN never goes in the chat.
 
@@ -31,6 +31,7 @@ Zitch does not do saving, borrowing or currency exchange yet.
 - Support on WhatsApp: https://wa.me/2348166938327
 - Email: support@zitch.ng
 - Instagram: https://instagram.com/zitchng
+- Facebook: https://facebook.com/zitchng
 - Address: 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos
 
 ## Pages

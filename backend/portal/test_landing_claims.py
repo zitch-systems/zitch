@@ -25,7 +25,9 @@ from pathlib import Path
 from django.core.management import call_command
 from django.test import TestCase
 
+from accounts.models import User
 from utility.models import DataPlan
+from whatsapp.signup_web import LINK_BODY
 
 REPO = Path(__file__).resolve().parent.parent.parent
 #: The app demo behind /prototype is not part of the site: nothing links to it.
@@ -47,9 +49,10 @@ BANNED = {
     "cashback": "product that is not live",
     "loans": "product that is not live",
     "per annum": "savings rate on a product that is not live",
+    "bvn or nin": "sign-up asks for both numbers (whatsapp/signup_web.LINK_BODY)",
 }
 #: The Terms and Privacy Policy are legal wording: only their owner changes them.
-LEGAL = {"terms.html": {"cashback"}, "privacy.html": {"cashback", "loans"}}
+LEGAL = {"terms.html": {"cashback"}, "privacy.html": {"cashback", "loans", "bvn or nin"}}
 
 
 class LandingClaimsTests(TestCase):
@@ -73,6 +76,16 @@ class LandingClaimsTests(TestCase):
             for link in re.findall(r'href="([^"]*)"', body):
                 self.assertNotEqual(link, "#", path.name)
                 self.assertNotRegex(link, r"/(portal|console|admin)(/|$)", path.name)
+
+    def test_the_answers_match_the_product(self):
+        """Opening an account, and the lock after five wrong PINs, as the product does them."""
+        page = (REPO / "landing" / "index.html").read_text(encoding="utf-8")
+        answer = re.search(r"How do I open an account\?</summary>(.*?)</details>", page, re.S)[1]
+        for asked in ("BVN and NIN", "quick face check", "add your address", "create your PIN"):
+            self.assertIn(asked, LINK_BODY)
+            self.assertIn(asked, answer)
+        self.assertEqual((User.PIN_MAX_ATTEMPTS, User.PIN_LOCKOUT_MINUTES, User.PIN_LOCKOUT_ESCALATED_MINUTES), (5, 30, 24 * 60))
+        self.assertIn("Five wrong tries stop payments for 30 minutes. If it happens again, for 24 hours.", page)
 
     def test_the_store_listing_matches(self):
         # The Play/App Store description is a public claim on the same footing as the

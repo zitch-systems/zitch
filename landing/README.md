@@ -100,7 +100,8 @@ The type in the WhatsApp phone is Roboto (SIL Open Font License), and the emoji 
 - **Claims:** `backend/portal/test_landing_claims.py` stops user counts, ratings and services that aren't live from
   coming back. Add a store badge only once there is a verified link to the listing.
 - **Legal:** Zitch Technologies Ltd (RC 6920451), 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos. Have legal counsel
-  confirm the wording of the Terms and the Privacy Policy.
+  confirm the wording of the Terms and the Privacy Policy, and compliance and Wema Bank confirm the wording and the
+  use of the logos on the partnership page.
 - **`.well-known/security.txt`** has an end date. The checks print a note two months before it.
 
 ## Security headers

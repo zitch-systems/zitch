@@ -17,18 +17,18 @@
 
   const SHAPES = {
     play: 'M8 5.2v13.6L19 12z',
-    pause: 'M7 5h3.500v14H7zM13.500 5H17v14h-3.500z',
-    close: 'M6.400 5 5 6.400l5.600 5.600L5 17.600 6.400 19l5.600-5.600 5.600 5.600 1.400-1.400-5.600-5.600L19 6.400 17.600 5 12 10.600z',
-    back: 'M14.500 5.500 8 12l6.500 6.500L16 17l-5-5 5-5z',
-    next: 'M9.500 5.500 16 12l-6.500 6.500L8 17l5-5-5-5z',
-    on: 'M3 9.300v5.400h3.600l4.900 4.300V5L6.600 9.300zM15.100 7.900a5.800 5.800 0 0 1 0 8.200l-1.300-1.300a4 4 0 0 0 0-5.600zM17.800 5.200a9.600 9.600 0 0 1 0 13.600l-1.300-1.300a7.800 7.800 0 0 0 0-11z',
-    off: 'M3 9.300v5.400h3.600l4.900 4.300V5L6.600 9.300zM15.600 8.500l2.300 2.300 2.300-2.300 1.200 1.200-2.300 2.300 2.300 2.300-1.200 1.200-2.300-2.300-2.300 2.300-1.200-1.200 2.300-2.300-2.300-2.300z'
+    pause: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z',
+    close: 'M6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z',
+    back: 'M14.5 5.5 8 12l6.5 6.5L16 17l-5-5 5-5z',
+    next: 'M9.5 5.5 16 12l-6.5 6.5L8 17l5-5-5-5z',
+    on: 'M3 9.3v5.4h3.6l4.9 4.3V5L6.6 9.3zM15.1 7.9a5.8 5.8 0 0 1 0 8.2l-1.3-1.3a4 4 0 0 0 0-5.6zM17.8 5.2a9.6 9.6 0 0 1 0 13.6l-1.3-1.3a7.8 7.8 0 0 0 0-11z',
+    off: 'M3 9.3v5.4h3.6l4.9 4.3V5L6.6 9.3zM15.6 8.5l2.3 2.3 2.3-2.3 1.2 1.2-2.3 2.3 2.3 2.3-1.2 1.2-2.3-2.3-2.3 2.3-1.2-1.2 2.3-2.3-2.3-2.3z'
   };
   const CHAT = 'https://wa.me/2349062831750?text=Hi';
 
   let box, film, words, stage, bars, face, name, sound, run, after; // the parts of the viewer
   let only = {};                       // and those that show in one state only
-  let at = 0, from = null;             // the video on show, and what was pressed to open the viewer
+  let at = 0, from = null, opened = 0; // the video on show, what was pressed to open the viewer, and when
   let press = null, moved = false;     // a finger (or the mouse) on the picture, and whether it was more than a tap
   let quiet = false;                   // the visitor's own choice about the sound
   let stuck = false, slow, emptying, frame;
@@ -62,11 +62,8 @@
   };
 
   function build() {
-    film = el('video', '', words = el('track', ''));
+    film = el('video', '');
     ['playsinline', 'disablepictureinpicture', 'disableremoteplayback'].forEach(k => film.setAttribute(k, ''));
-    words.kind = 'captions';
-    words.srclang = 'en';
-    words.label = 'English';
     'play playing pause waiting canplay seeked ended error progress volumechange'.split(' ').forEach(k => film.addEventListener(k, look));
 
     bars = el('div', 'vid-bars', ...list.map(() => el('i', '', el('b', ''))));
@@ -84,7 +81,7 @@
     const big = dress(button('vid-btn vid-big', '', toggle), 'play', 'Play');
     big.tabIndex = -1; // the same as the button at the top, for a finger
     big.setAttribute('aria-hidden', 'true');
-    const fail = el('div', 'vid-fail', el('p', '', 'This video didn’t load. Check your connection, then try again.'), button('btn btn-s', 'Try again', () => show(at, film.currentTime)));
+    const fail = el('div', 'vid-fail', el('p', '', 'This video didn’t load. Check your connection, then try again.'), button('btn btn-s', 'Try again', start));
     fail.setAttribute('role', 'alert');
     const end = el('div', 'vid-end', after, button('btn btn-s', 'Watch again', restart));
     only = { pause: big, end, fail };
@@ -100,6 +97,8 @@
     const shut = dress(button('vid-btn', '', () => box.close()), 'close', 'Close');
     box = el('dialog', 'vid', bars, el('div', 'vid-head', face, name, el('div', 'vid-tools', sound, run, shut)), stage, chat);
     box.setAttribute('aria-labelledby', name.id);
+    // Many people double-click everything. The second click is not meant for the viewer.
+    box.addEventListener('click', e => { if (performance.now() - opened < 400) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     box.addEventListener('close', closed);
     box.addEventListener('click', e => { if (e.target === box) box.close(); }); // the dark space around it
     box.addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays on play and pause
@@ -118,6 +117,7 @@
     if (!box) build();
     clearTimeout(emptying);
     from = link;
+    opened = performance.now();
     // It grows out of what was pressed, and goes back into it.
     const r = (link.querySelector('.story-ring') || link).getBoundingClientRect();
     box.style.setProperty('--x', `${r.left + r.width / 2}px`);
@@ -128,7 +128,7 @@
     show(i);
   }
 
-  // With less movement it opens on the cover and waits. With a time it is a second try, and goes on from there.
+  // With less movement it opens on the cover and waits. A second try goes on from the time where the first one stopped.
   function show(i, time) {
     const s = list[at = i];
     stuck = false;
@@ -141,16 +141,18 @@
     after.hidden = !then;
     if (then) after.textContent = `Next: ${then.title}`;
     film.poster = s.file + '.webp';
-    words.src = s.file + '.vtt';
+    // A new track for each video: the last caption of an old one would stay on the screen.
+    film.replaceChildren(words = Object.assign(el('track', ''), { kind: 'captions', srclang: 'en', label: 'English', src: s.file + '.vtt' }));
     film.muted = quiet;
     film.preload = calm.matches ? 'none' : 'auto';
     film.src = s.file + '.mp4';
-    film.currentTime = time || 0;
+    if (film.currentTime !== (time || 0)) film.currentTime = time || 0; // only if it has to: some browsers drop the cover then
     if (calm.matches && time === undefined) look();
     else start();
   }
 
   function start() {
+    if (stuck || film.error) return show(at, film.currentTime);
     film.play().catch(e => {
       // Anything else is a newer press, or an error that the video reports itself.
       if (e.name !== 'NotAllowedError') return;
@@ -230,11 +232,15 @@
   document.addEventListener('visibilitychange', () => { if (box && box.open && document.hidden) film.pause(); });
 
   /* ---- closing it, and the phone's Back button ---- */
+  // On the step back the browser must leave the page alone. With an address like /#fees it would go there, and drop the focus.
   function enter() {
+    history.scrollRestoration = 'manual';
     history.pushState({ video: true }, '');
+    history.scrollRestoration = 'auto';
     entry = true;
   }
   window.addEventListener('popstate', () => {
+    setTimeout(() => { history.scrollRestoration = 'auto'; }); // later: the browser looks at it after this message
     if (leaving) {
       leaving = false;
       if (box.open) enter(); // opened again before the step back arrived
@@ -250,7 +256,7 @@
     clearTimeout(slow);
     clearTimeout(emptying);
     // Without a source the download stops. A moment later, so that the picture is there while the viewer goes away.
-    emptying = setTimeout(() => { film.removeAttribute('src'); film.load(); }, 300);
+    emptying = setTimeout(() => { film.replaceChildren(); film.removeAttribute('src'); film.load(); }, 300);
     if (entry) {
       entry = false;
       leaving = true;
@@ -259,10 +265,17 @@
     from.focus({ preventScroll: true });
   }
 
+  /* ---- the row, and every link with a video ---- */
+  // By keyboard a circle at the edge comes in whole. The browser alone leaves it half out of sight.
+  const row = list[0].link.closest('.stories');
+  row.addEventListener('focusin', ({ target }) => {
+    const a = target.getBoundingClientRect(), b = row.getBoundingClientRect();
+    if (target.matches(':focus-visible')) row.scrollLeft += Math.max(0, a.right + 20 - b.right) + Math.min(0, a.left - 20 - b.left);
+  });
   document.addEventListener('click', e => {
     const link = e.target.closest('a[data-video]'), i = link ? list.findIndex(s => s.id === link.dataset.video) : -1;
     if (i < 0 || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
     open(i, link);
+    e.preventDefault(); // not earlier: if a very old browser stumbles above, the link still opens the file
   });
 })();

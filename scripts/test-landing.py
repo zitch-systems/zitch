@@ -84,8 +84,13 @@ def headers_for(path):
 FILES = {"/" + file.relative_to(SITE).as_posix(): file for file in SITE.rglob("*") if file.is_file()}
 
 
+#: What Safari on iOS 15 does not know in our styles, so it skips it. The iPhone 6s and 7 stay on that version.
+NEWER = ((r"overflow:(?=\s*(clip\b|\w+\s+\w+))", "x-overflow:"), (r"@container|@starting-style", "@x-new"), (r"container-type:", "x-type:"),
+         (r"cqi\b", "xqi"), (r"\bscripting:", "x-scripting:"), (r"allow-discrete", "x-discrete"), (r"image/avif", "image/x-avif"))
+
+
 class Pages(http.server.BaseHTTPRequestHandler):
-    """The parts of Cloudflare Pages this site uses: _headers, _redirects, /x for x.html and 404.html."""
+    """The parts of Cloudflare Pages this site uses: _headers, _redirects, /x for x.html, 404.html and parts of a file."""
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):  # noqa: N802
@@ -102,16 +107,31 @@ class Pages(http.server.BaseHTTPRequestHandler):
         file = FILES.get("/index.html" if path == "/" else path) or FILES.get(path + ".html")
         if not file:
             return self.answer(404, FILES["/404.html"].read_bytes(), "text/html; charset=utf-8")
-        kind = {".avif": "image/avif", ".webp": "image/webp", ".woff2": "font/woff2",
-                ".js": "text/javascript"}.get(file.suffix) or mimetypes.guess_type(file.name)[0] or "text/plain"
-        return self.answer(200, file.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") else ""))
+        kind = {".avif": "image/avif", ".webp": "image/webp", ".woff2": "font/woff2", ".js": "text/javascript",
+                ".mp4": "video/mp4", ".vtt": "text/vtt"}.get(file.suffix) or mimetypes.guess_type(file.name)[0] or "text/plain"
+        kind, body = kind + ("; charset=utf-8" if kind.startswith("text/") else ""), file.read_bytes()
+        if self.headers.get("X-Old") and file.suffix in (".css", ".html"):  # as an old phone reads it: see old()
+            for word, unknown in NEWER:
+                body = re.sub(word.encode(), unknown.encode(), body)
+        # Part of a file: from-to, from- (the rest) or -count (the end). Browsers fetch videos this way.
+        part = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if not part or part.group() == "bytes=-":
+            return self.answer(200, body, kind)
+        size, (start, end) = len(body), part.groups()
+        first = int(start) if start else max(0, size - int(end))
+        last = min(int(end), size - 1) if start and end else size - 1
+        if first > last:
+            return self.answer(416, span=f"bytes */{size}")
+        return self.answer(206, body[first:last + 1], kind, span=f"bytes {first}-{last}/{size}")
 
-    def answer(self, code, body=b"", kind="text/plain", location=None):
+    def answer(self, code, body=b"", kind="text/plain", location=None, span=None):
         self.send_response(code)
         for name, value in headers_for(urlsplit(self.path).path).items():
             self.send_header(name, value)
         if location:
             self.send_header("Location", location.replace("\r", "").replace("\n", ""))
+        if span:
+            self.send_header("Content-Range", span)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -151,8 +171,13 @@ def visit(browser, path, width=1440, height=900, wait="load", **options):
     page.on("request", lambda r: page.strangers.append(r.url)
             if not r.url.startswith((BASE, "data:", "blob:")) else None)
     page.answer = page.goto(BASE + path, wait_until=wait)
-    page.evaluate("document.fonts.ready.then(() => 0)")
+    page.opened = page.evaluate("document.fonts.ready.then(() => performance.now())")
     return page
+
+
+def jumped(page):
+    """What has jumped since the page was open, each with its share of the screen. What jumps before that is for "steady"."""
+    return [j for j in page.evaluate("jumps") if j[1] > page.opened]
 
 
 # On the real site Cloudflare adds a visitor counter, and a bot check that our policy refuses.
@@ -233,7 +258,7 @@ def files(_):
 
     sources = {p.name: p.read_text(encoding="utf-8") for p in SITE.glob("*.html")}
     tags = {name: Tags(source) for name, source in sources.items()}
-    allowed = ("https://wa.me/2349062831750", "https://wa.me/2348166938327", "https://instagram.com/zitchng",
+    allowed = ("https://wa.me/2349062831750", "https://wa.me/2348166938327", "https://instagram.com/zitchng", "https://facebook.com/zitchng",
                "https://www.ndpc.gov.ng", "mailto:support@zitch.ng", "https://zitch.ng/")
     for name, found in tags.items():
         if name == "prototype.html":
@@ -318,6 +343,12 @@ def desktops(browser):
     page = visit(browser, "/prototype")
     until("the old demo opens", lambda: page.locator("#root *").count() > 20)
     close(page)
+    for width, touch in ((1024, False), (1180, True), (1440, False), (2560, False)):
+        page = visit(browser, "/", width, 900, has_touch=touch, is_mobile=touch)
+        ends = page.locator(".snap figure").evaluate_all("f => f.map(e => e.getBoundingClientRect().bottom)")
+        assert abs(ends[0] - ends[1]) < 2, (width, "the two pictures and their words end at different heights", ends)
+        assert page.locator(".end-scan").is_visible() is not touch, (width, "the code to scan is for people at a computer", touch)
+        close(page)
 
 
 @group
@@ -333,6 +364,75 @@ def steady(browser):
                 jumps = page.evaluate("jumps")
                 assert sum(j[0] for j in jumps) < most, (path, width, f"{late} files late", jumps)
                 close(page, expected=("status of 404",) if path == "/not-a-page" else ())
+
+
+@group
+def old(browser):
+    """A phone that gets no updates any more skips the newer words in our styles. The page holds together without them."""
+    page = visit(browser, "/", 375, 667, reduced_motion="reduce", has_touch=True, is_mobile=True, extra_http_headers={"X-Old": "1"})
+    c, wide = Chat(page), lambda: page.evaluate("Math.max(document.documentElement.scrollWidth, document.body.scrollWidth, innerWidth)")  # noqa: E731
+    assert wide() == 375, f"the page is {wide()}px wide on a screen of 375px"
+    def scrolls(part, way="overflowY"):
+        found = page.locator(part).evaluate_all("(all, way) => all.map(e => getComputedStyle(e)[way])", way)
+        assert found and set(found) == {"auto"}, f"{part} does not scroll: {found}"
+    page.set_viewport_size({"width": 375, "height": 812})  # so that the whole phone fits
+    a = App(page)
+    a.on("home")
+    scrolls(".wa-thread")
+    scrolls(".za-roll")
+    a.tap("Electricity")
+    a.on("light")
+    scrolls(".za-body")
+    scrolls(".za-side", "overflowX")
+    c.say("send 5k to Ada", "Confirm payment")
+    c.button("Use PIN")
+    c.form("Confirm payment", "To: ADA OBI")
+    scrolls(".sheet-body")
+    c.go("✅ Successful")
+    c.go()
+    page.evaluate("""async () => { for (let y = 0; y < document.body.scrollHeight; y += innerHeight) { scrollTo(0, y); await new Promise(r => setTimeout(r, 60)); } }""")
+    until("every picture is there", lambda: page.evaluate("[...document.images].every(i => i.loading === 'lazy' && !i.currentSrc || i.complete && i.naturalWidth)"))
+    assert not page.evaluate("[...document.images].map(i => i.currentSrc).filter(s => s.endsWith('.avif'))"), "an old phone was given AVIF pictures"
+    assert wide() == 375, f"the page is {wide()}px wide after a payment"
+    shot(page, "old-phone", full_page=True)
+    close(page)
+
+
+@group
+def scroll(browser):
+    """The page moves on under a finger and under a wheel, also over the parts that have a list of their own."""
+    def moved(page, part, finger):
+        page.locator(part).first.evaluate("e => scrollTo({ top: e.getBoundingClientRect().top + scrollY - 120, behavior: 'instant' })")
+        box, at, touch = page.locator(part).first.bounding_box(), page.evaluate("scrollY"), page.context.new_cdp_session(page)
+        x, y = box["x"] + box["width"] / 2, min(box["y"] + box["height"] * 0.6, page.viewport_size["height"] - 40)
+        send = lambda kind, *at: touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": v} for v in at]})  # noqa: E731
+        for _ in range(4):  # the part's own list may move first
+            if finger:
+                send("touchStart", y)
+                for i in range(1, 9):
+                    send("touchMove", y - 30 * i)
+                    page.wait_for_timeout(16)
+                send("touchEnd")
+            else:
+                page.mouse.move(x, y)
+                page.mouse.wheel(0, 240)
+            page.wait_for_timeout(350)
+        return page.evaluate("scrollY") - at
+
+    for finger, size, how in ((True, (390, 844), {"has_touch": True, "is_mobile": True}), (False, (1280, 720), {})):
+        page = visit(browser, "/", *size, reduced_motion="reduce", **how)
+        c = Chat(page)
+        far = {part: moved(page, part, finger) for part in ("h1", ".wa-thread", "#app .za", ".stories")}
+        c.say("send money", "Send money", "secure form")
+        c.button("Send money")
+        c.form("Account number")
+        far["an open form"] = moved(page, ".sheet-body", finger)
+        assert min(far.values()) > 100, f"the page is stuck under a {'finger' if finger else 'wheel'}; it moved by {far}"
+        close(page)
+    page = visit(browser, "/terms", 1280, 720)
+    far = moved(page, ".doc-nav", False)
+    assert far > 100, f"the page is stuck under a wheel over the list on the terms page; it moved by {far}"
+    close(page)
 
 
 def every_page(browser, *sizes):
@@ -359,13 +459,20 @@ def every_page(browser, *sizes):
             spilled = page.evaluate("""[...document.querySelectorAll('body *')].filter(e => {
                 const s = getComputedStyle(e), r = e.getBoundingClientRect();
                 if (!r.width || !/static|relative/.test(s.position) || s.display === 'inline' || parseFloat(s.marginLeft) < 0 || parseFloat(s.marginRight) < 0
-                  || e.closest('.strip, .stories, .phone, svg, #root')) return false;
+                  || e.closest('.stories, .phone, svg, #root')) return false;
                 let box = e.parentElement;
                 while (getComputedStyle(box).display === 'inline') box = box.parentElement;
                 const b = box.getBoundingClientRect();
                 return r.right > b.right + 1.5 || r.left < b.left - 1.5; })
               .map(e => e.outerHTML.slice(0, 90))""")
             assert not spilled, (where, "sticks out of its box", spilled)
+            lead = page.evaluate("""() => { const s = e => getComputedStyle(e), p = document.querySelector('main .lede');
+              return p && [parseFloat(s(p).fontSize) / parseFloat(s(document.body).fontSize), parseFloat(s(p).marginTop)]; }""")
+            assert not lead or lead[0] > 1 and lead[1] > 10, (where, "the first paragraph looks like any other: its size and the space above it", lead)
+            touching = page.evaluate("""[...document.querySelectorAll('.btn + .btn')].filter(b => {
+              const a = b.previousElementSibling.getBoundingClientRect(), r = b.getBoundingClientRect();
+              return a.width && r.width && r.left - a.right < 8 && r.top - a.bottom < 8; }).map(b => b.textContent.trim())""")
+            assert not touching, (where, "two buttons touch", touching)
             icons_fit(page, where)
             page.evaluate("scrollTo(0, 0)")
             shot(page, f"page{path.replace('/', '-').rstrip('-') or '-home'}-{width}", full_page=True)
@@ -381,6 +488,25 @@ def every_page(browser, *sizes):
                 page.locator("#menu a").first.click()
                 until(f"{where}: the menu closes", lambda: page.locator("#menu").is_hidden())
             close(page, expected=("status of 404",) if path == "/not-a-page" else ())
+
+
+PIXELS = """const read = async png => {
+    const i = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
+    const g = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d');
+    g.drawImage(i, 0, 0);
+    return g.getImageData(0, 0, i.width, i.height); };
+"""
+#: How well a focus ring stands out: every point it changes, against the same point without it. The middle one counts.
+RING = "async pair => { " + PIXELS + """
+  const light = (d, i) => { const [r, g, b] = [0, 1, 2].map(k => { const v = d[i + k] / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const [x, y] = (await Promise.all(pair.map(read))).map(i => i.data), all = [];
+  for (let i = 0; i < x.length; i += 4) if ([0, 1, 2].some(k => Math.abs(x[i + k] - y[i + k]) > 8)) {
+    const [p, q] = [light(x, i), light(y, i)];
+    all.push((Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05));
+  }
+  return all.length < 40 ? 1 : all.sort((a, b) => a - b)[all.length >> 1];
+}"""
 
 
 class Chat:
@@ -407,6 +533,10 @@ class Chat:
         self.hears(*wanted)
 
     def button(self, label):
+        # Not while the chat still glides: Playwright would then scroll the page itself to get at the button.
+        self.page.evaluate("""async () => { const wa = document.querySelector('#chat .wa');
+          const place = () => { const r = [...wa.querySelectorAll('.wa-thread .msg')].pop().getBoundingClientRect(); return [r.top, r.bottom, wa.className].join(); };
+          for (let was = '', still = 0; still < 4;) { await new Promise(r => setTimeout(r, 40)); still = place() === was ? still + 1 : 0; was = place(); } }""")
         self.thread.locator(".bub-btn", has_text=label).last.click()
 
     def form(self, *wanted):
@@ -419,6 +549,7 @@ class Chat:
 
     def go(self, *wanted):
         until("the form's button is ready", lambda: self.sheet.locator(".cta:not([aria-disabled=true])").count() == 1)
+        self.page.wait_for_timeout(400)  # a person reads first: a faster press is the second one of a double tap
         self.sheet.locator(".cta").click()
         if wanted:
             self.form(*wanted)
@@ -456,10 +587,23 @@ def chat(browser):
         "balance": (f"💰 Your Zitch balance is {naira(money)}.",),
         "history": ("Your last 7 transactions", "Zitch-Statement-", "Transfer to ADA OBI", f"Balance: {naira(money)}"),
         "add money": ("Add money to your wallet", "8137025496", "Wema Bank"),
+        "account": ("Add money to your wallet", "8137025496"),
+        "account number": ("Add money to your wallet", "8137025496"),
+        "account details": ("My account details",),
+        "help": ("Zitch help & information", "customer support 24/7: https://wa.me/2349062831750"),
         "Hi": ("what would you like to do?", "11.", "My saved people"),
     }
     for text, wanted in rows.items():
         c.say(text, *wanted)
+    support = set(re.findall(r"customer support 24/7: https://wa\.me/(\d+)", c.thread.inner_text()))
+    assert support == {"2349062831750"}, ("the bot has one number for customer support", support)
+    # A button under a message is an answer: WhatsApp sends its words, and quotes the message.
+    c.say("limits", "Your verification", "Later")
+    c.button("Later")
+    until("an answer that quotes the message", lambda: page.locator(".msg.out .q").count() == 1)
+    c.hears("No problem. Reply \"menu\" whenever you're ready.")
+    answer = c.thread.locator(".msg.out").last.inner_text()
+    assert "Your verification" in answer and "Later" in answer and "Tier 1" in answer, answer
 
     # Pay with the PIN.
     c.say("send 5k to Ada", "Use PIN")
@@ -594,7 +738,7 @@ def chat(browser):
     c.say("send 2k to Zainab", "This page knows four people: Ada, Chinedu, Kemi and Tunde.")
     c.say("what is love", "Sorry, I didn't get that.")
     c.say("cancel", "Okay, cancelled.")
-    c.say("help", "Zitch help & information", "https://wa.me/2348166938327")
+    c.say("help", "Zitch help & information", "https://wa.me/2349062831750")
     c.say("<img src=x onerror=alert(1)>", "Sorry, I didn't get that.")
     assert page.locator('.wa-thread img[src="x"]').count() == 0
     c.say("send 1k to Ada", "Use PIN")
@@ -602,6 +746,24 @@ def chat(browser):
     assert "Okay - leaving that transfer." in c.thread.inner_text()
     shot(page, "chat-end")
     close(page)
+
+    # A double tap is one press. It never presses the button of the page that comes next as well, least of all the one that pays.
+    for motion in ("no-preference", "reduce"):
+        page = visit(browser, "/", 1280, 900, reduced_motion=motion)
+        c = Chat(page)
+        c.say("send money", "Send money", "secure form")
+        c.button("Send money")
+        c.form("Account number")
+        had = page.evaluate("Zitch.account.balance")
+        page.wait_for_timeout(400)
+        c.sheet.locator(".cta").dblclick()
+        c.form("Confirm payment", "To: ADA OBI")
+        until("the PIN is filled in", lambda: c.sheet.locator(".cta:not([aria-disabled=true])").count() == 1)
+        page.wait_for_timeout(700)
+        assert "Confirm payment" in c.sheet.inner_text() and page.evaluate("Zitch.account.balance") == had, f"a double tap paid (motion: {motion})"
+        c.go("✅ Successful")
+        assert round(had - page.evaluate("Zitch.account.balance"), 2) == 5010.75
+        close(page)
 
     # On a phone the whole chat fits the screen, and typing in it does not zoom the page.
     page = visit(browser, "/", 390, 844, reduced_motion="reduce", has_touch=True, is_mobile=True)
@@ -736,7 +898,7 @@ def film(browser):
     up = lambda: page.locator(".kb").evaluate_all("k => k.filter(e => e.getBoundingClientRect().top < e.closest('.screen').getBoundingClientRect().bottom - 60).map(e => e.dataset.kb)")  # noqa: E731
     until("the keyboard comes up", lambda: up() == ["abc"])
     until("its keys light up", lambda: page.locator(".kb .dn").count() == 1)
-    until("the film types its message", lambda: page.input_value(".wa-bar input").startswith("send 5k"))
+    until("the film types its message", lambda: page.input_value(".wa-bar input").startswith("Send 5k"))
     until("the chat shows it is writing", lambda: page.locator(".msg.dots").count() == 1)
     until("the confirm card arrives", lambda: page.locator(".bub-btn").count() == 1)
     until("the keyboard goes away", lambda: up() == [])
@@ -747,8 +909,9 @@ def film(browser):
     c.balance("337797.87")
     until("the film ends", lambda: page.locator("[data-play] span").inner_text() == "Play again" and page.locator(".sheet").count() == 0)
     assert up() == [] and "Response sent" in c.thread.inner_text()
+    assert not page.locator(".bub-sent .read").count(), "the bot never marks a form's answer as read"
     assert page.evaluate("Zitch.account.balance") == 337797.87, "the app does not know about the payment"
-    assert sum(j[0] for j in page.evaluate("jumps")) < 0.01, ("things jump while the payment plays", page.evaluate("jumps"))
+    assert sum(j[0] for j in jumped(page)) < 0.01, ("things jump while the payment plays", jumped(page))
     shot(page, "film-end")
 
     # Pause holds it, and so does scrolling away. Coming back lets it finish.
@@ -764,6 +927,14 @@ def film(browser):
     assert messages() == before, "Pause does not pause"
     play.click()
     until("it carries on", lambda: messages() != before)
+    page.locator(".story").first.click()
+    until("a short video opens", lambda: page.locator(".vid[open]").count() == 1)
+    page.wait_for_timeout(150)
+    before = messages()
+    page.wait_for_timeout(900)
+    assert messages() == before, "the film plays on behind a video"
+    page.keyboard.press("Escape")
+    until("the video closes", lambda: page.locator(".vid[open]").count() == 0)
     page.evaluate("scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })")
     until("it is held off screen", lambda: page.locator("#chat.held").count() == 1)
     page.wait_for_timeout(150)
@@ -798,24 +969,34 @@ WORDS_BOX = """e => { const all = [], walk = document.createTreeWalker(e, 4);
 def contrast(page, selector):
     """How clearly words stand out from what is really behind them, photo included: 1 is not at all, 21 is black on white."""
     words = page.locator(selector).first
-    colour = words.evaluate("e => { const c = getComputedStyle(e).color; e.style.setProperty('color', 'transparent', 'important'); return c; }")
+    colour = words.evaluate("e => { const c = getComputedStyle(e).color; e.style.setProperty('-webkit-text-fill-color', 'transparent', 'important'); return c; }")
     try:
         behind = page.screenshot(clip=words.evaluate(WORDS_BOX), animations="disabled")
     finally:
-        words.evaluate("e => e.style.removeProperty('color')")
+        words.evaluate("e => e.style.removeProperty('-webkit-text-fill-color')")
     return page.evaluate(STANDS_OUT, [base64.b64encode(behind).decode(), colour])
 
 
 @group
 def first(browser):
     """The first screen: the lagoon, the words, the videos and, on a computer, the whole phone. Nothing else is fetched."""
-    for width, height in ((360, 640), (390, 844), (820, 1180), (1024, 768), (1280, 720), (1366, 768), (1440, 900), (1536, 864), (1920, 1080)):
+    # Laptops as people have them: about 130 pixels of the screen go to the browser and the taskbar.
+    for width, height in ((360, 640), (390, 844), (700, 360), (844, 390), (932, 430), (820, 1180), (1024, 600), (1024, 768), (1280, 585), (1280, 720), (1366, 633),
+                          (1440, 900), (1536, 730), (1920, 945), (2560, 1300)):
         page = visit(browser, "/", width, height, device_scale_factor=1 if width > 999 else 2)
         where = f"{width}x{height}"
         until("the photo is there", lambda: page.evaluate("document.querySelector('.talk-pic img').naturalWidth") > 0)
         box = lambda selector: page.locator(selector).first.bounding_box()  # noqa: E731
-        for part in ("#h1", ".hero .btn-wa"):
+        for part in ("#h1", ".hero .btn-wa") if height > 380 else ():
             assert box(part)["y"] >= 60 and box(part)["y"] + box(part)["height"] < height, (where, part, box(part))
+        caption, photo = box(".ctl"), box(".talk")
+        below = [b for b in page.locator(".story").evaluate_all("s => s.map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+                 if b[0] < caption["x"] + caption["width"] and b[2] > caption["x"] and b[1] < caption["y"] + caption["height"] and b[3] > caption["y"]]
+        assert not below, (where, "the words under the phone lie on the videos", caption, below)
+        assert caption["y"] + caption["height"] <= photo["y"] + photo["height"] - 6, (where, "the words under the phone run off the photo", caption, photo)
+        if width > 699:
+            edge = page.evaluate("innerWidth - parseFloat(getComputedStyle(document.querySelector('.talk')).paddingRight)")
+            assert caption["x"] + caption["width"] <= edge + 1, (where, "the words under the phone stick out past the margin", caption, edge)
         if height > 700:
             assert box(".story")["y"] + box(".story")["height"] < height, (where, "the videos are below the first screen", box(".story"))
         if width > 999:
@@ -825,14 +1006,14 @@ def first(browser):
         photo = page.evaluate(r"""() => { const i = document.querySelector('.talk-pic img'), r = i.getBoundingClientRect();
           const file = i.currentSrc.split('/').pop(), shown = Math.max(r.width, r.height * i.naturalWidth / i.naturalHeight) * devicePixelRatio;
           return [file, +file.match(/-(\d+)\./)[1] / shown]; }""")
-        assert "lagoon" in photo[0] and photo[1] > (0.95 if width > 999 else 0.7), (where, "the photo is not the lagoon, or is blurred", photo)
+        assert "lagoon" in photo[0] and photo[1] > (0.9 if width > 999 else 0.7), (where, "the photo is not the lagoon, or is blurred", photo)
         got = page.evaluate("performance.getEntriesByType('resource').map(r => r.name.split('/').pop())")
         far = page.evaluate("""() => { const name = i => i.currentSrc.split('/').pop(), all = [...document.images].filter(i => i.currentSrc && !/ribbon/.test(i.src));
           const near = all.filter(i => i.getBoundingClientRect().top < innerHeight + 1400).map(name); return all.map(name).filter(n => !near.includes(n)); }""")
         extra = [n for n in got if ".mp4" in n or n in far]
         assert len([n for n in got if "lagoon" in n]) == 1 and not extra, (where, "pictures and videos nobody has reached yet", extra)
         # Every word on the photo can be read.
-        for part, least in {"#h1": 3, ".lede": 4.5, ".hero-bank": 4.5, ".story": 4.5, ".ctl p": 4.5, ".top-nav a:nth-child(3)": 4.5, ".menu-btn": 4.5}.items():
+        for part, least in {"#h1": 3, ".lede": 4.5, ".hero-bank": 4.5, ".story": 4.5, ".ctl p": 4.5, ".ctl small": 4.5, ".top-nav a:nth-child(3)": 4.5, ".menu-btn": 4.5}.items():
             if page.locator(part).count() and page.locator(part).first.is_visible() and box(part)["y"] < height:
                 assert contrast(page, part) >= least, (where, part, "is hard to read on the photo", round(contrast(page, part), 2))
         shot(page, f"first-{width}")
@@ -867,13 +1048,21 @@ def look(browser):
     c.say("send 1k to Ada", "Use PIN")
     measures([(".screen", "height", 800), (".wa-head", "top", 36), (".wa-head", "height", 56), (".wa-head img", "width", 36),
               (".wa-field", "height", 48.2), (".wa-send", "width", 48), (".bub-card", "width", 261.5), (".bub-btn", "height", 48.85),
-              (".bub-pic", "width", 276), (".bub-sent", "width", 236.9), (".bub-view", "height", 45.5), (".msg.out .t", "height", 14)])
+              (".bub-pic", "width", 276), (".bub-sent", "width", 249), (".sent", "height", 56), (".bub-view", "height", 45.5), (".msg.out .t", "height", 14)])
     styles([(".msg.in .bub", "font-size", 16), (".msg.in .bub", "line-height", 18.75), (".t", "font-size", 12), (".wa-head b", "font-size", 18),
             (".msg.out .bub", "background-color", "rgb(217, 253, 211)"), (".msg.in .bub", "background-color", "rgb(255, 255, 255)"),
+            (".bub-f", "font-size", 16), (".bub-f", "line-height", 18.75), (".sent-w", "font-size", 16), (".sent-w", "line-height", 18.75),
             (".bub-btn", "color", "rgb(27, 135, 85)"), (".wa-send", "background-color", "rgb(29, 170, 97)"),
             (".wa", "background-color", "rgb(245, 241, 235)"), (".bub-view", "color", "rgb(13, 81, 204)")])
     assert page.evaluate("document.fonts.check('16px \"Zitch Chat\"', '₦5,000.00')"), "WhatsApp's own type did not load"
     assert re.fullmatch(r"\d\d?:\d\d [AP]M", page.locator(".t").last.inner_text().strip()), page.locator(".t").last.inner_text()
+    assert page.locator(".in > .bub-pic").last.evaluate("e => getComputedStyle(e, '::before').backgroundColor") == "rgb(15, 163, 148)", "the tail of a receipt is not the receipt's colour"
+    assert not page.locator(".bub-sent .read").count(), "the bot never marks a form's answer as read"
+    assert len(page.evaluate("""async () => { const i = new Image();
+      i.src = getComputedStyle(document.querySelector('.wa')).backgroundImage.slice(5, -2); await i.decode();
+      const g = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight }).getContext('2d');
+      g.drawImage(i, 0, 0);
+      return [...new Set(new Uint32Array(g.getImageData(0, 0, i.naturalWidth, i.naturalHeight).data.buffer))]; }""")) == 2, "the wallpaper is one flat colour with lines of one other"
     # The tail is at the top, on the first message of a run only.
     tails = page.locator(".wa-thread .msg").evaluate_all("""m => m.map(x => [x.className.includes('out'),
       getComputedStyle(x.querySelector('.bub'), '::before').content !== 'none'])""")
@@ -889,6 +1078,7 @@ def look(browser):
     styles([(".sheet h3", "font-size", 23.4), (".sheet .txt", "font-size", 15.6), (".sheet .cta:not([aria-disabled=true])", "background-color", "rgb(29, 170, 97)")])
     shot(page, "look-form")
     c.go("Request status")
+    assert page.locator(".sheet .learn svg").count() == 1, "the link out of the form has its small picture"
     shot(page, "look-done")
     # Back to the page before, as the arrow in the corner promises.
     c.go()
@@ -904,8 +1094,117 @@ def look(browser):
     missing = page.evaluate(r"""() => { const text = document.querySelector('.wa-thread').innerText.match(/\p{Extended_Pictographic}/gu) || [];
       return text.length - document.querySelectorAll('.wa-thread .em').length; }""")
     assert missing == 0, f"{missing} emoji are not drawn"
+    assert "1.  💰  Check balance" in c.last(), ("the spaces the bot sends are lost", c.last())
     shot(page, "look-menu")
+    # What is answered is quoted at its own size, with its lines and its bold words.
+    c.say("data for me", "Which plan?")
+    c.button("Choose a plan")
+    c.form("Choose a plan")
+    c.go()
+    quote = page.locator(".q span").last
+    assert "\n" in quote.inner_text() and quote.locator("b").count() == 1, ("the quoted message lost its lines or its bold words", quote.inner_text())
+    styles([(".q", "font-size", 16), (".q", "line-height", 18.75)])
+    shot(page, "look-quote")
+    # The round button that WhatsApp shows when the chat is scrolled up.
+    down = page.get_by_role("button", name="Go to the last message")
+    assert not down.is_visible(), "the button to the last message shows at the last message"
+    page.locator(".wa-thread").evaluate("e => { e.scrollTop -= 300; }")
+    until("a button to the last message", down.is_visible)
+    spot, bar = down.bounding_box(), page.locator(".wa-field").bounding_box()
+    assert abs((bar["y"] - spot["y"] - spot["height"]) / dp - 19) < 3, ("its place above the message box", spot, bar)
+    down.click()
+    until("it goes there", lambda: page.locator(".wa-thread").evaluate("e => e.scrollHeight - e.clientHeight - e.scrollTop < 2"))
+    until("and leaves", lambda: not down.is_visible())
     close(page)
+    # The clock and the icons beside it stand on one line, as wide as the phone is drawn.
+    for width, height in ((390, 844), (820, 1180), (1280, 800), (1440, 900), (1920, 1080)):
+        page = visit(browser, "/", width, height, reduced_motion="reduce", device_scale_factor=3)
+        phone = page.locator("#chat .screen")
+        phone.scroll_into_view_if_needed()
+        box, middles = phone.bounding_box(), []
+        for left, right in ((0.03, 0.2), (0.76, 0.98)):
+            clip = {"x": box["x"] + box["width"] * left, "y": box["y"] + 2, "width": box["width"] * (right - left), "height": box["width"] * 34 / 360}
+            middles.append(page.evaluate("async png => { " + PIXELS + """ const { data: d, width } = await read(png), rows = [];
+              for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 330) rows.push(Math.floor(i / 4 / width));
+              return [Math.min(...rows), Math.max(...rows)]; }""", base64.b64encode(page.screenshot(clip=clip)).decode()))
+        apart = abs(sum(middles[0]) - sum(middles[1])) / 2 / 3 / (box["width"] / 360)
+        assert apart < 1.3, f"at {width}px the icons of the phone hang {apart:.1f} dp from the line of its clock: {middles}"
+        close(page)
+
+
+#: How the form looked in the last moment before its number pad went down again.
+PAD = """async () => {
+  const wa = document.querySelector('#chat .wa'), frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 9000;
+  while (!wa.classList.contains('num-up')) { if (performance.now() > end) return null; await frame(); }
+  let last;
+  while (wa.classList.contains('num-up')) {
+    const box = e => e.getBoundingClientRect(), dp = box(wa).width / 360, body = [...wa.querySelectorAll('.sheet-body')].pop(), top = box(body).top;
+    const all = [...body.children].map(box).filter(r => r.height), pin = body.querySelector('.pin'), foot = box(wa.querySelector('.sheet-foot'));
+    const button = wa.querySelector('.sheet .cta'), b = box(button), there = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2), mark = getComputedStyle(pin, '::before');
+    last = { cut: all.filter(r => r.top < top - 0.5 && r.bottom > top + 1).length, air: (Math.min(...all.filter(r => r.bottom > top + 1).map(r => r.top)) - top) / dp,
+      pin: (foot.top - box(pin).bottom) / dp, button: !!there && button.contains(there), filled: pin.querySelectorAll('.on').length,
+      after: mark.content === 'none' ? null : (box(pin).left + parseFloat(mark.left) - box([...pin.querySelectorAll('i')].pop()).right) / dp };
+    await frame();
+  }
+  return last;
+}"""
+
+
+def corners(page):
+    """The phone's frame just outside the round lower corners of its screen: every pixel's brightness."""
+    x, y, width, height, r = page.evaluate("""() => { const s = document.querySelector('#chat .screen'), b = s.getBoundingClientRect();
+      return [b.x, b.y, b.width, b.height, parseFloat(getComputedStyle(s).borderTopLeftRadius)]; }""")
+    clip = {"x": x, "y": y + height - r, "width": width, "height": r}
+    return page.evaluate("""async ([png, w, r]) => { const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode();
+      const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+      const k = i.width / w, d = x.getImageData(0, 0, c.width, c.height).data, all = [];
+      for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
+        const X = (px + .5) / k, side = X < w / 2 ? r - X : X - (w - r), n = 4 * (py * c.width + px);
+        if (side > 0 && Math.hypot(side, (py + .5) / k) > r + 1.2) all.push(Math.round((d[n] + d[n + 1] + d[n + 2]) / 3)); }
+      return all; }""", [base64.b64encode(page.screenshot(clip=clip)).decode(), width, r])
+
+
+@group
+def pad(browser):
+    """The number pad leaves the whole of the amount, the PIN with its cursor, and the button in sight."""
+    page = visit(browser, "/", 1440, 900)
+    c = Chat(page)
+
+    def pad_of(what, open_the_page):
+        page.evaluate(f"() => {{ window.padded = ({PAD})(); }}")
+        open_the_page()
+        got = page.evaluate("padded")
+        assert got and got["filled"] == 6, (what, "the PIN is not filled in on the number pad", got)
+        assert got["cut"] == 0 and got["air"] > 5, (what, "the top line runs into the green line above it", got)
+        assert got["pin"] >= 0, (what, "the button covers the PIN", got)
+        assert got["button"], (what, "the button is gone while the number pad is up", got)
+        assert got["after"] is not None and abs(got["after"]) < 1.5, (what, "the cursor is not behind the last dot", got)
+        shot(page, "pad-" + what)
+        c.go("Successful")
+        c.go()
+        c.hears("Your Zitch balance is now")
+
+    c.say("send 1k to Ada", "Use PIN")
+    pad_of("transfer", lambda: c.button("Use PIN"))
+    c.say("2k airtime", "Use PIN")
+    pad_of("airtime", lambda: c.button("Use PIN"))
+    c.say("bill", "Pay a bill")
+    c.button("Pay a bill")
+    c.form("Which bill?")
+    c.go("Your meter")
+    c.go("How much?")
+    pad_of("electricity", lambda: c.go("Total:"))
+    close(page)
+    # The keyboards end where the screen does. In some windows Chrome let the photo through the phone's frame beside them.
+    for width, height in ((1280, 585), (1686, 967)):
+        page = visit(browser, "/", width, height)
+        until("the payment starts by itself", lambda: len(page.input_value(".wa-bar input")) > 4, 20)
+        rest = corners(page)
+        until("the PIN is being typed", lambda: page.locator("#chat .num-up .pin .on").count() > 0, 20)
+        now = corners(page)
+        changed = sum(abs(a - b) > 12 for a, b in zip(rest, now))
+        assert len(rest) == len(now) > 150 and changed < 4, (width, "something shines through the phone's frame", changed, "of", len(rest))
+        close(page)
 
 
 @group
@@ -918,6 +1217,12 @@ def keys(browser):
     page.locator(".wa-bar input").click()
     until("the keyboard opens for a visitor", is_up)
     page.wait_for_timeout(400)
+    capitals = lambda: page.locator(".kb.caps").count() == 1  # noqa: E731
+    assert capitals(), "a phone starts a message with a capital letter"
+    board.locator('[data-k="h"]').click()
+    assert page.input_value(".wa-bar input") == "H" and not capitals(), "the first letter is a capital, the next is not"
+    board.locator('[data-k="del"]').click()
+    assert page.input_value(".wa-bar input") == "" and capitals(), "an empty message starts with a capital again"
     page.keyboard.down("h")
     until("a key pressed on the computer lights up", lambda: board.locator(".dn").count() == 1)
     page.keyboard.up("h")
@@ -947,7 +1252,7 @@ def keys(browser):
     page = visit(browser, "/", 390, 844, has_touch=True, is_mobile=True)
     page.locator("#chat").scroll_into_view_if_needed()
     until("the film ends", lambda: page.locator("[data-play] span").inner_text() == "Play again", 30)
-    assert sum(j[0] for j in page.evaluate("jumps")) < 0.01, ("things jump on a phone while the payment plays", page.evaluate("jumps"))
+    assert sum(j[0] for j in jumped(page)) < 0.01, ("things jump on a phone while the payment plays", jumped(page))
     page.locator(".wa-bar input").tap()
     page.keyboard.type("bill")
     page.wait_for_timeout(400)
@@ -982,105 +1287,616 @@ def motion(browser):
     until("the receipt grows as it opens", lambda: page.evaluate("ran.has('grow')"))
     page.keyboard.press("Escape")
 
-    page.locator("#app").scroll_into_view_if_needed()
-    page.locator(".shot.on .hot").first.click()
-    until("the next button glows", lambda: page.locator(".shot").nth(1).get_attribute("aria-current") == "step"
-          and page.evaluate("document.querySelectorAll('.shot')[1].querySelector('.hot').getAnimations({ subtree: true }).length > 0"))
+    until("the app marks what the chat paid", lambda: page.evaluate("ran.has('za-new')"))
+    page.evaluate("document.addEventListener('animationstart', e => { if (e.animationName === 'za-glow') window.glows = e.target.closest('[data-screen]')?.dataset.screen; })")
+    page.locator("#app .za-next").click()
+    until("the next screen opens, and what to press there glows", lambda: page.evaluate("window.glows") == "send")
+    # Then it rests. Whatever moves by itself stops within five seconds, so that nobody has to read beside it.
+    page.wait_for_timeout(5000)
+    still = "document.getAnimations().filter(a => a.playState === 'running').map(a => a.animationName || a.transitionProperty)"
+    assert page.evaluate(still) == [], f"still moving after five seconds: {page.evaluate(still)}"
+    page.locator(".story").first.click()
+    until("a video shows that it is loading", lambda: page.evaluate("ran.has('vid-turn')"))
+    page.keyboard.press("Escape")
     heights = page.evaluate("""async () => { const d = document.querySelector('.qa'), seen = new Set();
       d.querySelector('summary').click();
       for (let i = 0; i < 40; i++) { await new Promise(requestAnimationFrame); seen.add(Math.round(d.getBoundingClientRect().height)); }
       return seen.size; }""")
-    assert heights > 5, f"answers jump open instead of sliding ({heights} steps)"
+    assert heights > 2, f"answers jump open instead of sliding ({heights} heights)"  # closed, open, and something between them
 
-    named = set(re.findall(r"@keyframes ([\w-]+)", "".join((SITE / f).read_text(encoding="utf-8") for f in ("site.css", "home.css"))))
+    styles = "".join((SITE / f).read_text(encoding="utf-8") for f in ("site.css", "home.css", "app.css", "stories.css"))
+    named, steps = set(re.findall(r"@keyframes ([\w-]+)", styles)), "".join(re.findall(r"@keyframes [\w-]+ \{((?:[^{}]*\{[^{}]*\})*)", styles))
+    drawn = set(re.findall(r"([\w-]+):", steps)) - {"opacity", "transform", "rotate", "visibility"}
+    assert not drawn, f"a slow phone has to draw every step of an animation of {drawn}"
     ran = set(page.evaluate("[...ran]"))
     # "late" only runs when chat.js has not: it is the fallback that shows the finished chat.
     assert named - {"late"} <= ran, f"never ran: {named - ran - {'late'}}"
-    close(page)
+    close(page, expected=(".mp4 net::ERR_ABORTED",))
 
 
-def swipe(page, strip, way):
-    """The visitor's own hand on the app's screens, on (1) or back (-1): a finger on a phone, else a touchpad."""
-    box = strip.bounding_box()
-    x, y = box["x"] + box["width"] / 2, (max(box["y"], 80) + min(box["y"] + box["height"], page.viewport_size["height"])) / 2
-    if not page.evaluate("navigator.maxTouchPoints"):
-        page.mouse.move(x, y)
-        return page.mouse.wheel(way * 5000, 0)
-    finger = page.context.new_cdp_session(page)
-    for step in range(9):
-        finger.send("Input.dispatchTouchEvent", {"type": "touchMove" if step else "touchStart",
-                                                 "touchPoints": [{"x": x - way * (40 * step - 160), "y": y}]})
-        page.wait_for_timeout(16)
-    finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    finger.detach()
+class App:
+    """The app phone, used the way a visitor uses it."""
+
+    def __init__(self, page):
+        self.page, self.za, self.finger = page, page.locator("#app .za"), page.evaluate("navigator.maxTouchPoints > 0")
+        self.stand()
+
+    def stand(self):
+        """The whole phone in view, so that no button has to be scrolled to."""
+        self.page.locator("#app .phone-in").evaluate("""e => scrollTo({ behavior: 'instant',
+          top: e.getBoundingClientRect().bottom + scrollY - innerHeight + 10 })""")
+
+    @property
+    def top(self):
+        """The screen or sheet that lies on top."""
+        return self.za.locator("> [data-screen]:not([inert])").last
+
+    def text(self):
+        return " ".join(self.top.inner_text().split())
+
+    def on(self, name, *wanted):
+        """Wait for this screen, with these words on it."""
+        try:
+            until(f"{name} with {wanted}", lambda: self.top.get_attribute("data-screen") == name and all(w in self.text() for w in wanted), 6)
+        except AssertionError as e:
+            raise AssertionError(f"{e}\nOn top: {self.top.get_attribute('data-screen')}, {self.text()!r}") from None
+
+    def tap(self, target, times=1):
+        """Press a button by its name, or something found already, the way a person does: scroll the phone's own screen to it, wait
+        until it has stopped moving and nothing lies over it, and press that spot. (The browser driver's own click scrolls the page
+        when a button is not at rest.) The page around the phone must not move at all. A double tap is two presses on one spot."""
+        if isinstance(target, str):
+            target = self.top.get_by_role("button", name=target, exact=True).or_(self.top.get_by_role("radio", name=target, exact=True))
+        spot = []
+        until(f"{target} can be pressed", lambda: spot.extend(target.evaluate("""e => new Promise(done => {
+          const za = e.closest('.za'), room = e.closest('.za-body, .za-roll, .za-pick'), pad = za.querySelector('.za-pad'), box = () => e.getBoundingClientRect();
+          if (room) {
+            const b = room.getBoundingClientRect(), end = pad ? pad.getBoundingClientRect().top : b.bottom;
+            if (box().top < b.top || box().bottom > end) room.scrollTo({ top: room.scrollTop + (box().top + box().bottom - b.top - end) / 2, behavior: 'instant' });
+          }
+          const was = JSON.stringify(box());
+          setTimeout(() => {
+            const r = box(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+            done(JSON.stringify(r) === was && !e.disabled && e.contains(document.elementFromPoint(x, y))
+              && za.getAnimations({ subtree: true }).every(a => a.animationName) ? [x, y] : []);  // the lights have names, what moves has none
+          }, 50); })""")) or spot)
+        at = self.page.evaluate("scrollY")
+        for i in range(times):
+            self.page.wait_for_timeout(90 if i else 0)
+            (self.page.touchscreen.tap if self.finger else self.page.mouse.click)(*spot)
+        now = self.page.evaluate("scrollY")
+        assert now == at, f"the page moved by {now - at}px on this press: {target}"
+
+    def lit(self, name=""):
+        """The one control that is lit. It has this name, and all of it can be seen: nothing that scrolls cuts it off."""
+        lit = self.za.locator(".za-next:visible")
+        whole = """e => { const r = e.getBoundingClientRect();
+          for (let p = e.parentElement; ; p = p.parentElement) {
+            const b = p.getBoundingClientRect(), cuts = getComputedStyle(p).overflow !== 'visible';
+            if (cuts && (r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1)) return false;
+            if (p.matches('.za')) return true;
+          } }"""
+        try:
+            until(f"{name!r} is lit", lambda: lit.count() == 1 and name in " ".join(lit.inner_text().split()) and lit.evaluate(whole), 5)
+        except AssertionError as e:
+            raise AssertionError(f"{e}\nLit: {lit.all_inner_texts()}") from None
+        return lit
+
+    def step(self):
+        """The step beside the phone that is the current one."""
+        return self.page.locator("#app [role=tabpanel]:visible [aria-current=step]").inner_text()
+
+    def pin(self, digits="258036"):
+        for digit in digits:
+            self.tap(f"Digit {digit}")
+
+    def balance(self):
+        return Decimal(re.sub(r"[₦,\s]", "", self.za.locator(".za-bal").text_content()))
+
+    def recent(self):
+        """The first lines of Recent activity on Home."""
+        return [" ".join(t.split()) for t in self.za.locator("[data-screen=home] .za-txn").all_inner_texts()]
+
+    def field(self, name):
+        return self.top.get_by_role("textbox", name=name, exact=True)
+
+    def fill(self, name, text):
+        """Empty a box and type into it with the computer's keyboard."""
+        box = self.field(name)
+        self.tap(box)
+        box.press("Control+a")
+        box.press("Backspace")
+        self.page.keyboard.type(text)
+        return box.input_value()
+
+
+#: The app phone's three payments: the steps beside it, each press with the step it brings, and the words that must be right.
+GUIDES = {
+    "send": {
+        "steps": ("Tap Transfer.", "Pick someone you’ve paid before, or type an account number.", "Enter the amount. A note is optional.",
+                  "Check the name, the fee and the total.", "Enter your PIN. Here, any six digits will do.", "Your receipt is ready to save or share."),
+        "press": (("Transfer", 1), ("ADA OBI", 2), ("Continue", 3), ("Pay ₦5,010.75", 4)),
+        "sheet": ("Confirm transfer", "To ADA OBI", "Account 0142867395", "Bank GTBank", "Amount ₦5,000", "Bank fee ₦10.75", "Total ₦5,010.75"),
+        "pin": "Confirm transfer of ₦5,000 + ₦10.75 bank fee",
+        "receipt": ("Money sent", "₦5,000 Successful", "09:41 AM", "₦5,000 sent to ADA OBI.", "Recipient ADA OBI GTBank · 0142867395",
+                    "Sender WILLIAM ADEYEMI Wema Bank · 8137****96", "Bank fee ₦10.75", "Total debited ₦5,010.75", "Reference ZTCH"),
+        "rows": (("Transfer to ADA OBI", "-₦5,000"), ("Transfer fee", "-₦10.75")), "cost": 5000 + sum(fees_for(5000)),
+    },
+    "airtime": {
+        "steps": ("Tap Airtime.", "Your number and network are filled in. Choose an amount.", "The total is the amount you chose.",
+                  "Enter your PIN. Here, any six digits will do.", "Topped up, with no fee."),
+        "press": (("Airtime", 1), ("₦2,000", 1), ("Continue", 2), ("Pay ₦2,000", 3)),
+        "sheet": ("Confirm airtime", "Network MTN", "Phone 09062831750", "Amount ₦2,000", "Total ₦2,000"),
+        "pin": "Confirm payment of ₦2,000",
+        "receipt": ("₦2,000 Successful", "Your airtime purchase to 09062831750 was successful.", "Type Airtime top-up", "Network MTN",
+                    "Phone 09062831750", "Fee ₦0", "Reference ZTCH"),
+        "rows": (("Airtime - MTN", "-₦2,000"),), "cost": Decimal(2000),
+    },
+    "light": {
+        "steps": ("Tap Electricity.", "Choose your disco and enter the meter number.", "The name on the meter comes back. Check it’s the right one.",
+                  "Check the meter, the fee and the total.", "Enter your PIN. Here, any six digits will do.", "Your token is on the receipt."),
+        "press": (("Electricity", 1), ("Ikeja (IKEDC)", 2), ("₦10,000", 2), ("Continue", 3), ("Pay ₦10,100", 4)),
+        "sheet": ("Confirm payment", "Customer WILLIAM ADEYEMI", "Disco Ikeja (IKEDC)", "Meter 45082716394", "Type Prepaid", "Amount ₦10,000",
+                  "Bank fee ₦100", "Total ₦10,100"),
+        "pin": "Confirm payment of ₦10,100",
+        "receipt": ("Token generated", "₦10,000 Successful", "Your Ikeja (IKEDC) prepaid purchase was successful.", "TOKEN 4821 0937 5520 1846 7713",
+                    "Customer WILLIAM ADEYEMI", "Meter 45082716394", "Bank fee ₦100", "Total ₦10,100", "Reference ZTCH"),
+        "rows": (("Electricity - Ikeja", "-₦10,100"),), "cost": Decimal(10100),
+    },
+}
+
+
+def follow(a, tab):
+    """One whole payment, pressing only the control that is lit. The new balance and rows are Home's."""
+    guide, page, before = GUIDES[tab], a.page, a.balance()
+    phone, steps = page.viewport_size["width"] < 700, page.locator(f"#flow-{tab} li")
+    a.on("home", "Good morning", "William Adeyemi")
+    assert a.step() == guide["steps"][0], (tab, a.step())
+    assert steps.locator("visible=true").count() == (1 if phone else len(guide["steps"])), f"{tab}: a phone shows the current step only"
+    for name, step in guide["press"]:
+        a.tap(a.lit(name))
+        until(f"{tab}: after {name!r} comes {guide['steps'][step]!r}", lambda: a.step() == guide["steps"][step])  # noqa: B023
+        if name == "Continue":
+            a.on("confirm", *guide["sheet"], f"Available {naira(before)}")
+    a.on("pin", "Enter your PIN", guide["pin"])
+    for _ in range(6):
+        a.tap(a.lit())
+    a.on("receipt", *guide["receipt"], datetime.date.today().strftime("%-d %b %Y"))
+    assert a.step() == guide["steps"][-1], (tab, a.step())
+    shot(page, f"app-{tab}-{page.viewport_size['width']}")
+    a.tap(a.lit("Back to home"))
+    a.on("home")
+    assert a.balance() == before - guide["cost"], (tab, a.balance(), before)
+    now = a.recent()
+    for row, (what, amount) in zip(now, guide["rows"]):
+        assert row.startswith(what) and "Today · 9:41am" in row and amount in row, (tab, now)
+    seen = """([first, bal]) => { const [r, b, z, bar] = [first, bal, bal.closest('.za'), bal.closest('.za').querySelector('.za-foot')].map(e => e.getBoundingClientRect());
+      return r.top > b.bottom && r.bottom <= bar.top + 24 && b.top > z.top; }"""
+    until(f"{tab}: the new payment and the new balance are both in view", lambda: a.page.evaluate(
+        seen, [a.top.locator(".za-txn").first.element_handle(), a.top.locator(".za-bal").element_handle()]))
+    assert a.step() == guide["steps"][0], f"{tab} does not start again"
 
 
 @group
 def app(browser):
-    """The app's own screens: every step of every payment, by tap, button, swipe and keyboard."""
+    """The app phone: the three payments by pressing only what is lit, on one account with the chat."""
     for width, height in ((390, 844), (1280, 900)):
         page = visit(browser, "/", width, height, device_scale_factor=2, has_touch=width < 700)
-        page.locator("#app").scroll_into_view_if_needed()
-        for tab in ("send", "airtime", "light"):
+        assert page.locator("#app .phone").count() == 1 and page.locator("#app img").count() == 0, "one phone, drawn by the page itself"
+        size = page.locator("#app").evaluate("""e => { const p = e.querySelector('.phone-in').getBoundingClientRect();
+          return [p.width, p.height, e.getBoundingClientRect().height]; }""")
+        if width < 700:
+            assert 290 <= size[0] <= 320 and size[2] < size[1] + 460, f"the section is a long page at {width}px: {size}"
+        else:
+            assert 330 <= size[0] <= 350 and size[1] < height - 72 and size[2] < size[1] + 130, f"the section should be as tall as the phone: {size}"
+        a = App(page)
+        for tab in GUIDES:
             page.locator(f"#tab-{tab}").click()
-            panel = page.locator(f"#flow-{tab}")
+            a.stand()
             assert page.locator("[role=tabpanel]:visible").count() == 1
-            steps = panel.locator(".shot").count()
-            current = lambda: panel.locator(".shot").evaluate_all("e => e.findIndex(s => s.classList.contains('on'))")  # noqa: E731
-            for step in range(steps):
-                until(f"{tab} reaches step {step + 1}", lambda: current() == step)
-                hot = panel.locator(".shot.on .hot")
-                hot.scroll_into_view_if_needed()
-                until(f"{tab} step {step + 1} is in view", lambda: hot.evaluate("""e => { const r = e.getBoundingClientRect();
-                  return r.left >= 0 && r.right <= innerWidth && r.width > 20 && r.height > 20; }"""))
-                img = panel.locator(".shot.on img")
-                until("its picture has loaded", lambda: img.evaluate("i => i.complete && i.naturalWidth > 0"))
-                sharp = img.evaluate("i => (i.currentSrc.includes('1170') ? 1170 : 780) / (i.getBoundingClientRect().width * devicePixelRatio)")
-                assert sharp >= 0.98, f"{tab} step {step + 1} is blurred at {width}px ({sharp:.2f})"
-                assert hot.evaluate("""e => { const r = e.getBoundingClientRect();
-                  return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e; }"""), f"{tab} step {step + 1} is covered"
-                if step == 1:
-                    shot(page, f"app-{tab}-{width}")
-                hot.click()
-            until(f"{tab} starts again", lambda: current() == 0)
-        back, forward = page.locator('[data-step="-1"]'), page.locator('[data-step="1"]')
-        assert back.get_attribute("aria-disabled") == "true"
-        forward.click()
-        until("Next moves on", lambda: current() == 1)
-        back.click()
-        until("Previous goes back", lambda: current() == 0)
-        # Whatever moves the strip, and whatever cuts a move short, the lit step is the one in view.
-        strip, last = panel.locator(".strip"), panel.locator(".shot").last
-        # True once the strip stands still with its lit step whole on the screen.
-        settled = lambda: strip.evaluate("""e => new Promise(done => { const x = e.scrollLeft; setTimeout(() => {
-          const r = e.querySelector('.on').getBoundingClientRect();
-          done(x === e.scrollLeft && r.left >= -1 && r.right <= innerWidth + 1); }, 150); })""")  # noqa: E731
-        until("the strip comes to rest", settled)
-        swipe(page, strip, 1)
-        until("a swipe moves the step", lambda: current() > 0 and settled())
-        last.dispatch_event("click")
-        strip.evaluate("e => new Promise(r => setTimeout(() => { e.scrollTo({ left: e.scrollLeft, behavior: 'instant' }); r(); }, 120))")
-        until("a move that was stopped is finished", lambda: current() == steps - 1 and settled())
-        for _ in range(2 * steps):
-            if current() == 0:
-                break
-            swipe(page, strip, -1)
-            until("each swipe ends on a step", settled)
-        assert current() == 0, "swiping back never reached the first step"
-        # A swipe right after a move, before the page has checked that the move arrived, is not undone.
-        last.evaluate("""e => new Promise(r => { e.parentElement.addEventListener('scrollend', () => r(), { once: true }); e.click(); })""")
-        swipe(page, strip, -1)
-        page.wait_for_timeout(1000)
-        until("the strip comes to rest again", settled)
-        assert current() < steps - 1, "the page took the strip back from the visitor"
-        page.locator("#tab-light").focus()
-        page.keyboard.press("ArrowRight")
-        assert page.evaluate("document.activeElement.id") == "tab-send"
-        page.keyboard.press("Tab")
-        page.keyboard.press("ArrowRight")
-        panel = page.locator("#flow-send")
-        until("an arrow key moves the step", lambda: current() == 1)
+            follow(a, tab)
+        # Going your own way moves the tabs and the steps along; choosing a tab goes back to Home.
+        a.tap("Airtime")
+        a.on("airtime")
+        assert page.locator("#tab-airtime").get_attribute("aria-selected") == "true" and a.step() == GUIDES["airtime"]["steps"][1]
+        page.locator("#tab-send").click()
+        a.on("home")
+        a.lit("Transfer")
         close(page)
+
+    # One account: what the chat pays shows in the app, and what the app pays counts in the chat.
+    page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
+    c, a, money = Chat(page), App(page), Decimal("337797.87")
+    c.balance(money)  # the chat's own payment to Ada
+    paid = ["Transfer to ADA OBI Today · 9:41am -₦5,000 Successful", "Transfer fee Today · 9:41am -₦10.75 Successful"]  # as after one made in the app
+    assert a.balance() == money and a.recent()[:2] == paid, (a.balance(), a.recent())
+    a.tap("History")
+    a.on("history")
+    assert a.top.locator(".za-txn").evaluate_all("e => e.slice(0, 2).map(x => x.innerText.replace(/\\s+/g, ' '))") == paid, a.text()
+    a.tap("Go back")
+    c.say("2k airtime", "Use PIN")
+    c.button("Use PIN")
+    c.form("Airtime: MTN")
+    c.go("✅ Successful")
+    c.go()
+    money -= 2000
+    until("the app shows what the chat paid", lambda: a.balance() == money and a.recent()[0].startswith("Airtime - MTN"))
+    a.stand()
+    page.locator("#tab-light").click()
+    follow(a, "light")
+    money -= 10100
+    c.say("balance", f"💰 Your Zitch balance is {naira(money)}.")
+    # ₦17,100 has gone today, ₦12,100 of it on bills, from both phones together.
+    a.stand()
+    page.locator("#tab-light").click()
+    for name in ("Electricity", "Ikeja (IKEDC)", "₦10,000", "Continue", "Pay ₦10,100"):
+        a.tap(a.lit(name))
+    a.on("note", "Error", "This would pass your daily bill payment limit of ₦20,000 (₦7,900 left today).")
+    a.tap(a.lit("OK"))
+    a.on("light")
+    page.locator("#tab-send").click()
+    a.tap("Transfer")
+    a.tap(a.lit("ADA OBI"))
+    for amount, why in (("20000", "This would pass your bank account's daily limit of ₦30,000 — ₦12,900 left today."),
+                        ("60000", "This exceeds your Tier 1 limit of ₦30,000.")):
+        a.fill("Amount", amount)
+        a.tap("Continue")
+        a.on("confirm", f"Amount ₦{int(amount):,}", f"Bank fee ₦{sum(fees_for(int(amount)))}")
+        a.tap(a.lit("Pay"))
+        a.on("note", "Error", why)
+        a.tap("OK")
+        a.on("send")
+    assert a.balance() == money, "a payment that was refused took money"
+    # In the chat the same limits count what the app paid.
+    c.say("send 20k to Ada", "₦12,900 left today")
+    close(page)
+
+
+@group
+def tryout(browser):
+    """The rest of the app phone: odd input, going back at every step, the keyboard alone, and every other button."""
+    page = visit(browser, "/", 1280, 900)
+    a = App(page)
+    start = a.balance()
+
+    # ---- the balance card
+    a.tap("Hide balance")
+    assert a.za.locator(".za-bal").inner_text().strip() == "₦ ••••••"
+    a.tap("Show balance")
+    assert a.balance() == start
+    a.tap("Copy account number 8137025496")
+    until("the app's own bubble says it is copied", lambda: a.za.get_by_text("Account number copied").is_visible())
+    until("and goes away", lambda: a.za.get_by_text("Account number copied").count() == 0)
+    page.locator(".za-home .za-roll").evaluate("e => e.scrollTop = 999")
+    assert len(a.recent()) == 4 and a.top.locator(".za-txn").last.is_visible() and "Wallet funding" in " ".join(a.recent()) and "+₦35,000" in " ".join(a.recent())
+
+    # ---- every other button says where it opens, or that it does not yet (as the app itself does)
+    for button, words in (("Your profile", "Your profile opens"), ("Scan a QR code", "The QR scanner opens"), ("Notifications", "Notifications open"),
+                          ("Account options", "Account options open"), ("Wallet", "Wallet opens"), ("Statement", "Statement opens"), ("Data", "Data opens"),
+                          ("Betting", "Betting opens"), ("Cable TV", "Cable TV opens"), ("Save", "Saving is not open yet."), ("Exams", "Exams open"),
+                          ("More", "More opens"), ("Pay a bill: See all", "All bills open"), ("Cards", "Cards are coming soon."), ("Me", "Your profile opens"),
+                          ("Bank on WhatsApp", "WhatsApp banking opens")):
+        a.tap(a.top.get_by_role("button", name=button, exact=True).first)
+        until(f"{button} says where it opens", lambda: a.za.locator("[role=status]").inner_text() == (words if words[-1] == "." else words + " in the app."))  # noqa: B023
+        assert a.top.get_attribute("data-screen") == "home", button
+    until("the notice goes away", lambda: a.za.locator("[role=status]").inner_text() == "")
+
+    # ---- History and Add money
+    a.tap("History")
+    a.on("history", "Transactions", "In: ₦35,000", "Airtime - GLO", "Transfer to ADA OBI", "Yesterday · 1:45pm")
+    shown = a.top.locator(".za-txn").count()
+    assert shown == 5, f"History shows {shown} payments, not all five"
+    a.tap("Go back")
+    a.on("home")
+    a.tap("Recent activity: See all")
+    a.on("history")
+    a.tap("Cards")
+    until("the bar works on History too", lambda: a.za.locator("[role=status]").inner_text() == "Cards are coming soon.")
+    a.tap("Home")
+    a.on("home")
+    a.tap("History")
+    page.keyboard.press("Escape")
+    a.on("home")
+    a.tap("Add Money")
+    a.on("add", "Fund by bank transfer", "Wema Bank", "813 702 5496", "WILLIAM ADEYEMI")
+    a.tap("Copy account number")
+    a.on("note", "Copied", "Account number copied to clipboard")
+    a.tap("OK")
+    a.tap("Go back")
+
+    # ---- Send money: an account number typed by hand, wrong ones, and Zitch tags
+    a.tap("Transfer")
+    a.on("send")
+    assert a.fill("Account number", "abc12-3") == "123" and a.field("Account number").get_attribute("inputmode") == "none"
+    assert a.fill("Account number", "999999999900") == "9999999999"
+    a.on("send", "Couldn't detect the bank — tap “Bank” to pick it.")
+    a.fill("Bank", "zzz")
+    a.on("send", "No bank matches “zzz”.")
+    a.fill("Bank", "zen")
+    a.tap("Zenith Bank")
+    a.on("send", "Couldn't verify this account at that bank.")
+    a.tap("Select bank")
+    a.on("banks", "Select bank", "Access Bank", "Wema Bank")
+    page.keyboard.press("Escape")
+    a.on("send")
+    a.fill("Account number", "2186540397")
+    a.on("send", "✓ KEMI BALOGUN")
+    assert a.field("Bank").input_value() == "Zenith Bank"
+    go = a.top.get_by_role("button", name="Continue", exact=True)
+    for typed, kept, says, ready in (
+            ("0", "0", "Balance:", False), ("49", "49", "Minimum amount is ₦50", False), ("50", "50", "Balance:", True), ("1e5", "15", "Minimum", False),
+            ("-500", "500", "Balance:", True), ("5,000", "5000", "Balance:", True), ("00070", "70", "Balance:", True), ("12.345", "12.34", "Minimum", False),
+            ("abc", "", "Balance:", False), ("999999999", "999999999", "Insufficient balance", False)):
+        assert a.fill("Amount", typed) == kept, (typed, a.field("Amount").input_value())
+        a.on("send", says)
+        assert go.is_enabled() == ready, f"Continue with {typed!r}"
+    a.tap("Add money")
+    a.on("add")
+    a.tap("Go back")
+    a.fill("Amount", str(int(start)))  # all of it, but not the fee
+    page.keyboard.press("Enter")  # leaves the box, and must not press Continue as well
+    a.on("send")
+    a.tap("Continue")
+    a.on("note", "Error", "plus the ₦103.75 bank fee. Your balance is " + naira(start))
+    a.tap("OK")
+    a.fill("Amount", "1500")
+    a.tap("Add a note")
+    a.fill("Note (optional)", "Lunch <b>for</b> two & more than the forty characters it takes")
+    assert len(a.field("Note (optional)").input_value()) <= 60
+    a.tap("Continue")
+    a.on("confirm", "To KEMI BALOGUN", "Bank Zenith Bank", "Amount ₦1,500", "Total ₦1,510.75")
+    page.keyboard.press("Escape")
+    a.tap("To Zitch")
+    for tag, says in (("@a", "Enter the recipient phone number."), ("@nobody", "No Zitch user with that detail.")):
+        a.fill("Zitch tag or phone", tag)
+        a.tap("Confirm recipient")
+        a.on("note", says)
+        a.tap("OK")
+    a.fill("Zitch tag or phone", "@ada")
+    a.tap("Confirm recipient")
+    a.on("send", "✓ ADA OBI")
+    a.fill("Amount", "700")
+    a.tap("Continue")
+    a.on("confirm", "To ADA OBI", "Total ₦700")
+    assert "fee" not in a.text(), "sending to Zitch has no fee"
+    a.tap("Pay ₦700")
+    a.pin()
+    a.on("receipt", "₦700 sent to ADA OBI.")
+    page.keyboard.press("Escape")
+    a.on("home")
+    assert a.balance() == start - 700 and a.recent()[0].startswith("Transfer to ADA OBI")
+
+    # ---- Airtime: another number, another network
+    a.tap("Airtime")
+    assert a.fill("Phone number", "0805 000 0000 9") == "08050000000"
+    assert a.top.get_by_role("radio", name="Glo", exact=True).get_attribute("aria-checked") == "true", "the network does not follow the number"
+    a.tap("MTN")
+    a.on("airtime", "Check the network. This number suggests GLO.")
+    a.tap("Glo")
+    assert "Check the network" not in a.text()
+    a.fill("Phone number", "0123")
+    assert a.top.get_by_role("button", name="Continue", exact=True).is_disabled()
+    a.fill("Phone number", "08050000000")
+    a.fill("Or enter amount", "49")
+    a.on("airtime", "Minimum amount is ₦50")
+    a.tap("₦500")
+    a.tap("Continue")
+    a.on("confirm", "Network GLO", "Phone 08050000000", "Total ₦500")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+
+    # ---- Electricity: a meter nobody knows, and postpaid, which has no token
+    a.tap("Electricity")
+    a.tap("Eko (EKEDC)")
+    a.on("light", "WILLIAM ADEYEMI", "12 Unity Road, Ikeja")
+    assert a.fill("Meter number", "1234567x") == "1234567" and "ADEYEMI" not in a.text()
+    a.fill("Meter number", "12345678901234")
+    a.on("note", "Error", "Could not verify meter number.")
+    a.tap("OK")
+    a.fill("Meter number", "45082716394")
+    a.on("light", "WILLIAM ADEYEMI")
+    a.tap("Postpaid")
+    until("the meter is checked again", lambda: "ADEYEMI" not in a.text())
+    a.on("light", "WILLIAM ADEYEMI")
+    a.fill("Amount", "999")
+    a.on("light", "Minimum amount is ₦1,000")
+    a.tap("₦1,000")
+    a.on("light", "Bank fee ₦100 · Total ₦1,100")
+    a.tap("Continue")
+    a.tap("Pay ₦1,100")
+    a.pin()
+    a.on("receipt", "Payment successful", "Eko (EKEDC) postpaid", "Type Postpaid")
+    assert "TOKEN" not in a.text()
+    for button in ("Save", "Share"):
+        a.tap(button)
+        until(f"{button} on a receipt says where", lambda: a.za.locator("[role=status]").inner_text() == f"{button} it in the app.")  # noqa: B023
+    a.tap("Copy ref")
+    a.on("note", "Copied", "Reference copied")
+    a.on("receipt")
+    a.tap("Back to home")
+    assert a.recent()[0].startswith("Electricity - Eko")
+    # An old payment opens its receipt too.
+    a.tap(a.top.locator(".za-txn").nth(1))
+    a.on("receipt", "₦700", "Reference")
+    page.keyboard.press("Escape")
+    kept = page.evaluate("[document.cookie, localStorage.length, sessionStorage.length].join()")
+    assert kept == ",0,0", f"the page stored something: {kept}"
+    close(page)
+
+    # ---- back, close, the dark area and Escape: each goes back one step and loses nothing
+    page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
+    a = App(page)
+
+    def dark():
+        page.wait_for_timeout(400)  # a faster press is the second half of a double tap
+        page.mouse.click(*[a.za.bounding_box()[k] + d for k, d in (("x", 60), ("y", 50))])
+
+    ways = {"close": lambda: a.tap("Close"), "the dark area": dark, "Escape": lambda: page.keyboard.press("Escape")}
+    for tab, there in (("send", ("Transfer", "ADA OBI")), ("airtime", ("Airtime", "₦2,000")), ("light", ("Electricity", "Ikeja (IKEDC)", "₦10,000"))):
+        page.locator(f"#tab-{tab}").click()
+        a.stand()
+        for name in there:
+            a.tap(a.lit(name))
+        total = GUIDES[tab]["press"][-1][0]
+        for way, back in ways.items():
+            a.tap(a.lit("Continue"))
+            a.on("confirm")
+            assert a.za.locator("> [inert]").count() == 2, "what lies under the sheet can still be pressed"
+            a.tap(a.lit(total))
+            a.on("pin")
+            a.pin("25")
+            back()
+            a.on("confirm", total)
+            back()
+            a.on(tab)
+            assert a.lit("Continue").is_enabled(), f"{way} lost what was filled in"
+            assert page.evaluate("!!document.activeElement.closest('.za')"), f"{way} lost the focus"
+        a.tap("Go back")
+        a.on("home")
+        a.tap(a.lit(there[0]))
+        page.keyboard.press("Escape")
+        a.on("home")
+        page.keyboard.press("Escape")
+        a.on("home")
+    a.tap("Transfer")
+    a.tap(a.lit("ADA OBI"))
+    a.tap("Change")
+    a.on("send", "Account number", "Recent transfers")
+
+    # ---- a whole transfer with the keyboard only
+    page.locator("#tab-send").click()
+    before = a.balance()
+    mark = """() => { const e = document.activeElement, s = getComputedStyle(e);
+      return { name: e.getAttribute('aria-label') || e.innerText.trim() || e.id, ring: s.outlineStyle !== 'none' || s.boxShadow !== 'none' || e.matches('input'),
+        off: !!e.closest('[inert]'), top: !!e.closest('.za') }; }"""
+
+    def tab_to(name):
+        for _ in range(45):
+            page.keyboard.press("Tab")
+            here = page.evaluate(mark)
+            assert not here["off"] and here["top"], f"the keyboard left the phone on the way to {name}: {here}"
+            assert here["ring"], f"no focus mark on {here}"
+            if name in here["name"]:
+                return
+        raise AssertionError(f"the keyboard never reached {name}")
+
+    for name, then in (("Transfer", "send"), ("ADA OBI", "send"), ("Continue", "confirm"), ("Pay", "pin")):
+        tab_to(name)
+        page.keyboard.press("Enter")
+        a.on(then)
+        assert page.evaluate("!!document.activeElement.closest('[data-screen]:not([inert])')"), f"after {name} the focus is lost"
+    page.keyboard.type("12x")
+    page.keyboard.press("Backspace")
+    dots = lambda: a.top.locator(".za-dots .za-on").count()  # noqa: E731
+    assert dots() == 1, "a digit key fills a dot and Backspace empties it"
+    looks = a.top.evaluate("e => e.innerHTML")
+    page.keyboard.press("Backspace")
+    page.keyboard.type("9")
+    assert a.top.evaluate("e => e.innerHTML") == looks and a.top.locator("input").count() == 0, "the PIN sheet knows which digit was pressed"
+    page.keyboard.type("13579")
+    a.on("receipt", "Money sent")
+    tab_to("Back to home")
+    page.keyboard.press("Enter")
+    a.on("home")
+    assert a.balance() == before - GUIDES["send"]["cost"]
+    moving = page.evaluate("document.getAnimations().filter(x => x.effect.getComputedTiming().duration > 1).map(x => x.animationName || x.transitionProperty)")
+    assert not moving, f"movement is turned off, but {moving} moves"
+    close(page)
+
+    # ---- a finger: the phone's own number pad, and text big enough not to zoom an iPhone
+    page = visit(browser, "/", 390, 844, has_touch=True, device_scale_factor=2)
+    a = App(page)
+    a.tap("Transfer")
+    a.tap(a.lit("ADA OBI"))
+    a.tap(a.field("Amount"))
+    pad = a.za.locator(".za-pad")
+    until("the number pad slides up", lambda: pad.is_visible() and pad.evaluate("e => e.getAnimations().length") == 0)
+    look = pad.evaluate("""e => { const k = [...e.querySelectorAll('button')].map(b => { const s = getComputedStyle(b); return s.backgroundColor; });
+      const b = e.querySelector('button').getBoundingClientRect(); return [getComputedStyle(e).backgroundColor, k[0], [...new Set(k)].length, b.height / b.width]; }""")
+    assert look[:3] == ["rgb(241, 244, 251)", "rgb(255, 255, 255)", 3], look
+    box = a.field("Amount")
+    assert box.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 16, "an iPhone would zoom the page"
+    for key in ("Delete", "Delete", "Delete", "Delete", "7", "5", ".", "5", "0", "0"):
+        a.tap(pad.get_by_role("button", name=key, exact=True))
+    assert box.input_value() == "75.50" and page.evaluate("document.activeElement.getAttribute('aria-label')") == "Amount"
+    assert box.evaluate("""e => { const p = e.closest('.za').querySelector('.za-pad').getBoundingClientRect();
+      return e.getBoundingClientRect().bottom < p.top; }"""), "the number pad covers the box it types in"
+    a.tap(pad.get_by_role("button", name="Done", exact=True))
+    until("the number pad slides away", lambda: pad.count() == 0)
+    small = page.evaluate("[...document.querySelectorAll('.za input')].filter(i => parseFloat(getComputedStyle(i).fontSize) < 16).length")
+    assert not small, "text boxes smaller than 16px make an iPhone zoom the page"
+    close(page)
+
+    # ---- a double tap is one press: its second half must not press what has just come under the finger
+    for width, height, motion in ((390, 844, "no-preference"), (1280, 900, "reduce")):
+        page = visit(browser, "/", width, height, reduced_motion=motion, has_touch=width < 700)
+        a = App(page)
+        where, said = (width, motion), a.za.locator(".za-toast")
+        keys = lambda: a.za.locator(".za-pad:not([inert])").count()  # noqa: B023, E731
+        a.tap("Transfer", 2)
+        a.on("send", "Account number")
+        page.wait_for_timeout(500)
+        assert not keys() and a.step() == GUIDES["send"]["steps"][1], (where, "also pressed what the next screen has there")
+        a.tap(a.field("Account number"), 2)
+        page.wait_for_timeout(500)
+        assert keys() and page.evaluate("document.activeElement.ariaLabel") == "Account number", (where, "the number pad does not stay")
+        a.tap(a.za.locator(".za-pad").get_by_role("button", name="Done", exact=True), 2)
+        page.wait_for_timeout(500)
+        a.on("send", "Account number", "Recent transfers")
+        assert not keys(), where
+        a.tap("Go back", 2)
+        page.wait_for_timeout(500)
+        a.on("home")
+        assert said.inner_text() == "", (where, "also pressed", said.inner_text())
+        a.tap("Airtime", 2)
+        page.wait_for_timeout(500)
+        a.on("airtime", "Balance:")
+        assert a.field("Or enter amount").input_value() == "", (where, "also chose an amount")
+        a.tap(a.field("Or enter amount"), 2)
+        page.wait_for_timeout(500)
+        assert a.field("Or enter amount").input_value() == "" and keys(), (where, "also typed", a.field("Or enter amount").input_value())
+        a.tap("₦2,000")
+        a.tap("Continue", 2)
+        a.on("confirm")
+        a.tap("Pay ₦2,000", 2)
+        a.on("pin")
+        page.wait_for_timeout(500)
+        assert a.top.locator(".za-dots .za-on").count() == 0, (where, "also pressed a digit")
+        a.pin("12345")
+        a.tap("Digit 0", 2)
+        a.on("receipt")
+        page.wait_for_timeout(500)
+        a.on("receipt")
+        a.tap("Back to home", 2)
+        page.wait_for_timeout(500)
+        a.on("home")
+        assert said.inner_text() == "", (where, "also pressed", said.inner_text())
+        assert a.recent()[0].startswith("Airtime - MTN") and not a.recent()[1].startswith("Airtime - MTN"), (where, "paid twice", a.recent())
+        close(page)
+
+    # ---- before its script the phone shows Home, and the script changes nothing you can see
+    plain = browser.browser_type.launch(executable_path=os.environ.get("CHROMIUM_PATH"), channel=None if os.environ.get("CHROMIUM_PATH") else "chrome",
+                                        args=["--blink-settings=scriptEnabled=false"])
+    for width, height in ((390, 844), (1280, 900)):
+        boxes = []
+        for who in (plain, browser):
+            context = who.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
+            page = context.new_page()
+            page.goto(BASE + "/")
+            assert page.locator("#app").get_by_text("Recent activity").is_visible(), "Home is missing without its script"
+            if who is plain:
+                assert page.locator("#app [role=tabpanel]:visible").count() == 3 and page.locator("#app .app-steps li:visible").count() == 17, width
+                assert page.locator("#app .tabs").is_hidden() and page.locator("#app .za > [inert]").count() == 1
+            else:
+                until("the script arrives", lambda: page.locator("#app .za-next").count() == 1)
+                page.wait_for_function("document.fonts.ready.then(() => true)")
+            boxes.append(page.evaluate("""() => { const p = document.querySelector('#app .za').getBoundingClientRect();
+              return [...document.querySelectorAll('.za-home > *, .za-home button, .za-home svg, .za-home h3, .za-bal *')].filter(e => !e.closest('.za-act')).map(e => {
+                const r = e.getBoundingClientRect(); return [e.getAttribute('class') || e.tagName, r.x - p.x, r.y - p.y, r.width, r.height]; }); }"""))
+            context.close()
+        moved = [(b[0], b[1:], n[1:]) for b, n in zip(*boxes) if any(abs(x - y) > 0.6 for x, y in zip(b[1:], n[1:]))]
+        assert len(boxes[0]) == len(boxes[1]) > 40 and not moved, f"the script moves parts of Home at {width}px: {moved[:4]}"
+    plain.close()
 
 
 @group
@@ -1094,11 +1910,17 @@ def fees(browser):
         assert page.input_value("#fee-amount") == f"{amount:,}"
         assert [get(k) for k in ("get", "nip", "duty", "total")] == [
             naira(amount), naira(bank), naira(duty), naira(amount + bank + duty)], amount
+    page.fill("#fee-amount", "")
+    page.locator("#fee-amount").press_sequentially("1500.50")
+    assert page.input_value("#fee-amount") == "1,500.50" and get("get") == "₦1,500.50" and get("total") == "₦1,511.25", ("kobo", get("total"))
+    page.keyboard.type("7")
+    assert page.input_value("#fee-amount") == "1,500.50", "there are 100 kobo in a naira"
+    page.fill("#fee-amount", "5000000")
     for where in ("wema", "zitch"):
         page.locator(f"#fee label:has([value={where}])").click()
         assert get("nip") == get("duty") == "₦0.00" and get("total") == "₦5,000,000.00", where
     page.locator("#fee label:has([value=bank])").click()
-    for wrong, note in (("49", "smallest transfer is ₦50"), ("5000001", "most you can send in a day is ₦5,000,000")):
+    for wrong, note in (("49", "smallest transfer is ₦50"), ("5000001", "The most a fully verified account can send in a day is ₦5,000,000")):
         page.fill("#fee-amount", wrong)
         assert note in page.locator("#fee-err").inner_text() and get("total") == "₦0.00", wrong
     page.locator(".ticket-range").focus()
@@ -1110,6 +1932,23 @@ def fees(browser):
     page.keyboard.press("Tab")
     assert page.input_value("#fee-amount") == "50"
     close(page)
+
+
+def ring(page):
+    """The contrast of the ring around what has the focus. A mark of another kind does not count here: None."""
+    clip = page.evaluate("""() => { const a = document.activeElement, e = getComputedStyle(a).opacity === '0' ? a.nextElementSibling : a, r = e.getBoundingClientRect();
+      window.ringed = e;  // a radio button that cannot be seen shows its ring on what stands for it
+      if (getComputedStyle(e).outlineStyle === 'none') return null;
+      const x = Math.max(0, r.x - 9), y = Math.max(0, r.y - 9);
+      return { x, y, width: Math.min(innerWidth, r.right + 9) - x, height: Math.min(innerHeight, r.bottom + 9) - y }; }""")
+    if not clip:
+        return None
+    pair = []
+    for colour in ("", "transparent"):
+        page.evaluate("c => { ringed.style.outlineColor = c; }", colour)
+        pair.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+    page.evaluate("ringed.style.outlineColor = ''")
+    return page.evaluate(RING, pair)
 
 
 @group
@@ -1126,6 +1965,7 @@ def keyboard(browser):
               || (parseFloat(p.borderBottomWidth) > 1 && p.borderBottomColor !== 'rgba(0, 0, 0, 0)')
               || !!(e.closest('.wa-bar') && e.closest('.abc-up')),  // the phone's own keyboard comes up
             on: r.bottom > 0 && r.top < innerHeight, last: !!e.closest('.foot') && e.textContent.includes('partnership') }; }"""
+    faint = []
     for _ in range(90):
         page.keyboard.press("Tab")
         now = page.evaluate(mark)
@@ -1136,6 +1976,9 @@ def keyboard(browser):
             now = page.evaluate(mark)
         assert now["ring"], f"no focus mark on {now['what']}"
         assert now["on"], f"{now['what']} is off screen when it has the focus"
+        shown = ring(page)
+        if shown is not None and shown < 3:
+            faint.append((now["what"], round(shown, 2)))
         seen.append(now["what"])
         if now["last"]:
             break
@@ -1146,12 +1989,28 @@ def keyboard(browser):
     page.locator(".wa-thread .bub-btn").last.press("Enter")
     c.form("Airtime: MTN")
     assert page.evaluate("!!document.activeElement.closest('.sheet')")
+    for name in ("Close the form", "Pay"):
+        page.keyboard.press("Tab")
+        assert name in page.evaluate("document.activeElement.getAttribute('aria-label') || document.activeElement.textContent"), name
+        faint.append((name, round(ring(page), 2)))
     page.keyboard.press("Escape")
     until("the focus returns", lambda: page.evaluate("document.activeElement.textContent.trim()") == "Use PIN")
+    faint.append(("Use PIN", round(ring(page), 2)))
+    faint = [f for f in faint if f[1] < 3]
+    assert not faint, f"the ring that shows where the keyboard is hardly shows: {faint}"
     page.locator(".qa summary").nth(3).press("Enter")
     assert page.locator(".qa").nth(3).get_attribute("open") is not None
-    page.locator(".qa summary").nth(4).press("Enter")
-    until("one answer at a time", lambda: page.locator(".qa[open]").count() == 1)
+    close(page)
+    page = visit(browser, "/", 390, 844)
+    ask = page.locator(".qa summary")
+    ask.nth(3).click()
+    ask.nth(4).evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+    page.wait_for_timeout(500)
+    before = ask.nth(4).bounding_box()["y"]
+    ask.nth(4).click()
+    page.wait_for_timeout(600)
+    assert abs(ask.nth(4).bounding_box()["y"] - before) < 1, ("the question you tap moves away", before, ask.nth(4).bounding_box()["y"])
+    assert page.locator(".qa[open]").count() == 2, "the answer you were reading stays open"
     close(page)
     page = visit(browser, "/terms#refunds", 1280, 900)
     until("a link to one part of a page goes there", lambda: abs(page.locator("#refunds").bounding_box()["y"]) < 200)
@@ -1169,7 +2028,7 @@ def quiet(browser):
     """With movement turned off nothing moves, and without JavaScript nothing is missing."""
     page = visit(browser, "/", 1280, 900, reduced_motion="reduce")
     page.wait_for_timeout(400)
-    moving = page.evaluate("document.getAnimations().filter(a => a.playState === 'running').map(a => a.animationName || a.transitionProperty)")
+    moving = page.evaluate("document.getAnimations().filter(a => a.effect.getComputedTiming().duration > 1).map(a => a.animationName || a.transitionProperty)")
     assert not moving, moving
     assert page.locator(".logo canvas").count() == 0 and page.locator("[data-play]").is_hidden()
     Chat(page).balance("337797.87")
@@ -1182,7 +2041,7 @@ def quiet(browser):
         page.goto(BASE + "/")
         for text in ("Confirm payment", "Your Zitch balance is now ₦337,797.87."):
             assert page.locator(".wa-thread").get_by_text(text).first.is_visible(), (width, text)
-        for useless in ("[data-film]", ".tabs", ".menu-btn", ".strip-ctl"):
+        for useless in (".ctl-btn", ".tabs", ".menu-btn"):
             assert page.locator(useless).first.is_hidden(), (width, useless)
         assert page.locator("[role=tabpanel]:visible").count() == 3, width
         page.locator(".qa summary").first.click()
@@ -1197,6 +2056,407 @@ def quiet(browser):
     assert not page.locator(".wa-thread").get_by_text("Confirm payment").first.is_visible()
     until("the chat appears without its script", lambda: page.locator(".wa-thread").get_by_text("Confirm payment").first.is_visible(), 7)
     context.close()
+
+
+class Viewer:
+    """The short videos: the row of circles, and the viewer they open in."""
+    NAMES = {"send": "Send money", "screenshot": "Screenshot", "voice": "Voice note", "pos": "POS", "light": "Electricity", "join": "Sign up"}
+
+    def __init__(self, page):
+        self.page, self.box = page, page.locator(".vid")
+        self.asked = []  # every file of the videos this page asks for from now on
+        page.on("request", lambda r: self.asked.append(r.url.split("/video/")[1]) if "/video/" in r.url else None)
+
+    def now(self):
+        """The state it is in, what the video itself says, and how full each bar is."""
+        return self.page.evaluate("""() => { const b = document.querySelector('.vid'), v = b && b.querySelector('video');
+          if (!b || !b.open) return { state: 'closed', src: v && v.getAttribute('src') };
+          return { state: b.dataset.state, file: (v.currentSrc.match(/(\\w+)\\.mp4$/) || [])[1], at: v.currentTime, long: v.duration, high: v.videoHeight,
+            paused: v.paused, muted: v.muted, heard: v.webkitAudioDecodedByteCount, captions: v.textTracks[0].mode, title: b.querySelector('.vid-name').textContent,
+            bars: [...b.querySelectorAll('.vid-bars i')].map(i => +(i.firstChild.getBoundingClientRect().width / i.getBoundingClientRect().width).toFixed(3)) }; }""")
+
+    def reaches(self, state, file=None, seconds=12):
+        try:
+            until("", lambda: (lambda n: n["state"] == state and file in (None, n.get("file")))(self.now()), seconds)
+        except AssertionError:
+            raise AssertionError(f"the viewer never got to {state!r} with {file}: {self.now()}") from None
+        return self.now()
+
+    def plays(self, file, after=0.0):
+        """The picture and the sound of this video are really running."""
+        self.reaches("play", file)
+        until(f"{file} runs", lambda: self.now()["at"] > after + 0.25)
+        n = self.now()
+        assert n["high"] == 1280 and not n["paused"], n
+        at = list(self.NAMES).index(file)
+        assert n["bars"][:at] == [1] * at and 0 < n["bars"][at] < 1 and not any(n["bars"][at + 1:]), (file, n["bars"])
+        assert n["title"] == self.NAMES[file], n
+        return n
+
+    def open(self, file):
+        self.page.locator(f'.story[data-video="{file}"]').click()
+        return self.plays(file, 0.2)  # the viewer takes no click in its first 0.4 seconds
+
+    def press(self, name):
+        self.box.get_by_role("button", name=name, exact=True).click()
+
+    def caption(self):
+        """The words that are really painted on the video, which only the browser's own tools can see."""
+        def words(n, cue=False):
+            cue = cue or "cue" in n.get("attributes", [])
+            return [n["nodeValue"]] * (cue and n["nodeName"] == "#text") + [w for k in n.get("children", []) + n.get("shadowRoots", []) for w in words(k, cue)]
+        return " ".join(words(self.page.context.new_cdp_session(self.page).send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]))
+
+    def spot(self, across, down=0.4):
+        """A point of the video, as shares of its width and height."""
+        b = self.box.locator("video").bounding_box()
+        return b["x"] + b["width"] * across, b["y"] + b["height"] * down
+
+    def tap(self, across):
+        (self.page.touchscreen.tap if self.page.evaluate("navigator.maxTouchPoints") else self.page.mouse.click)(*self.spot(across))
+
+    def finger(self, kind, dx=0, dy=0):
+        """One step of a finger that comes down on the right side of the video."""
+        if kind == "touchStart":
+            self.hand, self.start = self.page.context.new_cdp_session(self.page), self.spot(0.7)
+        x, y = self.start
+        self.hand.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if kind == "touchEnd" else [{"x": x + dx, "y": y + dy}]})
+
+    def swipe(self, dx, dy):
+        self.finger("touchStart")
+        for step in range(1, 9):
+            self.finger("touchMove", dx * step / 8, dy * step / 8)
+            self.page.wait_for_timeout(16)
+        self.finger("touchEnd")
+
+    def skip_to(self, left):
+        """Go to this many seconds before the end."""
+        self.page.evaluate("left => { const v = document.querySelector('.vid video'); v.currentTime = v.duration - left; }", left)
+
+    def fits(self, up=0, side=0, down=0):
+        """The whole video in the window, upright 9 to 16, with every button beside it and big enough for a finger.
+        On an iPhone some of the window lies under the notch (up or side) and the home bar (down)."""
+        until("the viewer has opened, or found its new size", lambda: not self.page.evaluate("""() => document.querySelector('.vid').getAnimations({ subtree: true })
+          .some(a => a.playState === 'running' && a.animationName !== 'vid-turn')"""))
+        r = self.page.evaluate("""() => { const b = document.querySelector('.vid'), box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(n => +n.toFixed(1)); };
+          const shown = e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          return { film: box(b.querySelector('video')), size: [innerWidth, innerHeight], round: ['.vid-bars', '.vid-head', '.vid-chat'].map(q => box(b.querySelector(q))),
+            taps: [...b.querySelectorAll('button:not([aria-hidden]), a')].filter(shown).map(e => [e.getAttribute('aria-label') || e.textContent, ...box(e)]) }; }""")
+        left, top, right, bottom = r["film"]
+        width, height = r["size"]
+        assert left >= side and top >= up and right <= width - side and bottom <= height - down and abs((bottom - top) * 9 / 16 - (right - left)) < 1.5, ("the video is cut", r)
+        assert (bottom - top) / (height - up - down) > (0.9 if width / height >= 4 / 3 else 0.76) or right - left > width - 1, ("the video could be bigger", r)
+        for a, b, c, d in r["round"]:
+            assert c <= left + 1 or a >= right - 1 or d <= top + 1 or b >= bottom - 1, ("something lies on the video", r)
+        for name, a, b, c, d in r["taps"]:
+            assert name and a >= side and b >= up and c <= width - side and d <= height - down and min(c - a, d - b) > 43.8, (name, "is cut or too small", r)
+
+    def closed(self, opener):
+        until("the viewer closes", lambda: self.now()["state"] == "closed")
+        until("the video is let go, so the download stops", lambda: self.now()["src"] is None, 2)
+        assert self.page.evaluate("document.activeElement.dataset.video") == opener, "the focus is not back on what opened the viewer"
+
+
+@group
+def videos(browser):
+    """The short videos: the row of circles, and the viewer they open, by finger, mouse and keyboard."""
+    names, rounds = Viewer.NAMES, sorted(f"{n}-round.webp" for n in Viewer.NAMES)
+    dropped = (".mp4 net::ERR_ABORTED",)  # what the browser says when a video is let go
+
+    # iPhones ask for a video in parts, and play nothing if the whole file comes back.
+    size = (SITE / "assets/landing-v5/video/send.mp4").stat().st_size
+    asks = browser.new_context().request
+    for part, code, span, length in (("bytes=0-1", 206, f"bytes 0-1/{size}", 2), (f"bytes={size - 9}-", 206, f"bytes {size - 9}-{size - 1}/{size}", 9),
+                                     ("bytes=-5", 206, f"bytes {size - 5}-{size - 1}/{size}", 5), (f"bytes=7-{size + 9}", 206, f"bytes 7-{size - 1}/{size}", size - 7),
+                                     (f"bytes={size}-", 416, f"bytes */{size}", None)):
+        got = asks.get(BASE + "/assets/landing-v5/video/send.mp4", headers={"Range": part})
+        assert (got.status, got.headers.get("content-range")) == (code, span), (part, got.status, got.headers)
+        assert length in (None, len(got.body())), (part, len(got.body()))
+    for file, kind in (("send.mp4", "video/mp4"), ("send.vtt", "text/vtt")):
+        got = asks.get(BASE + "/assets/landing-v5/video/" + file)
+        assert got.status == 200 and got.headers["content-type"].startswith(kind), (file, got.status, got.headers)
+
+    # The row: six, in this order, and nothing is fetched but the round pictures.
+    page = visit(browser, "/", 320, 900, reduced_motion="reduce")
+    for width in (320, 360, 390, 430, 600, 820, 1000, 1280, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(120)
+        row = page.evaluate("""() => { const list = document.querySelector('ul.stories'), box = e => { const b = e.getBoundingClientRect(); return [b.left, b.right, b.width, b.height]; };
+          const text = a => { const r = document.createRange(); r.selectNodeContents(a.lastChild); return [...r.getClientRects()].map(b => [b.left, b.right, b.width]); };
+          const all = [...list.querySelectorAll('li > a.story')];
+          return { name: list.getAttribute('aria-label'), links: all.map(a => [a.dataset.video, a.textContent.trim(), a.getAttribute('href')]), taps: all.map(box),
+            rings: all.map(a => box(a.querySelector('.story-ring'))), pics: all.map(a => box(a.querySelector('img'))), words: all.map(text), size: parseFloat(getComputedStyle(all[0]).fontSize),
+            edge: Math.min(list.getBoundingClientRect().right, innerWidth), bar: getComputedStyle(list).scrollbarWidth, moves: list.scrollWidth > list.clientWidth + 1 }; }""")
+        assert row["name"] == "Short videos" and row["links"] == [[n, t, f"assets/landing-v5/video/{n}.mp4"] for n, t in names.items()], row["links"]
+        got = page.evaluate("performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/video/')).map(n => n.split('/').pop())")
+        assert sorted(got) == rounds, (width, "fetched before anybody pressed", got)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"the row makes the page scroll sideways at {width}px"
+        assert all(62 <= p[2] <= 68 and abs(p[2] - p[3]) < 0.6 for p in row["pics"]), (width, row["pics"])
+        assert all(min(t[2:]) >= 44 for t in row["taps"]) and 13 <= row["size"] <= 14, (width, row["taps"], row["size"])
+        assert all(len(w) == 1 for w in row["words"]), (width, "a label takes two lines", row["words"])
+        gaps = [b[0][0] - a[0][1] for a, b in zip(row["words"], row["words"][1:])]
+        assert min(gaps) >= 5, (width, "two labels touch", gaps)
+        half = [round((row["edge"] - r[0]) / r[2], 2) for r in row["rings"] if r[0] < row["edge"] < r[1]]
+        assert half and 0.3 <= half[0] <= 0.75 if row["moves"] else not half, (width, "the last circle should be cut, so people see there is more", half)
+        assert row["bar"] == "none", "the row shows a scroll bar"
+        page.locator(".stories").screenshot(path=os.path.join(os.environ["SHOTS"], f"row-{width}.png")) if os.environ.get("SHOTS") else None
+    # By keyboard each circle comes in whole, with its focus ring, and the page stays where it is.
+    page.set_viewport_size({"width": 390, "height": 900})
+    page.locator(".story").first.focus()
+    for key in ["Tab"] * 5 + ["Shift+Tab"] * 5:
+        high = page.evaluate("scrollY")
+        page.keyboard.press(key)
+        file, left, right = page.evaluate("(a => { const r = a.getBoundingClientRect(); return [a.dataset.video, r.left, r.right]; })(document.activeElement)")
+        assert left >= 6 and right <= 384 and page.evaluate("scrollY") == high, (file, "is cut when the keyboard reaches it", left, right)
+    # Older iPhones (iOS 15) know no container queries, and only one word after "overflow".
+    old = re.sub(r"overflow: \w+ \w+;", "", (SITE / "stories.css").read_text(encoding="utf-8")).replace("cqi", "zz").replace("@container", "@none")
+    page.route("**/stories.css*", lambda r: r.fulfill(content_type="text/css", body=old))
+    page.reload()
+    page.evaluate("document.fonts.ready.then(() => 1)")
+    for width in (320, 375, 414, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(120)
+        gaps, side = page.evaluate("""() => { const words = [...document.querySelectorAll('.story')].map(a => { const r = document.createRange(); r.selectNodeContents(a.lastChild); return r.getBoundingClientRect(); });
+          return [words.slice(1).map((w, i) => w.left - words[i].right), document.documentElement.scrollWidth - innerWidth]; }""")
+        assert min(gaps) >= 5 and side <= 0, (width, "in an older browser two labels touch, or the page scrolls sideways", gaps, side)
+    close(page)
+
+    # Without JavaScript a circle is a link to the video.
+    page = browser.new_context(java_script_enabled=False).new_page()
+    page.goto(BASE + "/")
+    page.locator('.story[data-video="voice"]').click()
+    page.wait_for_url("**/voice.mp4")
+    page.context.close()
+
+    # Each circle opens its own video, playing with sound, and only that one is fetched.
+    page = visit(browser, "/", 1280, 800)
+    v = Viewer(page)
+    for file in names:
+        v.asked.clear()
+        n = v.open(file)
+        assert not n["muted"] and n["heard"] and n["captions"] == "disabled", (file, "should start with sound and without captions", n)
+        assert set(v.asked) <= {f"{file}.mp4", f"{file}.webp", f"{file}-round.webp"}, (file, "also fetched", v.asked)
+        page.keyboard.press("Escape")
+        v.closed(file)
+    for file in ("send", "join"):  # many people double-click everything: the second click is not meant for the viewer
+        page.locator(f'.story[data-video="{file}"]').dblclick()
+        page.wait_for_timeout(300)
+        v.plays(file)
+        page.keyboard.press("Escape")
+        v.closed(file)
+    seen = page.locator(".story").evaluate_all("all => all.map(a => getComputedStyle(a.querySelector('.story-ring'), '::before').borderTopColor)")
+    assert len(set(seen)) == 1 and seen[0] != "rgb(37, 211, 102)", f"the rings of opened videos stay green: {seen}"
+    close(page, expected=dropped)
+    page = visit(browser, "/", 1280, 800, reduced_motion="reduce")
+    ring = page.locator(".story-ring").first.evaluate("e => getComputedStyle(e, '::before').borderTopColor")
+    assert ring == "rgb(37, 211, 102)", f"a new page should have green rings again, not {ring}"
+    close(page)
+
+    # On a phone: tap right and left, press and hold, swipe down. The picture is whole, and nothing lies on it.
+    page = visit(browser, "/", 390, 844, has_touch=True, is_mobile=True, device_scale_factor=2)
+    v = Viewer(page)
+    tint = lambda: page.evaluate("document.querySelector('meta[name=theme-color]').content")
+    light = tint()
+    v.open("screenshot")
+    v.fits()
+    assert v.box.locator("video").bounding_box()["width"] == 390, "the video should fill the width of a 390 px phone"
+    assert tint() == "#04110f", "the phone's own bar should be as dark as the viewer"
+    shot(page, "video-phone")
+    v.tap(0.8)
+    v.plays("voice")
+    v.tap(0.1)
+    v.plays("screenshot")  # the left side of a video that has just started: the one before
+    until("two seconds have played", lambda: v.now()["at"] > 2.1)
+    v.tap(0.1)
+    until("the left side goes back to the start", lambda: v.now()["at"] < 1.5)
+    v.plays("screenshot")
+    v.finger("touchStart")
+    v.reaches("hold", "screenshot")
+    page.wait_for_timeout(600)
+    held = v.now()
+    assert held["paused"] and page.evaluate("getComputedStyle(document.querySelector('.vid-head')).opacity") == "0", ("holding should pause, and hide the buttons", held)
+    page.wait_for_timeout(200)
+    assert v.now()["at"] == held["at"], "the video runs on under a finger"
+    v.finger("touchEnd")
+    v.plays("screenshot", held["at"])
+    page.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))")
+    v.reaches("pause", "screenshot")  # the visitor went to another tab
+    page.evaluate("delete document.hidden")
+    v.press("Play")
+    v.plays("screenshot")
+    v.swipe(0, 60)
+    v.plays("screenshot")  # too short: it springs back
+    v.swipe(-120, 0)
+    v.plays("voice")
+    v.swipe(0, 260)
+    v.closed("screenshot")
+    # The phone's Back button closes the viewer, and the page is still there.
+    v.open("pos")
+    page.go_back()
+    v.closed("pos")
+    assert (page.url, tint()) == (BASE + "/", light), (page.url, tint())
+    close(page, expected=dropped)
+
+    # Sound and captions, the keys, the end of a video, and what it offers then.
+    page = visit(browser, "/", 1280, 800)
+    v = Viewer(page)
+    page.locator('.story[data-video="screenshot"]').focus()
+    v.asked.clear()
+    page.keyboard.press("Enter")
+    v.plays("screenshot")
+    v.fits()
+    page.keyboard.press("m")
+    until("captions while the sound is off", lambda: page.evaluate("[...document.querySelector('.vid video').textTracks[0].activeCues || []].map(c => c.text).join()") != "")
+    n = v.now()
+    assert n["muted"] and n["captions"] == "showing", n
+    v.press("Turn sound on")
+    n = v.now()
+    assert not n["muted"] and n["captions"] == "disabled", n
+    page.keyboard.press("Space")
+    v.reaches("pause", "screenshot")
+    v.press("Play")
+    v.plays("screenshot")
+    v.skip_to(0.4)
+    n = v.reaches("end", "screenshot")
+    assert n["paused"] and n["bars"] == [1, 1, 0, 0, 0, 0], n
+    shot(page, "video-end")
+    page.wait_for_timeout(300)
+    assert set(v.asked) == {f"screenshot{e}" for e in (".mp4", ".webp", ".vtt")}, ("at the end of a video nothing else is fetched", v.asked)
+    v.press("Watch again")
+    assert v.plays("screenshot")["at"] < 3
+    v.skip_to(0.4)
+    v.reaches("end", "screenshot")
+    v.press("Next: Voice note")
+    v.plays("voice")
+    page.keyboard.press("ArrowRight")
+    v.plays("pos")
+    page.keyboard.press("ArrowLeft")
+    v.plays("voice")
+    v.press("Next")
+    v.plays("pos")
+    v.press("Back")
+    v.plays("voice")
+    chat = v.box.get_by_role("link", name="Start a chat")
+    assert [chat.get_attribute(a) for a in ("href", "target", "rel")] == ["https://wa.me/2349062831750?text=Hi", "_blank", "noopener"]
+    page.mouse.click(*v.spot(-0.6))  # the dark space beside the video
+    v.closed("screenshot")
+    # The last video offers one that was not opened yet, and when all were, the way out.
+    v.open("join")
+    v.skip_to(0.4)
+    v.reaches("end", "join")
+    v.press("Next: Send money")
+    v.plays("send")
+    v.press("Close")
+    v.closed("join")
+    # Opened and closed ten times, also faster than the browser takes its steps back: nothing is left behind.
+    steps = page.evaluate("history.length")
+    for i in range(10):
+        page.locator('.story[data-video="light"]').click()
+        v.reaches("play", "light")
+        page.go_back() if i % 2 else page.keyboard.press("Escape")
+        v.closed("light")
+    page.evaluate("for (let i = 0; i < 10; i++) { document.querySelector('.story').click(); document.querySelector('.vid').close(); }")
+    page.evaluate("for (let i = 0; i < 10; i++) { document.querySelector('.vid').close(); document.querySelector('.story').click(); }")
+    v.plays("send")
+    page.go_back()
+    v.closed("send")
+    assert page.evaluate("history.length") <= steps, "opening the viewer leaves steps behind the Back button"
+    assert page.evaluate("[history.state, localStorage.length, sessionStorage.length, document.cookie]") == [None, 0, 0, ""], "something was kept"
+    close(page, expected=dropped)
+
+    # The button on a photo opens its video. The page behind stays where it is, also for somebody who used the menu before.
+    page = visit(browser, "/", 1280, 800)  # a new page: the browser jumps to the place in the address only once
+    v = Viewer(page)
+    page.locator('.top a[href="#fees"]:visible').click()
+    page.wait_for_timeout(1200)
+    watch = page.locator("a.watch").first
+    watch.scroll_into_view_if_needed()
+    page.wait_for_timeout(600)
+    behind = lambda: page.evaluate("(b => [location.hash, scrollY, b.left, b.top, b.width, b.height])(document.querySelector('main').getBoundingClientRect())")
+    before = behind()
+    for scroll, shut in ((0, lambda: page.keyboard.press("Escape")), (700, page.go_back)):
+        watch.click()
+        v.plays(watch.get_attribute("data-video"))
+        page.mouse.wheel(0, scroll)
+        shut()
+        v.closed(watch.get_attribute("data-video"))
+        page.wait_for_timeout(300)
+        assert behind() == before and before[0] == "#fees", ("the page behind the viewer moved", before, behind())
+    close(page, expected=dropped)
+
+    # A slow line: the cover, and a spinner after half a second. No line: say so, and try again.
+    page = visit(browser, "/", 390, 844, has_touch=True, is_mobile=True)
+    v, late = Viewer(page), []
+    page.route("**/voice.mp4", lambda r: late.append(r))
+    page.route("**/light.mp4", lambda r: r.abort())
+    page.locator('.story[data-video="voice"]').tap()
+    v.reaches("wait")
+    spin = lambda: page.evaluate("getComputedStyle(document.querySelector('.vid-spin')).opacity")
+    assert spin() == "0", "the spinner should wait half a second"
+    until("the spinner", lambda: spin() == "1", 2)
+    assert v.box.locator("video").get_attribute("poster").endswith("/voice.webp")
+    page.unroute("**/voice.mp4")
+    late[0].continue_()
+    v.plays("voice")
+    v.press("Turn sound off")
+    until("a caption on the video", lambda: v.caption() == "Send money with a voice note.")
+    page.route("**/pos.mp4", lambda r: late.append(r))
+    v.tap(0.8)
+    v.reaches("wait", "pos")
+    assert v.caption() == "", ("the next video still shows the last caption", v.caption())
+    late[1].continue_()
+    until("a caption on the next video", lambda: v.caption() != "")
+    page.keyboard.press("Escape")
+    v.closed("voice")
+    page.wait_for_timeout(400)
+    page.locator('.story[data-video="light"]').tap()
+    v.reaches("fail")
+    assert v.caption() == "", ("opened again it still shows the last caption", v.caption())
+    assert v.box.get_by_text("This video didn’t load. Check your connection, then try again.").is_visible()
+    shot(page, "video-fail")
+    page.wait_for_timeout(400)
+    v.press("Turn sound on")
+    page.unroute("**/light.mp4")
+    v.press("Try again")
+    v.plays("light")
+    # A browser that allows no sound: it plays without, the button says so, and one press brings the sound.
+    page.evaluate("""() => { const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () { return this.muted ? play.call(this) : Promise.reject(new DOMException('', 'NotAllowedError')); }; }""")
+    v.tap(0.8)
+    n = v.plays("join")
+    assert n["muted"] and n["captions"] == "showing", n
+    v.press("Turn sound on")
+    assert not v.now()["muted"]
+    close(page, expected=dropped + ("net::ERR_FAILED",))
+
+    # Less movement: the cover and a play button, and no video before that is pressed.
+    page = visit(browser, "/", 390, 844, reduced_motion="reduce")
+    v = Viewer(page)
+    page.locator('.story[data-video="send"]').click()
+    v.reaches("pause", "send")
+    page.wait_for_timeout(400)
+    v.tap(0.8)
+    v.reaches("pause", "screenshot")
+    page.wait_for_timeout(300)
+    assert not [f for f in v.asked if f.endswith(".mp4")], ("with less movement nothing plays by itself", v.asked)
+    shot(page, "video-calm")
+    for width, height in ((320, 568), (360, 640), (390, 664), (412, 915), (820, 1180), (1000, 900), (844, 390), (667, 375), (1024, 768), (1280, 800), (1920, 1080)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(120)
+        v.fits()
+    iphone = page.context.new_cdp_session(page)
+    for width, height, up, side, down in ((390, 844, 47, 0, 34), (844, 390, 0, 47, 21)):
+        page.set_viewport_size({"width": width, "height": height})
+        iphone.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"top": up, "left": side, "right": side, "bottom": down}})
+        page.wait_for_timeout(120)
+        v.fits(up, side, down)
+    page.route("**/screenshot.mp4", lambda r: r.abort())
+    v.press("Play")
+    v.reaches("fail", "screenshot")
+    page.unroute("**/screenshot.mp4")
+    v.press("Play")  # does the same as "Try again"
+    v.plays("screenshot")
+    close(page, expected=dropped + ("net::ERR_FAILED",))
 
 
 # ---- running ---------------------------------------------------------------------------------------

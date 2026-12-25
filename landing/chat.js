@@ -115,15 +115,15 @@
     out.append(text.slice(at));
     return out;
   }
-  // WhatsApp's own formatting: *bold*, _italic_, links.
-  function rich(text) {
+  // WhatsApp's own formatting: *bold*, _italic_, links. In a quote, numbers are left as they are.
+  function rich(text, quoted) {
     const out = document.createDocumentFragment();
     text.split(/(\*[^*\n]+\*|_[^_\n]+_|https:\/\/[^\s]+|\n)/).forEach(p => {
       if (!p) return;
       if (p === '\n') out.append(el('br'));
-      else if (/^\*.+\*$/.test(p)) out.append(el('b', '', words(p.slice(1, -1), true)));
-      else if (/^_.+_$/.test(p)) out.append(el('i', '', rich(p.slice(1, -1))));
-      else if (!p.startsWith('https://')) out.append(words(p, true));
+      else if (/^\*.+\*$/.test(p)) out.append(el('b', '', words(p.slice(1, -1), !quoted)));
+      else if (/^_.+_$/.test(p)) out.append(el('i', '', rich(p.slice(1, -1), quoted)));
+      else if (!p.startsWith('https://')) out.append(words(p, !quoted));
       else {
         const a = el('a', 'lnk', p);
         a.href = p === 'https://zitch.ng' ? '#top' : p === 'https://zitch.ng/app' ? '#app' : p;
@@ -137,7 +137,8 @@
   const STOP = {};
   let now = { done: Promise.resolve() }, paused = false, seen = 0;
   const nap = ms => new Promise(r => setTimeout(r, ms));
-  const held = () => paused || document.hidden || seen < (now.need || 0.2);
+  // The film stands still while nobody can see it: paused, scrolled away, or behind one of the videos.
+  const held = () => paused || document.hidden || seen < (now.need || 0.2) || !!document.querySelector('.vid[open]');
 
   async function wait(f, ms) {
     if (calm.matches) ms = Math.min(ms, 30);
@@ -170,6 +171,17 @@
     going = performance.now() + 450;
     thread.scrollTo({ top: thread.scrollHeight, behavior: calm.matches ? 'auto' : 'smooth' });
   }
+  // The way back down, once a visitor has scrolled the chat up.
+  const below = button('wa-down', 'Go to the last message', shape('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
+    shape('path', { d: 'M7.700 7.200 12 11.500 16.300 7.200M7.700 13 12 17.300 16.300 13', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.65, 'stroke-linecap': 'round' })));
+  let was = 0;
+  thread.addEventListener('scroll', () => {
+    const at = thread.scrollTop, left = thread.scrollHeight - thread.clientHeight - at;
+    if (left < 60 * screen.clientWidth / 360) below.classList.remove('on'); else if (at < was - 1) below.classList.add('on');
+    was = at;
+  }, { passive: true });
+  below.addEventListener('click', () => { thread.focus({ preventScroll: true }); toEnd(); });
+  bar.append(below);
   // The keyboard pushes the message bar and the messages up. They slide as layers, and are only laid out anew at rest,
   // so nothing counts as jumping and a slow phone keeps up.
   let rest = null;
@@ -226,7 +238,7 @@
   }
   function outgoing(text, answers) {
     const tick = icon('i-tick', 'tk');
-    const quote = answers ? el('span', 'q', el('em', '', 'Zitch Banking'), el('span', '', words(answers))) : null;
+    const quote = answers ? el('span', 'q', el('em', '', 'Zitch Banking'), el('span', '', rich(answers, true))) : null;
     return mark(el('div', 'bub', el('div', 'body', quote, el('span', 'tx', typeof text === 'string' ? words(text, true) : text), clock(tick))), tick);
   }
   // What WhatsApp leaves in the chat when a form has been sent. It opens the last page of the form again.
@@ -246,11 +258,15 @@
     const b = el('div', 'bub' + (m.pic ? ' bub-pic' : m.doc ? ' bub-doc' : m.buttons ? ' bub-card' : ''), m.pic);
     b.append(el('div', 'body',
       m.doc ? el('div', 'doc', el('span', 'doc-ic', 'PDF'), el('span', 'doc-n', el('span', '', m.doc), el('small', '', '1 page · PDF'))) : null,
-      m.head ? el('b', 'bub-h', m.head) : null, el('span', m.doc ? 'tx rows' : 'tx', rich(m.text)), m.foot ? el('span', 'bub-f', m.foot) : null, clock()));
+      m.head ? el('b', 'bub-h', m.head) : null, el('span', 'tx', rich(m.text)), m.foot ? el('span', 'bub-f', m.foot) : null, clock()));
     const node = el('div', 'msg in', b, m.pic ? el('span', 'fwd', icon('i-fwd')) : null);
     node.buttons = (m.buttons || []).map(o => {
       const k = button('bub-btn', '', o.icon ? icon(o.icon) : null, o.label);
-      k.addEventListener('click', () => { if (!used(k)) o.tap(k); });
+      k.addEventListener('click', () => {
+        if (used(k)) return;
+        if (o.icon === 'i-reply') k.setAttribute('aria-disabled', 'true');
+        o.tap(k);
+      });
       b.append(k);
       return k;
     });
@@ -456,7 +472,7 @@
     h: t => el('h3', '', words(t)),
     cap: t => el('p', 'cap', t),
     txt: t => el('p', 'txt', words(t)),
-    learn: () => { const a = el('a', 'learn', 'Learn more'); a.href = 'partnership.html'; return a; },
+    learn: () => { const a = el('a', 'learn', icon('i-open'), 'Learn more'); a.href = 'partnership.html'; return a; },
     text: o => {
       const i = el('input');
       i.type = 'text'; i.value = o.value || ''; i.maxLength = o.max || 40; i.autocomplete = 'off'; i.placeholder = ' ';
@@ -549,6 +565,7 @@
           if (!here()) break;
           press('num', '482915'[i]);
           dot.classList.add('on');
+          dot.parentNode.style.setProperty('--n', i + 1);
           await wait(g, 130);
         }
         await wait(g, 160);
@@ -597,13 +614,25 @@
         if (typeof next === 'function') await next(g);
       }
     };
-    form.addEventListener('submit', e => { e.preventDefault(); visitor(g => s.submit(g)); });
+    // A press is meant for the page it is made on. The second press of a double tap lands on the page after it, so it does not count.
+    let pressed = performance.now();
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const t = performance.now(), idle = t - pressed < 400 || s.busy || used(cta);
+      pressed = t;
+      yieldToVisitor();
+      if (!idle) visitor(g => s.submit(g));
+    });
     x.addEventListener('click', () => s.back());
     form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); yieldToVisitor(); s.byVisitor = true; s.leave(); } });
     // Picking a quick amount fills the box above it.
     form.addEventListener('change', e => { if (e.target.name === 'quick') { form.elements.amount.value = e.target.value; } });
-    // The number pad covers the bottom of the form, so the page moves up to keep the PIN in sight.
-    s.reveal = () => top().body.scrollTo({ top: 1e4, behavior: calm.matches ? 'auto' : 'smooth' });
+    // The number pad covers the bottom of the form, so the page moves up: just enough to show the PIN, and to a whole line.
+    s.reveal = () => {
+      const b = top().body, dp = b.clientWidth / 360, pin = $('.pin', b).parentNode, least = pin.offsetTop + pin.offsetHeight + 2 * dp - (b.clientHeight - 248 * dp);
+      const first = [...b.children].find(n => n.offsetTop - 10 * dp >= least);
+      b.scrollTo({ top: first ? first.offsetTop - 10 * dp : 1e4, behavior: calm.matches ? 'auto' : 'smooth' });
+    };
     shut(true);
     screen.classList.add('form-up');
     screen.append(veil, form);
@@ -676,7 +705,7 @@
     const text = `${NETS[net].name} · ${to}\n${ask}`;
     // What was tapped comes back as a message of your own, quoting the question.
     const tapped = (p, said) => async g => {
-      await send(g, outgoing(rich(said), text.replace(/\*/g, '')));
+      await send(g, outgoing(rich(said), text));
       return takePlan(g, p, to, net);
     };
     picking = { to, net, plans };
@@ -757,10 +786,13 @@
     return round2(Number(m[1].replace(/,/g, '')) * ({ k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 }[(m[2] || '').toLowerCase()] || 1));
   }
   const formCard = (text, label, form) => ({ text, buttons: [{ label, tap: from => visitor(g => openSheet(g, form(), from)) }] });
-  const SUPPORT = '💬 *Zitch help & information*\n\n🌐 More information: https://zitch.ng\n📲 Get the Zitch app: https://zitch.ng/app\n💬 Chat with our customer support 24/7: https://wa.me/2348166938327\n\nOr just type your question here - reply "menu" for options.';
+  const SUPPORT = `💬 *Zitch help & information*\n\n${HELP}\n\nOr just type your question here - reply "menu" for options.`;
   const menuCard = () => formCard(MENU_TEXT, 'Menu', menuForm);
   const lost = f => reply(f, `Sorry, I didn't get that.\n\n${MENU_TEXT}`);
   const only = text => () => visitor(async () => { tip(text); });
+  // A button that answers for the visitor: its words are sent as a message that quotes the one it stands under.
+  const says = (label, card, then) => ({ label, icon: 'i-reply', tap: () => visitor(async g => { await send(g, outgoing(label, card)); return then(g); }) });
+  const TIERS = '🪪 *Your verification*\n\n✅ Tier 1 · Phone number and BVN or NIN\n      _Verified · up to ₦30,000.00 a day_\n⬜ Tier 2 · BVN, NIN and face check\n      _Not started · up to ₦100,000.00 a day_\n⬜ Tier 3 · Address\n      _Not started · up to ₦5,000,000.00 a day_\n\n*Upgrade to Tier 2*\nEnter your BVN and NIN and take a quick selfie. Your bank checks them together.';
 
   function choose(f, item, kind) {
     switch (String(item)) {
@@ -772,8 +804,7 @@
       case '6': return reply(f, `🏦 *Add money to your wallet*\n\nTransfer to your dedicated Zitch account from any bank. Your wallet is credited automatically once the transfer arrives.\n\n🔢 *${account.number}*\n🏛️ ${account.bank}\n👤 ${ME}\n\nSend money to it whenever you're ready, then reply *1* to see your balance.`);
       case '7': return reply(f, `🧾 *My account details*\n\n${DETAILS}`);
       case '8': return reply(f, {
-        text: '🪪 *Your verification*\n\n✅ Tier 1 · Phone number and BVN or NIN\n      _Verified · up to ₦30,000.00 a day_\n⬜ Tier 2 · BVN, NIN and face check\n      _Not started · up to ₦100,000.00 a day_\n⬜ Tier 3 · Address\n      _Not started · up to ₦5,000,000.00 a day_\n\n*Upgrade to Tier 2*\nEnter your BVN and NIN and take a quick selfie. Your bank checks them together.',
-        buttons: [{ label: 'Upgrade to Tier 2', icon: 'i-reply', tap: only('Verification isn’t on this page. Start a real chat to verify your account.') }, { label: 'Later', icon: 'i-reply', tap: only('You can come back to this at any time by replying 8.') }]
+        text: TIERS, buttons: [says('Upgrade to Tier 2', TIERS, () => tip('Verification isn’t on this page. Start a real chat to verify your account.')), says('Later', TIERS, g => reply(g, 'No problem. Reply "menu" whenever you\'re ready.', 600))]
       });
       case '9': return reply(f, {
         doc: `Zitch-Statement-${iso(day(30))}_${iso(day(0))}.pdf`,
@@ -819,6 +850,7 @@
     if (/history|transactions?|statement/.test(low)) return show(9);
     if (/^(add money|add cash|fund|top ?up|deposit)\b/.test(low) && !isAir) return show(6);
     if (/saved people|beneficiar|my people/.test(low)) return show(11);
+    if (/^account( number)?$/.test(low)) return show(6);
     if (/account (details|number)|my account/.test(low)) return show(7);
     if (/verif|\btier\b|\bkyc\b|\blimits?\b/.test(low)) return show(8);
     if (/\bscan\b|qr/.test(low)) return show(10);
@@ -921,13 +953,14 @@
     lit = null;
   }
   // The strip above the keys: words while the chat types by itself, messages it understands for a visitor.
-  const FILM = 'send 5k to Ada', GUESS = '|so she see|see send set|sent send senior|sends send sending|me the it|||to for and|the to this|too to today|the my you|And Ada Are|Ada Add Ad|Ada Adam Adaeze'.split('|');
+  const FILM = 'Send 5k to Ada', GUESS = '|So She See|See Send Set|Sent Send Senior|Sends Send Sending|me the it|||to for and|the to this|too to today|the my you|And Ada Are|Ada Add Ad|Ada Adam Adaeze'.split('|');
   const TRY = ['2k airtime', 'bill', 'balance', 'send 5k to Ada', '3k to Chinedu', 'data', 'history', 'menu', 'help', 'add money', 'account details', 'cancel'];
   function suggest() {
     const typed = box.value.toLowerCase().trimStart(), own = now.film && !now.over && !now.hurry;
     const list = own ? (GUESS[box.value.length] || '').split(' ').filter(Boolean) : TRY.filter(t => t.toLowerCase().startsWith(typed) && t.toLowerCase() !== typed).slice(0, 3);
     strip.replaceChildren(...list.map(t => el('i', '', t)));
     boards.abc.classList.toggle('say', !!list.length);
+    boards.abc.classList.toggle('caps', !box.value); // a message starts with a capital letter
   }
   function hit(c) {
     if (c === 'ok') { bar.requestSubmit(); return; }
@@ -936,14 +969,13 @@
     const caps = boards.abc.classList.contains('caps'), from = box.selectionStart, to = box.selectionEnd;
     if (c === 'del') box.setRangeText('', from === to ? Math.max(0, from - 1) : from, to, 'end');
     else if (box.value.length < box.maxLength) box.setRangeText(caps ? c.toUpperCase() : c, from, to, 'end');
-    boards.abc.classList.remove('caps');
     box.dispatchEvent(new Event('input'));
   }
   boards.abc.addEventListener('mousedown', e => {
     e.preventDefault(); // the message box keeps the cursor
     const word = e.target.closest('.words i'), key = e.target.closest('.k');
     if (document.activeElement !== box) box.focus({ preventScroll: true });
-    if (word) { box.value = word.textContent; box.dispatchEvent(new Event('input')); } else if (key) { if (mouse.matches) press('abc', key.dataset.k); hit(key.dataset.k); }
+    if (word) { box.value = word.textContent; box.dispatchEvent(new Event('input')); } else if (key) { if (mouse.matches) press('abc', boards.abc.classList.contains('caps') ? key.dataset.k.toUpperCase() : key.dataset.k); hit(key.dataset.k); }
   });
 
   /* ---- playing by itself ---- */
@@ -973,26 +1005,24 @@
     const p = transfer(PEOPLE.ada, 5000);
     clear();
     if (f.again || account.stop(p)) account.reset();
+    // Until its message is sent, it stops where it is when a visitor touches the phone.
+    const beat = async ms => { await wait(f, ms); if (f.hurry) throw STOP; };
     try {
-      await wait(f, 700);
+      await beat(700);
       cursor();
       bar.classList.add('playing');
       lift('abc');
       suggest();
-      await wait(f, 520);
+      await beat(520);
       for (const c of FILM) {
         press('abc', c);
         box.value += c;
         cursor(); typing();
-        await wait(f, c === ' ' ? 120 : 78);
+        await beat(c === ' ' ? 120 : 78);
       }
-      await wait(f, 380);
+      await beat(380);
       await tapAt(f, sendBtn);
-    } finally {
-      box.value = '';
-      bar.classList.remove('playing');
-      typing();
-    }
+    } finally { letGo(); }
     await send(f, outgoing(FILM));
     lift('');
     const asked = await offer(f, p);
@@ -1008,11 +1038,19 @@
     await tapAt(f, s.cta);
     await s.submit(f);
   }
+  // The film's own words leave the message box, at once when a visitor wants it.
+  function letGo() {
+    if (!bar.classList.contains('playing')) return;
+    bar.classList.remove('playing');
+    box.value = '';
+    typing();
+  }
   // Someone touched the phone while it was playing: finish what is on screen and hand it over.
   function yieldToVisitor() {
     if (!now.film || now.over) return;
     paused = false;
     now.hurry = true;
+    letGo();
     if (sheet && sheet.fill) sheet.fill();
     controls();
   }
@@ -1111,7 +1149,7 @@
     const asked = put(incoming(card(p))).buttons[0];
     settle(p);
     asked.setAttribute('aria-disabled', 'true');
-    put(response('Use PIN', { ...pinForm(p), seen: true })).ticks(3);
+    put(response('Use PIN', { ...pinForm(p), seen: true })).ticks(2);
     deliver({ hurry: true }, p);
   } else {
     if (control) control.hidden = false;
