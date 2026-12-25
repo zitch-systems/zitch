@@ -258,10 +258,9 @@ class FlowFileContractTests(SimpleTestCase):
         found = [s for screen in FLOW["screens"] for s in srcs(screen["layout"], "Zitch")]
         self.assertEqual(len(found), len(FLOW["screens"]))
         self.assertEqual(len(set(found)), 1)
-        strip = {screen["id"]: list(srcs(screen["layout"], "CBN and NDIC"))
-                 for screen in FLOW["screens"]}
-        self.assertEqual([sid for sid, s in strip.items() if s], ["PRIVACY_NOTICE"])
-        self.assertEqual(len(strip["PRIVACY_NOTICE"]), 1)
+        self.assertEqual([list(srcs(screen["layout"], alt)) for screen in FLOW["screens"]
+                          for alt in ("CBN and NDIC", "Wema Bank, CBN and NDIC")
+                          if list(srcs(screen["layout"], alt))], [])
 
     #: Where the bank / CBN / NDIC notice and its "Learn more" link are shown.
     #:
@@ -269,7 +268,7 @@ class FlowFileContractTests(SimpleTestCase):
     #: phone it pushed the fields - and on the PIN pages the amount and the
     #: recipient - below the fold, on every page of every journey. It stays where
     #: it is read rather than scrolled past: PRIVACY_NOTICE, where an account is
-    #: opened and the partnership is explained (with the logo strip), and the two
+    #: opened and the partnership is explained, and the two
     #: outcome screens every journey ends on (RESULT, and SUCCESS on a Flow
     #: published before RESULT). The chat also carries it (router.PARTNER_NOTICE).
     NOTICE_SCREENS = {"PRIVACY_NOTICE", "RESULT", "SUCCESS"}
@@ -289,11 +288,19 @@ class FlowFileContractTests(SimpleTestCase):
                 screen = BY_ID[sid]
                 captions, links = self._notice(screen)
                 self.assertEqual(len(captions), 1)
-                self.assertEqual([link["on-click-action"] for link in links],
-                                 [{"name": "open_url", "url": "https://zitch.ng/partnership"}])
+                # The privacy notice links to the Terms and the Privacy Policy instead.
+                self.assertEqual(len(links), 0 if sid == "PRIVACY_NOTICE" else 1)
                 kinds = [c.get("type") for c in screen["layout"]["children"]]
                 # The footer button stays last: the notice sits above it.
                 self.assertIn(kinds[-1], ("Form", "Footer"))
+
+    def test_the_privacy_notice_links_to_the_terms_and_the_privacy_policy(self):
+        """WhatsApp allows two links on a screen."""
+        links = [(c["text"], c["on-click-action"]) for c in BY_ID["PRIVACY_NOTICE"]["layout"]["children"]
+                 if c["type"] == "EmbeddedLink"]
+        self.assertEqual(links, [
+            ("Terms of Service", {"name": "open_url", "url": "https://zitch.ng/terms"}),
+            ("Privacy Policy", {"name": "open_url", "url": "https://zitch.ng/privacy"})])
 
     def test_no_form_screen_carries_the_partnership_notice(self):
         """Every other screen is a form, and the design removed it from forms."""

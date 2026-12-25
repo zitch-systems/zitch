@@ -313,25 +313,22 @@
           },
           {
             "type": "TextCaption",
-            "text": "Privacy Policy: zitch.ng/privacy.html \u00b7 Terms: zitch.ng/terms.html"
-          },
-          {
-            "type": "Image",
-            "src": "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",
-            "height": 14,
-            "scale-type": "contain",
-            "alt-text": "CBN and NDIC"
-          },
-          {
-            "type": "TextCaption",
             "text": "Zitch is in partnership with a CBN-licensed bank to provide secure banking services, with deposits insured by the NDIC. All data is collected in line with NDPC guidelines."
           },
           {
             "type": "EmbeddedLink",
-            "text": "Learn more",
+            "text": "Terms of Service",
             "on-click-action": {
               "name": "open_url",
-              "url": "https://zitch.ng/partnership"
+              "url": "https://zitch.ng/terms"
+            }
+          },
+          {
+            "type": "EmbeddedLink",
+            "text": "Privacy Policy",
+            "on-click-action": {
+              "name": "open_url",
+              "url": "https://zitch.ng/privacy"
             }
           },
           {
