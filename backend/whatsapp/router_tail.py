@@ -3095,7 +3095,39 @@ _GATED_INTENTS = {
     "report_problem": "report a problem",
     # Reads the accounts this customer has paid and their payments with them.
     "find_person": "history",
+    # What they spent and received, and how much of today's limit is used.
+    "money_summary": "history",
+    "account_limits": "limits",
 }
+
+
+#: How long "and last month?" still means the money question before it.
+_MONEY_QUESTION_TTL = 15 * 60
+
+
+def _money_question_key(user, msisdn: str) -> str:
+    return f"wa:money-question:{user.pk}:" + opaque_cache_identifier("wa-money", msisdn)
+
+
+def money_question_intent(user, msisdn: str, text: str) -> dict | None:
+    """A question about the customer's spending, receipts or limits, or a follow-up
+    ("and last month?") to the one just answered."""
+    from .money_questions import read_follow_up, read_question
+
+    return read_question(text) or read_follow_up(
+        text, cache.get(_money_question_key(user, msisdn)))
+
+
+def _do_money_summary(user, msisdn: str, params: dict) -> None:
+    """What they spent, received, or their highest payment, added up from the ledger."""
+    from .money_questions import summary_text
+
+    text, reference = summary_text(user, params)
+    cache.set(_money_question_key(user, msisdn), params, _MONEY_QUESTION_TTL)
+    if reference:
+        # The answer is about one payment, so "report it" means that one.
+        ConversationState.for_msisdn(msisdn).remember_txn(reference)
+    return reply(msisdn, text)
 
 
 def dispatch_intent(user, msisdn: str, intent: dict, text: str = "") -> bool:
@@ -3114,6 +3146,10 @@ def dispatch_intent(user, msisdn: str, intent: dict, text: str = "") -> bool:
         for key, value in lookup_hints(text).items():
             if p.get(key) in (None, ""):
                 p = {**p, key: value}
+    if text and name == "money_summary":
+        from .money_questions import with_period_from
+
+        p = with_period_from(text, p)
     # The same idle gate the keywords pass through. "What's my balance?" reaches
     # the balance as surely as "balance" does, so it cannot skip the challenge
     # merely because the model, not the keyword table, recognised it. Savings
@@ -3211,6 +3247,14 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
                     amount=p.get("amount"), days_ago=p.get("days_ago"),
                     kind=p.get("kind"), recipient=p.get("recipient"),
                     status=p.get("status"), as_document=p.get("as_document"))
+        return True
+    if name == "money_summary":
+        _do_money_summary(user, msisdn, p)
+        return True
+    if name == "account_limits":
+        from .money_questions import limits_text
+
+        reply(msisdn, limits_text(user, p.get("topic")))
         return True
     if name == "account_details":
         _do_account_details(user, msisdn)

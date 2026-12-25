@@ -132,8 +132,11 @@ SYSTEM_PROMPT = (
     "7. Never put a URL, link, phone number or email address in your text. The "
     "channel appends the real support contacts itself.\n"
     "8. When the customer is asking ABOUT past activity — did it arrive, was it "
-    "successful, what did I spend, send me a statement — call transaction_history "
-    "with the details they gave. When something went wrong and they want it "
+    "successful, send me a statement — call transaction_history "
+    "with the details they gave. For a figure over a period — how much they spent or "
+    "received, their total, their highest or lowest transaction, how many they made — "
+    "call money_summary; the backend adds it up. For their limits, what an upgrade "
+    "needs or how long a check takes, call account_limits. When something went wrong and they want it "
     "escalated, chased, disputed or refunded, call report_problem. Do not answer "
     "either from your own words.\n"
     "9. A complaint that names no transaction is still a complaint. \"It didn't "
@@ -384,7 +387,8 @@ TOOLS = [
                       "required": ["from_currency", "to_currency", "amount"]}},
     {"name": "transaction_history",
      "description": ("Answer anything about the customer's PAST activity: whether a payment "
-                     "went through, whether money arrived, what they spent, or a statement. "
+                     "went through, whether money arrived, or a statement. Not for totals or the "
+                     "highest payment (money_summary). "
                      "Set whichever details the message gives — the backend finds the "
                      "matching transactions and reports their real status. "
                      "\"I sent 5k to someone 2 days ago, help me check\" -> amount 5000, "
@@ -414,6 +418,62 @@ TOOLS = [
                           "as_document": {"type": ["boolean", "null"],
                                           "description": "True only when they asked for a "
                                                          "statement, PDF or download."}}}},
+    {"name": "money_summary",
+     "description": ("Add up or compare the customer's own payments over a period: how much "
+                     "they spent or received, their total, their highest or lowest "
+                     "transaction, how many they made. \"what was my highest transaction this "
+                     "month\" -> measure highest, direction all, period this_month. \"how much "
+                     "was my total transaction yesterday\" -> measure total, direction all, "
+                     "period yesterday. \"wetin I don spend for light this week\" -> measure "
+                     "total, direction spent, kind electricity, period this_week. \"how much "
+                     "has Ada sent me\" -> direction received, recipient Ada, period all_time."),
+     "input_schema": {"type": "object",
+                      "properties": {
+                          "measure": {"type": "string",
+                                      "enum": ["total", "highest", "lowest", "count"]},
+                          "direction": {"type": "string", "enum": ["spent", "received", "all"],
+                                        "description": "all when they say only transactions."},
+                          "period": {"type": ["string", "null"],
+                                     "enum": ["today", "yesterday", "this_week", "last_week",
+                                              "this_month", "last_month", "this_year",
+                                              "last_year", "all_time", None],
+                                     "description": "Null when none is named or another field "
+                                                    "below says it."},
+                          "days": {"type": ["integer", "null"],
+                                   "description": "For \"the last 30 days\": 30."},
+                          "days_ago": {"type": ["integer", "null"],
+                                       "description": "One day that many days back."},
+                          "month": {"type": ["string", "null"],
+                                    "description": "A month named in the message, in English, "
+                                                   "e.g. \"november\"."},
+                          "weekday": {"type": ["string", "null"],
+                                      "description": "\"on Monday\", \"last Friday\": the day "
+                                                     "in English."},
+                          "date_from": {"type": ["string", "null"],
+                                        "description": "A date they gave, as MM-DD, or "
+                                                       "YYYY-MM-DD when they said the year."},
+                          "date_to": {"type": ["string", "null"],
+                                      "description": "The last day of a range, the same way."},
+                          "kind": {"type": ["string", "null"],
+                                   "enum": ["transfer", "airtime", "data", "electricity", "cable",
+                                            "exam", "betting", "government", "card", "loan",
+                                            "fees", "bill", None],
+                                   "description": "What the spending was on, if they said."},
+                          "recipient": {"type": ["string", "null"],
+                                        "description": "The one person it is about, if named."}},
+                      "required": ["measure", "direction"]}},
+    {"name": "account_limits",
+     "description": ("The customer's tier and limits, how much they can still send today, what "
+                     "an upgrade needs, or how long a verification takes. \"what is my account "
+                     "limit\", \"how much can I send\", \"requirements for upgrade\", \"how long "
+                     "does address proof take\". Not for starting the upgrade "
+                     "(verify_identity)."),
+     "input_schema": {"type": "object",
+                      "properties": {
+                          "topic": {"type": "string", "enum": ["limit", "upgrade", "timing"],
+                                    "description": "upgrade = what is needed; timing = how "
+                                                   "long the check takes."}},
+                      "required": ["topic"]}},
     {"name": "check_loan_balance",
      "description": ("What the customer owes on a Zitch loan, or how much they could "
                      "borrow. \"how much is my loan balance\", \"when is my loan due\", "
@@ -439,10 +499,9 @@ TOOLS = [
                                               "description": "The person's name as typed."}},
                       "required": ["name"]}},
     {"name": "verify_identity",
-     "description": ("Start or continue identity verification (BVN/NIN/selfie), and the "
-                     "tier limits it unlocks. \"verify my account\", \"how do I upgrade\", "
-                     "\"raise my limit\", \"how much can I send\", \"why is my transfer "
-                     "blocked\"."),
+     "description": ("Start or continue identity verification (BVN/NIN/selfie) or a tier "
+                     "upgrade. \"verify my account\", \"how do I upgrade\", \"raise my "
+                     "limit\", \"why is my transfer blocked\"."),
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "reset_pin",
      "description": ("Start the SECURE transaction-PIN reset. \"I forgot my PIN\", "
