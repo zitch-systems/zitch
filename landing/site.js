@@ -125,8 +125,8 @@
     }
   }
 
-  // The message, in the picture's own lengths (586 × 218): the bubble, its words as far as they are typed, and the ticks.
-  var LETTERS = [228, 245, 263.3, 280.3, 288.4, 306.6, 326, 333.5, 352.3, 370.6, 378, 410, 428.3, 445.3, 458, 473, 496, 515.3, 537]; // where each one ends
+  // The message, in the picture's own lengths (598 × 220): the bubble, its words as far as they are typed, and the ticks.
+  var LETTERS = [224.9, 242.7, 261.8, 279.6, 288, 307.1, 327.4, 335.2, 354.9, 374, 381.9, 415.3, 434.4, 452.2, 465.5, 481.2, 505.2, 525.4, 547]; // where each one ends
   var TICK = [[[2, 13.5], [9.5, 21], [25, 3]], [[17.5, 19.5], [19, 21], [37.5, 3]]];
   function smooth(x) { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); }
   function drawTick(c, p, part) { // as far as the pen has come
@@ -142,17 +142,17 @@
     size = at < 200 ? 1 - at / 200 : 1 - Math.pow(1 - Math.min(1, (at - 200) / 260), 3); // the one before goes, the next one comes
     if (size < .02) return;
     c.save();
-    c.translate(180, 142.5); c.scale(size, size); c.translate(-180, -142.5); // from the tip of its tail
+    c.translate(179, 150.3); c.scale(size, size); c.translate(-179, -150.3); // from the tip of its tail
     c.fillStyle = dark ? '#005c4b' : '#d9fdd3';
     c.beginPath(); // the tail, and the bubble with three round corners
-    c.moveTo(183.7, 142.5); c.lineTo(566, 142.5); c.arc(566, 162.5, 20, -PI / 2, 0); c.arc(566, 188.5, 20, 0, PI / 2); c.arc(213, 188.5, 20, PI / 2, PI);
-    c.lineTo(193, 159.2); c.lineTo(181.3, 148); c.quadraticCurveTo(178.2, 142.5, 183.7, 142.5);
+    c.moveTo(182.5, 150.3); c.lineTo(576.8, 150.3); c.arc(576.8, 171.3, 21, -PI / 2, 0); c.arc(576.8, 199, 21, 0, PI / 2); c.arc(212.8, 199, 21, PI / 2, PI);
+    c.lineTo(191.8, 165.9); c.lineTo(180.1, 155.8); c.quadraticCurveTo(177, 150.3, 182.5, 150.3);
     c.fill();
     n = at < 200 ? LETTERS.length : Math.floor((at - 480) / 75);
-    if (n > 0) { n = LETTERS[Math.min(n, LETTERS.length) - 1] - 205; c.drawImage(img, 205, 149.5, n, 52, 205, 149.5, n, 52); }
+    if (n > 0) { n = LETTERS[Math.min(n, LETTERS.length) - 1] - 202; c.drawImage(img, 202, 160, n, 52, 202, 160, n, 52); }
     if (at < 200 || at >= SENT) {
       u = at < 200 ? .5 : (at - SENT) % TICKS / TICKS;
-      c.translate(543.77, 167); c.scale(.675, .675);
+      c.translate(554.7, 178.3); c.scale(.7074, .7074);
       c.strokeStyle = dark ? '#53bdeb' : '#1f9bd1'; c.lineWidth = 3.8; c.lineCap = c.lineJoin = 'round';
       if (u > .94 && at < SENT + 2 * TICKS) c.globalAlpha = (1 - u) / .06; // gone before they are drawn again; the last ones go with the message
       drawTick(c, TICK[0], smooth(u / .16)); drawTick(c, TICK[1], smooth((u - .14) / .16));
@@ -170,8 +170,8 @@
       if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) { canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); }
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, canvas.width, canvas.height);
-      k = canvas.width / 586; y = springAt(p);
-      c.setTransform(k * 166 / 818, 0, 0, y * k * 218 / 1052.5, 0, k * (20 + 109 * (1 - y))); // it stretches from its middle
+      k = canvas.width / 598; y = springAt(p);
+      c.setTransform(k * 158.4 / 818, 0, 0, y * k * 208 / 1052.5, 0, k * (32 + 104 * (1 - y))); // it stretches from its middle
       drawCoil(c, -2 * PI * spinAt(p) % (2 * PI), dark);
       c.setTransform(k, 0, 0, k, 0, k * 20);
       drawMessage(c, img, at, dark);

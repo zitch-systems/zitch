@@ -86,9 +86,10 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .top.moved::after, .top.open::after { opacity: 1; }
 .top-row { height: var(--top); padding-inline: var(--edge); display: flex; align-items: center; gap: 28px; }
 .logo { flex: none; display: block; position: relative; }
-.logo canvas { position: absolute; left: 0; top: -9.174%; width: 100%; height: 127.523%; pointer-events: none; } /* 20 and 40 of the picture's 218 more: a turning coil is longer */
-.logo.moves img { clip-path: inset(0 0 35.8% 29%); } /* the name and the line: site.js draws the coil and the message */
-.logo img { width: auto; height: calc(var(--top) - 10px); }
+.logo canvas { position: absolute; left: 0; top: -9.091%; width: 100%; height: 127.273%; pointer-events: none; } /* 20 and 40 of the picture's 220 more: a turning coil is longer */
+.logo.moves img { clip-path: inset(0 0 33.8% 27.4%); } /* the name: site.js draws the coil and the message */
+.logo img { width: auto; height: 41px; }
+.logo::after { content: ""; position: absolute; inset: -8px 0; } /* small to look at, not small to press */
 .chat-short { display: none; }
 .top-nav { display: flex; gap: 4px; margin-inline: auto 12px; }
 .top-nav a { padding: 10px 14px; border-radius: 8px; text-decoration: none; font-weight: 500; color: var(--ink-2); transition: color .15s; }
@@ -132,7 +133,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .foot { background: var(--night); color: #b5cfca; padding-block: clamp(56px, 6vw, 88px) 40px; }
 .foot :focus-visible { outline-color: var(--cyan); }
 .foot .logo { justify-self: start; align-self: start; }
-.foot .logo img { height: 72px; }
+.foot .logo img { height: 56px; }
 .foot-top { display: grid; grid-template-columns: 1.5fr repeat(3, 1fr); gap: 40px; padding-bottom: clamp(40px, 5vw, 72px); margin-bottom: 1.2rem; border-bottom: 1px solid rgba(255, 255, 255, .14); }
 .foot nav { display: grid; align-content: start; gap: 2px; }
 .foot h2 { font-size: 1rem; font-weight: 700; letter-spacing: -.01em; color: #fff; margin-bottom: .5rem; line-height: 1.4; }
@@ -192,6 +193,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 }
 @media (max-width: 999px) {
   :root { --top: 64px; }
+  .top .logo img { height: 36px; }
   .top-nav { display: none; }
   .top-row { gap: 8px; }
   .top-row .btn { margin-left: auto; }
@@ -227,7 +229,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   .btn { padding-inline: 1em; white-space: normal; }
   .top-row .btn { display: none; }
   .menu-btn { margin-left: auto; }
-  .top .logo img { height: 40px; }
   .foot-top { grid-template-columns: minmax(0, 1fr); }
 }
 
