@@ -1881,6 +1881,7 @@ def motion(browser):
     App(page).tap("Transfer")  # with the whole phone in view: its lights rest while less than half of it can be seen
     until("the next screen opens, and what to press there glows", lambda: page.evaluate("window.glows") == "send")
     # Then it rests. Whatever moves by itself stops within five seconds, so that nobody has to read beside it.
+    # Only the small logo goes on: the owner wants it to. See "logo".
     page.wait_for_timeout(5000)
     still = "document.getAnimations().filter(a => a.playState === 'running').map(a => a.animationName || a.transitionProperty)"
     assert page.evaluate(still) == [], f"still moving after five seconds: {page.evaluate(still)}"
@@ -1929,6 +1930,33 @@ def logo(browser):
                 shot(page, f"logo-top-{width}")
             assert "Zitch, Banking on WhatsApp" in page.locator(".top .logo").get_attribute("aria-label")
             close(page, expected=("status of 404",) if path == "/not-a-page" else ())
+
+    # The coil turns and rests as the picture shows it, and the message is sent anew, for as long as the logo can be seen.
+    # Compared in squares of 4 by 4 dots, because the edges of a drawing and of a picture are smoothed differently.
+    unlike = "async pair => { " + PIXELS + """const a = await read(pair[0]), b = await read(pair[1]), w = a.width, h = a.height, n = [0, 0];
+      for (let y = 0; y + 4 <= h; y += 4) for (let x = 0; x + 4 <= w; x += 4) { const sum = [0, 0, 0];
+        for (let i = 0; i < 16; i++) for (let k = 0; k < 3; k++) { const at = ((y + (i >> 2)) * w + x + i % 4) * 4 + k; sum[k] += a.data[at] - b.data[at]; }
+        if (sum.some(v => Math.abs(v) / 16 > 60)) n[x < w * .28 ? 0 : 1]++; }
+      return n; }"""
+    for where in (".top", ".foot"):
+        page = visit(browser, "/terms", 1440, 900, device_scale_factor=2, reduced_motion="reduce")
+        page.locator(f"{where} .logo").scroll_into_view_if_needed()
+        until("the logo is there", lambda: page.locator(f"{where} .logo img").evaluate("i => i.complete && i.naturalWidth > 0"))  # noqa: B023
+        take = lambda: base64.b64encode(page.locator(f"{where} .logo").screenshot()).decode()  # noqa: B023, E731
+        picture = take()
+        assert page.locator(".logo canvas").count() == 0, "the logo moves for someone who asked for no movement"
+        page.emulate_media(reduced_motion="no-preference")
+        page.wait_for_selector(f"{where} .logo.moves canvas")
+        page.wait_for_timeout(5000)  # past the first message: this is about the ones after it
+        seen = []
+        for what, check in (("the coil turns", lambda: max(a for a, b in seen) > 300), ("the message is sent again", lambda: max(b for a, b in seen) > 120),  # noqa: B023
+                            ("the logo then rests as in the picture", lambda: sum(seen[-1]) <= 60)):  # noqa: B023
+            until(f"{what} ({where})", lambda: seen.append(page.evaluate(unlike, [picture, take()])) or check(), 40)  # noqa: B023
+        dots = page.evaluate(f"(c => c.width / c.getBoundingClientRect().width)(document.querySelector('{where} .logo canvas'))")
+        assert dots >= 2.99, f"the drawn logo has only {dots:.1f} dots for each point, and is not sharp"
+        page.emulate_media(reduced_motion="reduce")
+        until("the picture is back", lambda: page.locator(f"{where} .logo canvas").count() == 0)  # noqa: B023
+        close(page)
 
     # The files hold their letters as shapes: nothing in them may ask for a font, a script or another file.
     for name in ("light", "dark"):
@@ -2690,7 +2718,7 @@ def quiet(browser):
     page.wait_for_timeout(400)
     moving = page.evaluate("document.getAnimations().filter(a => a.effect.getComputedTiming().duration > 1).map(a => a.animationName || a.transitionProperty)")
     assert not moving, moving
-    assert page.locator("[data-play]").is_hidden()
+    assert page.locator(".logo canvas").count() == 0 and page.locator("[data-play]").is_hidden()
     late = page.evaluate("""() => { document.querySelector('#tab-light').click(); return getComputedStyle(document.querySelector('#flow-light li')).visibility; }""")
     assert late == "visible", "without movement, what is chosen shows a moment late"
     assert page.get_by_text("Tap the phone to try it.").is_visible()

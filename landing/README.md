@@ -127,7 +127,8 @@ uses `assets/landing-v1/zitch-coil.v3.js`.
 ## The logo
 
 `assets/brand/zitch-whatsapp-light.svg` is for light backgrounds, `zitch-whatsapp-dark.svg` for dark ones. Their letters are
-shapes, so they need no font. Browsers keep them for a year: give a changed logo a new file name.
+shapes, so they need no font. `site.js` draws over them, with the same lengths, to turn the coil and send the message.
+Browsers keep the files for a year: give a changed logo a new file name.
 
 ## Hosting
 
