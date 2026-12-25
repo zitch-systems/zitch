@@ -1,0 +1,95 @@
+/* zitch.ng: the short videos. The row of circles, the small button for photos, and the viewer (stories.js). */
+:root { --play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M7.7 6v8l6.5-4z' fill='%2304201c'/%3E%3C/svg%3E"); }
+
+/* ---------- the row, as WhatsApp shows Status updates ----------
+   The words take the colour of the place it lies in. --bleed is the space beside the text there: the row runs through it. */
+.stories { --bleed: 8px; container-type: inline-size; min-width: calc(100% + 2 * var(--bleed)); display: flex; margin: 0 calc(-1 * var(--bleed)); padding: 8px var(--bleed); list-style: none; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.stories::-webkit-scrollbar { display: none; }
+@media (max-width: 999px) { .stories { --bleed: var(--pad); } }
+/* --n circles and a piece (--cut) of the next, so people see there is more. From 480px all six fit. */
+.stories li { --pic: 62px; --n: 3; --cut: 38px; flex: none; width: calc((100cqi + var(--bleed) - var(--cut)) / var(--n)); }
+@container (min-width: 318px) { .stories li { --n: 4; --cut: 23px; } .stories .story { font-size: 13px; } }
+@container (min-width: 370px) { .stories li { --pic: 66px; --cut: 36px; } .stories .story { font-size: 13.5px; } }
+@container (min-width: 440px) { .stories li { --n: 5; } }
+@container (min-width: 480px) { .stories li { width: min(94px, (100cqi - 77px) / 5); } }
+@supports not (width: 1cqi) { .stories li { width: 84px; } } /* iPhones before iOS 16 */
+.stories li:last-child { width: auto; }
+.story { display: flex; flex-direction: column; align-items: center; gap: 7px; width: calc(var(--pic) + 11px); border-radius: 12px; font-size: 13.5px; font-weight: 600; line-height: 1.25; white-space: nowrap; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.story:focus-visible { outline-color: currentColor; }
+/* A mask cuts a gap around the play mark, out of the ring and the picture. It trims the mark too, so that nothing shows at its edge. */
+.story-ring { --at: calc(var(--pic) - .5px); --mask: radial-gradient(circle at var(--at) var(--at), #000 10px, #0000 10.5px 12.5px, #000 13px); position: relative; padding: 5.5px; -webkit-mask: var(--mask); mask: var(--mask); transition: transform .18s; }
+.story-ring img { width: var(--pic); height: var(--pic); border-radius: 50%; }
+.story-ring::before { content: ""; position: absolute; inset: 0; border: 2.5px solid var(--wa); border-radius: 50%; }
+.story-ring::after { content: ""; position: absolute; right: .5px; bottom: .5px; width: 22px; height: 22px; border-radius: 50%; background: #fff var(--play) center / 20px; }
+.story:active .story-ring { transform: scale(.95); }
+.story.seen .story-ring::before { border-color: #aab7b4; }
+
+/* ---------- the small button for photos ---------- */
+.watch { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 18px 0 8px; border-radius: 99px; background: #fff; color: var(--ink); font-size: 15px; font-weight: 700; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 12px #04201c47; transition: transform .18s; }
+.watch::before { content: ""; width: 28px; height: 28px; border-radius: 50%; background: var(--wa) var(--play); }
+.watch:active { transform: scale(.97); }
+
+/* ---------- the viewer ----------
+   Upright: bars and buttons above the video, the chat button below, nothing on it. --w is its width, as large as fits.
+   Closed, the viewer is --small and --round: it grows out of the circle and goes back into it. */
+.vid { --vh: 100vh; --up: env(safe-area-inset-top); --down: env(safe-area-inset-bottom); --free: calc(var(--vh) - var(--up) - var(--down)); --w: min(100vw, (var(--free) - 130px) * .5625); --small: .2; --round: 60px; --side: 12px; position: fixed; inset: 0; z-index: 100; width: 100%; height: var(--vh); max-width: none; max-height: none; margin: 0; padding: var(--up) env(safe-area-inset-right) var(--down) env(safe-area-inset-left); border: 0; grid-template: auto auto 1fr auto / max(var(--w), min(100%, 430px)); justify-content: center; overflow: hidden; background: #04110f; color: #fff; touch-action: pinch-zoom; -webkit-user-select: none; user-select: none; pointer-events: none; opacity: 0; scale: var(--small); border-radius: var(--round); transform-origin: var(--x) var(--y); transition: opacity .12s .12s, scale .26s var(--ease), translate .26s var(--ease), border-radius .26s, display .26s allow-discrete, overlay .26s allow-discrete; }
+@supports (height: 1dvh) { .vid { --vh: 100dvh; } }
+.vid[open] { display: grid; pointer-events: auto; opacity: 1; scale: 1; border-radius: 0; transition-delay: 0s; }
+@starting-style { .vid[open] { opacity: 0; scale: var(--small); border-radius: var(--round); } }
+.vid::backdrop { background: none; }
+.vid :focus-visible { outline-color: var(--cyan); }
+.vid-bars { display: flex; gap: 4px; padding: 8px 10px 0; }
+.vid-bars i { flex: 1; height: 3px; border-radius: 3px; background: #fff5; overflow: hidden; }
+.vid-bars b { display: block; height: 100%; background: #fff; transform-origin: 0 0; }
+.vid-head { display: flex; align-items: center; padding: 5px 6px 5px 12px; }
+.vid-head img { width: 38px; height: 38px; border-radius: 50%; }
+.vid-name { flex: 1; margin: 0 4px 0 11px; font-size: 17px; font-weight: 600; white-space: nowrap; }
+.vid-tools { display: flex; }
+.vid-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.vid-btn:focus-visible { outline-offset: -3px; }
+.vid-btn svg { width: 25px; height: 25px; fill: currentColor; }
+.vid-stage { position: relative; display: grid; place-items: center; cursor: pointer; }
+.vid-film { container-type: inline-size; position: relative; width: var(--w); aspect-ratio: 9 / 16; overflow: hidden; background: #0a211d; border-radius: clamp(0px, (100vw - var(--w)) * 99, 16px); } /* square at the edges of a phone */
+.vid-film > * { position: absolute; inset: 0; margin: auto; }
+.vid video { width: 100%; height: 100%; pointer-events: none; }
+.vid ::cue { background: #04110fd4; outline: 5px solid #04110fd4; color: #fff; font: 600 17px/1.5 Figtree, sans-serif; }
+.vid ::-webkit-media-text-track-container { transform: translateY(-4%); }
+.vid-spin { width: 40px; height: 40px; border: 3.5px solid #fff5; border-top-color: #fff; border-radius: 50%; background: #04110fb8; box-shadow: 0 0 0 18px #04110fb8; opacity: 0; }
+.vid[data-state=wait] .vid-spin { opacity: 1; transition: opacity 0s .5s; animation: vid-turn .8s linear infinite; }
+@keyframes vid-turn { to { rotate: 360deg; } }
+.vid-big { width: 76px; height: 76px; background: #04110fb8; }
+.vid-big svg { width: 42px; height: 42px; }
+.vid-film .vid-end { inset: auto 6px 3.5%; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.vid-film .btn { padding: 0 calc(var(--w) * .045); font-size: clamp(13px, var(--w) * .043, 16px); background: #fff; color: var(--ink); }
+.vid-film .vid-next ~ .btn { background: #04110f99; color: #fff; box-shadow: inset 0 0 0 1.5px #fff9; }
+/* A small video, as on a phone that lies on its side: only one of the two has room below the words of the closing card. Play at the top does the same. */
+@container (max-width: 250px) { .vid-film .vid-next:not([hidden]) ~ .btn { display: none; } }
+@media (min-aspect-ratio: 4/3) and (max-height: 480px) { .vid-film .vid-next:not([hidden]) ~ .btn { display: none; } } /* iPhones before iOS 16 know no @container */
+.vid-fail { display: grid; place-content: center; justify-items: center; gap: 20px; padding: 28px; background: #0a211d; font-weight: 600; text-align: center; }
+.vid-chat { justify-self: center; width: min(100% - 24px, 400px); min-height: 48px; margin: 8px 0 10px; }
+.vid[data-state=hold] :is(.vid-bars, .vid-head, .vid-chat) { opacity: 0; transition: opacity .2s .25s; }
+.vid-go { position: absolute; left: var(--side); opacity: 0; pointer-events: none; background: #fff2; } /* on phones only for the keyboard */
+.vid-go + .vid-go { left: auto; right: var(--side); }
+.vid-go:focus-visible { opacity: 1; }
+
+/* Wide windows: the video fills the height, the rest stands beside it. */
+@media (min-aspect-ratio: 4/3) {
+  .vid { --w: calc(var(--free) * .5175); --small: .97; --round: 0; --side: -68px; grid-template: 4% 1fr auto 4% / 1fr var(--w) 1fr; column-gap: 24px; transform-origin: 50% 50%; }
+  .vid-bars { grid-area: 1 / 2; align-items: center; padding: 0 4px; }
+  .vid-stage { grid-area: 2 / 2 / 4; }
+  .vid-film { border-radius: 20px; }
+  .vid-head { grid-area: 2 / 3; align-self: start; flex-wrap: wrap; max-width: 330px; padding: 0; }
+  .vid-chat { grid-area: 3 / 3; justify-self: start; width: auto; margin: 0; }
+  .vid-go { opacity: 1; pointer-events: auto; }
+}
+
+@media (forced-colors: active) { /* drawn with background colours alone, these would be gone */
+  .story-ring::after, .watch::before, .vid-spin { forced-color-adjust: none; }
+  .vid-bars i { height: 5px; border: 1px solid; }
+  .vid-bars b { background: CanvasText; }
+}
+
+@media (hover: hover) { /* after a tap it would stay */
+  .story:hover .story-ring, .watch:hover { transform: scale(1.04); }
+  .vid-btn:hover { background: #fff3; }
+}

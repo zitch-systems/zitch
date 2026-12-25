@@ -163,7 +163,12 @@ class UnreferencedPayoutReturnTests(PayoutReturnCase):
     a transfer did not, so its return was credited and the transfer refunded too.
     """
 
-    BACK = _credit("BANKRET-0", 1000, "NIP TRANSFER ADA OBI")
+    def setUp(self):
+        super().setUp()
+        # Dated here and not on the class. A class is read when the run starts, so
+        # in a run that crossed midnight this credit was older than the account,
+        # and the bank's money from before an account existed goes to review.
+        self.back = _credit("BANKRET-0", 1000, "NIP TRANSFER ADA OBI")
 
     def held(self):
         return [(case.amount,
@@ -171,21 +176,21 @@ class UnreferencedPayoutReturnTests(PayoutReturnCase):
                 for case in unmatched_reversal_evidence()]
 
     def test_a_return_seen_before_the_refund_is_not_paid_twice(self):
-        self.sweep(self.BACK)
+        self.sweep(self.back)
         self.assertEqual(self.payout.transaction_status, Transaction.FAILED)
         self.assertEqual(self.balance(), Decimal("5000.00"))
         self.assertEqual(self.held(), [(Decimal("1000.00"), REF)])
 
     def test_a_return_seen_after_the_refund_is_not_paid_twice(self):
         self.sweep()
-        self.sweep(self.BACK)
-        self.sweep(self.BACK)
+        self.sweep(self.back)
+        self.sweep(self.back)
         self.assertEqual(self.balance(), Decimal("5000.00"))
         self.assertEqual(self.held(), [(Decimal("1000.00"), REF)])
 
     def test_one_transfer_holds_one_credit(self):
-        self.sweep(self.BACK)
-        self.sweep(self.BACK, _credit("DEPOSIT-1", 1000, "FROM A FRIEND"))
+        self.sweep(self.back)
+        self.sweep(self.back, _credit("DEPOSIT-1", 1000, "FROM A FRIEND"))
         self.assertEqual(self.balance(), Decimal("6000.00"))
         self.assertEqual(len(self.held()), 1)
 
