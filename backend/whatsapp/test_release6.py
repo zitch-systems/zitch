@@ -166,11 +166,12 @@ class DesignReviewTests(TestCase):
             code = next(c for c in form if c.get("name") == "number")
             self.assertEqual((code["label"], code["helper-text"]), ("Code", "6 digits, by SMS or email"))
 
-    def test_the_privacy_page_names_the_partnership_and_keeps_the_licence_notice(self):
+    def test_the_privacy_page_carries_the_bank_notice_without_naming_the_bank(self):
         texts = [c.get("text") for c in _BY_ID["PRIVACY_NOTICE"]["layout"]["children"]]
-        self.assertIn("Zitch is built in partnership with Wema Bank Plc.", texts)
-        self.assertIn("Banking services by Wema Bank Plc, licensed by the CBN. Deposits insured by NDIC.",
+        self.assertIn("Zitch is in partnership with a CBN-licensed bank to provide secure banking services, "
+                      "with deposits insured by the NDIC. All data is collected in line with NDPC guidelines.",
                       texts)
+        self.assertNotIn("Wema", str(_BY_ID["PRIVACY_NOTICE"]))
 
     def test_discos_carry_their_short_names(self):
         first = release2._disco_options()[0]

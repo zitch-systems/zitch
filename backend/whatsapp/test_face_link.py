@@ -360,7 +360,7 @@ class FaceLinkTests(TestCase):
         self.assertIn("Your face is too dark. Face a light or a window.", body)
         self.assertNotIn("smile", body.lower())
         # The page carries no partner-bank line (removed 10 Dec 2026).
-        self.assertNotIn("Banking services by", body)
+        self.assertNotIn("CBN-licensed bank", body)
         self.assertNotIn("The face check runs on your phone", body)
         self.assertNotIn('class="trust"', body)
         self._debugged_11_dec(body)

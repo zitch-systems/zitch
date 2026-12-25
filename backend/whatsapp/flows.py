@@ -1556,7 +1556,11 @@ def _signup_screen(error: str = "", screen: str = "") -> dict:
 #: What is recorded against a customer is which version of THIS text they were
 #: shown; a silent edit that left the version alone would make the stored
 #: consent claim something the customer never actually read.
+#: The published form sends its version with Continue ("notice"), because the form
+#: is published by hand after this code deploys and old cards stay in chats. A
+#: form that sends none is the one from before that.
 PRIVACY_NOTICE_VERSION = "2026-09-05"
+PRIVACY_NOTICE_VERSIONS = (PRIVACY_NOTICE_VERSION, "2026-12-25")
 
 
 def privacy_screen_live() -> bool:
@@ -1619,7 +1623,9 @@ def _submit_privacy_consent(ob, data: dict) -> dict:
     from .router import _onboard_to
 
     ob.payload["privacy_consent_at"] = timezone.now().isoformat()
-    ob.payload["privacy_consent_version"] = PRIVACY_NOTICE_VERSION
+    shown = data.get("notice")
+    ob.payload["privacy_consent_version"] = (
+        shown if shown in PRIVACY_NOTICE_VERSIONS else PRIVACY_NOTICE_VERSION)
     if details_screen_live():
         # Release 2: the one-page details form, via its chained twin.
         ob.payload["details_form"] = True
