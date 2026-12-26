@@ -352,8 +352,9 @@ def signup_after_password(ob):
             return F._success_screen("This number already has a Zitch account. Reply 2 in the "
                                      "chat to sign in securely.", status="failed")
         ob.payload[_USER_KEY] = user.pk
-        # Only the hash ever sat here, and the account now holds it.
+        # Only the hashes ever sat here, and the account now holds them.
         ob.payload.pop("flow_pw_hash", None)
+        ob.payload.pop("signup_pin_hash", None)
     ob.payload[SIGNUP_MARK] = True
     if F.signup_link_live():
         # The rest of sign-up moves to the link (whatsapp/signup_web.py): the
@@ -363,7 +364,8 @@ def signup_after_password(ob):
 
         if signup_web.hand_over(user, ob.msisdn):
             _clear_onboarding(ob.msisdn)
-            return F._success_screen(signup_web.FORM_DONE_TEXT, status="success")
+            text = signup_web.FORM_DONE_TEXT_PIN if user.signup_pin else signup_web.FORM_DONE_TEXT
+            return F._success_screen(text, status="success")
     if _bank_ready(user):
         return _to_bvn(ob)
     return _to_address(ob)
@@ -745,7 +747,7 @@ def submit_signup_address(ob, data: dict) -> dict:
     """
     from accounts.views import _NIGERIAN_STATES, _address_part
 
-    from .router import _onboard_to
+    from .router import _onboard_to, finish_onboarding_from_flow
 
     state = _address_part(data, "state", 40)
     match = next((s for s in _NIGERIAN_STATES if s.lower() == state.lower()), "")
@@ -773,6 +775,10 @@ def submit_signup_address(ob, data: dict) -> dict:
     if not (user.address_verified or user.address_verification_pending):
         user.set_address(f"{house} {street}, {lga}, {match}")
         user.save(update_fields=["address"])
+    if user.signup_pin:
+        # The PIN was chosen with the SMS code, so nothing is left to ask.
+        message = finish_onboarding_from_flow(ob, "")
+        return F._success_screen(message.lstrip("✅ ").strip(), status="success")
     if not F.design_v5_live():
         # The Flow published before Release 5 has no SIGNUP_PIN page.
         ob.payload["flow_screen"] = F.PIN_CHAIN

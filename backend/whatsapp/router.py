@@ -2697,6 +2697,8 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
         if pin:
             user.set_transaction_pin(pin)
             user.save()
+        elif user.use_signup_pin():
+            user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
         _clear_onboarding(msisdn)
         from .release4 import send_signup_welcome
         send_signup_welcome(user, msisdn)
@@ -2706,9 +2708,11 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
         _clear_onboarding(msisdn)
         reply(msisdn, "This number already has a Zitch account. Reply *2* to sign in securely here.")
         return False
+    if user.use_signup_pin():
+        user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
     _clear_onboarding(msisdn)
     pw_hash = (ob.payload.get("flow_pw_hash") or "").strip()
-    _send_signup_welcome_text(user, msisdn, fn, pin, pw_hash)
+    _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin, pw_hash)
     return True
 
 
@@ -2771,6 +2775,9 @@ def _open_onboarded_account(ob: WaOnboarding, msisdn: str, pin: str):
         user.password = pw_hash
     else:
         user.set_unusable_password()   # "Forgot password" sets one in the app
+    # The PIN chosen with the SMS code, also already hashed. Held until sign-up
+    # is finished (User.use_signup_pin).
+    user.signup_pin = (ob.payload.get("signup_pin_hash") or "").strip()
     if pin:
         user.set_transaction_pin(pin)
     # Consent was captured before anything was collected; copy it onto the
@@ -2789,7 +2796,7 @@ def _open_onboarded_account(ob: WaOnboarding, msisdn: str, pin: str):
     return user
 
 
-def _send_signup_welcome_text(user, msisdn: str, fn: str, pin: str, pw_hash: str) -> None:
+def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin, pw_hash: str) -> None:
     """The welcome a signup without the in-form BVN step ends on, then straight
     into account setup in the chat."""
     reply(
@@ -2805,7 +2812,7 @@ def _send_signup_welcome_text(user, msisdn: str, fn: str, pin: str, pw_hash: str
         # about. The account number this points at is minted just below.
         "💰 *Next: add money.* Your wallet starts at ₦0 - reply *6* any time for "
         "your Zitch account number and transfer to it from any bank.\n\n"
-        + ("" if pin else
+        + ("" if has_pin else
            "🔐 Reply *reset pin* to set your *transaction PIN* securely before "
            "you send money.\n\n")
         # One account, both doors. Nothing else tells them the credential they
@@ -3879,8 +3886,7 @@ def _signup_status_lines(ob) -> str:
         # same as the chat signup path. Marked on presence, like the name above.
         f"{mark(bool(p.get('email')))} Email address",
         f"{mark(bool(p.get('phone_verified_flow')))} Phone number",
-        f"{mark(bool(p.get('flow_pw_hash')))} App password",
-        f"{mark(False)} Transaction PIN",
+        f"{mark(bool(p.get('signup_pin_hash')))} 6-digit PIN",
     ])
 
 
