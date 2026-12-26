@@ -1860,6 +1860,11 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
 
         if signup_web.chat_wants_link(user, msisdn, low) and _current_action(msisdn) is None:
             return signup_web.resend(user, msisdn)
+        # A row id from an old list ("2") is not a menu number.
+        reason = "" if list_reply else signup_web.nudge_reason(user, low)
+        if (reason and _current_action(msisdn) is None
+                and signup_web.nudge(user, msisdn, reason)):
+            return None
 
     if low in ("cancel", "quit"):
         _clear_actions(msisdn, include_web=True)
@@ -1975,6 +1980,10 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         # API, delete a received message, or send view-once text. Everything
         # else we do (Flows, masking) keeps secrets out of the thread - this
         # tip is for the ones the customer puts there themselves.
+        from . import signup_web
+
+        if signup_web.nudge(user, msisdn, "code"):
+            return None
         return reply(msisdn, "⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\n"
                              "We never ask for your PIN in this chat - please delete that message "
                              "(press and hold -> Delete -> *Delete for everyone*).\n\n"
@@ -2324,6 +2333,11 @@ def _no_pin_read(user, msisdn: str, low: str) -> None:
             _send_account_details(msisdn, wallet, intro="🏦 *Your account number*")
         else:
             reply(msisdn, "Your account number is not ready yet. Reply *6* to check.")
+    from . import signup_web
+
+    # A sign-up left before verifying has usually chosen its PIN already.
+    if signup_web.nudge(user, msisdn, "read"):
+        return None
     return reply(msisdn, "🔐 Set your 6-digit transaction PIN to see your balance and "
                          "history and to make payments. Reply *set pin* to set it now.")
 
