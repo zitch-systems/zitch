@@ -221,6 +221,17 @@ class SweepTests(_Base):
         self.assertTrue(self.user.face_verified)
         self.cta.assert_not_called()
 
+    def test_a_yes_days_after_no_answer_is_still_found(self):
+        self.pending(25, marker=False)
+        self.sweep(TIER_1)
+        self.cta.assert_called_once()
+        cache.clear()                               # an hour later
+        self.pending(70, marker=False)
+        self.sweep(TIER_2)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.face_verified)
+        self.cta.assert_called_once()
+
     def test_an_unreachable_bank_is_not_no_answer(self):
         self.pending(25, marker=False)
         self.sweep({"success": False})
@@ -236,4 +247,67 @@ class SweepTests(_Base):
             payload={"tier": 2}, expires_at=timezone.now())
         self.pending(25, marker=False)
         self.sweep(TIER_1).assert_not_called()
+        self.cta.assert_not_called()
+
+
+class LateAnswerTests(_Base):
+    """The bank answered after the customer was told the check is on its way."""
+
+    PENDING = {"success": False, "pending": True}
+    REFUSED = {"success": False, "pending": False, "http_status": 400, "message": "NIN does not match BVN"}
+
+    def late(self, answer, bank=TIER_1, *, resend=False):
+        requests = []
+
+        def upgrade(*_args, late, **_kwargs):
+            requests.append(late)
+            return self.PENDING
+
+        photo = type("Photo", (), {"bank_base64": lambda self: "x"})()
+        with patch.object(views.wema_provider, "upgrade_tier2", side_effect=upgrade), \
+                patch.object(views.wema_provider, "get_kyc_status", return_value=bank), \
+                patch.object(views, "partnership_new_business_allowed", return_value=True), \
+                patch.object(views, "_wema_funding_enabled", return_value=True), \
+                patch("accounts.views.send_tier3_address", return_value=(True, "processing", "")), \
+                self.captureOnCommitCallbacks(execute=True):
+            for _ in range(2 if resend else 1):
+                views.upgrade_wema_identity(self.user, {"bvn": BVN, "nin": NIN, "at_signup": True},
+                                            checked=photo)
+            self.assertTrue(requests[0].recorded.is_set())
+            with self.assertLogs("wallet", "INFO") as logs:
+                requests[0].record(answer)
+        self.logs = "\n".join(logs.output)
+        self.user.refresh_from_db()
+
+    def test_a_yes_applies_tier_2_with_the_nin(self):
+        self.late({"success": True, "pending": False}, TIER_2)
+        self.assertEqual((self.user.tier, self.user.face_verified, self.user.nin_verified), (2, True, True))
+        self.cta.assert_not_called()
+
+    def test_a_no_is_recorded_told_and_logged_with_the_reason(self):
+        self.late(self.REFUSED)
+        self.assertEqual(self.user.tier2_review, "rejected")
+        self.assertFalse(views.tier2_face_pending(self.user))
+        self.cta.assert_called_once()
+        self.assertIn("outcome=refused http_status=400 message='NIN does not match BVN'", self.logs)
+        self.assertNotIn(NIN, self.logs)
+        self.assertNotIn(BVN, self.logs)
+
+    def test_a_no_for_an_account_already_on_tier_2_is_a_yes(self):
+        self.late(self.REFUSED, TIER_2)
+        self.assertTrue(self.user.face_verified)
+        self.cta.assert_not_called()
+
+    def test_no_answer_or_a_gateway_error_changes_nothing(self):
+        for answer in (self.PENDING, {"success": False, "pending": False,
+                                      "diagnostic": {"error_type": "HTTPError", "http_status": 504}}):
+            with self.subTest(answer=answer):
+                self.late(answer)
+                self.assertEqual(self.user.tier2_review, "pending")
+                self.assertTrue(views.tier2_face_pending(self.user))
+        self.cta.assert_not_called()
+
+    def test_an_old_no_does_not_touch_a_newer_request(self):
+        self.late(self.REFUSED, resend=True)
+        self.assertEqual(self.user.tier2_review, "pending")
         self.cta.assert_not_called()

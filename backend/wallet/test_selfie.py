@@ -8,7 +8,7 @@ import base64
 import io
 import json
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -471,7 +471,7 @@ class Tier2UpgradeGateTests(TestCase):
     def test_a_checked_photo_with_its_proof_goes_to_the_bank_once(self):
         response, bank = self.upgrade(liveness_token=self.proof)
         self.assertEqual(response.status_code, 200, response.content)
-        bank.assert_called_once_with("0123456789", bvn=BVN, nin=NIN, live_image=self.photo)
+        bank.assert_called_once_with("0123456789", bvn=BVN, nin=NIN, live_image=self.photo, late=ANY)
         self.user.refresh_from_db()
         self.assertEqual(self.user.tier, 2)
 
