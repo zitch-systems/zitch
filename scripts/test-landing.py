@@ -667,7 +667,7 @@ def chat(browser):
     support = set(re.findall(r"customer support 24/7: https://wa\.me/(\d+)", c.thread.inner_text()))
     assert support == {"2349062831750"}, ("the bot has one number for customer support", support)
     links = {tuple(x) for x in c.thread.locator("a.lnk").evaluate_all("a => a.map(e => [e.textContent, e.getAttribute('href')])")}
-    assert links == {("https://zitch.ng", "#top"), ("https://zitch.ng/app", "#app"), ("https://wa.me/2349062831750",) * 2}, links
+    assert links == {("https://zitch.ng", "#top"), ("https://wa.me/2349062831750",) * 2}, links
     # A button under a message is an answer: WhatsApp sends its words, and quotes the message.
     c.say("limits", "Your verification", "Later")
     c.button("Later")

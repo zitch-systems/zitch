@@ -270,6 +270,21 @@ def send_buttons(msisdn: str, body: str, buttons: list, tag: str = "") -> dict:
     return _send_payload(msisdn, payload, f"[buttons] {body} {[b[0] for b in buttons]}")
 
 
+def _record_button(msisdn: str, header: str, body: str, cta: str, result: dict) -> None:
+    """Put a button message in the chat log, so the console shows it (26 Dec 2026:
+    every "Verify your identity" button was sent and none could be seen there).
+    The label only - the link and the form's token are never written. Never raises."""
+    try:
+        from django.db import transaction
+
+        from .router import _log_out
+
+        with transaction.atomic():
+            _log_out(msisdn, "\n".join(p for p in (header, body, f"[button: {cta}]") if p), result)
+    except Exception:  # noqa: BLE001 - the message has gone; a missing log line is not a failure
+        log.warning("wa_button_log_failed", exc_info=True)
+
+
 def send_cta_url(msisdn: str, body: str, url: str, cta: str = "Open",
                  header: str = "", footer: str = "",
                  allow_text_fallback: bool = True) -> dict:
@@ -300,14 +315,18 @@ def send_cta_url(msisdn: str, body: str, url: str, cta: str = "Open",
     res = _send_payload(msisdn, {"type": "interactive", "interactive": interactive},
                         f"[cta_url] {cta} -> {url}")
     if res.get("success"):
+        _record_button(msisdn, header, body, cta or "Open", res)
         return res
     if not allow_text_fallback:
         log.warning("wa_cta_url_rejected recipient=%s — no text fallback (sensitive URL)",
                     mask_pii(msisdn))
+        _record_button(msisdn, header, body, cta or "Open", res)
         return res
     log.warning("wa_cta_url_rejected recipient=%s — falling back to a text link",
                 mask_pii(msisdn))
-    return send_text(msisdn, f"{body}\n\n{url}")
+    res = send_text(msisdn, f"{body}\n\n{url}")
+    _record_button(msisdn, header, body, cta or "Open", res)
+    return res
 
 
 def send_list(msisdn: str, body: str, rows: list,
@@ -383,6 +402,7 @@ def send_flow(msisdn: str, flow_token: str, header: str, body: str,
     res = _send_payload(msisdn, payload, f"[flow] {header} -> {screen}")
     if not res.get("success"):
         _record_flow_rejection(screen, res)
+    _record_button(msisdn, header, body, parameters["flow_cta"], res)
     return res
 
 

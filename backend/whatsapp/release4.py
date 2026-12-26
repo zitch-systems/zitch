@@ -352,8 +352,9 @@ def signup_after_password(ob):
             return F._success_screen("This number already has a Zitch account. Reply 2 in the "
                                      "chat to sign in securely.", status="failed")
         ob.payload[_USER_KEY] = user.pk
-        # Only the hash ever sat here, and the account now holds it.
+        # Only the hashes ever sat here, and the account now holds them.
         ob.payload.pop("flow_pw_hash", None)
+        ob.payload.pop("signup_pin_hash", None)
     ob.payload[SIGNUP_MARK] = True
     if F.signup_link_live():
         # The rest of sign-up moves to the link (whatsapp/signup_web.py): the
@@ -363,7 +364,8 @@ def signup_after_password(ob):
 
         if signup_web.hand_over(user, ob.msisdn):
             _clear_onboarding(ob.msisdn)
-            return F._success_screen(signup_web.FORM_DONE_TEXT, status="success")
+            text = signup_web.FORM_DONE_TEXT_PIN if user.signup_pin else signup_web.FORM_DONE_TEXT
+            return F._success_screen(text, status="success")
     if _bank_ready(user):
         return _to_bvn(ob)
     return _to_address(ob)
@@ -433,6 +435,12 @@ def _face_offered() -> bool:
     from .router import _face_step_available
 
     return bool(_face_step_available())
+
+
+def _face_paused() -> bool:
+    from .router import wema_provider
+
+    return wema_provider.face_verify_paused()
 
 
 def _face_check_waiting(user) -> bool:
@@ -515,6 +523,12 @@ def submit_signup_bvn(ob, data: dict) -> dict:
         return _back_to_bvn(ob, NO_SKIP)
     if data.get("resend"):
         return _resend_bank_code(ob, user)
+    if _face_paused() and (data.get("face") or p.get(_FACE_MODE) or p.get(_FACE_SENT)):
+        user.refresh_from_db(fields=["bvn_verified"])
+        if not (_account_open(user) or user.bvn_verified):
+            p.update({_FACE_MODE: False, _FACE_SENT: False})
+            return _stay(ob, error="The face check is temporarily not available. Please use the "
+                                   "SMS code instead.")
     if data.get("face"):
         p.update({_FACE_MODE: True, _CODE_SENT: False})
         return _stay(ob)
@@ -733,7 +747,7 @@ def submit_signup_address(ob, data: dict) -> dict:
     """
     from accounts.views import _NIGERIAN_STATES, _address_part
 
-    from .router import _onboard_to
+    from .router import _onboard_to, finish_onboarding_from_flow
 
     state = _address_part(data, "state", 40)
     match = next((s for s in _NIGERIAN_STATES if s.lower() == state.lower()), "")
@@ -761,6 +775,10 @@ def submit_signup_address(ob, data: dict) -> dict:
     if not (user.address_verified or user.address_verification_pending):
         user.set_address(f"{house} {street}, {lga}, {match}")
         user.save(update_fields=["address"])
+    if user.signup_pin:
+        # The PIN was chosen with the SMS code, so nothing is left to ask.
+        message = finish_onboarding_from_flow(ob, "")
+        return F._success_screen(message.lstrip("✅ ").strip(), status="success")
     if not F.design_v5_live():
         # The Flow published before Release 5 has no SIGNUP_PIN page.
         ob.payload["flow_screen"] = F.PIN_CHAIN

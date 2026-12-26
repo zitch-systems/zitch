@@ -25,6 +25,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.crypto import salted_hmac
 
+from accounts import signup_alert
 # One per-hour cap on PIN reset SMS codes, shared with the app's forgot-PIN
 # reset so switching channel does not double the allowance.
 from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
@@ -124,14 +125,12 @@ def _support_wa_link() -> str:
 
 
 def _more_info_block() -> str:
-    """The footer shown under the menu and by \"help\" - website, app, support.
+    """The footer shown under the menu and by \"help\" - website and support.
     Each line is omitted when unconfigured, so the block never shows a dead link."""
     L = _links()
     lines = []
     if L.get("WEBSITE"):
         lines.append(f"🌐 More information: {L['WEBSITE']}")
-    if L.get("APP"):
-        lines.append(f"📲 Get the Zitch app: {L['APP']}")
     support = _support_block()
     if support:
         lines.extend(support.splitlines())
@@ -2698,6 +2697,8 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
         if pin:
             user.set_transaction_pin(pin)
             user.save()
+        elif user.use_signup_pin():
+            user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
         _clear_onboarding(msisdn)
         from .release4 import send_signup_welcome
         send_signup_welcome(user, msisdn)
@@ -2707,13 +2708,25 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
         _clear_onboarding(msisdn)
         reply(msisdn, "This number already has a Zitch account. Reply *2* to sign in securely here.")
         return False
+    if user.use_signup_pin():
+        user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
     _clear_onboarding(msisdn)
     pw_hash = (ob.payload.get("flow_pw_hash") or "").strip()
-    _send_signup_welcome_text(user, msisdn, fn, pin, pw_hash)
+    _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin, pw_hash)
     return True
 
 
 def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
+    """The account, its wallet and its chat link, or none of them: a failure
+    half-way left a phone number that could neither sign up again nor sign in."""
+    with db_transaction.atomic():
+        user = _open_onboarded_account(ob, msisdn, pin)
+    if user is not None:
+        signup_alert.announce(user)
+    return user
+
+
+def _open_onboarded_account(ob: WaOnboarding, msisdn: str, pin: str):
     """Create the account a signup describes, its wallet and its chat link.
 
     None when the phone already has an account. Sends nothing: the caller says
@@ -2762,6 +2775,9 @@ def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
         user.password = pw_hash
     else:
         user.set_unusable_password()   # "Forgot password" sets one in the app
+    # The PIN chosen with the SMS code, also already hashed. Held until sign-up
+    # is finished (User.use_signup_pin).
+    user.signup_pin = (ob.payload.get("signup_pin_hash") or "").strip()
     if pin:
         user.set_transaction_pin(pin)
     # Consent was captured before anything was collected; copy it onto the
@@ -2780,7 +2796,7 @@ def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
     return user
 
 
-def _send_signup_welcome_text(user, msisdn: str, fn: str, pin: str, pw_hash: str) -> None:
+def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin, pw_hash: str) -> None:
     """The welcome a signup without the in-form BVN step ends on, then straight
     into account setup in the chat."""
     reply(
@@ -2796,7 +2812,7 @@ def _send_signup_welcome_text(user, msisdn: str, fn: str, pin: str, pw_hash: str
         # about. The account number this points at is minted just below.
         "💰 *Next: add money.* Your wallet starts at ₦0 - reply *6* any time for "
         "your Zitch account number and transfer to it from any bank.\n\n"
-        + ("" if pin else
+        + ("" if has_pin else
            "🔐 Reply *reset pin* to set your *transaction PIN* securely before "
            "you send money.\n\n")
         # One account, both doors. Nothing else tells them the credential they
@@ -3870,8 +3886,7 @@ def _signup_status_lines(ob) -> str:
         # same as the chat signup path. Marked on presence, like the name above.
         f"{mark(bool(p.get('email')))} Email address",
         f"{mark(bool(p.get('phone_verified_flow')))} Phone number",
-        f"{mark(bool(p.get('flow_pw_hash')))} App password",
-        f"{mark(False)} Transaction PIN",
+        f"{mark(bool(p.get('signup_pin_hash')))} 6-digit PIN",
     ])
 
 
@@ -4768,6 +4783,14 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
             _touch(pa, state=BVN_METHOD_STATE, payload=pa.payload)
             return reply(msisdn, "The secure identity form could not open. Please try again shortly.")
         if low in (f"{kind}_face", "face", "face verification", "2"):
+            if wema_provider.face_verify_paused():
+                if get_or_create_wallet(user).account_number:
+                    # No SMS code either once the account is open.
+                    _clear_actions(msisdn)
+                    return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please try again later. "
+                                         "Your account still works as normal.")
+                reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please use the SMS code instead.")
+                return _offer_bvn_verification_method(pa, msisdn, kind)
             if not _face_step_available():
                 return _offer_bvn_verification_method(pa, msisdn, kind)
             pa.payload["id_method"] = "wema_face"
@@ -5053,6 +5076,9 @@ def _kyc_start_face_step(pa: PendingAction, user, msisdn: str) -> None:
     would leave it in the customer's own history forever, which is exactly what the
     Flow exists to prevent.
     """
+    if wema_provider.face_verify_paused():
+        _clear_actions(msisdn)
+        return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please try again later.")
     kind = "bvn" if user.bvn_verified else "nin"
     pa.payload["id_purpose"] = "face"
     if _send_identity_flow(pa, kind, fallback_state=FACE_ID_STATE):
@@ -5121,6 +5147,9 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
     from utility.providers import partnership_new_business_allowed
     if not partnership_new_business_allowed(user):
         return _start_kyc(user, msisdn)
+    if wema_provider.face_verify_paused():
+        _clear_actions(msisdn)
+        return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please try again later.")
     if _face_account_setup_held(user):
         _clear_actions(msisdn)
         return reply(msisdn, "Your identity check is already complete or processing. "
@@ -5469,6 +5498,14 @@ EXISTING_ACCOUNT_RECONNECT_MESSAGE = (
     "verification.")
 
 
+def record_existing_customer(user, kind: str) -> None:
+    """Keep the refusal, once, so every later reply knows where the setup stands."""
+    if not AuditLog.objects.filter(action=_EXISTING_CUSTOMER_REVIEW, target=f"user:{user.pk}",
+                                   after__identity_type=kind).exists():
+        AuditLog.objects.create(actor_type="system", action=_EXISTING_CUSTOMER_REVIEW,
+                                target=f"user:{user.pk}", after={"identity_type": kind})
+
+
 def _existing_customer_setup_status(user) -> tuple[str, str] | None:
     """Keep a refused SMS setup visible after its temporary chat action ends."""
     if user.bvn_verified or user.nin_verified:
@@ -5481,7 +5518,7 @@ def _existing_customer_setup_status(user) -> tuple[str, str] | None:
     from wallet.models import WemaFaceSession
 
     kind = review.after["identity_type"]
-    if WemaFaceSession.completable().filter(
+    if not wema_provider.face_verify_paused() and WemaFaceSession.completable().filter(
             user=user, identity_type=kind, created__gte=review.created,
             expires_at__gt=timezone.now()).exists():
         return "face", ("Our partner bank already has an account for these details. "
@@ -5572,6 +5609,11 @@ def _start_add_account(user, msisdn: str, after_signup: bool = False, *, late=No
         # original account creation. It needs the raw BVN only inside Meta's
         # encrypted form because Zitch retains a hash after Tier 1 verification.
         # This is account recovery, not another Tier 1 verification.
+        if wema_provider.face_verify_paused():
+            return reply(msisdn, f"✅ Your {kind.upper()} remains verified. Your account number isn't "
+                                 "ready yet, and the face check that finishes it is temporarily not "
+                                 "available. Our support team has been alerted, so there's no need to "
+                                 f"enter your {kind.upper()} again.")
         pa = PendingAction.objects.create(
             user=user, msisdn=msisdn, action_type="add_account",
             state=FACE_ID_STATE,
@@ -5741,7 +5783,9 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
             _clear_actions(msisdn)
             return "face"
         _clear_actions(msisdn)
-        reply(msisdn, "Face verification could not start. Reply *6* to try again or choose SMS OTP.")
+        reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Reply *6* and choose SMS OTP."
+              if wema_provider.face_verify_paused() else
+              "Face verification could not start. Reply *6* to try again or choose SMS OTP.")
         return "fail"
 
     from .signup_web import LIMITS, OVER_LIMIT_TEXT
@@ -5783,12 +5827,9 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
                   "We reconnected the account. Your verified identity details are up to date; "
                   "reply *8* anytime to review what is left.")
             return "adopted"
-        if wallet_views._ALREADY_ONBOARDED.search(res.get("message", "") or ""):
+        if wallet_views.bank_has_customer(res):
             _record_identity_review(pa.payload.get("id_type", "id"), "Wema Wallet Service returned customer already exists")
-            AuditLog.objects.create(
-                actor_type="system", action=_EXISTING_CUSTOMER_REVIEW,
-                target=f"user:{user.pk}", after={"identity_type": kind},
-            )
+            record_existing_customer(user, kind)
             # The bank already holds an account for this identity and refuses a
             # second one BEFORE sending any code, so SMS OTP can never finish here,
             # and the adoption above needs an identity this customer has not yet
@@ -5823,6 +5864,9 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
         reply(msisdn, f"⚠️ {res.get('message', 'Account setup failed - please try again later.')}"
                       + retry_hint)
         return "fail"
+    if res.get("reused"):
+        # The earlier request is still open: the bank sends nothing unless asked.
+        bank_resend(user, str(res.get("tracking_id") or ""), bvn=using_bvn)
     pa.payload["tracking_id"] = str(res.get("tracking_id") or "")
     pa.payload["using_bvn"] = using_bvn
     _touch(pa, state="otp", payload=pa.payload)
@@ -5888,7 +5932,7 @@ def _send_identity_face_option(pa: PendingAction, user, msisdn: str,
     """
     from utility.providers import partnership_new_business_allowed
     if (not partnership_new_business_allowed(user) or not _face_step_available()
-            or _face_account_setup_held(user)):
+            or wema_provider.face_verify_paused() or _face_account_setup_held(user)):
         return False
     from accounts.models import hash_identifier
     from accounts.views import (FACE_SESSION_TTL_MINUTES, _face_callback_url,
@@ -6047,8 +6091,8 @@ def _advance_add_account(pa: PendingAction, user, msisdn: str, text: str) -> Non
         if low in ("1", "sms", "otp", "sms otp"):
             pa.payload["verification_method"] = "sms"
         elif low in ("2", "face", "face verification"):
-            if not _face_step_available():
-                return reply(msisdn, "Face verification is temporarily unavailable. Reply *1* to use SMS OTP.")
+            if not _face_step_available() or wema_provider.face_verify_paused():
+                return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Reply *1* to use SMS OTP.")
             pa.payload["verification_method"] = "face"
         else:
             return reply(msisdn, "Reply *1* for SMS OTP or *2* for Face verification.")
@@ -6073,8 +6117,8 @@ def _advance_add_account(pa: PendingAction, user, msisdn: str, text: str) -> Non
         return _account_submit_identity(pa, user, msisdn, digits)
     if pa.state == "otp":
         if val.lower() in ("face", "face verification", "use face"):
-            if not _face_step_available():
-                return reply(msisdn, "Face verification is temporarily unavailable. Use the SMS code or reply *resend*.")
+            if not _face_step_available() or wema_provider.face_verify_paused():
+                return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Use the SMS code or reply *resend*.")
             # The customer has explicitly said the SMS route is unusable. Do not
             # keep resending to the same BVN/NIN-registered line. Re-open secure
             # identity entry, then issue Wema's hosted face URL; the raw number is

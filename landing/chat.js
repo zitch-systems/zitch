@@ -65,7 +65,7 @@
     ['🧾', 'My account details', 'Name, account number and email'], ['✅', 'Verify my identity', 'Upgrade your tier'], ['📜', 'Transaction history', 'Your recent payments'],
     ['📷', 'Scan a QR code', 'Pay with a QR code'], ['⭐', 'My saved people', 'People you send to often']
   ];
-  const HELP = '🌐 More information: https://zitch.ng\n📲 Get the Zitch app: https://zitch.ng/app\n💬 Chat with our customer support 24/7: https://wa.me/2349062831750';
+  const HELP = '🌐 More information: https://zitch.ng\n💬 Chat with our customer support 24/7: https://wa.me/2349062831750';
   const UPGRADE = `Reply *8* to review your verification status. Contact Zitch Support for help with higher limits.\n\n${HELP}`;
   const MENU_TEXT = '💚 *Zitch* - what would you like to do?\n\n' + MENU.map((m, i) => `*${i + 1}.*  ${m[0]}  ${m[1]}`).join('\n') +
     '\n\nOr just type what you want - "send 5k to Ada", "2k airtime".\nReply "cancel" anytime.\n\n' + HELP;
@@ -117,7 +117,7 @@
     return out;
   }
   // WhatsApp's own formatting: *bold*, _italic_, links. In a quote, numbers are left as they are.
-  const LINKS = new Map([['https://zitch.ng', '#top'], ['https://zitch.ng/app', '#app'], ['https://wa.me/2349062831750', 'https://wa.me/2349062831750']]); // the bot's own, and where they go from here
+  const LINKS = new Map([['https://zitch.ng', '#top'], ['https://wa.me/2349062831750', 'https://wa.me/2349062831750']]); // the bot's own, and where they go from here
   function rich(text, quoted) {
     const out = document.createDocumentFragment();
     text.split(/(\*[^*\n]+\*|_[^_\n]+_|https:\/\/[^\s]+|\n)/).forEach(p => {

@@ -58,8 +58,9 @@ from django.utils import timezone
 
 from utility import wema
 from wallet.models import Transaction, RetiredFundingArchive
-from wallet.services import is_bank_payout, wema_provisioned_wallets
+from wallet.services import is_bank_payout, wallet_expected_balance, wema_provisioned_wallets
 from wallet.funding_holds import reconciliation_scope
+from wallet.known_differences import known_differences
 
 # The label prefixes that identify which rail a day's movement went out on. These
 # mirror common.http's daily-cap buckets; kept separate because this command
@@ -127,6 +128,7 @@ class Command(BaseCommand):
         nuban_total = Decimal("0")
         wallets = unreachable = 0
         nuban_accounts = set()
+        known, self._known_gap = known_differences(), Decimal("0")
         for w in wema_provisioned_wallets():
             wallets += 1
             nuban_accounts.add(w.account_number)
@@ -136,6 +138,9 @@ class Command(BaseCommand):
                 unreachable += 1
                 continue
             nuban_total += bank
+            # Counted only while the gap is still the exact amount that was checked.
+            if w.user_id in known and wallet_expected_balance(w.user_id) - bank == known[w.user_id]:
+                self._known_gap += known[w.user_id]
 
         pool_account = str(dj_settings.WEMA.get("SOURCE_ACCOUNT") or "").strip()
         pool = None
@@ -314,7 +319,12 @@ class Command(BaseCommand):
                   pool_http_status=held["pool_http_status"])
             breached = True
 
-        if position is not None and position < 0 and -position > max_shortfall:
+        # What the checked old differences (wallet/known_differences.py) account for.
+        # The position itself is reported unchanged; only a gap beyond them pages.
+        known_gap = self._known_unbacked + self._known_gap
+        if known_gap and position is not None:
+            self.stdout.write(f"        known differences account for ₦{known_gap:,.2f} of the gap")
+        if position is not None and position < 0 and -position - max(known_gap, Decimal("0")) > max_shortfall:
             # Say how much of the gap is the unbacked wallets reported above, so
             # one cause does not read as two problems, and any gap BEYOND them
             # (money missing from accounts that do exist) stands out.
@@ -355,16 +365,23 @@ class Command(BaseCommand):
         from utility.alerts import alert
         from wallet.unbacked import summary_line, unbacked_wallets
 
+        self._known_unbacked = Decimal("0")
         rows = unbacked_wallets()
         if not rows:
             return Decimal("0")
+        known = known_differences()
+        new = [r for r in rows if known.get(r["user_id"]) != r["balance"]]
+        self._known_unbacked = total_known = sum(
+            (r["balance"] for r in rows if r not in new), Decimal("0"))
         total = sum((r["balance"] for r in rows), Decimal("0"))
         self.stdout.write(f"UNBACKED {len(rows)} wallet(s) hold ₦{total:,.2f} with no Wema account")
         for r in rows:
             self.stdout.write("        " + summary_line(r))
-        alert("settlement_report: test balances excluded from live wallets, retained in gross ledger",
-              level="error", wallets=len(rows), amount=str(total), classification="test wallets",
-              wallet_detail=" | ".join(summary_line(r) for r in rows))
+        if new:
+            alert("settlement_report: test balances excluded from live wallets, retained in gross ledger",
+                  level="error", wallets=len(new), amount=str(total - total_known),
+                  classification="test wallets",
+                  wallet_detail=" | ".join(summary_line(r) for r in new))
         return total
 
     def _print_owed(self, owed, movement):

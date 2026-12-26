@@ -15,6 +15,7 @@ from django.db.models import Count, Max, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
+from accounts.kyc_steps import kyc_steps
 from accounts.models import AccessToken, User, user_by_unique_email
 from common.http import api, fail, id_field, ok, text_field
 from common.phones import whatsapp_number
@@ -158,7 +159,7 @@ def _kyc_level(u) -> str:
     return "pending"
 
 
-def _user_row(u, links_by_user, wallets_by_user, cw_by_user) -> dict:
+def _user_row(u, links_by_user, wallets_by_user, cw_by_user, kyc) -> dict:
     link = links_by_user.get(u.id)
     wallets = {"NGN": float(wallets_by_user.get(u.id, Decimal("0")))}
     for ccy, bal in cw_by_user.get(u.id, []):
@@ -169,6 +170,8 @@ def _user_row(u, links_by_user, wallets_by_user, cw_by_user) -> dict:
         "phone": u.phone or "",
         "email": u.email,
         "kyc": _kyc_level(u),
+        "kycSteps": kyc["steps"],
+        "kycNote": kyc["note"],
         "tier": u.tier,
         "status": "active" if u.is_active else "frozen",
         "joined": timezone.localtime(u.date_joined).strftime("%b %Y"),
@@ -320,7 +323,8 @@ def _user_rows(qs):
     cws = {}
     for cw in CurrencyWallet.objects.filter(user_id__in=ids):
         cws.setdefault(cw.user_id, []).append((cw.currency, cw.balance))
-    return [_user_row(u, links, wallets, cws) for u in users]
+    kyc = kyc_steps(users)
+    return [_user_row(u, links, wallets, cws, kyc[u.id]) for u in users]
 
 
 @api

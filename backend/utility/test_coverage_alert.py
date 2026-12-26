@@ -55,6 +55,11 @@ class CoverageAlertTests(TestCase):
                       context["next_step"])
         self.assertNotIn("approve_opening_balance", context["next_step"])
 
+    def test_a_known_account_waiting_for_its_opening_review_is_quiet(self):
+        with override_settings(KNOWN_BALANCE_DIFFERENCES=f"{self.wallet.user_id}:-86.00"):
+            self.assertEqual(self.coverage_alerts("history_opening_review"), [])
+            self.assertEqual(len(self.coverage_alerts("history_credit_not_accounted")), 1)
+
     def test_no_alert_when_nothing_is_blocked(self):
         self.assertEqual(self.coverage_alerts(""), [])
 

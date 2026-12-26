@@ -133,11 +133,13 @@ class SignupPasswordScreenTests(TestCase):
         self.assertEqual(set(screen["data"]),
                          set(flows._screen_contract()[flows.SIGNUP_PASSWORD]))
 
-    def test_the_page_re_renders_on_a_reopen_rather_than_losing_the_signup(self):
+    def test_a_reopen_answers_an_opening_page_rather_than_losing_the_signup(self):
+        """WhatsApp refuses to open a form on SIGNUP_PASSWORD (26 Dec 2026)."""
         ob = _ob()
         answer = flows._handle_flow_request(
             {"action": "INIT", "flow_token": flows.sign_onboarding_token(ob)})
-        self.assertEqual(answer["screen"], flows.SIGNUP_PASSWORD)
+        self.assertEqual(answer["screen"], flows.SIGNUP_SCREEN)
+        self.assertTrue(type(ob).objects.filter(pk=ob.pk).exists())
 
 
 class GateTests(TestCase):

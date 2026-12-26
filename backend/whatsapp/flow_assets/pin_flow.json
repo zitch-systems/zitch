@@ -157,6 +157,13 @@
       "RESULT",
       "SUCCESS"
     ],
+    "VERIFY_RESUME": [
+      "PIN_CHAIN",
+      "SIGNUP_BVN",
+      "SIGNUP_ADDRESS",
+      "RESULT",
+      "SUCCESS"
+    ],
     "LOGIN_SCREEN": [
       "LOGIN_RETRY",
       "PIN_RETRY",
@@ -823,23 +830,23 @@
               },
               {
                 "type": "TextInput",
-                "name": "password",
-                "label": "Create a password",
-                "input-type": "password",
+                "name": "pin",
+                "label": "Create a 6-digit PIN",
+                "input-type": "passcode",
                 "required": true,
-                "helper-text": "At least 8 characters, with a letter, a number and a symbol",
-                "min-chars": 8,
-                "max-chars": 64
+                "helper-text": "You'll use it to approve payments. Avoid 123456 or 000000",
+                "min-chars": 6,
+                "max-chars": 6
               },
               {
                 "type": "TextInput",
-                "name": "confirm_password",
-                "label": "Confirm password",
-                "input-type": "password",
+                "name": "confirm_pin",
+                "label": "Confirm your PIN",
+                "input-type": "passcode",
                 "required": true,
-                "helper-text": "Type it again",
-                "min-chars": 8,
-                "max-chars": 64
+                "helper-text": "Type the same 6 digits again",
+                "min-chars": 6,
+                "max-chars": 6
               },
               {
                 "type": "Footer",
@@ -848,8 +855,108 @@
                   "name": "data_exchange",
                   "payload": {
                     "phone_code": "${form.phone_code}",
-                    "password": "${form.password}",
-                    "confirm_password": "${form.confirm_password}"
+                    "pin": "${form.pin}",
+                    "confirm_pin": "${form.confirm_pin}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "VERIFY_RESUME",
+      "title": "Verify your phone",
+      "data": {
+        "summary": {
+          "type": "string",
+          "__example__": "We sent a 6-digit code by SMS to \u2022\u2022\u2022\u2022\u20225678."
+        },
+        "error": {
+          "type": "string",
+          "__example__": ""
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Image",
+            "src": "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",
+            "height": 48,
+            "scale-type": "contain",
+            "alt-text": "Zitch"
+          },
+          {
+            "type": "TextHeading",
+            "text": "Verify your phone"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Step 2"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.summary}"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.error}"
+          },
+          {
+            "type": "Form",
+            "name": "verify_password_form",
+            "children": [
+              {
+                "type": "TextInput",
+                "name": "phone_code",
+                "label": "Enter the code",
+                "input-type": "number",
+                "required": true,
+                "helper-text": "Didn't get it? Tap Resend code below",
+                "min-chars": 6,
+                "max-chars": 6
+              },
+              {
+                "type": "EmbeddedLink",
+                "text": "Resend code",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "resend": true
+                  }
+                }
+              },
+              {
+                "type": "TextInput",
+                "name": "pin",
+                "label": "Create a 6-digit PIN",
+                "input-type": "passcode",
+                "required": true,
+                "helper-text": "You'll use it to approve payments. Avoid 123456 or 000000",
+                "min-chars": 6,
+                "max-chars": 6
+              },
+              {
+                "type": "TextInput",
+                "name": "confirm_pin",
+                "label": "Confirm your PIN",
+                "input-type": "passcode",
+                "required": true,
+                "helper-text": "Type the same 6 digits again",
+                "min-chars": 6,
+                "max-chars": 6
+              },
+              {
+                "type": "Footer",
+                "label": "Continue",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "phone_code": "${form.phone_code}",
+                    "pin": "${form.pin}",
+                    "confirm_pin": "${form.confirm_pin}"
                   }
                 }
               }

@@ -148,6 +148,9 @@ SIGNUP_DETAILS = "SIGNUP_DETAILS"
 DETAILS_CHAIN = "DETAILS_CHAIN"
 #: The SMS code and the app password on one page.
 VERIFY_PASSWORD = "VERIFY_PASSWORD"
+#: VERIFY_PASSWORD's twin that a form can OPEN on: a page another page leads to
+#: is refused as an opening page, which broke "Continue sign-up" (26 Dec 2026).
+VERIFY_RESUME = "VERIFY_RESUME"
 #: Existing-account sign-in: the email code and the PIN on one page, and the
 #: empty twin a wrong code lands on.
 LOGIN_SCREEN = "LOGIN_SCREEN"
@@ -1158,6 +1161,7 @@ def handle_flow_request(payload: dict) -> dict:
         response = _close_flow(str(payload.get("flow_token", "")) if isinstance(payload, dict) else "")
     response = _check_contract(response)
     _check_route(payload, response)
+    response = _pop_up_refusal(payload, response)
     # One line per answered exchange. Without it the only trace of a Flow session
     # in Render was gunicorn's access log - a 200 and a byte count - which is why
     # "every request succeeded" and "the customer saw an error screen" were both
@@ -1175,6 +1179,25 @@ def handle_flow_request(payload: dict) -> dict:
     return response
 
 
+_CLIENT_ERROR_RE = re.compile(r"[a-z_-]{1,64}")
+
+#: Sign-up pages long enough that a refusal printed at the top is off the screen
+#: when Continue is tapped at the bottom.
+_POP_UP_SCREENS = (SIGNUP_DETAILS, DETAILS_CHAIN, VERIFY_PASSWORD, VERIFY_RESUME)
+
+
+def _pop_up_refusal(payload, response: dict) -> dict:
+    """Repeat a refusal as WhatsApp's own pop-up (`error_message`), which shows
+    wherever the customer is on the page. One pressed Continue 19 times in a
+    minute without seeing why (26 Dec 2026). It is Meta's reserved key, not page
+    data, so no published page has to declare it."""
+    data = response.get("data") or {}
+    if (isinstance(payload, dict) and payload.get("action") == "data_exchange"
+            and response.get("screen") in _POP_UP_SCREENS and data.get("error")):
+        data["error_message"] = str(data["error"]).removeprefix("⚠️").strip()
+    return response
+
+
 def _handle_flow_request(payload: dict) -> dict:
     if not isinstance(payload, dict):
         return _success_screen("Invalid request. Please start again in the chat.")
@@ -1187,8 +1210,13 @@ def _handle_flow_request(payload: dict) -> dict:
     data = payload.get("data", {}) or {}
     if not isinstance(data, dict):
         data = {}
-    # Client-side error report (Meta convention) - just acknowledge.
+    # WhatsApp telling us it could not show our last answer. The customer saw
+    # "Something went wrong", so it is logged; only Meta's own error key is.
     if data.get("error_message"):
+        key = str(data.get("error") or "")
+        log.error("wa_flow_client_error screen=%s opening=%s error=%s",
+                  _screen_label(payload.get("screen")), action == "INIT",
+                  key if _CLIENT_ERROR_RE.fullmatch(key) else "other")
         return {"data": {"acknowledged": True}}
 
     token = payload.get("flow_token", "")
@@ -1250,6 +1278,10 @@ def _handle_flow_request(payload: dict) -> dict:
                 return _submit_signup_details(ob, data)
             if ob.step == FLOW_VERIFY_PW_STATE:
                 from .release2 import submit_verify_password
+                # The page and its opening twin can both be in the chat; a
+                # refusal must land on the one that was submitted.
+                if payload.get("screen") in (VERIFY_PASSWORD, VERIFY_RESUME):
+                    ob.payload["flow_screen"] = payload["screen"]
                 return submit_verify_password(ob, data)
             if ob.step == FLOW_PHONE_STATE:
                 return _submit_signup_phone(ob, data)
@@ -1267,6 +1299,10 @@ def _handle_flow_request(payload: dict) -> dict:
                 from .release4 import submit_signup_pin
                 return submit_signup_pin(ob, data)
             return _submit_onboarding_pin(ob, data)
+        if action == "INIT":
+            opening = _open_signup(ob)
+            if opening is not None:
+                return opening
         if ob.step == FLOW_PRIVACY_STATE:
             return _privacy_screen()
         if ob.step == FLOW_SIGNUP_STATE:
@@ -1583,6 +1619,53 @@ def _privacy_screen() -> dict:
                      "terms_url": links.get("TERMS", "")}}
 
 
+def verify_resume_live() -> bool:
+    """Is VERIFY_RESUME published? Until it is, a sign-up reopened at the SMS
+    code opens on the details page instead (see _open_signup)."""
+    return _release2_flag("VERIFY_RESUME_SCREEN")
+
+
+def _open_signup(ob) -> dict | None:
+    """The page "Continue sign-up" opens on.
+
+    WhatsApp opens a form only on a page no other page leads to. The step's own
+    page is usually one that others lead to, so each step answers its opening
+    twin here. None leaves the step to its ordinary page."""
+    from .router import _onboard_to
+
+    def stand_on(screen):
+        ob.payload["flow_screen"] = screen
+        _onboard_to(ob, ob.step)
+
+    if ob.step == FLOW_SIGNUP_STATE:
+        stand_on(SIGNUP_DETAILS if ob.payload.get("details_form") else SIGNUP_SCREEN)
+        return _signup_screen(screen=ob.payload["flow_screen"])
+    if ob.step == FLOW_VERIFY_PW_STATE and verify_resume_live():
+        from .release2 import verify_password_screen
+
+        stand_on(VERIFY_RESUME)
+        return verify_password_screen(ob)
+    if ob.step in (FLOW_VERIFY_PW_STATE, FLOW_PHONE_STATE, FLOW_PHONE_CODE_STATE,
+                   FLOW_PASSWORD_STATE):
+        # No opening page for this step: the details again, then a new code. The
+        # number can be changed there, so the old number's proof must not carry over.
+        for key in ("phone_verified_flow", "phone_code_hash", "phone_code_exp",
+                    "phone_code_attempts"):
+            ob.payload.pop(key, None)
+        ob.step = FLOW_SIGNUP_STATE
+        if details_screen_live():
+            ob.payload["details_form"] = True
+        stand_on(SIGNUP_DETAILS if ob.payload.get("details_form") else SIGNUP_SCREEN)
+        return _signup_screen(error="Please enter your details again and we'll send you a new code.",
+                              screen=ob.payload["flow_screen"])
+    if ob.step == FLOW_PIN_STATE:
+        # PIN_CONFIRM can't open a form either, so choosing the PIN starts again.
+        ob.payload.pop("flow_pin_hash", None)
+        stand_on(PIN_SCREEN)
+        return _pin_screen(_ob_summary(ob), screen=PIN_SCREEN)
+    return None
+
+
 def _reopened_signup_card(ob, source, data: dict) -> dict | None:
     """Answer a signup card reopened after the signup moved past its first page.
 
@@ -1859,6 +1942,34 @@ def _submit_signup_password(ob, data: dict) -> dict:
     ob.payload["flow_screen"] = PIN_CHAIN
     ob.save(update_fields=["payload", "step"])
     return _pin_screen(_ob_summary(ob), screen=PIN_CHAIN)
+
+
+def keep_signup_secret(ob, data: dict) -> None:
+    """Hold what the code page chose, only ever as a hash.
+
+    The page asks for the 6-digit PIN (26 Dec 2026). A form opened from the copy
+    published before that still posts an app password, and is taken as one."""
+    from django.contrib.auth.hashers import make_password
+
+    if "pin" in data:
+        ob.payload["signup_pin_hash"] = make_password(str(data["pin"]))
+    else:
+        ob.payload["flow_pw_hash"] = make_password(str(data.get("password", "")))
+
+
+def signup_secret_error(ob, data: dict) -> str:
+    """Why the PIN (or the older page's password) is refused, or ""."""
+    from accounts.models import transaction_pin_rejection
+
+    if "pin" not in data:
+        return signup_password_error(ob, data)
+    pin = str(data["pin"] or "")
+    if not re.fullmatch(r"[0-9]{6}", pin):
+        return "Your PIN must be exactly 6 digits."
+    if pin != str(data.get("confirm_pin") or ""):
+        return "Those PINs don't match. Enter the same 6 digits in both boxes."
+    rejected = transaction_pin_rejection(pin)
+    return (rejected.rstrip(".") + ".") if rejected else ""
 
 
 def signup_password_error(ob, data: dict) -> str:

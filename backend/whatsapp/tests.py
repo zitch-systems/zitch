@@ -2731,7 +2731,7 @@ class ChatSignupEntryTests(TestCase):
         self.assertIn("✅ Your name", reply)
         self.assertIn("✅ Email address", reply)
         self.assertIn("⬜ Phone number", reply)
-        self.assertIn("⬜ Transaction PIN", reply)
+        self.assertIn("⬜ 6-digit PIN", reply)
 
     @override_settings(WHATSAPP=WA)
     def test_a_code_typed_into_the_chat_keeps_delete_it_advice_uncluttered(self):
@@ -2992,7 +2992,8 @@ class MenuLinksTests(TestCase):
         self.inbound("menu", "L1")
         r = self.last_reply()
         self.assertIn("https://zitch.ng", r)
-        self.assertIn("https://zitch.ng/app", r)
+        self.assertNotIn("Get the Zitch app", r)
+        self.assertNotIn("https://zitch.ng/app", r)
         self.assertIn("https://wa.me/2349012345678", r)   # rendered as a deep link
         self.assertIn("Chat with our customer support 24/7: https://wa.me/2349012345678", r)
         # The support email line is no longer shown, and the footer no
@@ -3010,11 +3011,12 @@ class MenuLinksTests(TestCase):
 
     @override_settings(ZITCH_LINKS=LINKS)
     def test_first_contact_welcome_carries_them_too(self):
-        # A brand-new number is exactly who needs "get the app" / "more info".
+        # A brand-new number is exactly who needs "more info".
         self.inbound("hi", "L3", msisdn="2349090000041")
         r = self.last_reply("2349090000041")
         self.assertIn("Welcome to *Zitch*", r)
-        self.assertIn("https://zitch.ng/app", r)
+        self.assertIn("More information: https://zitch.ng", r)
+        self.assertNotIn("https://zitch.ng/app", r)
 
     @override_settings(ZITCH_LINKS={"WEBSITE": "", "APP": "", "SUPPORT_WA": "", "SUPPORT_EMAIL": ""},
                        WHATSAPP={"MODE": "sandbox", "ALLOW_CHAT_SIGNUP": True, "VERIFY_TOKEN": "",
@@ -3778,7 +3780,8 @@ class LimitReferralTests(TestCase):
         self.inbound("gtb", "R3")
         self.inbound("999999999", "R4")            # far over any tier cap
         r = self.last_reply()
-        self.assertIn("https://zitch.ng/app", r)
+        self.assertIn("More information: https://zitch.ng", r)
+        self.assertNotIn("https://zitch.ng/app", r)
 
 
 class ChatLockTipTests(TestCase):

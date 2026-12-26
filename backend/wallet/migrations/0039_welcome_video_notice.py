@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("wallet", "0037_whatsapp_delivery_confirmation"),
+        ("wallet", "0038_tier2_refused_notice"),
     ]
 
     operations = [
@@ -19,6 +19,7 @@ class Migration(migrations.Migration):
                     ("dispute_resolved", "dispute_resolved"),
                     ("tier3_refused", "tier3_refused"),
                     ("face_retry", "face_retry"),
+                    ("tier2_refused", "tier2_refused"),
                     ("welcome_video", "welcome_video"),
                 ],
                 max_length=24,

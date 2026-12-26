@@ -1,9 +1,10 @@
-"""The sign-up link: after the password in WhatsApp, one web page for the rest.
+"""The sign-up link: after the SMS code in WhatsApp, one web page for the rest.
 
-Phone, email and password stay in the WhatsApp form. Then the chat sends a
+Phone, email and the 6-digit PIN stay in the WhatsApp form. Then the chat sends a
 "Verify your identity" button, and the page it opens copies the app's sign-up:
 BVN (the bank's SMS code, or the bank's own face page), NIN with a live face
-check, the home address, and last the 6-digit PIN. Switched on with
+check, and the home address. The PIN chosen in the form starts working when that
+is done; an account that chose none (a password, before 26 Dec 2026) sets it last. Switched on with
 ``WHATSAPP_FLOW_SIGNUP_LINK``; off, sign-up stays wholly inside the form.
 
 The page calls the services the app calls, so the two cannot drift:
@@ -13,8 +14,8 @@ NIN and face, ``accounts.views.send_tier3_address`` for the address.
 
 What the link is. A 30-minute pointer (``/s/<code>``) to one PendingAction of
 type ``signup_web``, bound to the account's WhatsApp link, phone and password.
-It only works while the account has no transaction PIN: setting the PIN is the
-last thing it does, and it closes. A new link retires the old ones. The first
+It only works while the account has no working PIN: finishing turns the PIN on,
+and the link closes. A new link retires the old ones. The first
 browser that acts on the page holds it (a cookie); a forwarded link opened
 elsewhere after that sees only "This link is closed". Link previews never
 reach the page.
@@ -51,6 +52,8 @@ from .models import PendingAction, WhatsAppLink
 log = logging.getLogger("whatsapp")
 
 ACTION_TYPE = "signup_web"
+FACE_PAUSED_TEXT = ("The face check is temporarily not available. Please use the SMS code "
+                    "instead.")
 OPEN, DONE, RETIRED = "open", "done", "retired"
 TTL_SECONDS = 30 * 60
 SALT = "whatsapp.signup.web.v1"
@@ -82,14 +85,19 @@ _CARRIED = ("bvn_sealed", "tracking", "sent_to", "t2", "face_fails", "waits", "s
             "counted_from", *LIMITS)
 
 TICKS_TEXT = "✓ Phone number verified\n✓ Email saved\n✓ App password created"
+TICKS_TEXT_PIN = "✓ Phone number verified\n✓ Email saved\n✓ PIN created"
 LINK_HEADER = "Verify your identity"
 LINK_BODY = ("Verify your BVN and NIN, take a quick face check, add your address, "
              "then create your PIN. About 3 minutes.")
 LINK_BODY_NO_BANK = "Add your address, then create your PIN. About 1 minute."
+LINK_BODY_PIN = ("Verify your BVN and NIN, take a quick face check, then add your address. "
+                 "About 3 minutes.")
+LINK_BODY_NO_BANK_PIN = "Add your address to finish. About 1 minute."
 LINK_FOOTER = "The link expires in 30 minutes"
 LINK_CTA = "Continue"
 FORM_DONE_TEXT = ("Password saved. Tap Continue in the chat to verify your identity "
                   "and create your PIN.")
+FORM_DONE_TEXT_PIN = "PIN saved. Tap Continue in the chat to verify your identity."
 LINK_DOWN_TEXT = ("We couldn't open your sign-up page just now. Reply *continue* in a "
                   "few minutes to try again.")
 CLOSED_TEXT = ("Links work for 30 minutes. Nothing you entered was lost. To get a new "
@@ -212,8 +220,11 @@ def send_link(user, msisdn) -> bool:
         log.warning("wa_signup_link_unavailable user=%s", getattr(user, "pk", None), exc_info=True)
         return False
     bank = bool(user.bvn_verified or _account_open(user) or _bank_ready(user))
-    sent = send_cta_url(msisdn, LINK_BODY if bank else LINK_BODY_NO_BANK, url, cta=LINK_CTA,
-                        header=LINK_HEADER, footer=LINK_FOOTER)
+    if user.signup_pin:
+        body = LINK_BODY_PIN if bank else LINK_BODY_NO_BANK_PIN
+    else:
+        body = LINK_BODY if bank else LINK_BODY_NO_BANK
+    sent = send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=LINK_FOOTER)
     if not sent.get("success"):
         for row in PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, state=OPEN):
             PendingAction.objects.filter(pk=row.pk).update(
@@ -233,7 +244,7 @@ def hand_over(user, msisdn) -> bool:
         return False
     # The ticks are sent after the button so a failed button never leaves the
     # customer with ticks and nothing to tap; WhatsApp shows them in order sent.
-    reply(msisdn, TICKS_TEXT)
+    reply(msisdn, TICKS_TEXT_PIN if user.signup_pin else TICKS_TEXT)
     return True
 
 
@@ -245,6 +256,9 @@ FOLLOW_UP_BODY = ("You're all set in the form. Next, verify your identity: tap C
                   "and create your PIN.")
 FOLLOW_UP_BODY_NO_BANK = ("You're all set in the form. Tap Continue to add your address "
                           "and create your PIN.")
+FOLLOW_UP_BODY_PIN = ("You're all set in the form. Next, verify your identity: tap Continue "
+                      "to add your BVN and NIN, take a quick face check and add your address.")
+FOLLOW_UP_BODY_NO_BANK_PIN = "You're all set in the form. Tap Continue to add your address."
 
 
 def follow_up_after_form(msisdn) -> bool:
@@ -274,8 +288,12 @@ def follow_up_after_form(msisdn) -> bool:
         if user.transaction_pin:
             return False
         bank = bool(user.bvn_verified or _account_open(user) or _bank_ready(user))
-        sent = send_cta_url(msisdn, FOLLOW_UP_BODY if bank else FOLLOW_UP_BODY_NO_BANK, _url(pa),
-                            cta=LINK_CTA, header=LINK_HEADER, footer=LINK_FOOTER)
+        if user.signup_pin:
+            body = FOLLOW_UP_BODY_PIN if bank else FOLLOW_UP_BODY_NO_BANK_PIN
+        else:
+            body = FOLLOW_UP_BODY if bank else FOLLOW_UP_BODY_NO_BANK
+        sent = send_cta_url(msisdn, body, _url(pa), cta=LINK_CTA, header=LINK_HEADER,
+                            footer=LINK_FOOTER)
         log.info("wa_signup_link_follow_up user=%s sent=%s", user.pk, bool(sent.get("success")))
         return bool(sent.get("success"))
     except Exception:  # noqa: BLE001 - a missed nudge must not fail the webhook job
@@ -304,7 +322,8 @@ def chat_wants_link(user, msisdn, low: str) -> bool:
         # and 8 opened the old chat verification - a second, different route to
         # the same thing, which also cannot set the PIN at the end. For an
         # account whose identity is not verified yet, the link is that route.
-        if user.bvn_verified or user.nin_verified:
+        # So is one that chose its PIN already and only has to finish.
+        if (user.bvn_verified or user.nin_verified) and not user.signup_pin:
             return False
         return bool(_unfinished(user) or getattr(user, "onboarded_via_whatsapp", False))
     return False
@@ -482,7 +501,9 @@ def _bvn_step(pa, user) -> str:
     changed = False
     if p.get("face_session"):
         session = WemaFaceSession.objects.filter(user=user, state=p["face_session"]).first()
-        if session is not None and session.status == WemaFaceSession.PENDING and not session.expired:
+        paused = _face_paused()
+        if (session is not None and session.status == WemaFaceSession.PENDING
+                and not session.expired and not paused):
             return "face"
         p.pop("face_session", None)
         p["face_ended"] = bool(session is not None and session.status != WemaFaceSession.VERIFIED)
@@ -559,15 +580,17 @@ def _state(pa, user, *, held: bool) -> dict:
     p = pa.payload
     state = {
         "stage": "pin" if (held and p.get("stage") == "pin") else "identity",
-        "held": held, "bvn": bvn, "t2": t2,
+        "held": held, "bvn": bvn, "t2": t2, "pin_chosen": bool(user.signup_pin),
         "face_offered": bool(bvn in ("form", "code", "face") and _face_offered()),
+        "face_paused": FACE_PAUSED_TEXT if _face_paused() else "",
         "expires_in": max(0, int((pa.expires_at - timezone.now()).total_seconds())),
         "can_later": bool(t2 == "form" and (int(p.get("face_fails") or 0) >= FACE_TRIES_BEFORE_LATER
                                             or int(p.get("waits") or 0) >= WAITS_BEFORE_LATER)),
     }
     if held and p.pop("face_ended", False):
         _save(pa)
-        state["notice"] = ("Your bank could not confirm the face check. Try again, "
+        state["notice"] = (FACE_PAUSED_TEXT if _face_paused() else
+                           "Your bank could not confirm the face check. Try again, "
                            "or use the SMS code.")
     if held:
         if bvn == "code":
@@ -592,6 +615,12 @@ def _face_offered() -> bool:
     from .router import _face_step_available
 
     return bool(_face_step_available())
+
+
+def _face_paused() -> bool:
+    from .router import wema_provider
+
+    return wema_provider.face_verify_paused()
 
 
 def _digits(value, length: int = 11) -> str:
@@ -677,6 +706,9 @@ def _bvn_start(pa, user, data):
 
     if _bvn_step(pa, user) in ("done", "off"):
         return _answer(pa, user)
+    if data.get("via") == "face" and _face_paused():
+        return _answer(pa, user, ok=False, http_status=409, via="sms",
+                       title="Face check not available", message=FACE_PAUSED_TEXT)
     digits = _digits(data.get("bvn"))
     if not digits:
         return _answer(pa, user, ok=False, http_status=400, field="bvn",
@@ -717,6 +749,9 @@ def _bvn_start(pa, user, data):
         p["sent_to"] = str(body.get("otp_destination") or "")[:24]
         _new_code_sent(pa)
         _save(pa)
+        if body.get("reused"):
+            # The earlier request is still open: the bank sends nothing unless asked.
+            return _bvn_resend(pa, user, data)
         return _answer(pa, user, sent=True)
     if response.status_code in (200, 202) and (body.get("success") or body.get("pending")
                                               or body.get("already")):
@@ -728,7 +763,22 @@ def _bvn_start(pa, user, data):
         return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
                        message=body.get("message") or BANK_DOWN_TEXT)
     message = str(body.get("message") or "")
-    if "already registered" in message and _face_offered():
+    # The kind only: the message can carry details about the customer.
+    existing = body.get("code") == "existing_customer" or "already registered" in message
+    log.info("wa_signup_link_bvn_refused user=%s status=%s existing_customer=%s",
+             user.pk, response.status_code, existing)
+    if existing:
+        from .router import _page_existing_customer, record_existing_customer
+
+        record_existing_customer(user, "bvn")
+    if existing and _face_paused():
+        _page_existing_customer(user, "bvn")
+        return _answer(pa, user, ok=False, http_status=409, field="bvn",
+                       title="You already have an account",
+                       message="Your bank already has an account for this BVN, so it can't send a "
+                               "code. The face check that links it is temporarily not available. "
+                               "Our support team has been alerted and will contact you.")
+    if existing and _face_offered():
         # The bank holds an account for this BVN and sends no code for it; its
         # face check verifies the BVN and links that account (as in the chat).
         return _answer(pa, user, ok=False, http_status=409, field="bvn", via="face",
@@ -771,6 +821,15 @@ def _bvn_code(pa, user, data):
         pa.payload.pop("tracking", None)
         _save(pa)
         return _answer(pa, user)
+    if payload.get("code") == "bank_unavailable":
+        _give_back(pa, "codes")
+        return _answer(pa, user, ok=False, http_status=503, title="Verification failed",
+                       message=BANK_DOWN_TEXT)
+    if status == 409:   # the code was right, the account needs a person: not a code error
+        pa.payload.pop("tracking", None)
+        _save(pa)
+        return _answer(pa, user, ok=False, http_status=409, field="bvn", title="Verification failed",
+                       message=payload.get("message") or "Please contact Zitch support.")
     if status == 400:   # the attempt is over: the same code cannot help
         pa.payload.pop("tracking", None)
         _save(pa)
@@ -789,7 +848,9 @@ def _bvn_resend(pa, user, data):
         return _answer(pa, user, ok=False, http_status=409, message="Send your BVN first.")
     if not _spend(pa, "resends"):
         return _answer(pa, user, ok=False, http_status=429,
-                       message="No more resends for today. Use the face check instead.")
+                       message="No more resends for today. Enter the code already sent, or try "
+                               "again tomorrow." if _face_paused() else
+                       "No more resends for today. Use the face check instead.")
     try:
         res = wema_provider.resend_wallet_otp(user.phone or "", tracking, bvn=True)
     except Exception:  # noqa: BLE001
@@ -813,8 +874,7 @@ def _bvn_change(pa, user, data):
 @sensitive_variables("image", "turns", "bvn", "nin")
 def _face(pa, user, data):
     """Check the live face here, then send BVN, NIN and the photo to the bank
-    once, as sign-up's Tier 2 request (the customer stays on Tier 1 until they
-    tap Tier 2). A refused photo is never sent; the customer tries again."""
+    once, as sign-up's Tier 2 request (Tier 2 applies when the bank confirms). A refused photo is never sent; the customer tries again."""
     from wallet import face_check
     from wallet.views import upgrade_wema_identity
 
@@ -976,13 +1036,23 @@ def _address(pa, user, data):
         if (pa.payload.get("t2") in ("pending", "confirmed") and _account_ready(user)
                 and _spend(pa, "tier3")):
             try:
-                send_tier3_address(user, house, street, match, lga)
+                _sent, state3, _saved = send_tier3_address(user, house, street, match, lga)
+                user.refresh_from_db()
+                if state3 == "not_confirmed" and user.face_verified:
+                    # Without Tier 2 the bank refuses any address; that one is
+                    # sent again once Tier 2 is confirmed (check_sent_tier2).
+                    from wallet.notices import queue_tier3_refused
+                    queue_tier3_refused(user, user.tier3_review_at)
             except Exception:  # noqa: BLE001 - the address is still saved below
                 log.warning("wa_signup_link_tier3_failed user=%s", user.pk)
         user.refresh_from_db()
         if not (user.address_verified or user.address_verification_pending):
             user.set_address(f"{house} {street}, {lga}, {match}")
             user.save(update_fields=["address"])
+    if user.signup_pin:
+        # Chosen with the SMS code: the address was the last step.
+        _save(pa)
+        return _finish(pa, lambda locked: locked.use_signup_pin())
     pa.payload["stage"] = "pin"
     _save(pa)
     return _answer(pa, user)
@@ -1022,19 +1092,27 @@ def _pin_check(pa, user, data):
 @sensitive_variables("pin", "again")
 def _pin_set(request, pa, user, data):
     """Set the PIN, close the link and send the welcome to the chat."""
-    from .release4 import send_signup_welcome
-
     if pa.payload.get("stage") != "pin":
         return _answer(pa, user, ok=False, http_status=409, message="Finish the steps first.")
     pin, again = str(data.get("pin") or ""), str(data.get("confirm") or "")
     problem = _pin_problem(pin, again)
     if problem:
         return _answer(pa, user, ok=False, http_status=422, field="pin", message=problem)
+    if not _held_by_this_browser(request, pa):
+        return _json(410, ok=False, status="closed", message=CLOSED_TEXT)
+    return _finish(pa, lambda locked: locked.set_transaction_pin(pin))
+
+
+def _finish(pa, put_pin):
+    """The last step is done: the PIN works from now, the link closes and the
+    welcome goes to the chat. ``pa`` is already held by this browser (_post)."""
+    from .release4 import send_signup_welcome
+
     with transaction.atomic():
         current, locked = _resolve(pa.approve_code, lock=True)
-        if current is None or not _held_by_this_browser(request, current):
+        if current is None or current.payload.get("browser") != pa.payload.get("browser"):
             return _json(410, ok=False, status="closed", message=CLOSED_TEXT)
-        locked.set_transaction_pin(pin)
+        put_pin(locked)
         locked.save()
         current.state = DONE
         current.payload = {key: value for key, value in current.payload.items()
@@ -1042,11 +1120,11 @@ def _pin_set(request, pa, user, data):
         # The stamp is kept current so the Welcome page still opens.
         current.payload["credentials"] = _stamp(locked)
         current.save(update_fields=["state", "payload"])
-    log.info("wa_signup_link_finished user=%s", user.pk)
+    log.info("wa_signup_link_finished user=%s", locked.pk)
     try:
         send_signup_welcome(locked, pa.msisdn)
     except Exception:  # noqa: BLE001 - the account is finished either way
-        log.warning("wa_signup_link_welcome_failed user=%s", user.pk, exc_info=True)
+        log.warning("wa_signup_link_welcome_failed user=%s", locked.pk, exc_info=True)
     return _json(200, ok=True, state=_done_state(locked), first_name=_first_name(locked))
 
 

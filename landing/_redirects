@@ -2,7 +2,7 @@
 /a/*  https://api.zitch.ng/a/:splat  302
 # The WhatsApp sign-up link (zitch.ng/s/<code>) is served by the API too.
 /s/*  https://api.zitch.ng/s/:splat  302
-# "Get the Zitch app: https://zitch.ng/app" is in every menu the bot sends.
+# Menus the bot sent before 26 December 2026 link to zitch.ng/app, and so do our emails.
 /app   /#app  302
 /app/  /#app  302
 # Notes and tools for whoever edits the site, not for visitors.

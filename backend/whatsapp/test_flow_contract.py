@@ -182,13 +182,14 @@ class FlowFileContractTests(SimpleTestCase):
         # 11 before Release 2, plus the code and the PIN on LOGIN_SCREEN and
         # on its LOGIN_RETRY twin, plus Release 5's SIGNUP_PIN / SIGNUP_PIN_RETRY
         # PIN boxes. Their confirm boxes (confirm_pin) are checked at the end.
-        self.assertEqual(len(found), 17)
+        # 26 Dec 2026: and VERIFY_PASSWORD / VERIFY_RESUME, which now ask for the PIN.
+        self.assertEqual(len(found), 19)
         for inp in found:
             # The email ADDRESS rides the same field name but is not digits —
             # it keeps the email keyboard. Everything else is a passcode pad.
             expected = "email" if inp.get("input-type") == "email" else "passcode"
             self.assertEqual(inp.get("input-type"), expected)
-        self.assertEqual(sum(1 for i in found if i.get("input-type") == "passcode"), 16)
+        self.assertEqual(sum(1 for i in found if i.get("input-type") == "passcode"), 18)
         for sid in ("SIGNUP_PIN", "SIGNUP_PIN_RETRY"):
             confirm = [c for c in BY_ID[sid]["layout"]["children"][-1]["children"]
                        if c.get("name") == "confirm_pin"]

@@ -106,7 +106,8 @@ class FlowContractMixin:
         screen = response.get("screen")
         self.assertIn(screen, self.declared, f"unknown screen {screen!r}{where}")
 
-        sent = set((response.get("data") or {}).keys())
+        # `error_message` is Meta's reserved pop-up key, not page data.
+        sent = set((response.get("data") or {}).keys()) - {"error_message"}
         # The pages whose contract Release 5 changed are answered in the shape
         # the live Flow was published with until WHATSAPP_FLOW['DESIGN_V5'] is on.
         from .flows import _PRE_V5_CONTRACT, design_v5_live

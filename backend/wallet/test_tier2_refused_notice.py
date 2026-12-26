@@ -1,0 +1,239 @@
+"""The bank refuses a customer's NIN and face check (Tier 2), or never answers.
+
+26 Dec 2026: sign-up sent the NIN and face check to the bank and, when the bank
+refused them, only marked the account. The customer was never told. Now they get
+one chat message with a button that opens a fresh page for the NIN and the face
+check. Tier 1, the account number and the account itself are never touched.
+"""
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from accounts.models import User, hash_identifier
+from wallet import views
+from wallet.alerts import _dispatch_alert
+from wallet.models import CustomerNotice, TransactionAlertDelivery as Delivery, Wallet
+from wallet.tests import make_user
+from whatsapp.models import PendingAction, WaMessageLog, WhatsAppLink
+
+BVN, NIN = "22222222222", "12345678901"
+PHONE, MSISDN, NUBAN = "08030000771", "2348030000771", "0123456789"
+TIER_1 = {"success": True, "tier": "Tier 1", "name": "ADA EZE"}
+TIER_2 = {"success": True, "tier": "Tier 2", "name": "ADA EZE"}
+
+
+class _Base(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user, _token = make_user(PHONE, "tier2@example.test", identity_verified=False)
+        User.objects.filter(pk=self.user.pk).update(
+            bvn_verified=True, bvn_hash=hash_identifier(BVN), bvn_last4=BVN[-4:], tier=1)
+        self.user.refresh_from_db()
+        Wallet.objects.filter(user=self.user).update(
+            account_number=NUBAN, account_name="ADA EZE", bank_name="Wema Bank")
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn=MSISDN,
+                                    status=WhatsAppLink.ACTIVE, linked_at=timezone.now())
+        WaMessageLog.objects.create(msisdn=MSISDN, direction=WaMessageLog.IN, text="hi")
+        self.cta = self.enterContext(patch(
+            "whatsapp.providers.send_cta_url", return_value={"success": True, "message_id": "wamid.C"}))
+        self.template = self.enterContext(patch(
+            "whatsapp.router.reply_template", return_value={"success": True, "message_id": "wamid.T"}))
+        self.reply = self.enterContext(patch(
+            "whatsapp.router.reply", return_value={"success": True, "message_id": "wamid.R"}))
+        self.link = self.enterContext(patch(
+            "whatsapp.verification_web.face_link", return_value="https://x/face/t"))
+        self.enterContext(patch("wallet.views.tier2_face_available", return_value=True))
+
+    def send(self, bank, *, at_signup=True):
+        photo = type("Photo", (), {"bank_base64": lambda self: "x"})()
+        with patch.object(views.wema_provider, "upgrade_tier2", return_value=bank), \
+                patch.object(views.wema_provider, "get_kyc_status", return_value=TIER_1), \
+                patch.object(views, "partnership_new_business_allowed", return_value=True), \
+                patch.object(views, "_wema_funding_enabled", return_value=True), \
+                self.captureOnCommitCallbacks(execute=True):
+            data = {"bvn": BVN, "nin": NIN}
+            if at_signup:
+                data["at_signup"] = True
+            return views.upgrade_wema_identity(self.user, data, checked=photo)
+
+    def delivery(self):
+        return Delivery.objects.get(notice__kind=CustomerNotice.TIER2_REFUSED)
+
+    def due(self, row):
+        Delivery.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now() - timedelta(seconds=1))
+        return _dispatch_alert(row.pk)
+
+
+class RefusedTests(_Base):
+    def test_a_refused_nin_at_sign_up_is_told_in_the_chat_with_a_button(self):
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"})
+        self.cta.assert_called_once()
+        msisdn, body, url = self.cta.call_args.args
+        self.assertEqual((msisdn, url), (MSISDN, "https://x/face/t"))
+        self.assertIn("Your NIN was not accepted", body)
+        self.assertIn("Your account still works as normal", body)
+        self.assertEqual(self.cta.call_args.kwargs["cta"], "Enter NIN")
+        self.assertNotIn(NIN, body)
+        self.assertEqual(self.delivery().state, Delivery.ACCEPTED)
+
+    def test_the_account_keeps_working(self):
+        before = User.objects.get(pk=self.user.pk)
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"})
+        after = User.objects.get(pk=self.user.pk)
+        self.assertEqual((after.tier, after.is_active, after.bvn_verified), (1, True, True))
+        self.assertEqual(after.tier, before.tier)
+        self.assertEqual(Wallet.objects.get(user=after).account_number, NUBAN)
+
+    def test_a_refusal_about_the_face_does_not_blame_the_nin(self):
+        self.send({"success": False, "http_status": 400, "message": "Face does not match"})
+        body = self.cta.call_args.args[1]
+        self.assertNotIn("Your NIN was not accepted", body)
+        self.assertIn("NIN and face check were not accepted", body)
+
+    def test_no_nin_or_bvn_is_kept_with_the_notice(self):
+        self.send({"success": False, "http_status": 400, "message": f"NIN {NIN} not found"})
+        notice = CustomerNotice.objects.get()
+        kept = f"{notice.subject} {notice.context}"
+        self.assertNotIn(NIN, kept)
+        self.assertNotIn(BVN, kept)
+
+    def test_a_request_that_never_reached_the_bank_is_not_a_refusal(self):
+        self.send({"success": False, "message": "x", "diagnostic": {"error_type": "SSLError"}})
+        self.assertFalse(CustomerNotice.objects.exists())
+
+    def test_after_the_chat_window_closed_it_goes_as_the_approved_template(self):
+        WaMessageLog.objects.all().delete()
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"})
+        self.cta.assert_not_called()
+        _number, name, (summary, _reference) = self.template.call_args.args
+        self.assertEqual(name, "txn_alert")
+        self.assertIn("NIN was not accepted", summary)
+        self.assertIn("Reply 8", summary)
+        self.assertNotIn("\n", summary)
+
+    def test_it_waits_until_sign_up_is_finished(self):
+        User.objects.filter(pk=self.user.pk).update(transaction_pin="")
+        page = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="signup_web", state="open",
+            expires_at=timezone.now() + timedelta(minutes=20))
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"})
+        self.cta.assert_not_called()
+        self.assertEqual(self.delivery().error_code, "signup_in_progress")
+        PendingAction.objects.filter(pk=page.pk).update(state="done")
+        self.assertTrue(self.due(self.delivery()))
+        self.cta.assert_called_once()
+
+    def test_it_never_closes_a_page_the_customer_is_trying_again_on(self):
+        """Sending a new link closes the open one."""
+        from whatsapp.verification_web import ACTION_TYPE, PIN
+
+        page = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type=ACTION_TYPE, state=PIN,
+            payload={"tier": 2}, expires_at=timezone.now() + timedelta(minutes=10))
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"},
+                  at_signup=False)
+        self.link.assert_not_called()
+        self.assertEqual(self.delivery().error_code, "retry_page_open")
+        PendingAction.objects.filter(pk=page.pk).update(expires_at=timezone.now())
+        self.assertTrue(self.due(self.delivery()))
+        self.link.assert_called_once()
+
+    def test_not_sent_once_a_new_nin_is_with_the_bank(self):
+        User.objects.filter(pk=self.user.pk).update(transaction_pin="")
+        PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="signup_web", state="open",
+            expires_at=timezone.now() + timedelta(minutes=20))
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"})
+        User.objects.filter(pk=self.user.pk).update(tier2_review="pending")
+        self.assertFalse(self.due(self.delivery()))
+        self.cta.assert_not_called()
+        self.assertEqual(self.delivery().state, Delivery.SKIPPED)
+
+    def test_a_page_that_cannot_open_falls_back_to_plain_words(self):
+        self.link.side_effect = ValueError("x")
+        self.send({"success": False, "http_status": 400, "message": "NIN validation failed"})
+        self.cta.assert_not_called()
+        self.assertIn("reply *8*", self.reply.call_args.args[1])
+
+
+@override_settings(PAYMENT_PROVIDER="wema")
+class SweepTests(_Base):
+    """The background check on NIN and face checks sent at sign-up."""
+
+    def pending(self, hours, *, marker=True):
+        User.objects.filter(pk=self.user.pk).update(
+            tier2_review="pending", tier2_review_at=timezone.now() - timedelta(hours=hours), tier_cap=1)
+        if marker:
+            cache.set(views._TIER2_PENDING_KEY.format(self.user.pk),
+                      {"nin": [hash_identifier(NIN), NIN[-4:]], "signup": True,
+                       "until": timezone.now().timestamp() + 3600}, 3600)
+
+    def sweep(self, bank):
+        from whatsapp.verification_web import check_sent_tier2
+
+        with patch.object(views.wema_provider, "get_kyc_status", return_value=bank) as read, \
+                patch("accounts.views.send_tier3_address", return_value=(True, "processing", "")) as sent, \
+                self.captureOnCommitCallbacks(execute=True):
+            check_sent_tier2()
+        self.sent = sent
+        return read
+
+    def test_a_check_the_bank_confirmed_is_recorded_without_the_customer_asking(self):
+        self.pending(1)
+        self.sweep(TIER_2)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.nin_verified and self.user.face_verified)
+        self.assertEqual((self.user.tier, self.user.tier_cap), (2, 2))    # Tier 3 waits for a tap
+        self.cta.assert_not_called()
+        self.reply.assert_not_called()
+
+    def test_the_saved_address_then_goes_to_the_bank(self):
+        User.objects.filter(pk=self.user.pk).update(address="12 Allen Avenue, Ikeja, Lagos",
+                                                    tier3_review="rejected")
+        self.pending(1)
+        self.sweep(TIER_2)
+        self.assertEqual(self.sent.call_args.args[1:], ("12", "Allen Avenue", "Lagos", "Ikeja"))
+
+    def test_still_checking_says_nothing(self):
+        self.pending(2)
+        self.sweep(TIER_1)
+        self.cta.assert_not_called()
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.tier2_review, "pending")
+
+    def test_no_answer_after_a_day_is_told_once_ever(self):
+        self.pending(25, marker=False)
+        self.sweep(TIER_1)
+        self.sweep(TIER_1)
+        self.cta.assert_called_once()
+        self.assertIn("couldn't confirm your NIN and face check", self.cta.call_args.args[1])
+        self.pending(26, marker=False)             # sent again, and again no answer
+        self.sweep(TIER_1)
+        self.cta.assert_called_once()
+
+    def test_a_late_yes_is_recorded_instead_of_asking_again(self):
+        self.pending(30, marker=False)
+        self.sweep(TIER_2)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.face_verified)
+        self.cta.assert_not_called()
+
+    def test_an_unreachable_bank_is_not_no_answer(self):
+        self.pending(25, marker=False)
+        self.sweep({"success": False})
+        self.cta.assert_not_called()
+        # The worker sweeps every few seconds; the bank is not asked that often.
+        self.sweep({"success": False}).assert_not_called()
+
+    def test_a_check_from_the_face_page_keeps_its_own_message(self):
+        from whatsapp.verification_web import ACTION_TYPE, FACE_PENDING
+
+        PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type=ACTION_TYPE, state=FACE_PENDING,
+            payload={"tier": 2}, expires_at=timezone.now())
+        self.pending(25, marker=False)
+        self.sweep(TIER_1).assert_not_called()
+        self.cta.assert_not_called()
