@@ -546,9 +546,11 @@ class ChannelTests(TestCase):
         wallet = give_account(self.user)
         self.link()
         self.inbound("add money", "am1")
-        reply = self.last_reply()
-        self.assertIn(wallet.account_number, reply)
-        self.assertIn("credited automatically", reply.lower())
+        details, number = WaMessageLog.objects.filter(
+            msisdn=MSISDN, direction=WaMessageLog.OUT).order_by("pk")
+        self.assertIn(wallet.account_number, details.text)
+        self.assertIn("credited automatically", details.text.lower())
+        self.assertEqual(number.text, wallet.account_number)
 
     def test_add_money_menu_number_works(self):
         wallet = give_account(self.user)
@@ -1044,9 +1046,11 @@ class AiIntentTests(TestCase):
         give_account(self.user)
         with self._stub({"name": "add_money", "input": {}}):
             self.inbound("how do I fund my wallet?", "f1")
-        reply = self.last_reply()
-        self.assertIn(get_or_create_wallet(self.user).account_number, reply)
-        self.assertIn("credited automatically", reply.lower())
+        details, number = WaMessageLog.objects.filter(
+            msisdn=MSISDN, direction=WaMessageLog.OUT).order_by("pk")
+        self.assertIn(get_or_create_wallet(self.user).account_number, details.text)
+        self.assertIn("credited automatically", details.text.lower())
+        self.assertEqual(number.text, get_or_create_wallet(self.user).account_number)
 
     def test_freeform_airtime_prefilled_confirm(self):
         with self._stub({"name": "buy_airtime",
@@ -2447,7 +2451,7 @@ class ChatAccountSetupTests(TestCase):
         complete.side_effect = provision
         self.inbound("55555", f"t3-{m}", msisdn=m)
         details = WaMessageLog.objects.filter(
-            msisdn=m, direction=WaMessageLog.OUT, text__contains="9912345678").first()
+            msisdn=m, direction=WaMessageLog.OUT, text__contains="9912345678").order_by("pk").first()
         self.assertIsNotNone(details)
         self.assertIn("ready", details.text.lower())
         self.assertFalse(PendingAction.objects.filter(msisdn=m, action_type="add_account").exists())
