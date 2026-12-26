@@ -580,9 +580,10 @@ def send_document(msisdn: str, media_id: str, filename: str, caption: str = "") 
                          f"[document] {filename}")
 
 
-def send_template(msisdn: str, template_name: str, params: list | None = None, lang: str = "en_US") -> dict:
+def send_template(msisdn: str, template_name: str, params: list | None = None, lang: str = "en_US",
+                  *, header_video: str = "") -> dict:
     """Send a pre-approved template message (used for broadcasts outside the
-    24-hr window). MOCK mode logs and returns success."""
+    24-hr window). ``header_video`` is the media id for a video header. MOCK mode logs and returns success."""
     if not wa_live():
         result = _offline_result("template", msisdn)
         if result.get("success"):
@@ -592,6 +593,9 @@ def send_template(msisdn: str, template_name: str, params: list | None = None, l
         [{"type": "body", "parameters": [{"type": "text", "text": str(p)} for p in params]}]
         if params else []
     )
+    if header_video:
+        components.insert(0, {"type": "header", "parameters": [
+            {"type": "video", "video": {"id": header_video}}]})
     payload = {
         "messaging_product": "whatsapp", "to": msisdn, "type": "template",
         "template": {"name": template_name, "language": {"code": lang}, "components": components},

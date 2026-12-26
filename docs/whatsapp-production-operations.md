@@ -36,17 +36,13 @@ The account begins unverified. Required contact proofs are completed before iden
 
 An uncertain account-creation result remains under review. Do not delete the attempt or create another account blindly. An existing successful identity proof must not be replaced by another onboarding loop.
 
-### How-to video for new customers
+### How-to video
 
-When the bank issues a customer's first account number, the backend queues one how-to video for their WhatsApp chat (`queue_welcome_video` in `backend/wallet/notices.py`). The worker sends it from the same outbox as transaction alerts, so it is retried and never queued twice.
-
-- It waits until the customer has set a transaction PIN and the chat has shown the account number.
-- It is a free-form message. If the customer's 24-hour window has closed, it waits for their next message. After 7 days it is dropped.
-- It is not queued for a customer with no linked WhatsApp, or with earlier transactions.
+Everyone who writes to Zitch is sent the how-to video once, a few seconds after the reply to their message (`backend/whatsapp/how_to_video.py`, run by the worker every 5 seconds). No account, account number or PIN is needed. It is not sent to a suspended customer, to someone whose last message is "stop", or while a person from support has the chat. The log says `how_to_video_sent` or `how_to_video_not_sent`.
 
 The file is `backend/whatsapp/assets/zitch-how-to.mp4`. To change the video, replace the file and deploy. WhatsApp needs an MP4 under 16 MB with H.264 video (Main or Baseline profile, no B-frames) and AAC sound; `wallet/test_welcome_video.py` checks this.
 
-Everyone who had WhatsApp linked when the video launched is queued once by migration `wallet.0040`, with or without an account number. They get it at once if they wrote in the last 24 hours, otherwise after their next message, for up to 30 days. The deploy log line `welcome_video_backfill` gives the numbers: `queued`, `wrote_today`, `chatted` (every number that has ever written) and `not_joined` (wrote but has no linked account, so is not queued).
+Everyone who had WhatsApp linked when the video launched is queued once by migration `wallet.0040`, with or without an account number. They get it at once if they wrote in the last 24 hours, otherwise after their next message, for up to 30 days. To send it without waiting, get a template approved in WhatsApp Manager (English (US), video header, no variables) and set `WHATSAPP_HOW_TO_TEMPLATE` to its name on the API service, then redeploy the worker. Set it only after approval: each refused try counts. The deploy log line `welcome_video_backfill` gives the numbers: `queued`, `wrote_today`, `chatted` (every number that has ever written) and `not_joined` (wrote but has no linked account, so is not queued).
 
 ## Authorization and payment outcomes
 

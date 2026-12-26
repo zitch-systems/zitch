@@ -285,6 +285,22 @@ class Command(BaseCommand):
                 connections.close_all()
                 face_result_lock.release()
 
+        how_to_lock = threading.Lock()
+
+        def send_how_to_videos():
+            if not how_to_lock.acquire(blocking=False):
+                return
+            try:
+                close_old_connections()
+                from whatsapp.how_to_video import send_due
+
+                send_due()
+            except Exception:  # noqa: BLE001 - the next pass retries
+                self.stderr.write("how-to video check failed; retrying")
+            finally:
+                connections.close_all()
+                how_to_lock.release()
+
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         batch = max(1, min(int(options["batch_size"]), 200))
@@ -310,6 +326,7 @@ class Command(BaseCommand):
         next_credit_poll = time.monotonic()
         next_expected_poll = time.monotonic()
         next_face_check = time.monotonic()
+        next_how_to = time.monotonic()
         next_heartbeat = time.monotonic()
         next_scheduler_check = time.monotonic() + 300
         expected_poll_interval = 2.0 if settings.WEMA_EXPECTED_DEPOSIT_MINUTES > 0 else 0
@@ -364,6 +381,11 @@ class Command(BaseCommand):
                 threading.Thread(target=notify_face_results, name="face-results",
                                  daemon=True).start()
                 next_face_check = now + 15
+
+            if not options["once"] and now >= next_how_to:
+                threading.Thread(target=send_how_to_videos, name="how-to-videos",
+                                 daemon=True).start()
+                next_how_to = now + 5
 
             if not options["once"] and now >= next_heartbeat:
                 from utility.watchdog import beat_worker

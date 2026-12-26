@@ -856,6 +856,10 @@ WHATSAPP = {
     # the fallback (in-window free-form still works).
     "TXN_ALERT_TEMPLATE": os.environ.get("WHATSAPP_TXN_ALERT_TEMPLATE", "txn_alert").strip(),
     "TXN_ALERT_TEMPLATE_LANG": os.environ.get("WHATSAPP_TXN_ALERT_TEMPLATE_LANG", "en_US").strip(),
+    # Approved template, English (US), with a VIDEO header and no variables: carries
+    # the how-to video to customers who have not written in 24 hours. Blank = they
+    # get it after their next message.
+    "HOW_TO_TEMPLATE": os.environ.get("WHATSAPP_HOW_TO_TEMPLATE", "").strip(),
 }
 
 # Public-facing links shown in the WhatsApp menu and help. Env-overridable so a
