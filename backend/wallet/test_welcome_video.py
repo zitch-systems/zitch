@@ -1,7 +1,6 @@
 """The how-to video owed to customers who joined before it existed (migration
-0040). It rides the customer-notice outbox: one per customer, free-form inside the
-24-hour window, else as the approved template once there is one. Everyone else gets
-it from ``whatsapp.how_to_video``."""
+0040). It rides the customer-notice outbox: one per customer, and only
+within 24 hours of a message from them (WhatsApp's rule). Everyone else gets it from ``whatsapp.how_to_video``."""
 from datetime import timedelta
 from unittest.mock import Mock, patch
 
@@ -22,7 +21,7 @@ from .test_wema_callbacks import WEMA_CB
 PHONE, MSISDN, NUBAN = "08030000771", "2348030000771", "0155500071"
 WHATSAPP = {"MODE": "live", "BASE_URL": "https://graph.test/v1", "TOKEN": "t",
             "PHONE_NUMBER_ID": "123", "TXN_ALERT_TEMPLATE": "txn_alert",
-            "TXN_ALERT_TEMPLATE_LANG": "en_US", "HOW_TO_TEMPLATE": ""}
+            "TXN_ALERT_TEMPLATE_LANG": "en_US"}
 
 
 class FakeGraph:
@@ -105,22 +104,6 @@ class WelcomeVideoTests(TestCase):
         HowToVideo.objects.create(msisdn=MSISDN)
         self.assertFalse(self.sweep())
         self.assertEqual((self.graph.videos, self.row().state), ([], Delivery.SKIPPED))
-
-    @override_settings(WHATSAPP={**WHATSAPP, "HOW_TO_TEMPLATE": "zitch_how_to"})
-    def test_with_an_approved_template_nobody_has_to_write_first(self):
-        self.owe()
-        self.assertTrue(self.sweep())
-        template = self.graph.messages[0]["template"]
-        self.assertEqual((template["name"], template["language"]["code"]), ("zitch_how_to", "en_US"))
-        self.assertEqual(template["components"], [{"type": "header", "parameters": [
-            {"type": "video", "video": {"id": "media-1"}}]}])
-
-    @override_settings(WHATSAPP={**WHATSAPP, "HOW_TO_TEMPLATE": "zitch_how_to"})
-    def test_inside_the_window_the_free_message_is_still_used(self):
-        wrote_today(MSISDN)
-        self.owe()
-        self.sweep()
-        self.assertEqual([m["type"] for m in self.graph.messages], ["video"])
 
     def test_the_file_sent_is_the_mp4_in_the_project(self):
         wrote_today(MSISDN)

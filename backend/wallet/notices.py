@@ -207,15 +207,10 @@ def _welcome_video_owed(row, notice) -> str:
         return "no_active_link"
     if HowToVideo.objects.filter(msisdn=msisdn).exists():
         return "no_longer_owed"     # sent when they wrote (whatsapp.how_to_video)
-    if not whatsapp_window_open(msisdn) and not _how_to_template():
-        # Without an approved template that carries the video, only the next
-        # message the customer sends lets it through.
+    if not whatsapp_window_open(msisdn):
+        # WhatsApp's rule: not until the customer writes to us again.
         return "chat_window_closed"
     return ""
-
-
-def _how_to_template() -> str:
-    return str((getattr(settings, "WHATSAPP", {}) or {}).get("HOW_TO_TEMPLATE") or "").strip()
 
 
 def _dispute(notice):
@@ -310,7 +305,7 @@ def send_notice(row):
     if not msisdn:
         return {"success": False, "not_dispatched": True, "code": "no_active_link"}
     if notice.kind == CustomerNotice.WELCOME_VIDEO:
-        return _send_welcome_video(row, msisdn)
+        return send_how_to_video(msisdn, fresh=row.attempts > 1)
     summary, reference = _template_text(notice)
     if row.error_code == WINDOW_CLOSED or not whatsapp_window_open(msisdn):
         # No message from the customer in the last day: free-form text would be
@@ -358,11 +353,10 @@ def _welcome_video_digest() -> str:
     return hashlib.sha256(WELCOME_VIDEO_PATH.read_bytes()).hexdigest()[:16]
 
 
-def send_how_to_video(msisdn, *, fresh=False, template=""):
+def send_how_to_video(msisdn, *, fresh=False):
     """Send the how-to video, uploading it to Meta only when there is no upload to
-    reuse. ``fresh`` uploads it again: Meta may have dropped the first one.
-    ``template`` names the approved template that carries it outside the window."""
-    from whatsapp.providers import send_template, send_video_media, upload_media
+    reuse. ``fresh`` uploads it again: Meta may have dropped the first one."""
+    from whatsapp.providers import send_video_media, upload_media
     from whatsapp.router import _log_out
 
     sender = (getattr(settings, "WHATSAPP", {}) or {}).get("PHONE_NUMBER_ID", "")
@@ -375,17 +369,9 @@ def send_how_to_video(msisdn, *, fresh=False, template=""):
             log.warning("welcome_video_upload_failed")
             return {"success": False, "retryable": True, "error_code": "media_upload_failed"}
         cache.set(key, media_id, timeout=int(WELCOME_VIDEO_MEDIA_LIFE.total_seconds()))
-    result = (send_template(msisdn, template, header_video=media_id) if template
-              else send_video_media(msisdn, media_id, caption=WELCOME_VIDEO_CAPTION))
+    result = send_video_media(msisdn, media_id, caption=WELCOME_VIDEO_CAPTION)
     _log_out(msisdn, f"[video] {WELCOME_VIDEO_CAPTION}", result)
     return result
-
-
-def _send_welcome_video(row, msisdn):
-    from .alerts import whatsapp_window_open
-
-    template = "" if whatsapp_window_open(msisdn) else _how_to_template()
-    return send_how_to_video(msisdn, fresh=row.attempts > 1, template=template)
 
 
 def _account_ready_text(user) -> str:

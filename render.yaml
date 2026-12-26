@@ -444,8 +444,6 @@ services:
         sync: false
       - key: WHATSAPP_TXN_ALERT_TEMPLATE_LANG
         sync: false
-      - key: WHATSAPP_HOW_TO_TEMPLATE
-        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL
@@ -705,8 +703,6 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_TXN_ALERT_TEMPLATE}
       - key: WHATSAPP_TXN_ALERT_TEMPLATE_LANG
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_TXN_ALERT_TEMPLATE_LANG}
-      - key: WHATSAPP_HOW_TO_TEMPLATE
-        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_HOW_TO_TEMPLATE}
       - key: WHATSAPP_QUEUE_KEY
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_QUEUE_KEY}
       - key: WHATSAPP_QUEUE_KEY_PREV
