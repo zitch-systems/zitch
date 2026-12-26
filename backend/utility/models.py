@@ -168,3 +168,34 @@ class ScheduledJobRun(models.Model):
 
     def __str__(self):
         return f"{self.job} @ {self.slot:%Y-%m-%d %H:%M} {self.status}"
+
+
+class CustomerIssue(models.Model):
+    """A problem a customer ran into, kept until the operator has been told.
+
+    Recorded by ``utility.customer_issues``: a request that crashed, a payment
+    that failed, a chat reply or Flow screen that told the customer "Something
+    went wrong". The ``customer_issue_digest`` job emails the new ones together
+    every few minutes, so the operator hears about every customer who hit a
+    problem without one email per problem. No PII: a user id, a masked number,
+    a reference and a short reason only.
+    """
+    REQUEST_CRASH = "request_crash"
+    PAYMENT_FAILED = "payment_failed"
+    CHAT_ERROR = "chat_error"
+    FLOW_ERROR = "flow_error"
+    KINDS = [(REQUEST_CRASH, "Request crashed"), (PAYMENT_FAILED, "Payment failed"),
+             (CHAT_ERROR, "Chat error reply"), (FLOW_ERROR, "Flow error screen")]
+
+    kind = models.CharField(max_length=32, choices=KINDS)
+    user_id = models.BigIntegerField(null=True, blank=True)
+    reference = models.CharField(max_length=80, blank=True, default="")
+    summary = models.CharField(max_length=300, blank=True, default="")
+    created = models.DateTimeField(auto_now_add=True)
+    notified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=("notified_at", "created"), name="customer_issue_pending")]
+
+    def __str__(self):
+        return f"{self.kind} user={self.user_id} {self.reference}"

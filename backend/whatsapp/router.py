@@ -427,7 +427,22 @@ def reply(msisdn: str, text: str, *, agent: bool = False) -> dict:
         return {"success": True, "captured": True}
     result = send_text(msisdn, text)
     _log_out(msisdn, text, result, agent=agent)
+    _note_error_reply(msisdn, text)
     return result
+
+
+def _note_error_reply(msisdn: str, text: str) -> None:
+    """Tell the operator (in the next customer-issue digest) when the bot has
+    just told a customer that something went wrong. Never raises."""
+    try:
+        from common.http import mask_pii
+        from utility.customer_issues import CustomerIssueKinds, ERROR_WORDING, record_error_text
+
+        if ERROR_WORDING.search(text or ""):
+            record_error_text(CustomerIssueKinds.CHAT_ERROR, text,
+                              where=f"chat {mask_pii(msisdn)}")
+    except Exception:  # noqa: BLE001
+        log.exception("customer_issue_chat_note_failed")
 
 
 def reply_template(msisdn: str, template_name: str, params: list | None = None,

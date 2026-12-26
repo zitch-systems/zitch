@@ -929,7 +929,19 @@ def _success_screen(message: str, status: str = "") -> dict:
     """
     # SUCCESS is Meta's reserved completion value, not a renderable screen.
     # Use RESULT when it is published so signup/payment outcomes render normally.
+    _note_error_screen(message)
     return _result_screen(message or "Done ✅", status=status)
+
+
+def _note_error_screen(message: str) -> None:
+    """A Flow closing on "Something went wrong" goes into the next
+    customer-issue digest. Never raises."""
+    try:
+        from utility.customer_issues import CustomerIssueKinds, record_error_text
+
+        record_error_text(CustomerIssueKinds.FLOW_ERROR, message or "", where="flow")
+    except Exception:  # noqa: BLE001
+        log.exception("customer_issue_flow_note_failed")
 
 
 # --------------------------------------------------------------------------- #

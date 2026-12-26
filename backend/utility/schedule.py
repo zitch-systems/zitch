@@ -66,6 +66,10 @@ class Job:
 JOBS = (
     Job("reconcile_wema", ("reconcile_wema",), every_minutes=5, timeout=480, attempts=1,
         alarm_env="WEMA_RECONCILE_FAIL_INCOMPLETE"),
+    # One email listing what customers ran into (crashes, failed payments,
+    # "Something went wrong" replies) since the last one.
+    Job("customer_issue_digest", ("customer_issue_digest",), every_minutes=15, timeout=120,
+        attempts=2),
     Job("run_maturities", ("run_maturities",), at=((1, 5),)),
     Job("integrity_check", ("integrity_check",), at=((2, 35),),
         alarm_flags=("--fail-nonzero",)),
