@@ -660,7 +660,7 @@ def chat(browser):
         "account number": ("Add money to your wallet", "8137025496"),
         "account details": ("My account details",),
         "help": ("Zitch help & information", "customer support 24/7: https://wa.me/2349062831750"),
-        "Hi": ("what would you like to do?", "11.", "My saved people"),
+        "Hi": ("what would you like to do?", "11.", "My saved people", "12.", "Reset PIN"),
     }
     for text, wanted in rows.items():
         c.say(text, *wanted)
@@ -795,7 +795,7 @@ def chat(browser):
     # The menu, typed and tapped.
     for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs are not available right now.",
                          "6": "Add money to your wallet", "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
-                         "10": "Scan a payment code", "11": "My saved people"}.items():
+                         "10": "Scan a payment code", "11": "My saved people", "12": "Reset your PIN", "I forgot my pin": "Reset your PIN"}.items():
         c.say("menu", "what would you like to do?")  # with a card open, a number is an answer to that card
         c.say(item, wanted)
     c.say("menu", "what would you like to do?")

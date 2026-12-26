@@ -377,7 +377,7 @@ class SavingsLoanFlowTests(FlowContractMixin, TestCase):
         self.assertEqual(Transaction.objects.filter(reference=f"{plan.reference}-M").count(), 1)
 
     def test_expired_session_protects_all_product_reads_including_ai_dispatch(self):
-        for command in ("13", "14", "my loan", "manage savings", "savings history", "savings plan 1", "repay loan"):
+        for command in ("14", "15", "my loan", "manage savings", "savings history", "savings plan 1", "repay loan"):
             with self.subTest(command=command):
                 router._clear_actions(MSISDN)
                 ConversationState.objects.filter(msisdn=MSISDN).update(last_verified=None)
@@ -475,4 +475,4 @@ class SavingsLoanFlowTests(FlowContractMixin, TestCase):
         # Switched-off products are left out entirely: no gap, no placeholder.
         self.assertNotIn("Savings", menu)
         self.assertNotIn("loan", menu.lower().split("or just type")[0])
-        self.assertNotIn("*12.*", menu)
+        self.assertNotIn("*13.*", menu)

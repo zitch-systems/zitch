@@ -63,7 +63,8 @@
     ['💰', 'Check balance', 'Your Zitch balance'], ['💸', 'Send money', 'Opens the send form'], ['📱', 'Airtime / Data', 'Opens the airtime and data form'],
     ['💡', 'Pay a bill', 'Electricity and cable TV'], ['🎓', 'Exam PIN', 'WAEC, NECO, JAMB'], ['🏦', 'Add money', 'Your account number'],
     ['🧾', 'My account details', 'Name, account number and email'], ['✅', 'Verify my identity', 'Upgrade your tier'], ['📜', 'Transaction history', 'Your recent payments'],
-    ['📷', 'Scan a QR code', 'Pay with a QR code'], ['⭐', 'My saved people', 'People you send to often']
+    ['📷', 'Scan a QR code', 'Pay with a QR code'], ['⭐', 'My saved people', 'People you send to often'],
+    ['🔐', 'Reset PIN', 'Forgot your PIN? Choose a new one']
   ];
   const HELP = '🌐 More information: https://zitch.ng\n💬 Chat with our customer support 24/7: https://wa.me/2349062831750';
   const UPGRADE = `Reply *8* to review your verification status. Contact Zitch Support for help with higher limits.\n\n${HELP}`;
@@ -844,6 +845,10 @@
         foot: 'Zitch secure scanner', buttons: [{ label: 'Open camera', icon: 'i-open', tap: only('In a real chat, this opens your phone’s camera.') }]
       });
       case '11': asked = { of: 'people', said: '' }; return reply(f, `⭐ *My saved people*\n\n${Object.values(PEOPLE).map((p, i) => `${i + 1}. *${p.name}* - ${p.bank} ${p.acct}`).join('\n')}\n\nReply with a number to rename or remove someone, or just say "send 5k to ada obi".`);
+      case '12': return reply(f, {
+        head: 'Reset your PIN', text: 'Confirm it\'s you, then choose your new PIN - all on the secure screen.',
+        buttons: [{ label: 'Reset PIN', tap: only('In a real chat, this opens a secure screen for your new PIN.') }]
+      });
       default: return lost(f);
     }
   }
@@ -911,7 +916,7 @@
     const n = amountIn(low), to = phoneIn(low), num = to || MY_PHONE, net = netOf(num), account = /\b\d{10}\b/.test(low);
     const isAir = /air ?ti?me|recharge/.test(low), isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
 
-    if (/^([1-9]|10|11)$/.test(low)) return show(low);
+    if (/^([1-9]|1[0-2])$/.test(low)) return show(low);
     if (/^bal$|balance|how much do i have/.test(low)) return show(1);
     if (/history|transactions?|statement/.test(low)) return show(9);
     if (/^(add money|add cash|fund|top ?up|deposit)\b/.test(low) && !isAir) return show(6);
@@ -919,10 +924,8 @@
     if (/^account( number)?$/.test(low)) return show(6);
     if (/^(my )?account (details|number)$|^my account$|\b(show|what'?s|what is|see|get) my account\b/.test(low)) return show(7);
     if (/verif|\btier\b|\bkyc\b|\blimits?\b|\bupgrade\b/.test(low)) return show(8);
-    if (/^((set|change|reset|forgot|new)( my)? )?pin$/.test(low)) return () => reply(f, {
-      head: 'Reset your PIN', text: 'Confirm it\'s you, then choose your new PIN - all on the secure screen.',
-      buttons: [{ label: 'Reset PIN', tap: only('In a real chat, this opens a secure screen for your new PIN.') }]
-    });
+    if (/\bpin\b/.test(low) && !/\b(exam|waec|neco|jamb|card|atm|don'?t (reset|change))\b/.test(low)
+      && (low === 'pin' || /\b(set|change|reset|rest|forgot|forget|forgotten|new|lost|locked|blocked|remember)\b/.test(low))) return show(12);
     if (/\bscan\b|\bqr\b/.test(low)) return show(10);
     if (/\b(exams?|waec|neco|jamb)\b/.test(low)) return show(5);
     if (low === 'data') return show(3, 'data');

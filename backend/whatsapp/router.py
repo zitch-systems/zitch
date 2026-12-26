@@ -85,6 +85,7 @@ from .models import AuditLog, ConversationState, PendingAction, SystemSetting, W
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
                         send_list, send_template, send_text, typing_while_waiting)
 from . import savings_loans
+from .pin_words import asks_pin_reset
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
 
 User = get_user_model()
@@ -199,7 +200,7 @@ def _limit_reply(msisdn: str, user, msg: str) -> None:
 #: The main menu, in order. Numbers are assigned at render time from the items
 #: actually on offer (see _menu_items), so the list never has gaps: a product
 #: that is switched off disappears instead of leaving a hole or an "Existing ..."
-#: placeholder. Core items keep fixed numbers 1-11 (chat replies quote them, e.g.
+#: placeholder. Core items keep fixed numbers 1-12 (chat replies quote them, e.g.
 #: "reply *8*"); optional products follow, only while available. Exam PIN sits
 #: right after Pay a bill, with the other purchases.
 MENU_CORE = (
@@ -214,6 +215,7 @@ MENU_CORE = (
     ("history", "📜", "Transaction history"),
     ("scan", "📷", "Scan a QR code"),
     ("saved people", "⭐", "My saved people"),
+    ("reset pin", "🔐", "Reset PIN"),
 )
 MENU_OPTIONAL = (
     ("convert", "💱", "Convert currency", "fx"),
@@ -244,7 +246,7 @@ def _menu_items() -> list:
 def menu_keyword(low: str) -> str:
     """Translate a menu NUMBER into the keyword its branch already handles.
 
-    Optional products keep their number (12-14) even while hidden, so a
+    Optional products keep their number (13-15) even while hidden, so a
     customer who types one is told it is unavailable rather than routed into
     something else. Anything that is not a menu number comes back unchanged.
     """
@@ -1811,6 +1813,8 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         return _handle_unlinked(msisdn, text)
 
     user = link.user
+    if asks_pin_reset(text):
+        text = "reset pin"      # however it was worded, one request from here on
     low = text.lower()
 
     # A frozen/suspended account is blocked on WhatsApp too. The app/admin gate
@@ -1880,6 +1884,13 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     if pa is not None and _tapped_an_older_list(msisdn, list_tag, pa):
         return reply(msisdn, "⌛ That list is from an earlier question, so nothing was selected. "
                              "Pick from the latest one, or reply \"menu\" to start again.")
+    if (pa is not None and low == "reset pin" and pa.action_type != "setpin"
+            and pa.state != EXECUTING_STATE):
+        # Someone who can't remember their PIN can't finish the card that asks
+        # for it, and no other step is waiting for these words.
+        _clear_actions(msisdn)
+        reply(msisdn, "Okay - leaving that.")
+        return _start_pin_reset(user, msisdn)
     if pa is not None:
         return _advance(pa, user, msisdn, text)
     if not list_reply and _late_setup_answer(user, msisdn, text):
@@ -2596,8 +2607,7 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
         if text.strip().lower() in ("cancel", "quit", "stop"):
             _clear_onboarding(msisdn)
             return reply(msisdn, "Sign-in cancelled. Reply *2* whenever you want to sign in.")
-        if (ob.payload or {}).get("one_screen") and text.strip().lower() in (
-                "reset pin", "forgot pin", "forgot my pin", "change pin", "new pin"):
+        if (ob.payload or {}).get("one_screen") and asks_pin_reset(text):
             # The one-page sign-in form points a forgotten PIN to customer
             # support. A customer may still type "reset pin": a reset needs the
             # account's own verified channel,
