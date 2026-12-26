@@ -301,6 +301,22 @@ class Command(BaseCommand):
                 connections.close_all()
                 how_to_lock.release()
 
+        reminder_lock = threading.Lock()
+
+        def send_signup_reminders():
+            if not reminder_lock.acquire(blocking=False):
+                return
+            try:
+                close_old_connections()
+                from whatsapp.signup_reminder import send_due
+
+                send_due()
+            except Exception:  # noqa: BLE001 - the next pass retries
+                self.stderr.write("sign-up reminder check failed; retrying")
+            finally:
+                connections.close_all()
+                reminder_lock.release()
+
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         batch = max(1, min(int(options["batch_size"]), 200))
@@ -327,6 +343,7 @@ class Command(BaseCommand):
         next_expected_poll = time.monotonic()
         next_face_check = time.monotonic()
         next_how_to = time.monotonic()
+        next_reminder = time.monotonic()
         next_heartbeat = time.monotonic()
         next_scheduler_check = time.monotonic() + 300
         expected_poll_interval = 2.0 if settings.WEMA_EXPECTED_DEPOSIT_MINUTES > 0 else 0
@@ -386,6 +403,11 @@ class Command(BaseCommand):
                 threading.Thread(target=send_how_to_videos, name="how-to-videos",
                                  daemon=True).start()
                 next_how_to = now + 5
+
+            if not options["once"] and now >= next_reminder:
+                threading.Thread(target=send_signup_reminders, name="signup-reminders",
+                                 daemon=True).start()
+                next_reminder = now + 60
 
             if not options["once"] and now >= next_heartbeat:
                 from utility.watchdog import beat_worker

@@ -621,3 +621,19 @@ class HowToVideo(models.Model):
 
     def __str__(self):
         return f"how-to video {self.pk}"
+
+
+class SignupReminder(models.Model):
+    """The one reminder a customer who left sign-up unfinished is sent
+    (``whatsapp.signup_reminder``). Claimed before the send, so never sent twice."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                related_name="wa_signup_reminder")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    #: Set only while another try is due: a refusal Meta stated clearly.
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"sign-up reminder {self.pk}"
