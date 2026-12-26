@@ -101,7 +101,7 @@
     return b;
   };
   // WhatsApp draws emoji itself, so they look the same on every phone. These are the cells of emoji.webp, in order.
-  const EMOJI = ['💰', '✅', '⚠️', '💸', '📱', '💡', '🎓', '🏦', '🧾', '📜', '📷', '⭐', '🌐', '📲', '💬', '💚', '🔑', '❌', '👤', '🔢', '🏛️', '📧', '📌', '🪪', '⬜', '👍'];
+  const EMOJI = ['💰', '✅', '⚠️', '💸', '📱', '💡', '🎓', '🏦', '🧾', '📜', '📷', '⭐', '🌐', '📲', '💬', '💚', '🔑', '❌', '👤', '🔢', '🏛️', '📧', '📌', '🪪', '⬜', '👍', '🔐'];
   const MARKS = new RegExp(`(${EMOJI.join('|')})|(^|[^\\d,.₦*])(\\d{10,11})(?![\\d*])`, 'gu');
   // Text with its emoji drawn. In a chat, phone and account numbers are underlined too.
   function words(text, inChat) {
