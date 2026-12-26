@@ -210,6 +210,8 @@
           <button type="button" class="a-via" id="via-face" role="radio" aria-checked="false"><span class="ico"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M3 12h18"/></svg></span><b>Face check</b><small>A quick selfie</small></button>
         </div></div>
       <div class="a-gap" id="bvn-send"><button type="button" class="a-btn" id="bvn-go">Send code</button></div>
+      <div class="a-gap hidden" id="bvn-wait"><div class="a-bank" role="status">
+        <p class="wait">Waiting for your bank…</p><p id="bvn-wait-text"></p></div></div>
       <div class="a-gap hidden" id="bvn-code">
         <div class="a-code-head"><span id="code-to">Enter the code sent to your BVN line</span><button class="a-text hidden" type="button" id="code-paste">Paste</button></div>
         <div class="a-code" id="code-boxes"><i></i><i></i><i></i><i></i><i></i><i></i>
@@ -465,7 +467,7 @@
       $('via-sms').classList.toggle('on', via === 'sms'); $('via-sms').setAttribute('aria-checked', via === 'sms');
       $('via-face').classList.toggle('on', via === 'face'); $('via-face').setAttribute('aria-checked', via === 'face');
       show($('bvn-hint'), st.bvn === 'form');
-      show($('bvn-send'), st.bvn === 'form');
+      show($('bvn-send'), st.bvn === 'form' && !retryTimer);
       $('bvn-go').textContent = via === 'face' ? 'Start face check' : 'Send code';
       show($('bvn-code'), st.bvn === 'code');
       show($('bvn-bank'), st.bvn === 'face');
@@ -527,6 +529,7 @@
   // --- step 1: the BVN ---------------------------------------------------------------
   function pickVia(next) {
     if (busy || via === next) return;
+    stopRetry();
     if (next === 'face' && st.face_paused) return notice('Face check not available', st.face_paused);
     via = next;
     if (st.bvn === 'code' || st.bvn === 'face') return changeBvn();
@@ -546,6 +549,7 @@
   }
   $('bvn').addEventListener('input', function () {
     mark('bvn', false);
+    stopRetry();
     // A different number needs a new code (or a new face check).
     if (st.bvn === 'code' || st.bvn === 'face') changeBvn();
   });
@@ -561,9 +565,33 @@
     busy = false; button.disabled = false; button.textContent = label;
     if (data.via) via = data.via;
     render();
+    if (data.bank_down && !isClosed) return keepTrying(data.message);
+    stopRetry();
     if (!data.ok) { mark('bvn', data.field === 'bvn'); return refused(data, 'Could not send code'); }
     if (st.bvn === 'code') { resetCode(); startCountdown(); $('code').focus(); }
   });
+
+  // The bank failed, not the customer: try again for them, a little further
+  // apart each time, while this page is in front. Then the button comes back.
+  var RETRY_AFTER_S = [15, 25, 40, 60, 90], retries = 0, retryTimer = null;
+  function stopRetry() {
+    clearTimeout(retryTimer); retryTimer = null; retries = 0;
+    show($('bvn-wait'), false); show($('bvn-send'), st.bvn === 'form');
+  }
+  function keepTrying(message) {
+    if (retries >= RETRY_AFTER_S.length) {
+      stopRetry();
+      return notice('Your bank is not responding', 'Please try again later. Your sign-up is saved.');
+    }
+    $('bvn-wait-text').textContent = message;
+    show($('bvn-wait'), true); show($('bvn-send'), false);
+    var wait = RETRY_AFTER_S[retries++] * 1000;
+    retryTimer = setTimeout(function again() {
+      if (isClosed) return;
+      if (document.hidden || busy) { retryTimer = setTimeout(again, 2000); return; }
+      $('bvn-go').click();
+    }, wait);
+  }
 
   // The six boxes are drawn from one real field.
   var codeEl = $('code'), codeBoxes = $('code-boxes');

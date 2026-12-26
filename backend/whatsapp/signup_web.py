@@ -82,7 +82,7 @@ WAITS_BEFORE_LATER = 3
 _T2_SENT = ("pending", "confirmed", "rejected")
 #: Carried from a replaced link, so a new link continues where the old one was.
 _CARRIED = ("bvn_sealed", "tracking", "sent_to", "t2", "face_fails", "waits", "stage",
-            "counted_from", *LIMITS)
+            "counted_from", "bank_down_at", *LIMITS)
 
 TICKS_TEXT = "✓ Phone number verified\n✓ Email saved\n✓ App password created"
 TICKS_TEXT_PIN = "✓ Phone number verified\n✓ Email saved\n✓ PIN created"
@@ -106,6 +106,13 @@ OTHER_BROWSER_TEXT = ("This link is already open in another browser. Go back to 
                       "browser, or send Continue in your chat with Zitch for a new link.")
 BANK_DOWN_TEXT = ("We couldn't reach your bank just now. Your details are saved. "
                   "Try again in a minute.")
+#: While the page keeps trying the bank by itself (``bank_down`` in the answer).
+BANK_WAIT_TEXT = ("Your bank isn't responding right now, so we're trying again for you. You can "
+                  "wait here, or close this page and we'll message you on WhatsApp when it's "
+                  "time to continue.")
+BANK_WAIT_TEXT_NO_MESSAGE = ("Your bank isn't responding right now, so we're trying again for "
+                             "you. You can wait here, or send Continue in your chat with Zitch "
+                             "later.")
 T2_OFF_TEXT = "Not available right now. You can finish this later in WhatsApp."
 
 
@@ -378,33 +385,40 @@ def nudge_reason(user, low: str) -> str:
     return ""
 
 
+def send_button(user, msisdn, body: str, *, text_fallback=True) -> dict:
+    """Send ``body`` over the "Continue" button and return Meta's answer. The
+    link still open is used while it has time left, else a new one."""
+    from .providers import send_cta_url
+
+    msisdn = str(msisdn or "").removeprefix("+")
+    now = timezone.now()
+    pa = (PendingAction.objects.filter(
+        user=user, msisdn=msisdn, action_type=ACTION_TYPE, state=OPEN,
+        expires_at__gt=now + NUDGE_MIN_LEFT).order_by("-created").first())
+    if pa is not None and _resolve(pa.approve_code)[0] is not None:
+        url = _url(pa)
+        left = round((pa.expires_at - now).total_seconds() / 60)
+        footer = f"The link expires in {left} minutes"
+    else:
+        url, footer = start(user, msisdn), LINK_FOOTER
+    return send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=footer,
+                        **({} if text_fallback else {"allow_text_fallback": False}))
+
+
 def nudge(user, msisdn, reason: str) -> bool:
     """Answer an unfinished sign-up with the "Continue" button. False when it is
     not one, or the button could not be sent: the caller gives its usual answer.
 
     A page the customer may have open is sent again as it is: a new link would
     close it under them. Never raises."""
-    from .providers import send_cta_url
-
     if not _must_finish(user):
         return False
     try:
-        msisdn = str(msisdn or "").removeprefix("+")
-        now = timezone.now()
-        pa = (PendingAction.objects.filter(
-            user=user, msisdn=msisdn, action_type=ACTION_TYPE, state=OPEN,
-            expires_at__gt=now + NUDGE_MIN_LEFT).order_by("-created").first())
-        if pa is not None and _resolve(pa.approve_code)[0] is not None:
-            url = _url(pa)
-            left = round((pa.expires_at - now).total_seconds() / 60)
-            footer = f"The link expires in {left} minutes"
-        else:
-            url, footer = start(user, msisdn), LINK_FOOTER
         if reason == "code":
             body = NUDGE_CODE + (NUDGE_CODE_PIN if user.signup_pin else NUDGE_CODE_NO_PIN)
         else:
             body = NUDGE_TEXT[reason]
-        sent = send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=footer)
+        sent = send_button(user, msisdn, body)
     except Exception:  # noqa: BLE001 - the ordinary answer still goes out
         log.warning("wa_signup_link_nudge_failed user=%s", user.pk, exc_info=True)
         return False
@@ -772,6 +786,20 @@ def _body(response) -> dict:
 
 
 # --- step 1: the BVN --------------------------------------------------------- #
+def _bank_down(pa, user):
+    """The bank failed, not the customer. The page tries again by itself, and
+    ``signup_reminder`` writes to them once the bank answers if they leave."""
+    from .signup_reminder import will_remind
+
+    _give_back(pa, "bvn_starts")
+    pa.payload["bank_down_at"] = int(timezone.now().timestamp())
+    _save(pa)
+    log.info("wa_signup_link_bank_down user=%s", user.pk)
+    return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
+                   bank_down=True, message=(BANK_WAIT_TEXT if will_remind(user, pa.msisdn)
+                                            else BANK_WAIT_TEXT_NO_MESSAGE))
+
+
 @sensitive_variables("digits")
 def _bvn_start(pa, user, data):
     """The BVN to the bank: for its SMS code, or for its own face page."""
@@ -810,12 +838,11 @@ def _bvn_start(pa, user, data):
         response = wallet_views.start_wema_identity(user, bvn=digits)
     except Exception:  # noqa: BLE001 - never log the BVN or the provider payload
         log.warning("wa_signup_link_bvn_start_failed user=%s", user.pk)
-        _give_back(pa, "bvn_starts")
-        return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
-                       message=BANK_DOWN_TEXT)
+        return _bank_down(pa, user)
     body = _body(response)
     user.refresh_from_db()
     if response.status_code == 200 and body.get("otp_required") and body.get("tracking_id"):
+        p.pop("bank_down_at", None)
         p["tracking"] = str(body["tracking_id"])[:128]
         # Only what the bank itself named (already masked), for the page's
         # "Enter the code sent to ..." line.
@@ -832,7 +859,7 @@ def _bvn_start(pa, user, data):
         return _answer(pa, user)
     if response.status_code >= 500:
         if body.get("code") == "bank_unavailable":
-            _give_back(pa, "bvn_starts")
+            return _bank_down(pa, user)
         return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
                        message=body.get("message") or BANK_DOWN_TEXT)
     message = str(body.get("message") or "")
