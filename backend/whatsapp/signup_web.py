@@ -323,10 +323,17 @@ def chat_wants_link(user, msisdn, low: str) -> bool:
         # the same thing, which also cannot set the PIN at the end. For an
         # account whose identity is not verified yet, the link is that route.
         # So is one that chose its PIN already and only has to finish.
-        if (user.bvn_verified or user.nin_verified) and not user.signup_pin:
-            return False
-        return bool(_unfinished(user) or getattr(user, "onboarded_via_whatsapp", False))
+        return _must_finish(user)
     return False
+
+
+def _must_finish(user) -> bool:
+    """The link is this account's one way to a working PIN."""
+    if not live() or user.transaction_pin or not user.is_active:
+        return False
+    if (user.bvn_verified or user.nin_verified) and not user.signup_pin:
+        return False
+    return bool(_unfinished(user) or getattr(user, "onboarded_via_whatsapp", False))
 
 
 #: Words that mean "finish setting up" to an account that has no PIN yet.
@@ -338,6 +345,72 @@ def _menu_word(low: str) -> str:
     from .router import menu_keyword
 
     return menu_keyword(low)
+
+
+#: 26 Dec 2026: a customer who left before verifying replied 7, was told to "set"
+#: the PIN they had already chosen, typed it in the chat, replied 2 and was told
+#: to reply 8. What they asked for is answered with the button itself.
+NUDGE_TEXT = {
+    "account": "Verify your identity to get your account number. Tap Continue to finish.",
+    "send": "Verify your identity to send money. Tap Continue to finish.",
+    "read": "Verify your identity to see your balance and history. Tap Continue to finish.",
+}
+NUDGE_CODE = ("⚠️ Please delete that message (press and hold, then *Delete for everyone*). "
+              "We never ask for your PIN in this chat.\n\n")
+NUDGE_CODE_PIN = "Your PIN starts working once you verify your identity. Tap Continue to finish."
+NUDGE_CODE_NO_PIN = "Tap Continue to verify your identity, then create your PIN on that page."
+_SEND_WORDS = ("send money", "send", "transfer")
+#: A link with less than this left is replaced rather than sent again.
+NUDGE_MIN_LEFT = timedelta(minutes=10)
+
+
+def nudge_reason(user, low: str) -> str:
+    """Which NUDGE_TEXT answers this message, or "" for the ordinary answer."""
+    from .router import _NO_PIN_ACCOUNT_READS
+
+    word = _menu_word(low)
+    if word in _SEND_WORDS:
+        return "send"
+    if word in _NO_PIN_ACCOUNT_READS:
+        wallet = getattr(user, "wallet", None)
+        # A number the bank has already issued is shown, not held back.
+        return "" if getattr(wallet, "account_number", "") else "account"
+    return ""
+
+
+def nudge(user, msisdn, reason: str) -> bool:
+    """Answer an unfinished sign-up with the "Continue" button. False when it is
+    not one, or the button could not be sent: the caller gives its usual answer.
+
+    A page the customer may have open is sent again as it is: a new link would
+    close it under them. Never raises."""
+    from .providers import send_cta_url
+
+    if not _must_finish(user):
+        return False
+    try:
+        msisdn = str(msisdn or "").removeprefix("+")
+        now = timezone.now()
+        pa = (PendingAction.objects.filter(
+            user=user, msisdn=msisdn, action_type=ACTION_TYPE, state=OPEN,
+            expires_at__gt=now + NUDGE_MIN_LEFT).order_by("-created").first())
+        if pa is not None and _resolve(pa.approve_code)[0] is not None:
+            url = _url(pa)
+            left = round((pa.expires_at - now).total_seconds() / 60)
+            footer = f"The link expires in {left} minutes"
+        else:
+            url, footer = start(user, msisdn), LINK_FOOTER
+        if reason == "code":
+            body = NUDGE_CODE + (NUDGE_CODE_PIN if user.signup_pin else NUDGE_CODE_NO_PIN)
+        else:
+            body = NUDGE_TEXT[reason]
+        sent = send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=footer)
+    except Exception:  # noqa: BLE001 - the ordinary answer still goes out
+        log.warning("wa_signup_link_nudge_failed user=%s", user.pk, exc_info=True)
+        return False
+    log.info("wa_signup_link_nudge user=%s reason=%s sent=%s", user.pk, reason,
+             bool(sent.get("success")))
+    return bool(sent.get("success"))
 
 
 def resend(user, msisdn) -> None:

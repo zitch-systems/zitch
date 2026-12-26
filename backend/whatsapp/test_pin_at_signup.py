@@ -212,6 +212,88 @@ class IdentityPageTests(_LinkBase):
         self.path = urlsplit(signup_web.start(self.user, MSISDN)).path
         self.assertTrue(self.state(self.tap())["pin_chosen"])
 
+    # --- 26 Dec 2026: the chat of a customer who left before verifying ---------- #
+    def say(self, text):
+        from .router import handle_inbound
+
+        self.cta.reset_mock()
+        self.reply.reset_mock()
+        with patch("whatsapp.router.send_menu"):
+            handle_inbound(MSISDN, text)
+        return " ".join(str(c.args[1]) for c in self.reply.call_args_list)
+
+    def test_account_number_and_send_money_answer_with_the_button(self):
+        # The customer replied 7, was told to "set" the PIN they already had, then
+        # replied 2 and was told to reply 8. Each now gets the button at once.
+        for text, says in (("7", "account number"), ("account details", "account number"),
+                           ("2", "send money"), ("send money", "send money")):
+            with self.subTest(text=text):
+                self.assertEqual(self.say(text), "")
+                self.cta.assert_called_once()
+                self.assertIn(says, self.cta.call_args.args[1])
+                self.assertEqual(self.cta.call_args.kwargs["cta"], "Continue")
+
+    @override_settings(WA_REAUTH_IDLE_MINUTES=15)
+    def test_nobody_is_told_to_set_the_pin_they_already_chose(self):
+        for text in ("7", "1", "9", "482915"):
+            with self.subTest(text=text):
+                said = self.say(text) + str(self.cta.call_args)
+                self.cta.assert_called_once()
+                self.assertNotIn("set pin", said.lower())
+                self.assertNotIn("Set your 6-digit", said)
+
+    def test_a_pin_typed_in_the_chat_is_to_be_deleted_and_the_button_follows(self):
+        said = self.say(GOOD_PIN)
+        self.cta.assert_called_once()
+        body = self.cta.call_args.args[1]
+        self.assertEqual(said, "")
+        self.assertIn("delete that message", body)
+        self.assertIn("starts working", body)
+        self.assertNotIn(GOOD_PIN, body)
+
+    def test_the_button_reopens_the_page_already_open_instead_of_closing_it(self):
+        self.tap()
+        self.post("bvn", bvn="123")                 # this browser holds the link
+        before = self.action()
+        self.say("7")
+        self.assertEqual(urlsplit(self.cta.call_args.args[2]).path, self.path)
+        self.assertEqual(self.action().pk, before.pk)
+        self.assertEqual(self.state(self.tap())["pin_chosen"], True)
+        self.assertRegex(self.cta.call_args.kwargs["footer"], r"^The link expires in \d+ minutes$")
+
+    def test_a_link_about_to_end_is_replaced(self):
+        PendingAction.objects.filter(pk=self.action().pk).update(
+            expires_at=timezone.now() + timedelta(minutes=5))
+        self.say("7")
+        self.assertNotEqual(urlsplit(self.cta.call_args.args[2]).path, self.path)
+        self.assertEqual(self.cta.call_args.kwargs["footer"], "The link expires in 30 minutes")
+
+    @override_settings(WA_REAUTH_IDLE_MINUTES=15)
+    def test_an_account_number_already_issued_is_shown_with_the_button(self):
+        self.verified()
+        with patch("whatsapp.router._send_account_details") as details:
+            self.assertNotIn("set pin", self.say("7"))
+        details.assert_called_once()
+        self.cta.assert_called_once()
+
+    def test_a_button_that_cannot_be_sent_falls_back_to_the_words(self):
+        self.cta.return_value = {"success": False}
+        self.assertIn("reply *8*", self.say("2"))
+        self.assertIn("delete that message", self.say(GOOD_PIN))
+
+    def test_a_row_tapped_on_an_expired_list_is_not_a_menu_number(self):
+        self.cta.reset_mock()
+        router.handle_inbound(MSISDN, "2", list_reply=True)
+        self.cta.assert_not_called()
+        self.assertIn("list has expired", self.reply.call_args.args[1])
+
+    def test_someone_with_a_working_pin_gets_the_ordinary_answers(self):
+        self.user.set_transaction_pin(GOOD_PIN)
+        self.user.save()
+        for text in ("7", "2", "123456"):
+            self.say(text)
+            self.cta.assert_not_called()
+
 
 class AccountTests(TestCase):
 
