@@ -184,7 +184,7 @@ class PartnershipCustomerChatTests(TestCase):
 
 
     @override_settings(WA_REAUTH_IDLE_MINUTES=15)
-    def test_expired_setup_never_bypasses_pin_before_account_details(self):
+    def test_expired_setup_never_bypasses_pin_before_the_balance(self):
         ConversationState.objects.create(msisdn=MSISDN,
             last_verified=timezone.now() - timedelta(minutes=70))
         for action_type in ("vas_enroll", "unlock", "airtime"):
@@ -193,10 +193,10 @@ class PartnershipCustomerChatTests(TestCase):
                     action_type=action_type, state="flow_pin" if action_type == "unlock" else "flow_vas",
                     expires_at=timezone.now() - timedelta(seconds=1))
                 with patch.object(router, "reply"), patch.object(router, "_send_unlock") as unlock, \
-                        patch.object(router, "_do_account_details") as details:
-                    router.handle_inbound(MSISDN, "7")
-                unlock.assert_called_once_with(self.user, MSISDN, "7")
-                details.assert_not_called()
+                        patch.object(router, "_do_balance") as balance:
+                    router.handle_inbound(MSISDN, "1")
+                unlock.assert_called_once_with(self.user, MSISDN, "1")
+                balance.assert_not_called()
 
 
     @override_settings(WA_REAUTH_IDLE_MINUTES=15)

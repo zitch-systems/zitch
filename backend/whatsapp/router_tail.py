@@ -3154,7 +3154,8 @@ def dispatch_intent(user, msisdn: str, intent: dict, text: str = "") -> bool:
     # the balance as surely as "balance" does, so it cannot skip the challenge
     # merely because the model, not the keyword table, recognised it. Savings
     # and loan reads gate themselves in savings_loans.
-    if name in _GATED_INTENTS and _needs_reauth(ConversationState.for_msisdn(msisdn)):
+    if (name in _GATED_INTENTS and _needs_reauth(ConversationState.for_msisdn(msisdn))
+            and not (name == "account_details" and user.transaction_pin)):
         _send_unlock(user, msisdn, _GATED_INTENTS[name], intent={"name": name, "input": p})
         return True
     # Cleaned here, at the boundary, so a model that returns a newline or 300

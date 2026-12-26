@@ -30,7 +30,7 @@ from wallet.services import get_or_create_wallet
 
 from . import flows, signup_web
 from .flows import sign_onboarding_token
-from .models import PendingAction, WaOnboarding, WhatsAppLink
+from .models import ConversationState, PendingAction, WaOnboarding, WhatsAppLink
 from .signup_web import ACTION_TYPE, DONE, OPEN, RETIRED
 from .test_flow_e2e import FlowContractMixin
 from .test_release2 import DETAILS, GOOD_PW, NEW_MSISDN, _exchange, _signup_ob
@@ -733,6 +733,8 @@ class AddressAndPinTests(_LinkBase):
         self.assertLessEqual(set(pa.payload), {"link_id", "link_stamp", "browser", "t2", "credentials"})
         self.welcome.assert_called_once()
         self.assertEqual(self.welcome.call_args[0][1], MSISDN)
+        # Their first balance check does not ask for the PIN they just chose.
+        self.assertIsNotNone(ConversationState.for_msisdn(MSISDN).last_verified)
         # The same browser still sees the welcome; nobody else sees anything.
         again = self.tap()
         self.assertIn("Welcome to Zitch, Ngozi!", again.content.decode())
