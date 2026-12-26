@@ -749,6 +749,10 @@ OPS_ALERT_EMAILS = [
 # Comma-separated; blank sends nothing.
 SIGNUP_ALERT_EMAILS = [address.strip() for address in os.environ.get("SIGNUP_ALERT_EMAILS", "").split(",")
                        if address.strip()]
+# Old balance differences that were checked and left as they are, as
+# "user id:ledger minus bank", comma-separated (wallet/known_differences.py). The
+# scheduled checks stop emailing about exactly these amounts; any change is emailed.
+KNOWN_BALANCE_DIFFERENCES = os.environ.get("KNOWN_BALANCE_DIFFERENCES", "").strip()
 # The same alert is emailed again at most this often (it is still logged every time).
 OPS_ALERT_REPEAT_SECONDS = max(300, int(os.environ.get("OPS_ALERT_REPEAT_SECONDS", "21600") or 21600))
 # The partner bank's fee on a transfer to another bank (wallet/transfer_fees.py):

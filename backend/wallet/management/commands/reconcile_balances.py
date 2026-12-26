@@ -33,6 +33,7 @@ from utility import wema
 from utility.management.commands.reconcile_wema import rotate_wallets
 from wallet.services import wallet_expected_balance, wema_provisioned_wallets
 from wallet.funding_holds import reconciliation_scope
+from wallet.known_differences import known_differences
 
 log = logging.getLogger("wallet")
 
@@ -153,39 +154,49 @@ class Command(BaseCommand):
                             "ledger_over_bank": len(over), "bank_over_ledger": len(under),
                             "over_sample": over[:25], "under_sample": under[:25]})
 
+        # Old differences someone already checked are printed and audited, not emailed.
+        known = known_differences()
+
+        def is_known(row):
+            return known.get(row["user"]) == Decimal(row["delta"])
+
         for row in over:
             self.stderr.write(f"OVER  user={row['user']} ledger={row['ledger']} "
-                              f"bank={row['bank']} delta=+{row['delta']}")
+                              f"bank={row['bank']} delta=+{row['delta']}"
+                              + (" (known)" if is_known(row) else ""))
         for row in under:
             self.stdout.write(f"under user={row['user']} ledger={row['ledger']} "
-                              f"bank={row['bank']} delta={row['delta']}")
+                              f"bank={row['bank']} delta={row['delta']}"
+                              + (" (known)" if is_known(row) else ""))
 
         # Ledger exceeding bank is an immediate float risk. Bank exceeding
         # ledger is not safe to ignore either once it survives to this
         # six-hour job: it can be a missed funding credit or other provenance
         # break. Both incidents only alert; neither branch changes money,
         # refunds, or resolves a pending transaction.
-        if over:
-            users = ",".join(str(row["user"]) for row in over[:10])
+        new_over = [row for row in over if not is_known(row)]
+        new_under = [row for row in under if not is_known(row)]
+        if new_over:
+            users = ",".join(str(row["user"]) for row in new_over[:10])
             alert("reconcile_balances: ledger exceeds bank NUBAN balance (possible float leak "
                   "or double-credit)", level="error",
-                  wallets=checked, over=len(over), sample=over[:10],
+                  wallets=checked, over=len(new_over), sample=new_over[:10],
                   # The usual cause has been a charge the bank took that Zitch never
                   # recorded (stamp duty, SMS alerts). Name the way to find and post it.
                   next=(f"read the bank's debits: python manage.py reconciliation_evidence "
                         f"--user-ids {users}; post charges Zitch never recorded with "
                         f"post_statement_correction --kind bank-charges (dry run first)"))
-        if under:
+        if new_under:
             from utility.reconciliation import alert_due
             fingerprint = [
                 f"{row['user']}:{row['ledger']}:{row['bank']}"
-                for row in under
+                for row in new_under
             ]
             if alert_due("balance-bank-over-ledger", fingerprint):
-                users = ",".join(str(row["user"]) for row in under[:10])
+                users = ",".join(str(row["user"]) for row in new_under[:10])
                 alert("reconcile_balances: bank NUBAN balance exceeds ledger; "
                       "operator provenance review required and no correction was applied",
-                      level="error", wallets=checked, under=len(under), sample=under[:10],
+                      level="error", wallets=checked, under=len(new_under), sample=new_under[:10],
                       # This alert repeated for days with no way forward in the
                       # email (user 29, Dec 2026). Name the evidence to read.
                       next=(f"read the bank statement next to the ledger: python manage.py "

@@ -193,6 +193,11 @@ resolution is audited as `wallet.vas_purchase_resolved`.
 | `--max-surplus` | unset at launch | The normal float and margin are unknown until real volume exists. Set it after two weeks of live data, then tighten. |
 | `--fail-on-breach` | on (in `render.yaml`) | Makes the Render cron itself go red, so a breach surfaces even before `SENTRY_DSN` is wired. |
 
+An old difference that was checked and left as it is goes in
+`KNOWN_BALANCE_DIFFERENCES` (`user id:ledger minus bank`, see
+`wallet/known_differences.py`). It stops the emails about exactly that amount. The
+report still shows it, no money moves, and any other amount pages as before.
+
 `--max-surplus` being unset means surplus never pages. That is the correct launch
 posture — a ceiling guessed before there is volume produces daily false alarms and
 trains everyone to ignore the cron — but it is a **deliberate gap, not coverage**.
