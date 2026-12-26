@@ -451,6 +451,7 @@ MENU_DESCRIPTIONS = {
     "history": "Your recent payments",
     "scan": "Pay with a QR code",
     "saved people": "People you send to often",
+    "reset pin": "Forgot your PIN? Choose a new one",
     "convert": "Between your wallets",
     "savings": "Your savings plans",
     "loan": "Balance and repayment",

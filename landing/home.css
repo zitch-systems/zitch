@@ -23,6 +23,8 @@
 /* The water darkens behind the words and leaves the boat alone. */
 .talk::before { content: ""; position: absolute; z-index: -1; inset: auto 0 0; height: calc(90% + var(--more) * 60); background: radial-gradient(84% 124% at 0 100%, rgba(3, 30, 26, .95) calc(26% + var(--more) * 14), rgba(3, 30, 26, .66) calc(52% + var(--more) * 18), rgba(3, 30, 26, 0) calc(80% + var(--more) * 18)); }
 .talk :focus-visible { outline-color: #fff; }
+/* The words stand on the bottom edge, so each line that arrives late would push up the ones above. They show once the phone after them has begun. */
+.hero:not(:has(+ .field)) { visibility: hidden; }
 .hero { align-self: end; padding-block: calc(var(--top) + 12px) clamp(24px, 4.4vh, 52px); }
 .hero h1 { font-size: clamp(3rem, min(5.9vw, 11.6vh), 7.2rem); line-height: .95; letter-spacing: -.045em; font-weight: 800; text-shadow: 0 0 .5em rgba(3, 30, 26, .5); }
 .hero .lede { margin-top: .9em; max-width: 29em; font-size: clamp(1.1rem, .95rem + .55vw, 1.4rem); line-height: 1.45; color: #e9f6f3; text-shadow: 0 0 .8em rgba(3, 30, 26, .7); }
@@ -96,7 +98,7 @@
 .tk { width: calc(16.3 * var(--dp)); height: calc(10.25 * var(--dp)); margin-bottom: calc(1.5 * var(--dp)); color: #465f4a; }
 .tk.read { color: #007bfc; }
 /* Emoji are cells of one picture. The character itself stays, unseen, for screen readers. */
-.em { display: inline-block; overflow: hidden; width: calc(20.7 * var(--dp)); height: calc(27.2 * var(--dp)); margin-right: calc(1.7 * var(--dp)); padding: calc(3.25 * var(--dp)) 0; vertical-align: calc(-8.13 * var(--dp)); background: url(assets/landing-v5/emoji.webp?v=2) calc(var(--i, 0) * -20.7 * var(--dp)) 0 / calc(538.2 * var(--dp)) calc(20.7 * var(--dp)) no-repeat content-box content-box; color: transparent; text-indent: 40em; white-space: nowrap; forced-color-adjust: none; }
+.em { display: inline-block; overflow: hidden; width: calc(20.7 * var(--dp)); height: calc(27.2 * var(--dp)); margin-right: calc(1.7 * var(--dp)); padding: calc(3.25 * var(--dp)) 0; vertical-align: calc(-8.13 * var(--dp)); background: url(assets/landing-v5/emoji.webp?v=3) calc(var(--i, 0) * -20.7 * var(--dp)) 0 / calc(558.9 * var(--dp)) calc(20.7 * var(--dp)) no-repeat content-box content-box; color: transparent; text-indent: 40em; white-space: nowrap; forced-color-adjust: none; }
 
 /* with a heading, a footer and buttons */
 .bub-card { width: calc(261.5 * var(--dp)); margin-left: calc(-1 * var(--dp)); border-radius: calc(12 * var(--dp)); }
@@ -252,7 +254,7 @@ button.bub-btn:is(:active, .down) { background: rgba(11, 20, 26, .1); }
 @keyframes prev { from { transform: translateX(-25%); } }
 .sheet-logo { align-self: center; width: auto; height: calc(48 * var(--dp)); padding: calc(6.9 * var(--dp)) 0; }
 .sheet h3 { font-size: calc(23.4 * var(--dp)); line-height: calc(29 * var(--dp)); font-weight: 700; letter-spacing: inherit; }
-.sheet h3 .em { width: calc(24 * var(--dp)); height: calc(24 * var(--dp)); margin-right: calc(4 * var(--dp)); padding: 0; vertical-align: calc(-4 * var(--dp)); background-position: calc(var(--i, 0) * -24 * var(--dp)) 0; background-size: calc(624 * var(--dp)) calc(24 * var(--dp)); }
+.sheet h3 .em { width: calc(24 * var(--dp)); height: calc(24 * var(--dp)); margin-right: calc(4 * var(--dp)); padding: 0; vertical-align: calc(-4 * var(--dp)); background-position: calc(var(--i, 0) * -24 * var(--dp)) 0; background-size: calc(648 * var(--dp)) calc(24 * var(--dp)); }
 .sheet .txt { font-size: calc(15.6 * var(--dp)); line-height: calc(23 * var(--dp)); white-space: pre-line; }
 .sheet .cap { letter-spacing: 0; font-size: calc(14 * var(--dp)); line-height: calc(20.6 * var(--dp)); color: #666; }
 .sheet .learn { letter-spacing: 0; align-self: center; display: flex; align-items: center; gap: calc(6 * var(--dp)); padding: calc(18 * var(--dp)) 0; font-weight: 500; font-size: calc(14 * var(--dp)); line-height: calc(20 * var(--dp)); color: #1b8755; text-decoration: none; }

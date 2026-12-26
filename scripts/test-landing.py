@@ -388,9 +388,10 @@ def steady(browser):
                 assert sum(j[0] for j in jumps) < most, (path, width, f"{late} files late", jumps)
                 close(page, expected=("status of 404",) if path == "/not-a-page" else ())
     # And when the page itself arrives in parts. A browser that doesn't know rel="expect" shows the first part right away:
-    # the phone and the row under it have their places before they are there.
+    # the words wait until they are all there, and the phone and the row under it have their places before they are there.
     for width, height in ((390, 844), (820, 1180), (1440, 900)):
-        for part, more in (('class="hero-bank"', {}), ('id="chat"', {"X-Old": "1"}), ('class="ctl"', {"X-Old": "1"})):
+        for part, more in (('class="hero-bank"', {}), ('class="hero-act"', {"X-Old": "1"}), ('class="hero-bank"', {"X-Old": "1"}),
+                           ('id="chat"', {"X-Old": "1"}), ('class="ctl"', {"X-Old": "1"})):
             page = visit(browser, "/", width, height, extra_http_headers={"X-Halves": part, **more})
             page.wait_for_timeout(300)
             jumps = page.evaluate("jumps")
@@ -660,7 +661,7 @@ def chat(browser):
         "account number": ("Add money to your wallet", "8137025496"),
         "account details": ("My account details",),
         "help": ("Zitch help & information", "customer support 24/7: https://wa.me/2349062831750"),
-        "Hi": ("what would you like to do?", "11.", "My saved people"),
+        "Hi": ("what would you like to do?", "11.", "My saved people", "12.", "Reset PIN"),
     }
     for text, wanted in rows.items():
         c.say(text, *wanted)
@@ -795,7 +796,7 @@ def chat(browser):
     # The menu, typed and tapped.
     for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs are not available right now.",
                          "6": "Add money to your wallet", "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
-                         "10": "Scan a payment code", "11": "My saved people"}.items():
+                         "10": "Scan a payment code", "11": "My saved people", "12": "Reset your PIN", "I forgot my pin": "Reset your PIN"}.items():
         c.say("menu", "what would you like to do?")  # with a card open, a number is an answer to that card
         c.say(item, wanted)
     c.say("menu", "what would you like to do?")
