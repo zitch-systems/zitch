@@ -11,8 +11,8 @@ from decimal import Decimal
 
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
-from django.db.models import Count, Max, Q, Sum
-from django.db.models.functions import TruncDate
+from django.db.models import Count, F, Max, Q, Sum
+from django.db.models.functions import Greatest, TruncDate
 from django.utils import timezone
 
 from accounts.kyc_steps import kyc_steps
@@ -590,8 +590,28 @@ def fx_corridor(request):
 # --------------------------------------------------------------------------- #
 @api
 @require_cap()
-def products(request):
+@filters.filtered
+def products(request, f):
     now = timezone.now()
+    section = f.choice("section", ("loans", "savings", "cards"))
+    models = {"loans": Loan, "savings": FixedSave, "cards": VirtualCard}
+    queries = {name: model.objects.select_related("user").order_by("-created", "-pk")
+               for name, model in models.items()}
+    # Older clients request all three tabs together. Paged clients fetch only
+    # the selected tab, and totals include every matching row, across pages.
+    if section:
+        qs = filters.product(queries[section], f, section, now)
+        items, page = f.paginate(qs)
+        if section == "loans":
+            remaining = F("principal") + F("interest") - F("amount_repaid")
+            stats = qs.filter(status=Loan.ACTIVE).aggregate(
+                outstanding=Sum(Greatest(remaining, Decimal("0.00"))),
+                overdue=Count("pk", filter=Q(due_date__lt=now)),
+            )
+            page.update(outstanding=float(stats["outstanding"] or 0), overdue=stats["overdue"])
+        queries = {section: items}
+    else:
+        queries = {name: qs[:PAGE] for name, qs in queries.items()}
     loans = [
         {
             "id": l.reference,
@@ -604,7 +624,7 @@ def products(request):
             "due": timezone.localtime(l.due_date).strftime("%b %d, %Y"),
             "user_id": l.user_id,
         }
-        for l in Loan.objects.select_related("user").order_by("-created")[:PAGE]
+        for l in queries.get("loans", ())
     ]
     savings = [
         {
@@ -616,9 +636,12 @@ def products(request):
             "payout": float(s.principal + s.interest),
             "status": ("paid" if s.paid_out else ("matured" if s.matures_at <= now else "active")),
         }
-        for s in FixedSave.objects.select_related("user").order_by("-created")[:PAGE]
+        for s in queries.get("savings", ())
     ]
-    matured_due = FixedSave.objects.filter(paid_out=False, matures_at__lte=now, status=FixedSave.ACTIVE).count()
+    # The payout action always sweeps every eligible plan regardless of filters.
+    matured_due = 0
+    if not section or section == "savings":
+        matured_due = FixedSave.objects.filter(paid_out=False, matures_at__lte=now, status=FixedSave.ACTIVE).count()
     cards = [
         {
             "id": c.id,
@@ -628,8 +651,11 @@ def products(request):
             "bal": float(c.balance),
             "status": c.status,
         }
-        for c in VirtualCard.objects.select_related("user").order_by("-created")[:PAGE]
+        for c in queries.get("cards", ())
     ]
+    if section:
+        return ok(rows={"loans": loans, "savings": savings, "cards": cards}[section],
+                  matured_due=matured_due, **page)
     return ok(loans=loans, savings=savings, cards=cards, matured_due=matured_due)
 
 
@@ -1105,11 +1131,23 @@ def audit(request, f):
 
 @api
 @require_cap()
-def recon(request):
+@filters.filtered
+def recon(request, f):
     from whatsapp.models import WebhookEvent
 
-    rows = list(AuditLog.objects.filter(action__startswith="recon.").order_by("-created")[:PAGE])
-    emails = _actor_emails(rows)
+    section = f.choice("section", ("runs", "webhooks"))
+    runs = AuditLog.objects.filter(action__startswith="recon.").order_by("-created", "-pk")
+    events = WebhookEvent.objects.order_by("-created", "-pk")
+    if section == "runs":
+        if f.q:
+            runs = runs.filter(Q(action__icontains=f.q) | Q(target__icontains=f.q))
+        rows, page = f.paginate(f.dates(runs))
+        emails = _actor_emails(rows)
+        return ok(rows=[_audit_row(a, emails) for a in rows], providers=_providers(), **page)
+    if section == "webhooks":
+        events, page = f.paginate(filters.webhook_events(events, f))
+    else:
+        events = events[:PAGE]
     # Inbound callbacks are recorded in WebhookEvent, not AuditLog: nothing ever
     # wrote "webhook.*" audit rows, so the log read from there was always empty
     # and its "verified" badge was hard-coded. Serve the real outcome instead.
@@ -1118,8 +1156,12 @@ def recon(request):
         {"source": w.source, "outcome": w.outcome, "verified": w.verified,
          "http_status": w.http_status, "reference": w.reference, "action": w.action,
          "t": w.created.isoformat()}
-        for w in WebhookEvent.objects.order_by("-created")[:PAGE]
+        for w in events
     ]
+    if section:
+        return ok(rows=webhooks, providers=_providers(), **page)
+    rows = list(runs[:PAGE])
+    emails = _actor_emails(rows)
     return ok(rows=[_audit_row(a, emails) for a in rows], webhooks=webhooks, providers=_providers())
 
 

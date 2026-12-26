@@ -251,3 +251,41 @@ def inbox(qs, f):
         off = Q(msisdn__in=states.filter(ai_enabled=False).values("msisdn"))
         qs = qs.filter(off if ai == "off" else ~off)
     return f.dates(qs, "last").order_by("-last", "msisdn")
+
+
+def product(qs, f, section, now):
+    """Keep product status and date semantics consistent with the row labels."""
+    if f.q:
+        identifier = Q(last4=f.q) if section == "cards" else Q(reference__icontains=f.q)
+        qs = qs.filter(identifier | Q(user_id__in=customer_matches(f.q).values("pk")))
+    if section == "loans":
+        date_field = "due_date"
+        states = {
+            "active": Q(status="active", due_date__gte=now),
+            "overdue": Q(status="active", due_date__lt=now),
+            "repaid": Q(status="repaid"),
+        }
+    elif section == "savings":
+        date_field = "matures_at"
+        states = {
+            "active": Q(paid_out=False, matures_at__gt=now),
+            "matured": Q(paid_out=False, matures_at__lte=now),
+            "paid": Q(paid_out=True),
+        }
+    else:
+        date_field = "created"
+        states = {"active": Q(status="active"), "frozen": Q(status="frozen")}
+    status = f.choice("status", states)
+    return f.dates(qs.filter(states[status]) if status else qs, date_field)
+
+
+def webhook_events(qs, f):
+    if f.q:
+        qs = qs.filter(Q(source__icontains=f.q) | Q(reference__icontains=f.q) | Q(action__icontains=f.q))
+    outcome = f.choice("outcome", dict(qs.model.OUTCOMES))
+    if outcome:
+        qs = qs.filter(outcome=outcome)
+    verified = f.choice("verified", ("yes", "no"))
+    if verified:
+        qs = qs.filter(verified=verified == "yes")
+    return f.dates(qs)

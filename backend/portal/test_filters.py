@@ -59,7 +59,7 @@ class PortalFilterTests(PortalTestCase):
                        {"from": "2026-02-10", "to": "2026-02-01"}):
             with self.subTest(params=params):
                 self.assertEqual(self.post("transactions", params, self.key).status_code, 400)
-        for endpoint in ("users", "transactions", "inbox", "thread", "audit", "kyc-queue", "broadcasts"):
+        for endpoint in ("users", "transactions", "inbox", "thread", "audit", "kyc-queue", "broadcasts", "products", "recon"):
             self.assertEqual(self.post(endpoint, {"user_id": self.a.pk}, self.app_key).status_code, 401)
 
     def test_inclusive_wat_day_and_combined_filters(self):
@@ -158,3 +158,46 @@ class PortalFilterTests(PortalTestCase):
         Broadcast.objects.create(template_name="start_today", status="queued", category="utility")
         Broadcast.objects.create(template_name="start_today", status="draft", category="marketing")
         self.assertEqual(self.read("broadcasts", q="start", category="utility", status="queued")["total"], 1)
+
+    def test_product_tabs_count_all_matches_and_keep_payout_scope_explicit(self):
+        from django.utils import timezone as tz
+
+        from cards.models import VirtualCard
+        from loans.models import Loan
+        from savings.models import FixedSave
+
+        yesterday, tomorrow = tz.now() - timedelta(days=1), tz.now() + timedelta(days=1)
+        for user, due in ((self.a, yesterday), (self.b, tomorrow)):
+            Loan.objects.create(user=user, principal=100, interest=5, amount_repaid=25,
+                                reference=f"LOAN-{user.id}", due_date=due)
+            FixedSave.objects.create(user=user, principal=1000, interest=10, rate=Decimal("0.12"),
+                                     duration_days=30, reference=f"PLAN-{user.id}", matures_at=due)
+        loans = self.read("products", section="loans", page_size=1, q="Test Customer")
+        self.assertEqual((len(loans["rows"]), loans["total"], loans["overdue"], loans["outstanding"]),
+                         (1, 2, 1, 160))
+        late = self.read("products", section="loans", status="overdue")
+        self.assertEqual((late["rows"][0]["user_id"], late["outstanding"]), (self.a.pk, 80))
+        active = self.read("products", section="savings", status="active")
+        self.assertEqual([p["id"] for p in active["rows"]], [f"PLAN-{self.b.id}"])
+        self.assertEqual(active["matured_due"], 1)
+        VirtualCard.objects.create(user=self.a, last4="0819", holder="TEST", card_token="not-for-display")
+        cards = self.read("products", section="cards", q="0819", status="active")
+        self.assertEqual(cards["total"], 1)
+        self.assertNotIn("card_token", cards["rows"][0])
+        self.assertEqual(self.read("products", section="cards", status="frozen")["total"], 0)
+        self.assertTrue({"loans", "savings", "cards", "matured_due"} <= self.read("products").keys())
+
+    def test_reconciliation_filters_keep_webhook_payloads_private(self):
+        from whatsapp.models import WebhookEvent
+
+        WebhookEvent.objects.create(source="test", verified=True, reference="TEST-1")
+        WebhookEvent.objects.create(source="test", verified=False, reference="TEST-2",
+                                    outcome=WebhookEvent.REJECTED_IP, payload={"test": "private"})
+        events = self.read("recon", section="webhooks", q="TEST-", outcome="rejected_ip", verified="no")
+        self.assertEqual([r["reference"] for r in events["rows"]], ["TEST-2"])
+        self.assertNotIn("payload", events["rows"][0])
+        self.assertNotIn("remote_ip", events["rows"][0])
+        AuditLog.objects.create(actor_type="system", action="recon.example", target="TEST-2")
+        AuditLog.objects.create(actor_type="admin", action="elsewhere", target="TEST-2")
+        runs = self.read("recon", section="runs", q="TEST-2")
+        self.assertEqual([r["action"] for r in runs["rows"]], ["recon.example"])

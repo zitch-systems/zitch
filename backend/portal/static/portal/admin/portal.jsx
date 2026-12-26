@@ -193,7 +193,7 @@ function AdminApp() {
   };
   const View = VIEWS[view];
   // Keep list filters, selected customer and page on refresh.
-  const viewKey = ['users', 'txns', 'kyc', 'wa', 'broadcasts', 'audit'].includes(view) ? view : view + ':' + ver;
+  const viewKey = ['users', 'txns', 'kyc', 'wa', 'broadcasts', 'audit', 'products', 'recon'].includes(view) ? view : view + ':' + ver;
   const ctx = { role: me.role, can: me.caps || {} };
   const isReady = ready.view === view;
 

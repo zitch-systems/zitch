@@ -199,14 +199,14 @@ function ConfirmHost() {
 
 // A scoped ledger is local to its drawer. Filter edits and resets never touch
 // user_id. Do not put customer names, searches or message content in the URL.
-function usePortalList(path, revision, userId) {
+function usePortalList(path, revision, userId, section) {
   const [query, setQuery] = useState({ fields: {}, page: 1, size: 25 });
   const [result, setResult] = useState(null);
   const [version, bump] = useState(0);
   const { fields, page, size, debounce } = query;
   // New explicit refreshes include new arrivals, even when on a later page.
   const through = query.revision === revision ? query.through : undefined;
-  const key = JSON.stringify({ ...fields, page, page_size: size, user_id: userId, through_id: through });
+  const key = JSON.stringify({ ...fields, section, page, page_size: size, user_id: userId, through_id: through });
   const current = result && result.key === key ? result : null;
   const data = current && current.data;
   const error = current && current.error;

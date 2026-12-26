@@ -114,11 +114,6 @@ window.ZAPI = (function () {
       D.APPROVALS = (await call('approvals', { status: 'pending' })).rows;
     },
     fx: async () => { D.FX = await call('fx'); },
-    products: async () => {
-      const r = await call('products');
-      D.LOANS = r.loans; D.SAVINGS = r.savings; D.CARDS = r.cards; D.MATURED_DUE = r.matured_due;
-    },
-    recon: async () => { const r = await call('recon'); D.RECON = r; D.PROVIDERS = r.providers; },
     ai: async () => { D.AI = await call('ai'); },
     aiConfig: async () => {
       // Settings-capability only, and it may legitimately 403 for a support
@@ -141,8 +136,8 @@ window.ZAPI = (function () {
   // which loaders feed which nav view (portal.jsx refreshes on view switch)
   const VIEW_LOADERS = {
     overview: ['summary'], users: [], kyc: [], txns: ['txns'],
-    fx: ['fx'], products: ['products'], wa: [], broadcasts: ['broadcasts'],
-    ai: ['ai', 'aiConfig'], recon: ['recon'], audit: [], settings: ['settings', 'djangoAdmin'],
+    fx: ['fx'], products: [], wa: [], broadcasts: ['broadcasts'],
+    ai: ['ai', 'aiConfig'], recon: [], audit: [], settings: ['settings', 'djangoAdmin'],
   };
   async function loadView(view, ...args) {
     await Promise.all((VIEW_LOADERS[view] || []).map((k) => load[k](...args)));

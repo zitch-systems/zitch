@@ -64,7 +64,7 @@
   .kpi-v{font-family:var(--disp);font-size:23px;font-weight:700;color:var(--navy);margin-top:2px;}
   .kpi-d{font-size:11.5px;font-weight:600;margin-top:3px;} .kpi-d.up{color:#0B7A43;} .kpi-d.down{color:#B42318;}
 
-  .grid-2-1{display:grid;grid-template-columns:1.7fr 1fr;gap:16px;margin-bottom:18px;align-items:start;}
+  .grid-2-1{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:16px;margin-bottom:18px;align-items:start;}
 
   .bars{display:flex;align-items:flex-end;gap:7px;height:170px;padding-top:8px;}
   .bar-col{flex:1;height:100%;display:flex;align-items:flex-end;}
@@ -275,6 +275,8 @@ a.side-link{text-decoration:none;}
 .row-link{font:inherit;background:none;border:0;color:var(--navy);font-weight:600;cursor:pointer;text-align:left;padding:0;overflow-wrap:anywhere;}
 .row-link:hover{color:var(--teal-deep);text-decoration:underline;}
 .history-nav{margin:0 0 12px;}
+.grid-2-1>.card{overflow-x:auto;}
+.chips + .list-filters{margin-top:12px;}
 .history-open{margin-bottom:12px;}
 .history-open svg:last-child{margin-left:auto;}
 .ledger .tbl td,.ledger .tbl th{padding:12px 14px;}
