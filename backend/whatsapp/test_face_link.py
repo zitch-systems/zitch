@@ -18,7 +18,7 @@ import base64
 import hashlib
 import json
 import re
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -164,7 +164,7 @@ class FaceLinkTests(TestCase):
         response = self.send()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "verified")
-        self.upgrade.assert_called_once_with("1234567890", bvn=TEST_BVN, nin=TEST_NIN, live_image=SELFIE)
+        self.upgrade.assert_called_once_with("1234567890", bvn=TEST_BVN, nin=TEST_NIN, live_image=SELFIE, late=ANY)
         self.user.refresh_from_db()
         self.assertTrue(self.user.face_verified)
         self.assertEqual(self.user.tier, 2)
@@ -265,7 +265,7 @@ class FaceLinkTests(TestCase):
         dark, clear = fx.selfie_b64(light=0.2), SELFIE
         response = self.send(image=",".join((dark, clear, dark)))
         self.assertEqual(response.status_code, 200)
-        self.upgrade.assert_called_once_with("1234567890", bvn=TEST_BVN, nin=TEST_NIN, live_image=clear)
+        self.upgrade.assert_called_once_with("1234567890", bvn=TEST_BVN, nin=TEST_NIN, live_image=clear, late=ANY)
 
     def test_more_than_three_straight_photos_are_refused(self):
         response = self.send(image=",".join([SELFIE] * 4))

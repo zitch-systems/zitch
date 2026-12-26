@@ -11,7 +11,7 @@ import importlib
 from datetime import date, timedelta
 from io import StringIO
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
@@ -417,7 +417,7 @@ class WemaWalletProvisioningTests(TestCase):
         self.assertTrue(self.user.face_verified)
         mock_upgrade.assert_called_once_with(
             "0123456789", bvn="22222222222", nin="12345678901",
-            live_image=selfie)
+            live_image=selfie, late=ANY)
 
     @patch("utility.wema.upgrade_tier2")
     def test_existing_account_upgrade_without_ids_or_photo_never_reaches_wema(self, mock_upgrade):

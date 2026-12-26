@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -1039,15 +1040,19 @@ def upgrade_wema_identity(user, data, *, checked=None):
     if user.tier_cap != cap:
         User.objects.filter(pk=user.pk).update(tier_cap=cap)
         user.tier_cap = cap
+    late = _Tier2LateAnswer(user, wallet.account_number)
     res = wema_provider.upgrade_tier2(wallet.account_number, bvn=bvn, nin=nin,
-                                     live_image=photo.bank_base64())
+                                     live_image=photo.bank_base64(), late=late)
     if res.get("pending"):
-        _set_tier2_review(user, "pending")
-        response = _tier2_pending(user, bvn, nin)
-        if at_signup:
-            _keep_signup_marker(user)
-            return _signup_tier2_sent(user, "pending")
-        return response
+        try:
+            _set_tier2_review(user, "pending")
+            response = _tier2_pending(user, bvn, nin)
+            if at_signup:
+                _keep_signup_marker(user)
+                return _signup_tier2_sent(user, "pending")
+            return response
+        finally:
+            late.recorded.set()
     if not res.get("success") and _never_reached_bank(res):
         # 6 Dec 2026: an SSL error on the way to the bank was recorded as the
         # bank refusing Tier 2, so the sign-up never sent it and Tier 3 after it
@@ -1098,6 +1103,74 @@ def upgrade_wema_identity(user, data, *, checked=None):
         _set_tier2_review(user, "pending")
         return _signup_tier2_sent(user, "pending")
     return response
+
+
+class _Tier2LateAnswer:
+    """The bank's answer to a Tier 2 request that came after the customer was
+    told it is being checked. Runs on the request's own thread. A restart loses
+    it; the read-back (whatsapp.verification_web.check_sent_tier2) still finds
+    a yes."""
+
+    def __init__(self, user, account_number):
+        from django.core.cache import cache
+
+        self.user_pk, self.account_number = user.pk, account_number
+        self.started = time.monotonic()
+        self.recorded = threading.Event()       # set once "pending" is saved
+        # Only the newest request may record a refusal.
+        self.token = secrets.token_hex(8)
+        cache.set(self._key, self.token, 3600)
+
+    @property
+    def _key(self):
+        return f"wema_tier2_request:{self.user_pk}"
+
+    def __call__(self, res):
+        from django.db import close_old_connections, connections
+
+        try:
+            close_old_connections()
+            self.recorded.wait(30)
+            self.record(res)
+        except Exception:  # noqa: BLE001 - the read-back still finds a yes
+            log.warning("wema_tier2_late_answer_failed user=%s", self.user_pk, exc_info=True)
+        finally:
+            connections.close_all()
+
+    def record(self, res):
+        from django.core.cache import cache
+
+        diagnostic = res.get("diagnostic") or {}
+        refused = not (res.get("success") or res.get("pending") or diagnostic.get("error_type"))
+        # Status and the bank's own words only: no identity or photo.
+        log.info("wema_tier2_late_answer user=%s seconds=%d outcome=%s http_status=%s message=%r",
+                 self.user_pk, time.monotonic() - self.started,
+                 "accepted" if res.get("success") else "refused" if refused else "no_answer",
+                 res.get("http_status") or diagnostic.get("http_status"),
+                 str(res.get("message") or "")[:200])
+        user = User.objects.get(pk=self.user_pk)
+        if user.face_verified or cache.get(self._key) != self.token:
+            return
+        if not (res.get("success") or refused):
+            return                              # still unknown: the read-back goes on
+        # The bank's record decides, also after a "no": it may already be Tier 2.
+        marker = cache.get(_TIER2_PENDING_KEY.format(user.pk))
+        hashed = {k: v for k, v in marker.items() if k in ("bvn", "nin")} if isinstance(marker, dict) else {}
+        confirm_wema_tier2(user, hashed=hashed, account_number=self.account_number)
+        user.refresh_from_db()
+        if user.face_verified:
+            cache.delete(_TIER2_PENDING_KEY.format(user.pk))
+            from whatsapp.verification_web import tier2_confirmed_late
+
+            tier2_confirmed_late(user)
+        elif refused:
+            _set_tier2_review(user, "rejected")
+            cache.delete(_TIER2_PENDING_KEY.format(user.pk))
+            from whatsapp.verification_web import face_result_awaited
+
+            if not face_result_awaited(user):   # that page's own message says it
+                from .notices import queue_tier2_refused
+                queue_tier2_refused(user, res.get("message"))
 
 
 def _body_code(response) -> str:

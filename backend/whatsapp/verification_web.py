@@ -998,10 +998,9 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
     Nobody asked the bank about these again unless the customer did, so its
     answer was missed once the read-back window closed (26 Dec 2026). A yes is
     recorded and Tier 2 applies at once, without a message. No answer after
-    a day is told once. Checks from the face page are notify_face_results'."""
+    a day is told once, and the bank is still asked every hour for the rest of
+    the week. Checks from the face page are notify_face_results'."""
     from accounts.views import TIER2_REVIEW_PATIENCE
-    from wallet.models import CustomerNotice
-    from wallet.notices import TIER2_NO_ANSWER
     from wallet.views import tier2_face_pending
 
     now = timezone.now()
@@ -1011,10 +1010,8 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
              .exclude(pk__in=PendingAction.objects.filter(
                  action_type=ACTION_TYPE, payload__tier=2, state__in=(FACE_PENDING, FACE_FAILED),
                  created__gte=now - timedelta(days=7)).values("user_id"))
-             .exclude(pk__in=CustomerNotice.objects.filter(
-                 kind=CustomerNotice.TIER2_REFUSED, subject=TIER2_NO_ANSWER).values("user_id"),
-                 tier2_review_at__lt=now - TIER2_REVIEW_PATIENCE)
-             .order_by("tier2_review_at")[:limit])
+             # Newest first: old ones the bank never answers must not crowd them out.
+             .order_by("-tier2_review_at")[:limit])
     for user in users:
         try:
             _check_sent_tier2(user, expired=now - user.tier2_review_at > TIER2_REVIEW_PATIENCE,
@@ -1054,8 +1051,20 @@ def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> None:
     else:
         return
     if confirmed:
-        log.info("wa_sent_tier2_confirmed user=%s", user.pk)
-        _send_saved_address(user)
+        tier2_confirmed_late(user)
+
+
+def face_result_awaited(user) -> bool:
+    """The customer sent this check from the face page, which reports it itself."""
+    return PendingAction.objects.filter(
+        user=user, action_type=ACTION_TYPE, payload__tier=2, state=FACE_PENDING,
+        created__gte=timezone.now() - timedelta(hours=25)).exists()
+
+
+def tier2_confirmed_late(user) -> None:
+    """The bank said yes after sign-up had moved on. Same steps as the sweep."""
+    log.info("wa_sent_tier2_confirmed user=%s", user.pk)
+    _send_saved_address(user)
 
 
 def _send_saved_address(user) -> None:

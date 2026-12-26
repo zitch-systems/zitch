@@ -52,6 +52,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from decimal import Decimal, InvalidOperation
 from functools import wraps
@@ -685,10 +686,12 @@ def _get(product: str, path: str, params: dict | None = None, *,
                        headers=_headers(product), timeout=timeout if timeout is not None else REQUEST_TIMEOUT)))
 
 
-def _post(product: str, path: str, body: dict, params: dict | None = None) -> requests.Response:
+def _post(product: str, path: str, body: dict, params: dict | None = None, *,
+          timeout: tuple[float, float] | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
         _gateway().post(_url(product, path), json=body, params=params or {},
-                        headers=_headers(product), timeout=REQUEST_TIMEOUT)))
+                        headers=_headers(product),
+                        timeout=timeout if timeout is not None else REQUEST_TIMEOUT)))
 
 
 # A read refused by the bank's edge with its own page (HTML, no API-gateway
@@ -1904,21 +1907,58 @@ def _upgrade_response(resp) -> dict:
             "message": _msg(data), "raw": data}
 
 
+#: How long the bank's answer to a Tier 2 upgrade is waited for in the background.
+#: From 20 to 26 December 2026 all six sent at sign-up were cut off at
+#: REQUEST_TIMEOUT, so the bank's yes, or its reason for a no, was never seen.
+TIER2_ANSWER_TIMEOUT = (10, 180)
+
+
 @_new_partnership_instruction
-def upgrade_tier2(account_number: str, *, bvn: str = "", nin: str = "", live_image: str = "") -> dict:
+def upgrade_tier2(account_number: str, *, bvn: str = "", nin: str = "", live_image: str = "",
+                  late=None) -> dict:
     """Upgrade a partnership NUBAN to Tier 2 at the bank (partner-account-upgrade-tier2
     {accountNumber, nin, bvn, liveImageOfFace}).
 
     Best-effort sync of the account's BANK-side tier (and thus its NUBAN limits) when
     the user completes the matching Zitch KYC step — it does NOT change Zitch's own tier
-    policy. Fails soft in production when unkeyed."""
+    policy. Fails soft in production when unkeyed.
+
+    With ``late``, the caller still waits REQUEST_TIMEOUT at most and then gets
+    ``pending``; the one request stays open on its own thread for up to
+    TIER2_ANSWER_TIMEOUT, and ``late(result)`` is called there. It is never sent twice."""
     if not _product_live("upgrade"):
         return {"success": not _mock_blocked(), "mock": True}
     body = {"accountNumber": account_number, "nin": nin, "bvn": bvn,
             "liveImageOfFace": live_image}
-    path = "/api/partnership/partner-account-upgrade-tier2"
+    if late is None:
+        return _send_tier2(body)
+    guard, answered, state = threading.Lock(), threading.Event(), {"left": False}
+
+    def run():
+        try:
+            result = _send_tier2(body, timeout=TIER2_ANSWER_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - it may be with the bank: the read-back decides
+            result = _unreachable(exc, pending=True)
+        with guard:
+            state["result"] = result
+            answered.set()
+            left = state["left"]
+        if left:
+            late(result)
+
+    threading.Thread(target=run, name="wema-tier2", daemon=True).start()
+    answered.wait(REQUEST_TIMEOUT)
+    with guard:
+        if "result" in state:
+            return state["result"]
+        state["left"] = True
+    log.info("wema_tier2_answer_slow waited=%s", REQUEST_TIMEOUT)
+    return {"success": False, "pending": True, "message": "Bank verification is pending"}
+
+
+def _send_tier2(body: dict, **options) -> dict:
     try:
-        resp = _post("upgrade", path, body)
+        resp = _post("upgrade", "/api/partnership/partner-account-upgrade-tier2", body, **options)
         return _upgrade_response(resp)
     except requests.RequestException as exc:
         # A read timeout means the bank has the request and may still upgrade

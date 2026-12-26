@@ -1,7 +1,7 @@
 """Bank KYC contracts and ownership boundaries; all bank traffic is mocked."""
 import json
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.core.cache import cache
@@ -329,7 +329,7 @@ class BankUpgradeContractsTests(TestCase):
                 "bvn": BVN, "nin": NIN, "liveImageOfFace": "data:image/jpeg;base64," + SELFIE,
                 "accountNumber": "9999999999"})
         self.assertEqual(result.status_code, 200)
-        bank.assert_called_once_with(self.wallet.account_number, bvn=BVN, nin=NIN, live_image=SELFIE)
+        bank.assert_called_once_with(self.wallet.account_number, bvn=BVN, nin=NIN, live_image=SELFIE, late=ANY)
         self.wallet.refresh_from_db()
         self.assertEqual(self.wallet.bank_tier, 2)
 
@@ -342,7 +342,7 @@ class BankUpgradeContractsTests(TestCase):
                     "success": True, "tier": "Tier 2", "name": "ADA EZE"}):
             result = upgrade_wema_identity(self.user, {"bvn": BVN, "nin": NIN, "live_image": SELFIE})
         self.assertEqual(result.status_code, 200, result.content)
-        bank.assert_called_once_with(self.wallet.account_number, bvn=BVN, nin=NIN, live_image=SELFIE)
+        bank.assert_called_once_with(self.wallet.account_number, bvn=BVN, nin=NIN, live_image=SELFIE, late=ANY)
         self.user.refresh_from_db()
         self.assertTrue(self.user.face_verified)
         self.assertEqual(self.user.tier, 2)
@@ -487,7 +487,7 @@ class BankUpgradeContractsTests(TestCase):
             })
         self.assertEqual(response.status_code, 202)
         # Only the account, identity numbers and photo reach the bank.
-        bank.assert_called_once_with(self.wallet.account_number, bvn=BVN, nin=NIN, live_image=SELFIE)
+        bank.assert_called_once_with(self.wallet.account_number, bvn=BVN, nin=NIN, live_image=SELFIE, late=ANY)
         self.user.refresh_from_db()
         self.assertFalse(self.user.face_verified)
         self.assertEqual(self.user.tier, 1)
