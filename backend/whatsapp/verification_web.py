@@ -57,9 +57,10 @@ MAX_IMAGE_BYTES = 2_000_000
 MAX_REQUEST_BYTES = MAX_IMAGE_BYTES + 32_768
 ADDRESS_FIELDS = {
     "buildingNumber": 24, "street": 100, "city": 60, "state": 60,
-    "lga": 60, "landmark": 100, "postalCode": 12,
+    "lga": 60,
 }
-REQUIRED_ADDRESS_FIELDS = {"buildingNumber", "street", "city", "state", "lga"}
+# Asked for until 26 Dec 2026. A page opened before then still posts them: they are ignored.
+OLD_ADDRESS_FIELDS = {"landmark", "postalCode"}
 
 
 
@@ -275,24 +276,32 @@ def _form(request, pa, user, *, message="", status=200, values=None, refresh_sta
         return _page(request, "unavailable", status=503,
                      message="Address verification is temporarily unavailable. Your address has not been submitted. "
                              "Please try again later or return to WhatsApp.")
+    from .lgas import LGAS_BY_STATE
+
     return _page(request, "address", status=status, message=message,
-                 values=values or {}, expires_at=pa.expires_at,
+                 values=values or {}, lgas={state: list(names) for state, names in LGAS_BY_STATE.items()},
                  proof_required=_proof_required())
 
 
 @sensitive_variables()
 def _address_data(request):
-    allowed = {"action", "csrfmiddlewaretoken", *ADDRESS_FIELDS}
+    allowed = {"action", "csrfmiddlewaretoken", *ADDRESS_FIELDS, *OLD_ADDRESS_FIELDS}
     if (set(request.POST) - allowed or set(request.FILES) - {"document"}
             or any(len(request.POST.getlist(k)) != 1 for k in request.POST)
             or len(request.FILES.getlist("document")) > 1):
         return None, {}, "Submit the address form using the fields shown on this page."
     values = {name: request.POST.get(name, "").strip() for name in ADDRESS_FIELDS}
     for name, limit in ADDRESS_FIELDS.items():
-        if ((name in REQUIRED_ADDRESS_FIELDS and not values[name])
-                or len(values[name]) > limit
+        if (not values[name] or len(values[name]) > limit
                 or any(ord(char) < 32 for char in values[name])):
             return None, values, "Enter a building number, street, city, state and LGA within the field limits."
+    from .lgas import LGAS_BY_STATE
+
+    state = next((s for s in LGAS_BY_STATE if s.lower() == values["state"].lower()), "")
+    lga = next((name for name in LGAS_BY_STATE.get(state, ()) if name.lower() == values["lga"].lower()), "")
+    if not lga:
+        return None, values, "Choose your state and LGA from the list."
+    values.update(state=state, lga=lga)
     address = f"{values['buildingNumber']} {values['street']}"
     if len(address) < 6 or len(", ".join([address, values["city"], values["state"]])) > 255:
         return None, values, "Enter a full residential address of at most 255 characters."

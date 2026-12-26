@@ -125,7 +125,7 @@ class VerificationWebTests(TestCase):
     def address(self, **overrides):
         return {"action": "address", "buildingNumber": "12", "street": "Palm Street",
                 "city": "Ikeja", "state": "Lagos", "lga": "Ikeja",
-                "landmark": "Town hall", "postalCode": "100001", "document": document(),
+                "document": document(),
                 **overrides}
 
     def assert_security_headers(self, response):
@@ -912,7 +912,7 @@ class VerificationWebTests(TestCase):
         with patch("accounts.views.kyc_provider", return_value="wema"), \
                 patch("accounts.views.wema.address_verify_live", return_value=True):
             page = self.get()
-            self.assertContains(page, "No document upload is needed")
+            self.assertContains(page, "Enter your home address.")
             self.assertNotContains(page, 'name="document"')
             data = self.address()
             data.pop("document")
@@ -924,12 +924,47 @@ class VerificationWebTests(TestCase):
         self.assertNotIn("accountNumber", address)
         self.assertNotIn("document", address)
         for key, value in {"buildingNumber": "12", "street": "Palm Street", "lga": "Ikeja",
-                           "city": "Ikeja", "state": "Lagos", "postalCode": "100001"}.items():
+                           "city": "Ikeja", "state": "Lagos"}.items():
             self.assertEqual(address[key], value)
         self.user.refresh_from_db()
         self.assertEqual(self.user.wallet.bank_tier, 2)
         self.bank_address.assert_not_called()
         self.provider.assert_not_called()
+
+    def test_the_address_page_has_lists_a_number_keyboard_and_nothing_optional(self):
+        # 26 Dec 2026: state and LGA were plain text boxes here.
+        self.unlock()
+        with patch("accounts.views.kyc_provider", return_value="wema"), \
+                patch("accounts.views.wema.address_verify_live", return_value=True):
+            html = self.get().content.decode()
+        for gone in ("landmark", "postalCode", "optional", "Country: Nigeria", "This link expires"):
+            self.assertNotIn(gone, html)
+        self.assertRegex(html, r'<input id="buildingNumber"[^>]*inputmode="numeric"')
+        for name in ("state", "lga"):                            # type or pick, as at sign-up
+            self.assertRegex(html, rf'<input class="pick" id="{name}" name="{name}"[^>]*role="combobox"')
+            self.assertIn(f'id="{name}-list" role="listbox"', html)
+        self.assertIn('"Ikeja"', html)                           # the LGAs, for the script
+
+    def test_a_state_or_lga_that_is_not_on_the_list_is_not_sent(self):
+        self.unlock()
+        with patch("accounts.views.kyc_provider", return_value="wema"), \
+                patch("accounts.views.wema.address_verify_live", return_value=True):
+            for wrong in ({"state": "Texas"}, {"lga": "Atlantis"}, {"state": "Ogun", "lga": "Ikeja"}):
+                data = self.address(**wrong)
+                data.pop("document")
+                self.assertContains(self.post(data), "from the list", status_code=400)
+        self.service.assert_not_called()
+
+    def test_a_page_opened_before_the_change_can_still_be_sent(self):
+        self.unlock()
+        with patch("accounts.views.kyc_provider", return_value="wema"), \
+                patch("accounts.views.wema.address_verify_live", return_value=True):
+            data = self.address(state="lagos", lga="ikeja", landmark="Town hall", postalCode="100001")
+            data.pop("document")
+            self.assertEqual(self.post(data).status_code, 200)
+        address = self.service.call_args.args[1]
+        self.assertEqual((address["state"], address["lga"]), ("Lagos", "Ikeja"))
+        self.assertNotIn("landmark", address)
 
     def test_unavailable_bank_rail_does_not_collect_or_verify_a_fallback_document(self):
         self.unlock()
@@ -1020,6 +1055,8 @@ class VerificationWebTests(TestCase):
                 "address_verified": False, "address_verification_pending": True}):
             response = self.get()
             self.assertContains(response, "Check verification status", status_code=202)
+            for extra in ("still being verified", "link expires", "submitted again", "Keep this page"):
+                self.assertNotContains(response, extra, status_code=202)
             self.assertNotContains(response, 'name="buildingNumber"', status_code=202)
             self.assertEqual(self.post(self.address()).status_code, 202)
             self.assertEqual(self.post({"action": "status"}).status_code, 202)
@@ -1073,7 +1110,7 @@ class VerificationWebTests(TestCase):
         self.unlock()
         self.service.side_effect = self.production_address_service
         response = self.post(self.address(state="Atlantis"))
-        self.assertContains(response, "Check every address field", status_code=400)
+        self.assertContains(response, "Choose your state and LGA from the list", status_code=400)
         self.bank_address.assert_not_called()
 
     def test_disabled_new_address_checks_preserve_existing_verified_and_pending_status(self):

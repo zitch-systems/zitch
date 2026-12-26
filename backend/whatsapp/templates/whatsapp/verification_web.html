@@ -13,8 +13,12 @@
     p { margin: 8px 0; }
     label { display: block; font-size: 13.5px; font-weight: 600; margin: 16px 0 6px; }
     form button, .btn { margin-top: 20px; }
-    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-    .two > div { min-width: 0; }
+    .pick { padding-right: 40px; background: linear-gradient(45deg, transparent 50%, var(--ink3) 50%) calc(100% - 21px) 55% / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--ink3) 50%) calc(100% - 15px) 55% / 6px 6px no-repeat, #fff; }
+    .pick::placeholder { color: var(--ink3); opacity: 1; }
+    .list { max-height: 232px; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; padding: 5px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+    .list > * { margin: 0; padding: 11px 9px; border-radius: 10px; font-size: 15px; }
+    .list [role=option] { cursor: pointer; }
+    .list [aria-selected=true], .list [role=option]:active { background: var(--brand-tint); }
     .privacy { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; }
   </style>
 </head>
@@ -51,32 +55,25 @@
     {% if proof_required %}
       <p>Enter your residential address and upload a clear utility bill or bank statement showing your name and address.</p>
     {% else %}
-      <p>Enter your home address to verify it. No document upload is needed for this step.</p>
+      <p>Enter your home address.</p>
     {% endif %}
-    <p class="note">This link expires at {{ expires_at|date:"H:i T" }}. Fields marked “optional” can be left blank.</p>
     {% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
     <form method="post" enctype="multipart/form-data" autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="action" value="address">
       <label for="buildingNumber">Building number</label>
-      <input id="buildingNumber" name="buildingNumber" value="{{ values.buildingNumber }}" maxlength="24" required>
+      <input id="buildingNumber" name="buildingNumber" value="{{ values.buildingNumber }}" inputmode="numeric" maxlength="24" required>
       <label for="street">Street</label>
       <input id="street" name="street" value="{{ values.street }}" maxlength="100" required>
-      <div class="two">
-        <div><label for="city">City or town</label>
-        <input id="city" name="city" value="{{ values.city }}" maxlength="60" required></div>
-        <div><label for="state">State</label>
-        <input id="state" name="state" value="{{ values.state }}" maxlength="60" required></div>
-      </div>
+      <label for="city">City or town</label>
+      <input id="city" name="city" value="{{ values.city }}" maxlength="60" required>
+      <label for="state">State</label>
+      <input class="pick" id="state" name="state" value="{{ values.state }}" maxlength="60" placeholder="Type or pick" required autocapitalize="words" autocorrect="off" spellcheck="false" role="combobox" aria-controls="state-list" aria-expanded="false" aria-autocomplete="list">
+      <div class="list" id="state-list" role="listbox" aria-label="States" hidden></div>
       <label for="lga">Local government area (LGA)</label>
-      <input id="lga" name="lga" value="{{ values.lga }}" maxlength="60" required>
-      <div class="two">
-        <div><label for="landmark">Landmark <span class="note">(optional)</span></label>
-        <input id="landmark" name="landmark" value="{{ values.landmark }}" maxlength="100"></div>
-        <div><label for="postalCode">Postal code <span class="note">(optional)</span></label>
-        <input id="postalCode" name="postalCode" value="{{ values.postalCode }}" inputmode="numeric" maxlength="12"></div>
-      </div>
-      <p class="note">Country: Nigeria</p>
+      <input class="pick" id="lga" name="lga" value="{{ values.lga }}" maxlength="60" placeholder="Type or pick" required autocapitalize="words" autocorrect="off" spellcheck="false" role="combobox" aria-controls="lga-list" aria-expanded="false" aria-autocomplete="list">
+      <div class="list" id="lga-list" role="listbox" aria-label="Local government areas" hidden></div>
+      {{ lgas|json_script:"lgas" }}
       {% if proof_required %}
         <label for="document">Proof-of-address photo</label>
         <input id="document" name="document" type="file" accept="image/jpeg,image/png" aria-describedby="document-help" required>
@@ -99,7 +96,6 @@
       <p>Please contact Zitch Support about your submitted Tier 3 request. Your current verification stays saved. Do not submit your address again.</p>
     {% else %}
       <h1>Tier 3 is pending</h1>
-      <p>Your address is still being verified. You don’t need to send it again.</p>
     {% endif %}
     {% if can_refresh %}
       <form method="post" autocomplete="off">
@@ -109,8 +105,6 @@
         <p class="note" id="progress" role="status" aria-live="polite"></p>
       </form>
     {% endif %}
-    <p>After this link expires, return to WhatsApp and reply “8” to check your status.</p>
-    <p class="note">Your existing request cannot be submitted again from this page.</p>
   {% elif screen == 'review' %}
     <h1>Check your verification status</h1>
     <p>We could not confirm the final result. Return to WhatsApp and check your status before starting another verification. This link cannot submit again.</p>
@@ -122,11 +116,112 @@
     <h1>This link is closed</h1>
     <p>The link has expired, has already been submitted, or is no longer available. Return to WhatsApp to check your status or request a new verification link.</p>
   {% endif %}
-  <p class="note privacy">Keep this page private. Enter your PIN only here; never send your PIN or identity documents in chat.</p>
+  {% if screen == 'pin' %}<p class="note privacy">Keep this page private. Enter your PIN only here; never send your PIN or identity documents in chat.</p>{% endif %}
   <noscript><p class="message">Enable JavaScript in your browser to continue secure verification.</p></noscript>
 </main>
 <script nonce="{{ nonce }}">
+  // State and LGA: type a few letters and tap, or pick from the whole list.
+  function bindLists() {
+    var state = document.getElementById('state'), lga = document.getElementById('lga');
+    if (!state) return;
+    var lists = JSON.parse(document.getElementById('lgas').textContent), states = Object.keys(lists);
+    function exact(names, typed) {
+      typed = typed.trim().toLowerCase();
+      return names.find(function (name) { return name.toLowerCase() === typed; }) || '';
+    }
+    function matches(names, typed) {
+      typed = typed.trim().toLowerCase();
+      function words(name) { return name === 'FCT' ? 'fct abuja' : name.toLowerCase(); }
+      var found = names.filter(function (name) { return words(name).indexOf(typed) >= 0; });
+      function first(name) { return words(name).indexOf(typed) === 0 ? 0 : 1; }
+      return found.sort(function (a, b) { return first(a) - first(b); });
+    }
+    function pick(input, names, empty, done) {
+      var list = document.getElementById(input.id + '-list');
+      function active() { return list.querySelector('[aria-selected=true]'); }
+      function check() {
+        input.setCustomValidity(!input.value.trim() || exact(names(), input.value) ? '' : 'Choose one from the list.');
+      }
+      function hide() {
+        list.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+      }
+      function show() {
+        var found = exact(names(), input.value) ? names() : matches(names(), input.value);
+        list.replaceChildren();
+        found.forEach(function (name, n) {
+          var option = document.createElement('div');
+          option.setAttribute('role', 'option');
+          option.id = input.id + '-' + n;
+          option.textContent = name;
+          list.appendChild(option);
+        });
+        if (!found.length) {
+          var none = document.createElement('p');
+          none.textContent = names().length ? 'Nothing matches. Check the spelling.' : empty;
+          list.appendChild(none);
+        }
+        list.hidden = false;
+        list.scrollTop = 0;
+        input.setAttribute('aria-expanded', 'true');
+        input.removeAttribute('aria-activedescendant');
+        var below = list.getBoundingClientRect().bottom + 16 - (window.visualViewport ? visualViewport.height : innerHeight);
+        if (below > 0) window.scrollBy(0, below);
+      }
+      function choose(name) {
+        var changed = input.value !== name;
+        input.value = name;
+        check();
+        hide();
+        if (changed) done();
+      }
+      // "kos" is enough for Kosofe: the only name it can be is filled in.
+      function complete() {
+        if (!input.value.trim()) return false;
+        var found = matches(names(), input.value), name = exact(names(), input.value) || (found.length === 1 ? found[0] : '');
+        if (name) choose(name);
+        return !!name;
+      }
+      input.addEventListener('focus', show);
+      input.addEventListener('click', function () { if (list.hidden) show(); });
+      input.addEventListener('input', function () { check(); if (input === state) lga.value = ''; show(); });
+      input.addEventListener('blur', function () { complete(); hide(); });
+      input.addEventListener('keydown', function (event) {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') return hide();
+        if (event.key === 'Enter' && !list.hidden) {
+          event.preventDefault();
+          if (active()) choose(active().textContent); else if (!complete()) show();
+          return;
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        event.preventDefault();
+        if (list.hidden) show();
+        var now = active(), down = event.key === 'ArrowDown';
+        var next = (now && (down ? now.nextElementSibling : now.previousElementSibling))
+          || (down ? list.firstElementChild : list.lastElementChild);
+        if (next.getAttribute('role') !== 'option') return;
+        if (now) now.removeAttribute('aria-selected');
+        next.setAttribute('aria-selected', 'true');
+        input.setAttribute('aria-activedescendant', next.id);
+        next.scrollIntoView({ block: 'nearest' });
+      });
+      // A swipe scrolls the list; only a finished tap chooses.
+      list.addEventListener('mousedown', function (event) { event.preventDefault(); });
+      list.addEventListener('click', function (event) {
+        var option = event.target.closest('[role=option]');
+        if (!option) return;
+        choose(option.textContent);
+        if (input === state) lga.focus(); else input.blur();
+      });
+      check();
+    }
+    pick(state, function () { return states; }, '', function () { lga.value = ''; });
+    pick(lga, function () { return lists[exact(states, state.value)] || []; }, 'Choose your state first.', function () {});
+  }
   function bindForms() {
+    bindLists();
     document.querySelectorAll('form').forEach(function (form) {
       form.querySelector('button').disabled = false;
       form.addEventListener('submit', async function (event) {
