@@ -25,7 +25,7 @@ Zitch does not do saving, borrowing or currency exchange yet.
 - Email: support@zitch.ng
 - Instagram: https://instagram.com/zitchng
 - Facebook: https://facebook.com/zitchng
-- Address: 10 Alh Jamiu Balogun, Ketu-Ikosi, Lagos
+- Address: Ogudu, Lagos
 
 ## Pages
 - Home: https://zitch.ng/
