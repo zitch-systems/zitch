@@ -57,8 +57,10 @@ class AccountReadyNoticeTests(TestCase):
         wrote_today()
         self.callback()
         self.callback()
-        self.reply.assert_called_once()
-        number, text = self.reply.call_args.args
+        # The details, then the number on its own to copy.
+        self.assertEqual(self.reply.call_count, 2)
+        self.assertEqual(self.reply.call_args.args, (MSISDN, NUBAN))
+        number, text = self.reply.call_args_list[0].args
         self.assertEqual(number, MSISDN)
         self.assertIn("account number is ready", text)
         self.assertIn(NUBAN, text)
@@ -87,7 +89,7 @@ class AccountReadyNoticeTests(TestCase):
         self.assertTrue(whatsapp_alert_failed("wamid.TEXT", 131047))
         self.assertTrue(_dispatch_alert(self.delivery().pk))
         self.template.assert_called_once()
-        self.assertEqual(self.reply.call_count, 1)
+        self.assertEqual(self.reply.call_count, 2)     # nothing after the first try
         row = self.delivery()
         self.assertEqual((row.state, row.provider_reference), (Delivery.ACCEPTED, "wamid.TPL"))
 
@@ -102,7 +104,7 @@ class AccountReadyNoticeTests(TestCase):
         wrote_today()
         type(self.user).objects.filter(pk=self.user.pk).update(transaction_pin="")
         self.callback()
-        self.assertIn("Reply *set pin*", self.reply.call_args.args[1])
+        self.assertIn("Reply *set pin*", self.reply.call_args_list[0].args[1])
 
     def test_on_the_sign_up_page_the_welcome_carries_the_number_instead(self):
         """The welcome sent when the PIN is set already shows the number."""

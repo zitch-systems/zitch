@@ -3106,6 +3106,18 @@ def _do_balance(user, msisdn: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def send_number_to_copy(msisdn: str, number) -> None:
+    """The account number as a message of its own: holding a WhatsApp message
+    copies all of it, so in the details message the number comes with the rest.
+    Never raises: the details have already gone."""
+    if not number or _REPLY_SINK.get() is not None:     # a page shows the details itself
+        return
+    try:
+        reply(msisdn, str(number))
+    except Exception:  # noqa: BLE001
+        log.warning("wa_account_number_not_sent", exc_info=True)
+
+
 def _send_account_details(msisdn: str, wallet, intro: str = "🏦 *Add money to your wallet*") -> None:
     funding = customer_funding_account(wallet.user)
     if funding.get("account_setup_state") in {"partnership_review", "legacy_funding_review"}:
@@ -3142,6 +3154,7 @@ def _send_account_details(msisdn: str, wallet, intro: str = "🏦 *Add money to 
         # infer both from an account number.
         "Send money to it whenever you're ready, then reply *1* to see your balance.",
     )
+    send_number_to_copy(msisdn, funding.get("account_number"))
     from wallet.deposit_sync import expect_deposit
 
     expect_deposit(wallet=wallet)

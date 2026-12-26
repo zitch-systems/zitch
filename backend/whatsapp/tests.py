@@ -4289,7 +4289,7 @@ class PinResetTests(TestCase):
         token = sign_flow_token(pa)
         resp = handle_flow_request({"action": "data_exchange", "flow_token": token,
                                     "data": {"pin": "123456"}})
-        self.assertIn("less predictable", resp["data"]["error"])
+        self.assertIn("too easy to guess", resp["data"]["error"])
         pa.refresh_from_db()
         self.assertNotIn("new_pin_hash", pa.payload)
         # The empty twin, not a re-render of the screen we are on. WhatsApp keeps

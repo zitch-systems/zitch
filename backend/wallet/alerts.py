@@ -399,6 +399,10 @@ def _whatsapp_alert(txn, subject: str, body: str, *, reversal: bool = False):
         if result is None:
             result = reply(link.wa_msisdn, caption)
         if isinstance(result, dict) and result.get("success") is True:
+            if txn.direction == txn.IN and not reversal:
+                from whatsapp.add_money import after_deposit
+
+                after_deposit(txn, link.wa_msisdn)
             return result
         # Free-form text is delivered only INSIDE WhatsApp's 24-hour
         # customer-service window. Meta refuses it once that window closes

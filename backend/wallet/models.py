@@ -351,8 +351,9 @@ class CustomerNotice(models.Model):
     FACE_RETRY = "face_retry"
     TIER2_REFUSED = "tier2_refused"
     WELCOME_VIDEO = "welcome_video"
+    ADD_MONEY = "add_money"
     KINDS = [(kind, kind) for kind in (ACCOUNT_READY, DISPUTE_RESOLVED, TIER3_REFUSED, FACE_RETRY,
-                                       TIER2_REFUSED, WELCOME_VIDEO)]
+                                       TIER2_REFUSED, WELCOME_VIDEO, ADD_MONEY)]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
                              related_name="customer_notices")

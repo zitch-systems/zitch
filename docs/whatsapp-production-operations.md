@@ -48,6 +48,8 @@ Everyone who had WhatsApp linked when the video launched is queued once by migra
 
 When the bank does not answer a customer's BVN, the sign-up page tries again by itself for about four minutes. A customer who leaves before finishing is sent the "Continue" button once more (`backend/whatsapp/signup_reminder.py`, run by the worker every minute): an hour after they stopped, or, if the bank had failed, once it answers someone again or an hour passes without an error. Each customer gets one, ever, between 7am and 10pm and within 24 hours of their last message. It is not sent to anyone who has said "stop", to a suspended customer, to one support has to help, or while a person from support has the chat. The log says `wa_signup_link_bank_down`, `wa_signup_reminder_sent` or `wa_signup_reminder_not_sent`.
 
+**No money added yet.** A new customer (joined in the last 7 days) with an account number, a PIN and nothing ever paid in gets one reminder, 3 hours after they last wrote. Same limits as above: once, 7am to 10pm, inside the 24-hour window, never after "stop", never as a paid template. Code: `whatsapp/add_money.py`.
+
 ## Authorization and payment outcomes
 
 PIN authorization and insertion into the execution queue occur atomically. Worker retries use the original durable action/reference and cannot create a second purchase. Queued unlocks require the same current linked channel and credential state; unlinking or changing credentials invalidates the queued unlock.

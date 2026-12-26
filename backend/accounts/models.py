@@ -34,14 +34,14 @@ def transaction_pin_rejection(pin: str) -> str:
     # short numeric secret and defeat much of the value of the attempt lockout.
     for width in range(1, len(pin)):
         if len(pin) % width == 0 and pin[:width] * (len(pin) // width) == pin:
-            return "Choose a less predictable PIN; repeated or sequential digits are not allowed"
+            return "That PIN is too easy to guess. Don't use 123456 or 111111"
     digits = [int(char) for char in pin]
     ascending = all((digits[index] - digits[index - 1]) % 10 == 1
                     for index in range(1, len(digits)))
     descending = all((digits[index - 1] - digits[index]) % 10 == 1
                      for index in range(1, len(digits)))
     if ascending or descending:
-        return "Choose a less predictable PIN; repeated or sequential digits are not allowed"
+        return "That PIN is too easy to guess. Don't use 123456 or 111111"
     return ""
 
 

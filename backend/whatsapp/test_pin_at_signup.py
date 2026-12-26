@@ -64,8 +64,8 @@ class CodePageTests(FlowContractMixin, TestCase):
     @override_settings(WHATSAPP_FLOW=FLAGS)
     def test_a_refused_pin_says_why_and_costs_no_code_attempt(self):
         ob = _at_code()
-        for pin, again, why in (("123456", None, "less predictable"),
-                                ("000000", None, "less predictable"),
+        for pin, again, why in (("123456", None, "too easy to guess"),
+                                ("000000", None, "too easy to guess"),
                                 ("48291", None, "6 digits"),
                                 ("", None, "6 digits"),
                                 (GOOD_PIN, "482916", "match")):

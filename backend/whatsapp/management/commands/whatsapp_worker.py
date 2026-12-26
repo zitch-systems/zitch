@@ -308,9 +308,13 @@ class Command(BaseCommand):
                 return
             try:
                 close_old_connections()
+                from whatsapp.add_money import queue_due
                 from whatsapp.signup_reminder import send_due
 
-                send_due()
+                try:
+                    send_due()
+                finally:
+                    queue_due()
             except Exception:  # noqa: BLE001 - the next pass retries
                 self.stderr.write("sign-up reminder check failed; retrying")
             finally:
