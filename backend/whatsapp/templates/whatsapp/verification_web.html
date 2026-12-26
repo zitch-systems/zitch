@@ -13,8 +13,9 @@
     p { margin: 8px 0; }
     label { display: block; font-size: 13.5px; font-weight: 600; margin: 16px 0 6px; }
     form button, .btn { margin-top: 20px; }
-    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-    .two > div { min-width: 0; }
+    select { display: block; width: 100%; min-height: 48px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 40px 10px 14px; background: linear-gradient(45deg, transparent 50%, var(--ink3) 50%) calc(100% - 21px) 55% / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--ink3) 50%) calc(100% - 15px) 55% / 6px 6px no-repeat, #fff; color: var(--ink1); font: inherit; font-size: 16px; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; }
+    select:focus { outline: 0; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-tint); }
+    select:disabled { opacity: .6; }
     .privacy { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; }
   </style>
 </head>
@@ -51,32 +52,26 @@
     {% if proof_required %}
       <p>Enter your residential address and upload a clear utility bill or bank statement showing your name and address.</p>
     {% else %}
-      <p>Enter your home address to verify it. No document upload is needed for this step.</p>
+      <p>Enter your home address.</p>
     {% endif %}
-    <p class="note">This link expires at {{ expires_at|date:"H:i T" }}. Fields marked “optional” can be left blank.</p>
     {% if message %}<p class="message" role="alert">{{ message }}</p>{% endif %}
     <form method="post" enctype="multipart/form-data" autocomplete="off">
       {% csrf_token %}
       <input type="hidden" name="action" value="address">
       <label for="buildingNumber">Building number</label>
-      <input id="buildingNumber" name="buildingNumber" value="{{ values.buildingNumber }}" maxlength="24" required>
+      <input id="buildingNumber" name="buildingNumber" value="{{ values.buildingNumber }}" inputmode="numeric" maxlength="24" required>
       <label for="street">Street</label>
       <input id="street" name="street" value="{{ values.street }}" maxlength="100" required>
-      <div class="two">
-        <div><label for="city">City or town</label>
-        <input id="city" name="city" value="{{ values.city }}" maxlength="60" required></div>
-        <div><label for="state">State</label>
-        <input id="state" name="state" value="{{ values.state }}" maxlength="60" required></div>
-      </div>
+      <label for="city">City or town</label>
+      <input id="city" name="city" value="{{ values.city }}" maxlength="60" required>
+      <label for="state">State</label>
+      <select id="state" name="state" required>
+        <option value="">Choose your state</option>
+        {% for name in lgas %}<option{% if name == values.state %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
       <label for="lga">Local government area (LGA)</label>
-      <input id="lga" name="lga" value="{{ values.lga }}" maxlength="60" required>
-      <div class="two">
-        <div><label for="landmark">Landmark <span class="note">(optional)</span></label>
-        <input id="landmark" name="landmark" value="{{ values.landmark }}" maxlength="100"></div>
-        <div><label for="postalCode">Postal code <span class="note">(optional)</span></label>
-        <input id="postalCode" name="postalCode" value="{{ values.postalCode }}" inputmode="numeric" maxlength="12"></div>
-      </div>
-      <p class="note">Country: Nigeria</p>
+      <select id="lga" name="lga" required disabled data-chosen="{{ values.lga }}"><option value="">Choose your state first</option></select>
+      {{ lgas|json_script:"lgas" }}
       {% if proof_required %}
         <label for="document">Proof-of-address photo</label>
         <input id="document" name="document" type="file" accept="image/jpeg,image/png" aria-describedby="document-help" required>
@@ -99,7 +94,6 @@
       <p>Please contact Zitch Support about your submitted Tier 3 request. Your current verification stays saved. Do not submit your address again.</p>
     {% else %}
       <h1>Tier 3 is pending</h1>
-      <p>Your address is still being verified. You don’t need to send it again.</p>
     {% endif %}
     {% if can_refresh %}
       <form method="post" autocomplete="off">
@@ -109,8 +103,6 @@
         <p class="note" id="progress" role="status" aria-live="polite"></p>
       </form>
     {% endif %}
-    <p>After this link expires, return to WhatsApp and reply “8” to check your status.</p>
-    <p class="note">Your existing request cannot be submitted again from this page.</p>
   {% elif screen == 'review' %}
     <h1>Check your verification status</h1>
     <p>We could not confirm the final result. Return to WhatsApp and check your status before starting another verification. This link cannot submit again.</p>
@@ -122,11 +114,27 @@
     <h1>This link is closed</h1>
     <p>The link has expired, has already been submitted, or is no longer available. Return to WhatsApp to check your status or request a new verification link.</p>
   {% endif %}
-  <p class="note privacy">Keep this page private. Enter your PIN only here; never send your PIN or identity documents in chat.</p>
+  {% if screen == 'pin' %}<p class="note privacy">Keep this page private. Enter your PIN only here; never send your PIN or identity documents in chat.</p>{% endif %}
   <noscript><p class="message">Enable JavaScript in your browser to continue secure verification.</p></noscript>
 </main>
 <script nonce="{{ nonce }}">
+  // The LGA list follows the state.
+  function bindLists() {
+    var state = document.getElementById('state'), lga = document.getElementById('lga');
+    if (!state) return;
+    var lists = JSON.parse(document.getElementById('lgas').textContent);
+    function fill() {
+      var names = lists[state.value] || [];
+      lga.replaceChildren(new Option(names.length ? 'Choose your LGA' : 'Choose your state first', ''));
+      names.forEach(function (name) { lga.add(new Option(name, name)); });
+      lga.disabled = !names.length;
+    }
+    state.addEventListener('change', fill);
+    fill();
+    if ((lists[state.value] || []).indexOf(lga.dataset.chosen) >= 0) lga.value = lga.dataset.chosen;
+  }
   function bindForms() {
+    bindLists();
     document.querySelectorAll('form').forEach(function (form) {
       form.querySelector('button').disabled = false;
       form.addEventListener('submit', async function (event) {

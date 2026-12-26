@@ -4163,11 +4163,7 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
 
 
 # The three answers to "Upgrade to Tier 3" (17 Nov 2026). No bank is named.
-TIER3_PROCESSING_TEXT = ("⏳ *Tier 3 is pending.*\n\n"
-                         "Your address is still being verified. Please check again later.")
-TIER3_BANK_UPDATE_TEXT = ("⏳ *Tier 3 is pending.*\n\n"
-                          "Your bank reports that your address is verified, but has not yet "
-                          "confirmed the Tier 3 account upgrade. Your current limit still applies.")
+TIER3_PROCESSING_TEXT = "⏳ *Tier 3 is pending.*"
 TIER3_REJECTED_TEXT = ("❌ *Tier 3 was not approved.*\n\n"
                        "Your address could not be verified. Tap *Enter address* to enter it again.")
 TIER3_IN_APP_TEXT = ("Add your home address in the Zitch app: Account limits, then Verify Tier 3.")
@@ -4222,8 +4218,7 @@ def _send_tier3_from_chat(user, msisdn: str) -> None:
     if state3 == "done":
         return reply(msisdn, "✅ You are already on Tier 3.")
     if state3 == "processing":
-        return reply(msisdn, TIER3_BANK_UPDATE_TEXT if user.tier3_review == TIER3_BANK_OK
-                     else TIER3_PROCESSING_TEXT)
+        return reply(msisdn, TIER3_PROCESSING_TEXT)
     parts = saved_address_parts(user.address)
     if state3 == "not_confirmed" and (not parts or _tier3_refused_just_now(user)):
         # The bank turned this address down moments ago: sending the same one
@@ -4241,9 +4236,7 @@ def _send_tier3_from_chat(user, msisdn: str) -> None:
     house, street, lga, state = parts
     sent, state3, _address = send_tier3_address(user, house, street, state, lga)
     if state3 == "processing":
-        user.refresh_from_db(fields=["tier3_review"])
-        return reply(msisdn, TIER3_BANK_UPDATE_TEXT if user.tier3_review == TIER3_BANK_OK
-                     else TIER3_PROCESSING_TEXT)
+        return reply(msisdn, TIER3_PROCESSING_TEXT)
     if state3 == "done":
         return reply(msisdn, "✅ You are already on Tier 3.")
     if state3 == "ready" and apply_confirmed_tier(user, 3) >= 3:

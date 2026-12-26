@@ -215,7 +215,7 @@ class ChatTapTests(TestCase):
         self.assertEqual(self.user.tier, 3)
         self.assertIn("Tier 3 verification complete", reply.call_args.args[1])
 
-    def test_tap_explains_bank_tier_is_still_pending(self):
+    def test_tap_says_only_that_tier_3_is_pending(self):
         from django.core.cache import cache
         from whatsapp.router import _send_tier3_from_chat
 
@@ -227,5 +227,4 @@ class ChatTapTests(TestCase):
         with patch("utility.wema.get_kyc_status", return_value={"success": True, "tier": "Tier 2"}), \
              patch("whatsapp.router.reply") as reply:
             _send_tier3_from_chat(self.user, self.MSISDN)
-        self.assertIn("address is verified", reply.call_args.args[1])
-        self.assertIn("not yet confirmed", reply.call_args.args[1])
+        self.assertEqual(reply.call_args.args[1], "⏳ *Tier 3 is pending.*")
