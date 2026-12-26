@@ -434,6 +434,9 @@ services:
       # DJANGO_SUPERUSER_EMAIL. Shared with the worker and the scheduler cron.
       - key: OPS_ALERT_EMAILS
         sync: false
+      # Who is emailed when a new customer signs up. Blank sends nothing.
+      - key: SIGNUP_ALERT_EMAILS
+        sync: false
       - key: WHATSAPP_MODE
         sync: false
       - key: WHATSAPP_BASE_URL
@@ -679,6 +682,8 @@ services:
         sync: false
       - key: SENTRY_DSN
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: SENTRY_DSN}
+      - key: SIGNUP_ALERT_EMAILS
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: SIGNUP_ALERT_EMAILS}
       - key: OPS_ALERT_EMAILS
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: OPS_ALERT_EMAILS}
       # OPS_ALERT_EMAILS falls back to this when blank (zitch_api/settings.py).

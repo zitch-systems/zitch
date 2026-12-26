@@ -47,6 +47,7 @@ from wallet.models import Wallet, WemaFaceSession, WemaProvisioningAttempt
 from wallet.services import (attach_existing_bank_account, get_or_create_wallet,
                              wema_account_reference)
 
+from . import signup_alert
 from .models import (
     same_device,
     email_in_use,
@@ -677,6 +678,7 @@ def verify_otp(request):
         if not OTP.objects.filter(pk=otp.pk, used=False,
                                   attempts__lt=OTP.MAX_ATTEMPTS).update(used=True):
             return fail(CODE_REFUSED_MESSAGE, status=400)
+        created = False
         if user is None:
             try:
                 with db_transaction.atomic():
@@ -709,6 +711,8 @@ def verify_otp(request):
         user.recompute_tier()
         user.save(update_fields=fields)
         get_or_create_wallet(user)
+        if created:
+            signup_alert.announce(user)
         payload = _session_payload(user, request)
     # The phone that proved the number is the account's first known device.
     # Remembering nothing here let whoever signed in next become that device.

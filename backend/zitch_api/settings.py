@@ -745,6 +745,10 @@ OPS_ALERT_EMAILS = [
                     or os.environ.get("DJANGO_SUPERUSER_EMAIL", "")).split(",")
     if address.strip()
 ]
+# Who is emailed when a new customer signs up (accounts/signup_alert.py).
+# Comma-separated; blank sends nothing.
+SIGNUP_ALERT_EMAILS = [address.strip() for address in os.environ.get("SIGNUP_ALERT_EMAILS", "").split(",")
+                       if address.strip()]
 # The same alert is emailed again at most this often (it is still logged every time).
 OPS_ALERT_REPEAT_SECONDS = max(300, int(os.environ.get("OPS_ALERT_REPEAT_SECONDS", "21600") or 21600))
 # The partner bank's fee on a transfer to another bank (wallet/transfer_fees.py):
