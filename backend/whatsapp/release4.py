@@ -435,6 +435,12 @@ def _face_offered() -> bool:
     return bool(_face_step_available())
 
 
+def _face_paused() -> bool:
+    from .router import wema_provider
+
+    return wema_provider.face_verify_paused()
+
+
 def _face_check_waiting(user) -> bool:
     """True while a face link this customer was sent can still be completed."""
     from django.utils import timezone
@@ -515,6 +521,12 @@ def submit_signup_bvn(ob, data: dict) -> dict:
         return _back_to_bvn(ob, NO_SKIP)
     if data.get("resend"):
         return _resend_bank_code(ob, user)
+    if _face_paused() and (data.get("face") or p.get(_FACE_MODE) or p.get(_FACE_SENT)):
+        user.refresh_from_db(fields=["bvn_verified"])
+        if not (_account_open(user) or user.bvn_verified):
+            p.update({_FACE_MODE: False, _FACE_SENT: False})
+            return _stay(ob, error="The face check is temporarily not available. Please use the "
+                                   "SMS code instead.")
     if data.get("face"):
         p.update({_FACE_MODE: True, _CODE_SENT: False})
         return _stay(ob)

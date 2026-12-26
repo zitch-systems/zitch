@@ -384,7 +384,21 @@ def tier2_refused_text(notice) -> str:
             "Your account still works as normal.")
 
 
+def _face_paused_text(otherwise: str) -> str:
+    from utility.wema import FACE_PAUSED_TEXT
+
+    return f"⚠️ {FACE_PAUSED_TEXT} Nothing on your account has changed.\n\n{otherwise}"
+
+
+def _face_paused() -> bool:
+    from utility.wema import face_verify_paused
+
+    return face_verify_paused()
+
+
 def face_retry_text(kind: str) -> str:
+    if _face_paused():
+        return _face_paused_text("Reply *6* to check your account or use an SMS code instead.")
     return (f"⚠️ Our partner bank could not confirm your {kind.upper()} face check just now. "
             "Nothing was lost - open the same face check link again in a few minutes. "
             "If the link has expired, reply *verify* for a new one.")
@@ -406,6 +420,11 @@ def _sms_code_offered(user) -> bool:
 
 def face_failed_text(user, kind: str, *, page_fault: bool = False) -> str:
     """``page_fault``: the bank's page broke, so better light would not have helped."""
+    if _face_paused():
+        return _face_paused_text(
+            "Reply *6* and choose SMS OTP to get a code instead."
+            if not _funding(user).get("has_account") and _sms_code_offered(user)
+            else "Please try again later.")
     kind = kind.upper()
     if _funding(user).get("has_account"):
         otherwise = "If the link has expired, reply *verify* for a new one."

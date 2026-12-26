@@ -51,6 +51,8 @@ from .models import PendingAction, WhatsAppLink
 log = logging.getLogger("whatsapp")
 
 ACTION_TYPE = "signup_web"
+FACE_PAUSED_TEXT = ("The face check is temporarily not available. Please use the SMS code "
+                    "instead.")
 OPEN, DONE, RETIRED = "open", "done", "retired"
 TTL_SECONDS = 30 * 60
 SALT = "whatsapp.signup.web.v1"
@@ -482,7 +484,9 @@ def _bvn_step(pa, user) -> str:
     changed = False
     if p.get("face_session"):
         session = WemaFaceSession.objects.filter(user=user, state=p["face_session"]).first()
-        if session is not None and session.status == WemaFaceSession.PENDING and not session.expired:
+        paused = _face_paused()
+        if (session is not None and session.status == WemaFaceSession.PENDING
+                and not session.expired and not paused):
             return "face"
         p.pop("face_session", None)
         p["face_ended"] = bool(session is not None and session.status != WemaFaceSession.VERIFIED)
@@ -561,13 +565,15 @@ def _state(pa, user, *, held: bool) -> dict:
         "stage": "pin" if (held and p.get("stage") == "pin") else "identity",
         "held": held, "bvn": bvn, "t2": t2,
         "face_offered": bool(bvn in ("form", "code", "face") and _face_offered()),
+        "face_paused": FACE_PAUSED_TEXT if _face_paused() else "",
         "expires_in": max(0, int((pa.expires_at - timezone.now()).total_seconds())),
         "can_later": bool(t2 == "form" and (int(p.get("face_fails") or 0) >= FACE_TRIES_BEFORE_LATER
                                             or int(p.get("waits") or 0) >= WAITS_BEFORE_LATER)),
     }
     if held and p.pop("face_ended", False):
         _save(pa)
-        state["notice"] = ("Your bank could not confirm the face check. Try again, "
+        state["notice"] = (FACE_PAUSED_TEXT if _face_paused() else
+                           "Your bank could not confirm the face check. Try again, "
                            "or use the SMS code.")
     if held:
         if bvn == "code":
@@ -592,6 +598,12 @@ def _face_offered() -> bool:
     from .router import _face_step_available
 
     return bool(_face_step_available())
+
+
+def _face_paused() -> bool:
+    from .router import wema_provider
+
+    return wema_provider.face_verify_paused()
 
 
 def _digits(value, length: int = 11) -> str:
@@ -677,6 +689,9 @@ def _bvn_start(pa, user, data):
 
     if _bvn_step(pa, user) in ("done", "off"):
         return _answer(pa, user)
+    if data.get("via") == "face" and _face_paused():
+        return _answer(pa, user, ok=False, http_status=409, via="sms",
+                       title="Face check not available", message=FACE_PAUSED_TEXT)
     digits = _digits(data.get("bvn"))
     if not digits:
         return _answer(pa, user, ok=False, http_status=400, field="bvn",
@@ -728,7 +743,20 @@ def _bvn_start(pa, user, data):
         return _answer(pa, user, ok=False, http_status=503, title="Could not send code",
                        message=body.get("message") or BANK_DOWN_TEXT)
     message = str(body.get("message") or "")
-    if "already registered" in message and _face_offered():
+    # The kind only: the message can carry details about the customer.
+    existing = "already registered" in message
+    log.info("wa_signup_link_bvn_refused user=%s status=%s existing_customer=%s",
+             user.pk, response.status_code, existing)
+    if existing and _face_paused():
+        from .router import _page_existing_customer
+
+        _page_existing_customer(user, "bvn")
+        return _answer(pa, user, ok=False, http_status=409, field="bvn",
+                       title="You already have an account",
+                       message="Your bank already has an account for this BVN, so it can't send a "
+                               "code. The face check that links it is temporarily not available. "
+                               "Our support team has been alerted and will contact you.")
+    if existing and _face_offered():
         # The bank holds an account for this BVN and sends no code for it; its
         # face check verifies the BVN and links that account (as in the chat).
         return _answer(pa, user, ok=False, http_status=409, field="bvn", via="face",

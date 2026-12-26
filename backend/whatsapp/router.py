@@ -4768,6 +4768,14 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
             _touch(pa, state=BVN_METHOD_STATE, payload=pa.payload)
             return reply(msisdn, "The secure identity form could not open. Please try again shortly.")
         if low in (f"{kind}_face", "face", "face verification", "2"):
+            if wema_provider.face_verify_paused():
+                if get_or_create_wallet(user).account_number:
+                    # No SMS code either once the account is open.
+                    _clear_actions(msisdn)
+                    return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please try again later. "
+                                         "Your account still works as normal.")
+                reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please use the SMS code instead.")
+                return _offer_bvn_verification_method(pa, msisdn, kind)
             if not _face_step_available():
                 return _offer_bvn_verification_method(pa, msisdn, kind)
             pa.payload["id_method"] = "wema_face"
@@ -5053,6 +5061,9 @@ def _kyc_start_face_step(pa: PendingAction, user, msisdn: str) -> None:
     would leave it in the customer's own history forever, which is exactly what the
     Flow exists to prevent.
     """
+    if wema_provider.face_verify_paused():
+        _clear_actions(msisdn)
+        return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please try again later.")
     kind = "bvn" if user.bvn_verified else "nin"
     pa.payload["id_purpose"] = "face"
     if _send_identity_flow(pa, kind, fallback_state=FACE_ID_STATE):
@@ -5121,6 +5132,9 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
     from utility.providers import partnership_new_business_allowed
     if not partnership_new_business_allowed(user):
         return _start_kyc(user, msisdn)
+    if wema_provider.face_verify_paused():
+        _clear_actions(msisdn)
+        return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Please try again later.")
     if _face_account_setup_held(user):
         _clear_actions(msisdn)
         return reply(msisdn, "Your identity check is already complete or processing. "
@@ -5481,7 +5495,7 @@ def _existing_customer_setup_status(user) -> tuple[str, str] | None:
     from wallet.models import WemaFaceSession
 
     kind = review.after["identity_type"]
-    if WemaFaceSession.completable().filter(
+    if not wema_provider.face_verify_paused() and WemaFaceSession.completable().filter(
             user=user, identity_type=kind, created__gte=review.created,
             expires_at__gt=timezone.now()).exists():
         return "face", ("Our partner bank already has an account for these details. "
@@ -5572,6 +5586,11 @@ def _start_add_account(user, msisdn: str, after_signup: bool = False, *, late=No
         # original account creation. It needs the raw BVN only inside Meta's
         # encrypted form because Zitch retains a hash after Tier 1 verification.
         # This is account recovery, not another Tier 1 verification.
+        if wema_provider.face_verify_paused():
+            return reply(msisdn, f"✅ Your {kind.upper()} remains verified. Your account number isn't "
+                                 "ready yet, and the face check that finishes it is temporarily not "
+                                 "available. Our support team has been alerted, so there's no need to "
+                                 f"enter your {kind.upper()} again.")
         pa = PendingAction.objects.create(
             user=user, msisdn=msisdn, action_type="add_account",
             state=FACE_ID_STATE,
@@ -5741,7 +5760,9 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
             _clear_actions(msisdn)
             return "face"
         _clear_actions(msisdn)
-        reply(msisdn, "Face verification could not start. Reply *6* to try again or choose SMS OTP.")
+        reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Reply *6* and choose SMS OTP."
+              if wema_provider.face_verify_paused() else
+              "Face verification could not start. Reply *6* to try again or choose SMS OTP.")
         return "fail"
 
     from .signup_web import LIMITS, OVER_LIMIT_TEXT
@@ -5888,7 +5909,7 @@ def _send_identity_face_option(pa: PendingAction, user, msisdn: str,
     """
     from utility.providers import partnership_new_business_allowed
     if (not partnership_new_business_allowed(user) or not _face_step_available()
-            or _face_account_setup_held(user)):
+            or wema_provider.face_verify_paused() or _face_account_setup_held(user)):
         return False
     from accounts.models import hash_identifier
     from accounts.views import (FACE_SESSION_TTL_MINUTES, _face_callback_url,
@@ -6047,8 +6068,8 @@ def _advance_add_account(pa: PendingAction, user, msisdn: str, text: str) -> Non
         if low in ("1", "sms", "otp", "sms otp"):
             pa.payload["verification_method"] = "sms"
         elif low in ("2", "face", "face verification"):
-            if not _face_step_available():
-                return reply(msisdn, "Face verification is temporarily unavailable. Reply *1* to use SMS OTP.")
+            if not _face_step_available() or wema_provider.face_verify_paused():
+                return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Reply *1* to use SMS OTP.")
             pa.payload["verification_method"] = "face"
         else:
             return reply(msisdn, "Reply *1* for SMS OTP or *2* for Face verification.")
@@ -6073,8 +6094,8 @@ def _advance_add_account(pa: PendingAction, user, msisdn: str, text: str) -> Non
         return _account_submit_identity(pa, user, msisdn, digits)
     if pa.state == "otp":
         if val.lower() in ("face", "face verification", "use face"):
-            if not _face_step_available():
-                return reply(msisdn, "Face verification is temporarily unavailable. Use the SMS code or reply *resend*.")
+            if not _face_step_available() or wema_provider.face_verify_paused():
+                return reply(msisdn, f"⚠️ {wema_provider.FACE_PAUSED_TEXT} Use the SMS code or reply *resend*.")
             # The customer has explicitly said the SMS route is unusable. Do not
             # keep resending to the same BVN/NIN-registered line. Re-open secure
             # identity entry, then issue Wema's hosted face URL; the raw number is

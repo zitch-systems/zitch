@@ -1236,6 +1236,14 @@ def face_verify_live() -> bool:
     return bool(settings.WEMA.get("FACE_CALLBACK_IPS") or has_https_origin)
 
 
+FACE_PAUSED_TEXT = "The face check is temporarily not available."
+
+
+def face_verify_paused() -> bool:
+    """The bank's own face page is out of order: say so, never open it."""
+    return bool(settings.WEMA.get("FACE_PAUSED"))
+
+
 #: Hostname labels that mark a verifier as non-production. Matched as WHOLE
 #: dot/dash-separated labels, never as substrings: the production host is
 #: ``face-verification.azurewebsites.net``, and a substring rule broad enough to

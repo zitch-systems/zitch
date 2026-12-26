@@ -2980,6 +2980,9 @@ def kyc_face_start(request):
     binding = face_identity_error(user, identity_type, raw)
     if binding:
         return fail(binding, status=400)
+    if wema.face_verify_paused():
+        return fail(f"{wema.FACE_PAUSED_TEXT} Please use the SMS code instead.",
+                    status=503, code="face_paused")
     if not wema.face_verify_live():
         # Never fabricate a passed biometric check. Off a configured deploy this is
         # an outage, and in local development it stays an outage too: a mock that
