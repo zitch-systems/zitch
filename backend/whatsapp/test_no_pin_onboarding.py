@@ -5,6 +5,7 @@ ever set. "7" asked for a PIN they did not have; "reset pin" asked for an email
 they never gave and said "reply 8", which never offers email. They could neither
 see the account number nor pay.
 """
+import re
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -48,15 +49,33 @@ class FirstPinWithoutEmailTests(TestCase):
         replies, sms = self._start(user)
         sms.assert_called_once()
 
-    def test_replacing_a_pin_still_needs_a_real_email_verified_and_never_says_reply_8(self):
+    def test_replacing_a_pin_needs_the_sms_code_not_a_confirmed_email(self):
+        # The owner's decision, 26 Dec 2026: sign-up never confirms the email.
         user = _make_user()
         user.email_verified = False
         user.save(update_fields=["email_verified"])
         replies, sms = self._start(user)
-        sms.assert_not_called()
-        text = "\n".join(replies)
-        self.assertIn("email address", text)
-        self.assertNotIn("Reply *8*", text)
+        self.assertEqual(sms.call_args.args[0], user.phone)
+        self.assertNotIn("email", "\n".join(replies).lower())
+
+    def test_an_unconfirmed_email_customer_finishes_the_reset_with_the_code(self):
+        from whatsapp import flows
+
+        user = _make_user()
+        user.email_verified = False
+        user.save(update_fields=["email_verified"])
+        _, sms = self._start(user)
+        code = re.search(r"\b\d{6}\b", sms.call_args.args[1]).group()
+        pa = PendingAction.objects.get(msisdn=MSISDN, action_type="setpin")
+        wrong = "000000" if code != "000000" else "111111"
+        flows._submit_pin_reset_code(pa, user, wrong)
+        self.assertIn("pin_reset_otp_hash", pa.payload)      # still at the code
+        flows._submit_pin_reset_code(pa, user, code)
+        flows._submit_new_pin(pa, user, "739164")
+        with patch("whatsapp.router.reply"):
+            flows._submit_new_pin(pa, user, "739164")
+        user.refresh_from_db()
+        self.assertTrue(user.check_transaction_pin("739164"))
 
     def test_an_unverified_identity_is_still_sent_to_8(self):
         user = _no_pin(_make_user())

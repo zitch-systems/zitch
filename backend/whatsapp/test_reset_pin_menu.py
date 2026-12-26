@@ -101,3 +101,30 @@ class ResetPinTests(TestCase):
         self._say("12").assert_not_called()
         self.assertIn("BVN or NIN", self._texts())
         self.assertFalse(self._reset_open())
+
+    def test_an_unconfirmed_email_does_not_stop_a_reset(self):
+        # Sign-up asks for an email and never confirms it (26 Dec 2026).
+        self.user.email, self.user.email_verified = "ada@example.test", False
+        self.user.set_transaction_pin("246813")
+        self.user.save()
+        self._say("reset pin").assert_called_once()
+        self.assertTrue(self._reset_open())
+
+    def test_a_live_reset_opens_on_the_sms_code(self):
+        self.user.email, self.user.email_verified = "ada@example.test", False
+        self.user.set_transaction_pin("246813")
+        self.user.save()
+        with self.settings(TESTING=False, DEBUG=False), \
+             patch("whatsapp.router._kyc_test_code", return_value=""), \
+             patch("whatsapp.router.sms_live", return_value=True), \
+             patch("whatsapp.router.send_sms", return_value={"success": True}) as sms:
+            sent = self._say("reset pin")
+        self.assertEqual(sms.call_args.args[0], self.user.phone)
+        self.assertEqual(sent.call_args.kwargs["screen"], router.CODE_SCREEN)
+
+    def test_an_unverified_phone_still_stops_a_reset(self):
+        self.user.set_transaction_pin("246813")
+        self.user.phone_verified = False
+        self.user.save()
+        self._say("reset pin").assert_not_called()
+        self.assertIn("phone number", self._texts())

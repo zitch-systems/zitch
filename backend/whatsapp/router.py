@@ -3131,21 +3131,6 @@ def _do_add_money(user, msisdn: str) -> None:
     return _start_add_account(user, msisdn)
 
 
-#: Verified flags required before replacing the credential that authorises
-#: payments (plus a verified BVN or NIN, checked in _start_pin_reset). These are
-#: flags on the account, not live factors: the only live proof is the SMS code
-#: to the account phone, so a SIM swap that also takes over this chat is enough
-#: to replace the PIN. The customer is emailed when it happens (flows.py).
-_PIN_RESET_CHECKS = (("email_verified", "email address"),
-                     ("phone_verified", "phone number"))
-
-
-def _has_real_email(user) -> bool:
-    """An email the customer gave us, not the placeholder sent to the bank."""
-    email = (getattr(user, "email", "") or "").strip().lower()
-    return bool(email) and not email.endswith("@zitch.app")
-
-
 def _start_pin_reset(user, msisdn: str) -> None:
     """Set or replace the transaction PIN, in the encrypted Flow.
 
@@ -3155,21 +3140,18 @@ def _start_pin_reset(user, msisdn: str) -> None:
     rather than being told to contact support, because that is the actual next
     step.
     """
-    # 2 Dec 2026: a WhatsApp customer with a new account and no PIN was told to
-    # verify an email address and "reply 8". Email is no longer a verification
-    # step (_KYC_STEPS), so 8 never offered it, and a WhatsApp sign-up often has
-    # no email at all: no PIN could ever be set, so nothing could be paid. Email
-    # is now asked for only when an existing PIN is being REPLACED and the
-    # customer has a real email on file. Setting a first PIN still needs the
-    # verified phone, a verified BVN or NIN and a live SMS code to that phone.
-    checks = _PIN_RESET_CHECKS if (user.transaction_pin and _has_real_email(user)) \
-        else (("phone_verified", "phone number"),)
-    missing = [label for field, label in checks if not getattr(user, field, False)]
+    # A verified phone, a verified BVN or NIN, and a live SMS code to that phone.
+    # A verified email was also required until 26 Dec 2026, but sign-up asks for
+    # one and never confirms it, so most WhatsApp customers could only be sent to
+    # support. The owner chose the SMS code alone. It is the only live proof: a
+    # SIM swap that also takes over this chat is enough to replace the PIN. A
+    # confirmed email is told when it happens (accounts.pin_reset).
+    missing = [] if user.phone_verified else ["phone number"]
     identity_missing = not (user.bvn_verified or user.nin_verified)
     if identity_missing:
         missing.append("BVN or NIN")
     if missing:
-        listed = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
+        listed = " and ".join(missing)
         _clear_actions(msisdn)
         # Reply 8 leads to the BVN/NIN step and nowhere else, so it is offered
         # only when that is what is missing.

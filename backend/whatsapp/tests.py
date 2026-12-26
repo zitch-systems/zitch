@@ -4213,7 +4213,7 @@ class PinResetTests(TestCase):
         self.user.email_verified = self.user.bvn_verified = self.user.nin_verified = False
         self.user.save(update_fields=["email_verified", "bvn_verified", "nin_verified"])
         out = self._say("reset pin")
-        self.assertIn("email address", out)
+        self.assertNotIn("email address", out)   # not asked for since 26 Dec 2026
         self.assertIn("BVN", out)
         self.assertNotIn("phone number", out)   # that one IS verified
         self.assertFalse(PendingAction.objects.filter(msisdn=MSISDN, action_type="setpin").exists())
