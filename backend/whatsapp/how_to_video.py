@@ -22,7 +22,7 @@ REPLY_WAIT = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 #: The words ``whatsapp.router`` takes as an opt-out, however they were typed.
-STOP = r"^\s*(stop|unsubscribe|stop promotions)\s*$"
+STOP = r"^\s*(stop|unsubscribe|stop promotions)\s*[.!]*\s*$"
 
 
 def asked_to_stop(msisdns) -> set:

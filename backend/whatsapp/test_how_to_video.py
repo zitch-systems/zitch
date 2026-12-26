@@ -92,6 +92,13 @@ class HowToVideoTests(TestCase):
         self.writes(text="menu")
         self.assertEqual(send_due(), 0)
 
+    def test_stop_with_a_full_stop_counts_and_a_sentence_does_not(self):
+        self.writes(text="Stop.", ago=timedelta(days=3))
+        self.writes(text="hi")
+        self.assertEqual(send_due(), 0)
+        WaMessageLog.objects.filter(text="Stop.").update(text="stop my card")
+        self.assertEqual(send_due(), 1)
+
     def test_a_customer_whose_first_one_was_dropped_unsent_gets_it_when_they_write(self):
         queue_notice(self.joined(), CustomerNotice.WELCOME_VIDEO, "how-to")
         TransactionAlertDelivery.objects.update(state=TransactionAlertDelivery.SKIPPED)

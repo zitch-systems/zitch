@@ -194,6 +194,9 @@ class FaceLinkTests(TestCase):
         # The chat hears once that the bank has it; the result follows later.
         self.reply.assert_called_once()
         self.assertIn("Face check received", self.reply.call_args.args[1])
+        # The bank has taken from minutes to most of a day (26 Dec 2026).
+        self.assertIn("up to 24 hours", self.reply.call_args.args[1])
+        self.assertNotIn("few minutes", self.reply.call_args.args[1])
         self.assertNotIn("complete", self.reply.call_args.args[1].lower())
 
     def test_a_failed_acknowledgement_still_answers_pending(self):
