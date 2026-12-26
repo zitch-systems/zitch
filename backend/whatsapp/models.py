@@ -605,3 +605,19 @@ class ScanSession(models.Model):
 
     def __str__(self):
         return f"scan:{self.msisdn}"
+
+
+class HowToVideo(models.Model):
+    """One row per WhatsApp number that was sent the how-to video for writing to
+    us (``whatsapp.how_to_video``). The row is claimed before the send, so a
+    number is never sent it twice."""
+
+    msisdn = models.CharField(max_length=20, unique=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    #: Set only while another try is due: a refusal Meta stated clearly.
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"how-to video {self.pk}"

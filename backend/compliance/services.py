@@ -365,8 +365,8 @@ def _erase_user_data(user, *, actor=None, note=""):
     from banklink.models import LinkedBankAccount
     from transfers.models import Beneficiary
     from wallet.models import WemaFaceSession, WemaProvisioningAttempt
-    from whatsapp.models import (BroadcastRecipient, ConversationState, PendingAction,
-                                 ScanSession, WaMessageLog, WaOnboarding, WhatsAppLink)
+    from whatsapp.models import (BroadcastRecipient, ConversationState, HowToVideo,
+                                 PendingAction, ScanSession, WaMessageLog, WaOnboarding, WhatsAppLink)
     from whatsapp.ops import record_audit
 
     # Refuse before touching anything: an erasure that strands a balance or a debt is
@@ -430,6 +430,7 @@ def _erase_user_data(user, *, actor=None, note=""):
     if wa_numbers:
         chat_state += ConversationState.objects.filter(msisdn__in=wa_numbers).delete()[0]
         chat_state += WaOnboarding.objects.filter(msisdn__in=wa_numbers).delete()[0]
+        chat_state += HowToVideo.objects.filter(msisdn__in=wa_numbers).delete()[0]
     banks = LinkedBankAccount.objects.filter(user=user).delete()[0]
     recipients = Beneficiary.objects.filter(user=user).delete()[0]
     OperatorTotp.objects.filter(user=user).delete()
