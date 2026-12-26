@@ -165,14 +165,16 @@ class CommandTests(TestCase):
     def test_a_daily_job_runs_at_its_time(self):
         self.run_schedule(utc(2026, 11, 15, 6, 10))   # after the 06:05 balance check
         ran, _alert, _out = self.run_schedule(utc(2026, 11, 15, 6, 15))
-        self.assertEqual([name for name, _ in ran], ["reconcile_wema", "settlement_report"])
+        self.assertEqual([name for name, _ in ran],
+                         ["reconcile_wema", "customer_issue_digest", "settlement_report"])
 
     def test_a_slot_missed_by_an_outage_runs_on_the_next_run(self):
         self.run_schedule(utc(2026, 11, 15, 6, 0))
         # The cron did not run between 06:00 and 09:00 (an outage, a deploy).
         ran, _alert, _out = self.run_schedule(utc(2026, 11, 15, 9, 0))
         self.assertEqual([name for name, _ in ran],
-                         ["reconcile_wema", "reconcile_balances", "settlement_report",
+                         ["reconcile_wema", "customer_issue_digest", "reconcile_balances",
+                          "settlement_report",
                           "address_webhook_watch"])
 
     def test_a_crashed_daily_job_is_retried_and_the_cron_stays_green(self):
@@ -193,7 +195,8 @@ class CommandTests(TestCase):
                                                   codes={"settlement_report": 1})
         self.assertEqual(alert.call_args.kwargs["level"], "error")
         ran, _alert, _out = self.run_schedule(now + timedelta(minutes=5 * job.attempts))
-        self.assertEqual([name for name, _ in ran], ["reconcile_wema"])
+        # 06:45 starts a new quarter-hour, so the customer digest runs too.
+        self.assertEqual([name for name, _ in ran], ["reconcile_wema", "customer_issue_digest"])
 
     def test_with_an_operator_channel_checks_run_without_their_fail_flags(self):
         ran, _alert, _out = self.run_schedule(utc(2026, 11, 15, 7, 0), channel=True)
