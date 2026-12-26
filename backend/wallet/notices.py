@@ -196,7 +196,7 @@ def _account_ready_owed(row, notice) -> str:
 
 
 def _welcome_video_owed(row, notice) -> str:
-    from whatsapp.how_to_video import said_stop
+    from whatsapp.how_to_video import asked_to_stop
     from whatsapp.models import HowToVideo
 
     from .alerts import _active_msisdn, whatsapp_window_open
@@ -206,10 +206,8 @@ def _welcome_video_owed(row, notice) -> str:
     msisdn = _active_msisdn(notice.user_id)
     if not msisdn:
         return "no_active_link"
-    if HowToVideo.objects.filter(msisdn=msisdn).exists():
-        return "no_longer_owed"     # sent when they wrote (whatsapp.how_to_video)
-    if said_stop([msisdn]):
-        return "no_longer_owed"     # asked us to stop
+    if HowToVideo.objects.filter(msisdn=msisdn).exists() or asked_to_stop([msisdn]):
+        return "no_longer_owed"     # sent when they wrote (whatsapp.how_to_video), or opted out
     if not whatsapp_window_open(msisdn):
         # WhatsApp's rule: not until the customer writes to us again.
         return "chat_window_closed"

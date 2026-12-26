@@ -105,6 +105,13 @@ class WelcomeVideoTests(TestCase):
         self.assertFalse(self.sweep())
         self.assertEqual((self.graph.videos, self.row().state), ([], Delivery.SKIPPED))
 
+    def test_one_who_asked_us_to_stop_is_not_sent_it(self):
+        WaMessageLog.objects.create(msisdn=MSISDN, direction=WaMessageLog.IN, text="Stop")
+        wrote_today(MSISDN)
+        self.owe()
+        self.assertFalse(self.sweep())
+        self.assertEqual((self.graph.videos, self.row().state), ([], Delivery.SKIPPED))
+
     def test_the_file_sent_is_the_mp4_in_the_project(self):
         wrote_today(MSISDN)
         self.owe()

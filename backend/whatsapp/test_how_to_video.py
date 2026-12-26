@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from wallet.models import CustomerNotice, TransactionAlertDelivery
-from wallet.notices import notice_unavailable, queue_notice
+from wallet.notices import queue_notice
 from wallet.test_welcome_video import WHATSAPP, FakeGraph
 from wallet.tests import make_user
 from whatsapp.how_to_video import send_due
@@ -87,26 +87,24 @@ class HowToVideoTests(TestCase):
         self.assertEqual(send_due(), 0)
 
     def test_someone_who_said_stop_before_does_not_get_it_when_they_write_again(self):
-        for word in ("STOP", " Stop. ", "unsubscribe", "stop promotions"):
-            with self.subTest(word=word):
-                WaMessageLog.objects.all().delete()
-                self.writes(text=word, ago=timedelta(days=20))
-                self.writes(text="hi")
-                self.assertEqual(send_due(), 0)
-        self.assertEqual(self.got(), [])
+        """WhatsApp's policy: a request to stop is kept, not forgotten."""
+        self.writes(text=" Unsubscribe ", ago=timedelta(days=40))
+        self.writes(text="menu")
+        self.assertEqual(send_due(), 0)
 
-    def test_a_sentence_with_stop_in_it_is_not_an_opt_out(self):
-        self.writes(text="stop my card", ago=timedelta(hours=1))
+    def test_stop_with_a_full_stop_counts_and_a_sentence_does_not(self):
+        self.writes(text="Stop.", ago=timedelta(days=3))
         self.writes(text="hi")
+        self.assertEqual(send_due(), 0)
+        WaMessageLog.objects.filter(text="Stop.").update(text="stop my card")
         self.assertEqual(send_due(), 1)
 
-    def test_an_existing_customer_who_said_stop_is_not_owed_it(self):
+    def test_a_customer_whose_first_one_was_dropped_unsent_gets_it_when_they_write(self):
         queue_notice(self.joined(), CustomerNotice.WELCOME_VIDEO, "how-to")
-        row = TransactionAlertDelivery.objects.get(notice__kind=CustomerNotice.WELCOME_VIDEO)
+        TransactionAlertDelivery.objects.update(state=TransactionAlertDelivery.SKIPPED)
         self.writes()
-        self.assertEqual(notice_unavailable(row), "")
-        self.writes(text="Stop", ago=timedelta(days=3))
-        self.assertEqual(notice_unavailable(row), "no_longer_owed")
+        send_due()
+        self.assertEqual(self.got(), [NEW])
 
     def test_it_does_not_interrupt_a_person_from_support(self):
         self.writes()
