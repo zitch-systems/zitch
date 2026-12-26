@@ -940,9 +940,9 @@ class VerificationWebTests(TestCase):
         for gone in ("landmark", "postalCode", "optional", "Country: Nigeria", "This link expires"):
             self.assertNotIn(gone, html)
         self.assertRegex(html, r'<input id="buildingNumber"[^>]*inputmode="numeric"')
-        self.assertRegex(html, r'<select id="state" name="state" required>')
-        self.assertRegex(html, r'<select id="lga" name="lga" required')
-        self.assertEqual(html.count("<option"), 1 + 37 + 1)      # choose, 37 states, choose the state first
+        for name in ("state", "lga"):                            # type or pick, as at sign-up
+            self.assertRegex(html, rf'<input class="pick" id="{name}" name="{name}"[^>]*role="combobox"')
+            self.assertIn(f'id="{name}-list" role="listbox"', html)
         self.assertIn('"Ikeja"', html)                           # the LGAs, for the script
 
     def test_a_state_or_lga_that_is_not_on_the_list_is_not_sent(self):
