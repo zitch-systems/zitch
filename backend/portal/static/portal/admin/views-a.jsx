@@ -488,25 +488,50 @@ function Users({ toast, revision }) {
         link: ['WhatsApp', { linked: 'Linked', unlinked: 'Unlinked' }],
       }} />
       <ListPager list={list} />
-      <Card pad={false} style={{ overflowX: 'auto' }}>
+      <div className="card user-directory">
         {rows.length ? (
-          <table className="tbl">
-            <thead><tr><th>User</th><th>Contact</th><th>KYC</th><th>WhatsApp</th><th className="r">NGN balance</th><th>Status</th></tr></thead>
+          <table className="tbl user-table" aria-label="Users and verification">
+            <thead><tr>
+              <th scope="col">User</th><th scope="col" className="contact">Contact</th>
+              <th scope="col">KYC</th><th scope="col" className="link-state">WhatsApp</th>
+              <th scope="col" className="r balance">NGN balance</th><th scope="col" className="account-state">Status</th>
+            </tr></thead>
             <tbody>
               {rows.map((u) => (
                 <tr key={u.id} className="click" onClick={() => setSel(u)}>
-                  <td><div className="u-cell"><span className="avatar">{initials(u.name)}</span><div><button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); setSel(u); }}>{u.name}</button><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
-                  <td className="dim">{u.phone}<div className="sm">{u.email}</div></td>
-                  <td><Badge v={u.kyc}>{KYC_LABEL(u)}</Badge>{u.kycNote ? <div className="dim sm" style={{ marginTop: 4 }}>{u.kycNote}</div> : null}</td>
-                  <td><Badge v={u.wa === 'active' ? 'whatsapp' : u.wa}>{u.wa === 'active' ? 'linked' : u.wa}</Badge></td>
-                  <td className="r num">{D.fmtN((u.wallets || {}).NGN || 0, 'NGN')}</td>
-                  <td><Badge v={u.status} /></td>
+                  <td className="identity">
+                    <div className="u-cell">
+                      <span className="avatar" aria-hidden="true">{initials(u.name)}</span>
+                      <div>
+                        <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); setSel(u); }}>{u.name}</button>
+                        <div className="dim sm">#{u.id} · joined {u.joined}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="contact dim">{u.phone}<div className="sm">{u.email}</div></td>
+                  <td className="verification">
+                    <span className="compact-label" aria-hidden="true">KYC</span>
+                    <Badge v={u.kyc}>{KYC_LABEL(u)}</Badge>
+                    {u.kycNote && <div className="dim sm" style={{ marginTop: 4 }}>{u.kycNote}</div>}
+                  </td>
+                  <td className="link-state">
+                    <span className="compact-label" aria-hidden="true">WhatsApp</span>
+                    <Badge v={u.wa === 'active' ? 'whatsapp' : u.wa}>{u.wa === 'active' ? 'Linked' : 'Unlinked'}</Badge>
+                  </td>
+                  <td className="balance r num">
+                    <span className="compact-label" aria-hidden="true">NGN balance</span>
+                    {D.fmtN((u.wallets || {}).NGN || 0, 'NGN')}
+                  </td>
+                  <td className="account-state">
+                    <span className="compact-label" aria-hidden="true">Account</span>
+                    <Badge v={u.status} />
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : !list.busy && !list.error && <Empty text="No users match these filters." />}
-      </Card>
+      </div>
       <ListPager list={list} bottom />
       <Drawer key={history ? 'history' : 'profile'} open={!!sel} onClose={close}
         width={history ? 1180 : 460} title={sel ? (history ? 'Transaction history · ' : '') + sel.name + ' · #' + sel.id : ''}>

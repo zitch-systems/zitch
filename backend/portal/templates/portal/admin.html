@@ -274,6 +274,58 @@ a.side-link{text-decoration:none;}
 .list-error{background:#FDEAEA;color:#93211A;padding:10px 14px;border-radius:9px;margin:12px 0;}
 .row-link{font:inherit;background:none;border:0;color:var(--navy);font-weight:600;cursor:pointer;text-align:left;padding:0;overflow-wrap:anywhere;}
 .row-link:hover{color:var(--teal-deep);text-decoration:underline;}
+/* Use the available card width so opening the sidebar never squeezes a name. */
+.user-directory{container-type:inline-size;overflow-x:auto;}
+.user-table{table-layout:fixed;}
+.user-table th,.user-table td{padding:13px 12px;}
+.user-table th:first-child,.user-table td:first-child{padding-left:16px;}
+.user-table th:first-child{width:23%;}
+.user-table th.contact{width:24%;}
+.user-table th.link-state{width:11%;}
+.user-table th.balance{width:15%;}
+.user-table th.account-state{width:9%;}
+.user-table .compact-label{display:none;color:var(--t2);font-size:12px;font-weight:500;}
+.user-table .u-cell>div,.user-table td{min-width:0;overflow-wrap:anywhere;}
+.user-table .row-link{display:block;max-width:100%;font-size:14px;line-height:1.35;}
+.user-table .sm{margin-top:3px;line-height:1.4;}
+.user-table .badge{max-width:100%;white-space:normal;}
+.user-table td.balance{white-space:normal;font-weight:600;font-variant-numeric:tabular-nums;}
+.user-table tr:focus-within,.user-table tr.click:hover{background:#F7FBFA;}
+.user-table tr.click:hover td{background:transparent;}
+@container (max-width:1030px){
+  .user-table,.user-table thead,.user-table tbody{display:block;}
+  .user-table tr{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(0,.85fr);
+    gap:7px 16px;align-items:start;padding:14px 16px;border-bottom:1px solid var(--line);}
+  .user-table tbody tr:last-child{border:0;}
+  .user-table tr th,.user-table tr td,.user-table tr th:first-child,.user-table tr td:first-child{padding:0;border:0;width:auto;}
+  .user-table thead tr{padding-block:11px;background:#F8FAFB;}
+  .user-table th:is(.contact,.link-state,.account-state){
+    position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
+  .user-table .identity{grid-area:1/1;}
+  .user-table td.contact{grid-area:2/1;padding-left:43px;color:var(--t2);}
+  .user-table .verification{grid-area:1/2;}
+  .user-table td.link-state{grid-area:2/2;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+  .user-table :is(.link-state,.account-state) .compact-label{display:inline;}
+  .user-table td.balance{grid-area:1/3;color:var(--navy);font-size:14px;}
+  .user-table td.account-state{grid-area:2/3;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;}
+}
+@container (max-width:620px){
+  .user-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
+  .user-table tbody tr{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;padding:14px;}
+  .user-table .identity{grid-area:1/1/2/-1;}
+  .user-table td.contact{grid-area:2/1/3/-1;}
+  .user-table .verification{grid-area:3/1/4/-1;}
+  .user-table .verification .compact-label{display:inline;margin-right:6px;}
+  .user-table td.link-state{grid-area:4/1;}
+  .user-table td.account-state{grid-area:4/2;}
+  .user-table td.balance{grid-area:5/1/6/-1;display:flex;align-items:center;justify-content:space-between;
+    gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:9px;}
+  .user-table .balance .compact-label{display:inline;}
+}
+@container (max-width:335px){
+  .user-table td.link-state,.user-table td.account-state{flex-direction:column;align-items:start;}
+  .user-table td.account-state{align-items:end;}
+}
 .history-nav{margin:0 0 12px;}
 .grid-2-1>.card{overflow-x:auto;}
 .chips + .list-filters{margin-top:12px;}
