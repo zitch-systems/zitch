@@ -54,6 +54,8 @@ WELCOME_VIDEO_NUMBER_WAIT = timedelta(minutes=30)
 #: How long it waits for the customer to finish sign-up or write to us again. A
 #: "welcome" that arrives later than this is noise.
 WELCOME_VIDEO_WAIT = timedelta(days=7)
+# The one-time send to customers who joined before the video existed.
+WELCOME_VIDEO_EXISTING_WAIT = timedelta(days=30)
 #: Meta deletes an uploaded file after 30 days, so its id is remembered for less.
 WELCOME_VIDEO_MEDIA_LIFE = timedelta(days=25)
 PIN_STEP_TEXT = ("🔐 One step left: set your 6-digit transaction PIN to make payments. "
@@ -205,12 +207,16 @@ def _welcome_video_owed(row, notice) -> str:
     from .alerts import _active_msisdn, whatsapp_window_open
 
     waited = timezone.now() - notice.created
-    if waited > WELCOME_VIDEO_WAIT:
+    # Queued by migration 0040: everyone with WhatsApp linked, account number or not.
+    existing = bool(notice.context.get("existing_customer"))
+    if waited > (WELCOME_VIDEO_EXISTING_WAIT if existing else WELCOME_VIDEO_WAIT):
         return "no_longer_owed"
+    if existing and _signing_up(notice.user):
+        return "signup_in_progress"
     number = _funding(notice.user).get("account_number")
-    if not number:
+    if not number and not existing:
         return "account_unavailable"
-    if not notice.user.transaction_pin:
+    if not notice.user.transaction_pin and not existing:
         # The bank often issues the number while the customer is still signing up.
         return "signup_in_progress"
     msisdn = _active_msisdn(notice.user_id)
@@ -220,10 +226,7 @@ def _welcome_video_owed(row, notice) -> str:
         # The approved template cannot carry a video. The next message the
         # customer sends opens the window, and the video follows it.
         return "chat_window_closed"
-    if notice.context.get("existing_customer"):
-        # Queued by migration 0040: they were told their number long ago.
-        return ""
-    if waited < WELCOME_VIDEO_NUMBER_WAIT and not WaMessageLog.objects.filter(
+    if not existing and waited < WELCOME_VIDEO_NUMBER_WAIT and not WaMessageLog.objects.filter(
             msisdn=msisdn, direction=WaMessageLog.OUT, processing_error="",
             created__gte=notice.created, text__contains=number).exists():
         return "account_number_first"
