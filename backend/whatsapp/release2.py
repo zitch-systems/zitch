@@ -104,7 +104,9 @@ def _masked_phone(ob) -> str:
 
 def verify_password_screen(ob, error: str = "", notice: str = "") -> dict:
     summary = notice or f"We sent a 6-digit code by SMS to {_masked_phone(ob)}."
-    return {"screen": F.VERIFY_PASSWORD, "data": {"summary": summary, "error": _warn(error)}}
+    standing = F._flow_screen(ob, F.VERIFY_PASSWORD)
+    screen = F.VERIFY_RESUME if standing == F.VERIFY_RESUME else F.VERIFY_PASSWORD
+    return {"screen": screen, "data": {"summary": summary, "error": _warn(error)}}
 
 
 def open_verify_password(ob) -> dict:
@@ -519,7 +521,7 @@ def menu_screen(error: str = "") -> dict:
 
 def send_menu_form(msisdn: str, body: str) -> bool:
     """Keep all options in the card. Fall back to text if it would be cut."""
-    from .router import _log_out, active_link_for, flows_live, send_flow
+    from .router import active_link_for, flows_live, send_flow
 
     if len(body.encode("utf-16-le")) > 2048 or not (F.menu_form_live() and flows_live()):
         return False
@@ -533,7 +535,6 @@ def send_menu_form(msisdn: str, body: str) -> bool:
     if not res.get("success"):
         log.warning("wa_menu_form_send_failed detail=%r", res.get("error_detail", ""))
         return False
-    _log_out(msisdn, body, res)
     return True
 
 

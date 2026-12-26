@@ -25,7 +25,7 @@ from transfers.models import Bank
 from utility.catalogue_fixtures import map_billers
 from wallet.models import Transaction
 
-from . import flows, release2
+from . import flows, providers, release2
 from .flows import handle_flow_request, sign_flow_token, sign_onboarding_token
 from .models import PendingAction, WaMessageLog, WaOnboarding, WhatsAppLink
 from .test_flow_e2e import FlowContractMixin
@@ -676,8 +676,12 @@ class MenuFormTests(_MoneyBase):
         sent, flow = self.say("Hi")
         flow.assert_called_once()
         self.assertEqual(sent, [])
-        self.assertTrue(WaMessageLog.objects.filter(
-            direction=WaMessageLog.OUT, text__contains="*1.*").exists())
+        # The sender itself records the card, once.
+        args, kwargs = flow.call_args
+        with patch("whatsapp.providers._send_payload", return_value={"success": True}):
+            providers.send_flow(*args, **kwargs)
+        self.assertEqual(WaMessageLog.objects.filter(
+            direction=WaMessageLog.OUT, text__contains="*1.*").count(), 1)
 
     def test_rejected_menu_card_falls_back_to_one_text(self):
         from .router import handle_inbound

@@ -79,6 +79,8 @@ services:
         sync: false
       - key: WHATSAPP_FLOW_VERIFY_PASSWORD_SCREEN
         sync: false
+      - key: WHATSAPP_FLOW_VERIFY_RESUME_SCREEN
+        sync: false
       - key: WHATSAPP_FLOW_LOGIN_ONE_SCREEN
         sync: false
       - key: WHATSAPP_FLOW_BILL_FORM
@@ -658,6 +660,8 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_FLOW_DETAILS_SCREEN}
       - key: WHATSAPP_FLOW_VERIFY_PASSWORD_SCREEN
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_FLOW_VERIFY_PASSWORD_SCREEN}
+      - key: WHATSAPP_FLOW_VERIFY_RESUME_SCREEN
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_FLOW_VERIFY_RESUME_SCREEN}
       - key: WHATSAPP_FLOW_LOGIN_ONE_SCREEN
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WHATSAPP_FLOW_LOGIN_ONE_SCREEN}
       - key: WHATSAPP_FLOW_BILL_FORM

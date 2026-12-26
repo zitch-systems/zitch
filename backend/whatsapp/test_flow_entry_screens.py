@@ -23,7 +23,7 @@ from whatsapp.flows import (BILL_CHAIN, BILL_SCREEN, CODE_RETRY, CODE_SCREEN, DE
                             MENU_SCREEN,
                             PIN_CHAIN, PIN_CONFIRM, PIN_CONFIRM_RETRY, PIN_RETRY, PIN_SCREEN,
                             SIGNUP_DETAILS, SIGNUP_SCREEN, TRANSFER_CHAIN, TRANSFER_FORM,
-                            VTU_CHAIN, VTU_SCREEN)
+                            VERIFY_PASSWORD, VERIFY_RESUME, VTU_CHAIN, VTU_SCREEN)
 
 FLOW = json.loads((Path(whatsapp.__file__).parent / "flow_assets" / "pin_flow.json").read_text())
 
@@ -32,7 +32,9 @@ OPENING_SCREENS = {PIN_SCREEN, IDENTITY_SCREEN, EMAIL_SCREEN, SIGNUP_SCREEN, TRA
                    CODE_SCREEN, VTU_SCREEN,
                    # Release 2 (each behind its flag): the one-page signup, the
                    # one-page sign-in, the menu form and the bill form.
-                   SIGNUP_DETAILS, LOGIN_SCREEN, MENU_SCREEN, BILL_SCREEN}
+                   SIGNUP_DETAILS, LOGIN_SCREEN, MENU_SCREEN, BILL_SCREEN,
+                   # "Continue sign-up" at the SMS code.
+                   VERIFY_RESUME}
 
 
 def _incoming():
@@ -80,7 +82,8 @@ class OpeningScreensAreRoutingRootsTests(SimpleTestCase):
                            (CODE_SCREEN, CODE_RETRY), (CODE_SCREEN, IDENTITY_CHAIN),
                            (SIGNUP_DETAILS, DETAILS_CHAIN), (LOGIN_SCREEN, LOGIN_RETRY),
                            (TRANSFER_FORM, TRANSFER_CHAIN), (VTU_SCREEN, VTU_CHAIN),
-                           (BILL_SCREEN, BILL_CHAIN)):
+                           (BILL_SCREEN, BILL_CHAIN),
+                           (VERIFY_RESUME, VERIFY_PASSWORD)):
             self.assertEqual(by_id[root]["layout"], by_id[twin]["layout"], f"{twin} drifted")
             self.assertEqual(by_id[root]["data"], by_id[twin]["data"], f"{twin} drifted")
 

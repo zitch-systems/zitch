@@ -126,7 +126,7 @@ class Release3FlowJsonTests(SimpleTestCase):
                                            separators=(",", ":")).encode()).hexdigest()
         self.assertEqual(digest, self.OLD_CONTRACT_SHA256)
         self.assertEqual([s["id"] for s in _DOC["screens"]
-                          if s["id"] not in NEW + RELEASE4 + RELEASE5], self.OLD)
+                          if s["id"] not in (*NEW, *RELEASE4, *RELEASE5, "VERIFY_RESUME")], self.OLD)
 
     def test_existing_routes_are_kept_and_only_the_menu_gains_new_ones(self):
         expected_menu = ["TRANSFER_CHAIN", "VTU_CHAIN", "BILL_CHAIN", "SEND_MONEY_CHAIN",
@@ -143,7 +143,7 @@ class Release3FlowJsonTests(SimpleTestCase):
         path = Path(whatsapp.__file__).parent / "flow_assets" / "pin_flow.json"
         raw = path.read_text()
         self.assertEqual(_DOC["version"], "6.3")   # 6.3 for the airtime ChipsSelector
-        self.assertEqual(len(_DOC["screens"]), 49)   # 40 + Release 4's 7 + Release 5's 2
+        self.assertEqual(len(_DOC["screens"]), 50)   # 40 + Release 4's 7 + Release 5's 2 + VERIFY_RESUME
         self.assertLess(len(raw.encode()), 750_000)
         self.assertEqual(raw, json.dumps(_DOC, indent=2, ensure_ascii=True) + "\n")
 

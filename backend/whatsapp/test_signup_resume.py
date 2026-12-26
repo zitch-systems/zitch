@@ -54,9 +54,11 @@ class ReopenedSignupCardTests(FlowContractMixin, TestCase):
         self.assertEqual(send.call_args.kwargs["on_open"], "data_exchange")
         ob.refresh_from_db()
         self.assertEqual(ob.step, flows.FLOW_VERIFY_PW_STATE)   # nothing lost
-        # ...and opening it lands on the code + password page.
-        init = handle_flow_request({"action": "INIT", "flow_token": sign_onboarding_token(ob)})
-        self.assertEqual(init["screen"], flows.VERIFY_PASSWORD)
+        # ...and opening it lands on the code + password page's opening twin:
+        # WhatsApp refuses to open a form on VERIFY_PASSWORD itself (26 Dec 2026).
+        with override_settings(WHATSAPP_FLOW={**FLAGS, "VERIFY_RESUME_SCREEN": True}):
+            init = handle_flow_request({"action": "INIT", "flow_token": sign_onboarding_token(ob)})
+        self.assertEqual(init["screen"], flows.VERIFY_RESUME)
 
     def test_the_first_card_reopened_before_the_form_was_filled_carries_on(self):
         ob = _ob(flows.FLOW_SIGNUP_STATE, flow_screen=flows.DETAILS_CHAIN)

@@ -946,6 +946,10 @@ WHATSAPP_FLOW = {
                       in ("1", "true", "yes", "on"),
     "VERIFY_PASSWORD_SCREEN": os.environ.get("WHATSAPP_FLOW_VERIFY_PASSWORD_SCREEN", "").strip().lower()
                               in ("1", "true", "yes", "on"),
+    # VERIFY_RESUME: the same page as an opening page, for "Continue sign-up".
+    # OFF opens the details page again instead.
+    "VERIFY_RESUME_SCREEN": os.environ.get("WHATSAPP_FLOW_VERIFY_RESUME_SCREEN", "").strip().lower()
+                            in ("1", "true", "yes", "on"),
     "LOGIN_ONE_SCREEN": os.environ.get("WHATSAPP_FLOW_LOGIN_ONE_SCREEN", "").strip().lower()
                         in ("1", "true", "yes", "on"),
     "BILL_FORM": os.environ.get("WHATSAPP_FLOW_BILL_FORM", "").strip().lower()

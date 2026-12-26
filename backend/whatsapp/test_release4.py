@@ -109,7 +109,7 @@ class Release4FlowJsonTests(SimpleTestCase):
         # Every signup page that could go to the PIN can now go to the BVN or
         # the address instead; nothing else gained a route into them.
         signup = {"SIGNUP_DETAILS", "DETAILS_CHAIN", "SIGNUP_PHONE", "SIGNUP_PHONE_CODE",
-                  "SIGNUP_PASSWORD", "VERIFY_PASSWORD"}
+                  "SIGNUP_PASSWORD", "VERIFY_PASSWORD", "VERIFY_RESUME"}
         for target in ("SIGNUP_BVN", "SIGNUP_ADDRESS"):
             sources = {sid for sid, to in routes.items() if target in to}
             self.assertEqual(sources - {"SIGNUP_BVN", "SIGNUP_BVN_RETRY"}, signup, target)
@@ -185,7 +185,7 @@ class Release4FlowJsonTests(SimpleTestCase):
         self.assertEqual(len(logos), 1)
         self.assertLess(len(next(iter(logos))), 9_500)
         raw = _PATH.read_text()
-        self.assertEqual(len(_DOC["screens"]), 49)
+        self.assertEqual(len(_DOC["screens"]), 50)
         self.assertLess(len(raw.encode()), 750_000)
         self.assertEqual(raw, json.dumps(_DOC, indent=2, ensure_ascii=True) + "\n")
 
