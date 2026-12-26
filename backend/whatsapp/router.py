@@ -25,6 +25,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.crypto import salted_hmac
 
+from accounts import signup_alert
 # One per-hour cap on PIN reset SMS codes, shared with the app's forgot-PIN
 # reset so switching channel does not double the allowance.
 from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
@@ -2775,6 +2776,7 @@ def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
     WhatsAppLink.objects.create(
         user=user, wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE, linked_at=timezone.now(),
     )
+    signup_alert.announce(user)
     return user
 
 
