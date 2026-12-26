@@ -148,6 +148,7 @@ function AdminApp() {
 
   useEffect(() => {
     const onLogout = (e) => {
+      seq.current += 1;
       setAuthed(false);
       setReady({ view: null, error: '' });
       setNotice(e.detail && e.detail.reason === 'expired' ? 'Your session expired. Sign in again to continue.' : '');
@@ -191,6 +192,8 @@ function AdminApp() {
     wa: WaInbox, broadcasts: Broadcasts, ai: AiControls, recon: Recon, audit: Audit, settings: Settings,
   };
   const View = VIEWS[view];
+  // Keep list filters, selected customer and page on refresh.
+  const viewKey = ['users', 'txns', 'kyc', 'wa', 'broadcasts', 'audit', 'products', 'recon'].includes(view) ? view : view + ':' + ver;
   const ctx = { role: me.role, can: me.caps || {} };
   const isReady = ready.view === view;
 
@@ -245,8 +248,8 @@ function AdminApp() {
           </header>
           <main className="content">
             {isReady && !ready.error && (
-              <ViewBoundary key={view + ':' + ver} onRetry={() => refresh(view)}>
-                <View key={ver} toast={toast} refresh={() => refresh(view)} />
+              <ViewBoundary key={viewKey} onRetry={() => refresh(view)}>
+                <View revision={ver} toast={toast} refresh={() => refresh(view)} />
               </ViewBoundary>
             )}
             {isReady && ready.error && (

@@ -59,20 +59,32 @@ function Overview({ toast }) {
 }
 
 // ================= TRANSACTIONS =================
-function TxnTable({ rows, compact, onRow }) {
+const CHANNELS = { app: 'App', whatsapp: 'WhatsApp', reserved_account: 'Bank account', admin: 'Admin', other: 'Other' };
+const TXN_FILTERS = {
+  status: ['Status', { successful: 'Successful', pending: 'Pending', failed: 'Failed', under_review: 'Under review', flagged: 'Flagged' }],
+  type: ['Service', { transfer: 'Transfer', fund: 'Funding', refund: 'Refund / reversal', airtime: 'Airtime', data: 'Data',
+    electricity: 'Electricity', cable: 'Cable TV', fx: 'FX', exam: 'Exam PIN', betting: 'Betting', card: 'Card',
+    loan: 'Loan', save: 'Savings', other: 'Other' }],
+  channel: ['Channel', CHANNELS],
+  direction: ['Direction', { in: 'Credit', out: 'Debit' }],
+  currency: ['Currency', { ngn: 'NGN', usd: 'USD', gbp: 'GBP', cad: 'CAD', cny: 'CNY' }],
+  sort: ['Order', { oldest: 'Oldest first' }],
+};
+
+function TxnTable({ rows, compact, onRow, scoped }) {
   return (
     <table className="tbl">
-      <thead><tr><th>Reference</th><th>User</th><th>Detail</th><th>Channel</th><th className="r">Amount</th><th>Status</th><th className="r">When</th></tr></thead>
+      <thead><tr><th>Reference</th>{!scoped && <th>User</th>}<th>Detail</th><th>Channel</th><th className="r">Amount</th><th>Status</th><th className="r">{compact ? "When" : "When · WAT"}</th></tr></thead>
       <tbody>
         {rows.map((t) => (
           <tr key={t.id} className={onRow ? 'click' : ''} onClick={() => onRow && onRow(t)}>
-            <td className="mono">{t.id}</td>
-            <td>{t.user}</td>
+            <td className="mono">{onRow ? <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); onRow(t); }}>{t.id}</button> : t.id}</td>
+            {!scoped && <td>{t.user}{!compact && <div className="dim sm">#{t.user_id}</div>}</td>}
             <td className="dim">{t.desc}</td>
-            <td><Badge v={t.channel} /></td>
+            <td><Badge v={t.channel}>{CHANNELS[t.channel] || t.channel}</Badge></td>
             <td className={'r num ' + (t.amt > 0 ? 'pos' : '')}>{D.fmtN(t.amt, t.cur)}</td>
             <td><Badge v={t.status}>{t.status === 'under_review' ? 'under review' : t.status}</Badge></td>
-            <td className="r dim num">{D.fmtT(t.time)}</td>
+            <td className="r dim num">{compact ? D.fmtT(t.time) : watTime(t.time)}</td>
           </tr>
         ))}
       </tbody>
@@ -308,26 +320,70 @@ function MoneyReviews({ toast, refresh }) {
   );
 }
 
-function Transactions({ toast, refresh }) {
+function Ledger({ toast, revision, customer }) {
   const { can } = useRole();
-  const [q, setQ] = useState('');
-  const [type, setType] = useState('all');
+  const list = usePortalList('transactions', revision, customer ? customer.id : undefined);
   const [sel, setSel] = useState(null);
-  const [rows, setRows] = useState(D.TXNS);
-  const [approvalBusy, setApprovalBusy] = useState(false);
-  const moneyApprovals = (D.APPROVALS || [])
-    .filter((r) => r.action !== 'whatsapp.broadcast');
-  const TYPES = ['all', 'transfer', 'fx', 'fund', 'airtime', 'data', 'electricity', 'cable'];
-  const [search, searching] = useLatestRequest((r) => { D.TXNS = r.rows; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
-  const refetch = (nq, ntype, debounce) => search(() => ZAPI.call('transactions', { q: nq, type: ntype }), { debounce });
+  const [rechecking, setRechecking] = useState(false);
   const requery = async () => {
-    if (!sel) return;
+    if (!sel || rechecking || !can.money || !sel.canRequery) return;
+    const confirmed = await confirmAction({ title: 'Requery this payment?', confirmLabel: 'Requery provider',
+      body: sel.id + ' · ' + sel.user + '. The provider response may settle or refund this payment.' });
+    if (!confirmed) return;
+    setRechecking(true);
     try {
       const r = await ZAPI.txnRequery(sel.id);
       toast(sel.id + ' requeried — now ' + r.status + ' (audit logged)');
-      setSel(null); refetch(q, type);
+      setSel(null);
+      list.reload();
     } catch (e) { toast('⚠ ' + e.message); }
+    finally { setRechecking(false); }
   };
+  return <div className="ledger">
+    <ListFilters list={list} choices={TXN_FILTERS} amounts
+      search={customer ? 'Search reference or description…' : 'Reference, service, name, phone, email or #ID…'} />
+    <ListPager list={list} />
+    <Card pad={false} style={{ overflowX: 'auto' }}>
+      {list.rows.length ? <TxnTable rows={list.rows} scoped={!!customer} onRow={setSel} /> :
+        !list.busy && !list.error && <Empty text="No transactions match these filters." />}
+    </Card>
+    <ListPager list={list} bottom />
+      <Drawer open={!!sel} onClose={() => setSel(null)} title={sel ? sel.id : ''}>
+        {sel && (
+          <div>
+            <div className="kv"><span>User</span><b>{sel.user} · #{sel.user_id}</b></div>
+            <div className="kv"><span>When · WAT</span><b>{watTime(sel.time)}</b></div>
+            <div className="kv"><span>Direction</span><b>{sel.direction === 'in' ? 'Credit' : 'Debit'}</b></div>
+            <div className="kv"><span>Detail</span><b>{sel.desc}</b></div>
+            <div className="kv"><span>Amount</span><b className="num">{D.fmtN(sel.amt, sel.cur)}</b></div>
+            <div className="kv"><span>Channel</span><Badge v={sel.channel}>{CHANNELS[sel.channel] || sel.channel}</Badge></div>
+            <div className="kv"><span>Status</span><Badge v={sel.status}>{sel.status === 'under_review' ? 'under review' : sel.status}</Badge></div>
+            {sel.underReview
+              ? <div className="note warn"><Icon name="alert" size={15} /> Conflicting provider evidence is under finance review. Do not mark this settled or ask the customer to retry.</div>
+              : sel.status === 'flagged'
+              ? <div className="note warn">Flagged for review. Check the settlement record before taking action.</div>
+              : sel.canRequery
+              ? <div className="note warn"><Icon name="alert" size={15} /> Provider timeout — money held PENDING. Requery settles it (success) or refunds it (definitive failure), exactly like the reconcile cron.</div>
+              : sel.status === 'success' || sel.status === 'successful'
+              ? <div className="note"><Icon name="check" size={15} /> Settled. Failed payouts auto-refund via the reversal webhook; purchases via reconciliation.</div>
+              : sel.status === 'failed'
+              ? <div className="note warn"><Icon name="alert" size={15} /> Failed. Check the customer's history for the matching refund before telling them anything.</div>
+              : <div className="note warn"><Icon name="alert" size={15} /> Not settled yet. The provider or bank has not confirmed it; reconciliation settles or refunds it.</div>}
+            <div className="drawer-actions">
+              <button className="btn primary" disabled={rechecking || !can.money || !sel.canRequery} onClick={requery}>{rechecking ? 'Checking…' : 'Requery provider'}</button>
+            </div>
+            {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Your role can't perform money actions.</p>}
+          </div>
+        )}
+      </Drawer>
+  </div>;
+}
+
+function Transactions({ toast, refresh, revision }) {
+  const { can } = useRole();
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const moneyApprovals = (D.APPROVALS || [])
+    .filter((r) => r.action !== 'whatsapp.broadcast');
   const decideApproval = async (row, approve) => {
     const ok = await confirmAction(approve
       ? { title: 'Approve request #' + row.id + '?', body: 'This executes the held money action (' + row.action + ') now. It cannot be undone from the console.', confirmLabel: 'Approve and execute' }
@@ -353,13 +409,8 @@ function Transactions({ toast, refresh }) {
   };
   return (
     <div>
-      <PageHead title="Transactions" sub={rows.length + ' shown'} right={<SearchBox value={q} busy={searching} onChange={(v) => { setQ(v); refetch(v, type, true); }} placeholder="Search reference, user…" />} />
-      <div className="chips">
-        {TYPES.map((t) => <button key={t} className={'chip' + (type === t ? ' on' : '')} onClick={() => { setType(t); refetch(q, t); }}>{t === 'fx' ? 'FX' : t[0].toUpperCase() + t.slice(1)}</button>)}
-      </div>
-      <Card pad={false}>
-        {rows.length ? <TxnTable rows={rows} onRow={setSel} /> : <Empty text={q || type !== 'all' ? 'No transactions match.' : 'No transactions yet.'} />}
-      </Card>
+      <PageHead title="Transactions" sub="Use positive amounts for both credits and debits." />
+      <Ledger toast={toast} revision={revision} />
       {can.money && <MoneyReviews toast={toast} refresh={refresh} />}
       {can.money && <div style={{ marginTop: 16 }}>
         <Card title="Pending finance approvals" sub="A different finance operator must decide each held money action" pad={false}>
@@ -396,48 +447,24 @@ function Transactions({ toast, refresh }) {
           ) : <Empty text="No finance requests are waiting for your role." />}
         </Card>
       </div>}
-      <Drawer open={!!sel} onClose={() => setSel(null)} title={sel ? sel.id : ''}>
-        {sel && (
-          <div>
-            <div className="kv"><span>User</span><b>{sel.user}</b></div>
-            <div className="kv"><span>Detail</span><b>{sel.desc}</b></div>
-            <div className="kv"><span>Amount</span><b className="num">{D.fmtN(sel.amt, sel.cur)}</b></div>
-            <div className="kv"><span>Channel</span><Badge v={sel.channel} /></div>
-            <div className="kv"><span>Status</span><Badge v={sel.status}>{sel.status === 'under_review' ? 'under review' : sel.status}</Badge></div>
-            {sel.underReview
-              ? <div className="note warn"><Icon name="alert" size={15} /> Conflicting provider evidence is under finance review. Do not mark this settled or ask the customer to retry.</div>
-              : sel.canRequery
-              ? <div className="note warn"><Icon name="alert" size={15} /> Provider timeout — money held PENDING. Requery settles it (success) or refunds it (definitive failure), exactly like the reconcile cron.</div>
-              : sel.status === 'success' || sel.status === 'successful'
-              ? <div className="note"><Icon name="check" size={15} /> Settled. Failed payouts auto-refund via the reversal webhook; purchases via reconciliation.</div>
-              : sel.status === 'failed'
-              ? <div className="note warn"><Icon name="alert" size={15} /> Failed. Check the customer's history for the matching refund before telling them anything.</div>
-              : <div className="note warn"><Icon name="alert" size={15} /> Not settled yet. The provider or bank has not confirmed it; reconciliation settles or refunds it.</div>}
-            <div className="drawer-actions">
-              <button className="btn primary" disabled={!can.money || !sel.canRequery} onClick={requery}>Requery provider</button>
-            </div>
-            {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Your role can't perform money actions.</p>}
-          </div>
-        )}
-      </Drawer>
     </div>
   );
 }
 
 // ================= USERS & KYC =================
-function Users({ toast }) {
+function Users({ toast, revision }) {
   const { can } = useRole();
-  const [q, setQ] = useState('');
+  const list = usePortalList('users', revision);
+  const { rows } = list;
   const [sel, setSel] = useState(null);
-  const [rows, setRows] = useState(D.USERS);
+  const [history, setHistory] = useState(false);
+  const close = () => { setHistory(false); setSel(null); };
   // The strongest check passed, and the tier the server computed. The tier is
   // not a function of the check (BVN or NIN gives Tier 1; face gives Tier 2), so
   // it comes from the row rather than from this label.
   const STEP_BADGE = { verified: 'success', waiting: 'pending', no_answer: 'pending', filled: 'sending', rejected: 'failed', none: 'none' };
   const CHECK_LABEL = { face: 'Face verified', nin: 'NIN verified', bvn: 'BVN verified', pending: 'Pending' };
   const KYC_LABEL = (u) => (u.kyc === 'pending' ? 'Pending' : 'Tier ' + u.tier + ' · ' + (CHECK_LABEL[u.kyc] || u.kyc));
-  const [search, searching] = useLatestRequest((r) => { D.USERS = r.rows; D.USERS_TOTAL = r.total; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
-  const refetch = (nq, debounce) => search(() => ZAPI.call('users', { q: nq }), { debounce });
   const CONFIRM = {
     freeze: { title: 'Freeze this account?', body: 'The customer is signed out everywhere and cannot move money until someone unfreezes the account.', confirmLabel: 'Freeze account', danger: true },
     unfreeze: { title: 'Unfreeze this account?', body: 'The customer can sign in and move money again.', confirmLabel: 'Unfreeze' },
@@ -448,20 +475,27 @@ function Users({ toast }) {
     try {
       await ZAPI.userAction(sel.id, action);
       toast(sel.name + ' ' + label + ' (audit logged)');
-      setSel(null); refetch(q);
+      close(); list.reload();
     } catch (e) { toast('⚠ ' + e.message); }
   };
   return (
     <div>
-      <PageHead title="Users & KYC" sub={(D.USERS_TOTAL || 0).toLocaleString() + ' users · ' + rows.length + ' shown'} right={<SearchBox value={q} busy={searching} onChange={(v) => { setQ(v); refetch(v, true); }} placeholder="Search name, phone, email…" />} />
-      <Card pad={false}>
+      <PageHead title="Users & KYC" />
+      <ListFilters list={list} search="Name, phone, email or #ID…" dates="Joined" choices={{
+        status: ['Account', { active: 'Active', frozen: 'Frozen' }],
+        tier: ['Tier', { 1: 'Tier 1', 2: 'Tier 2', 3: 'Tier 3' }],
+        kyc: ['Strongest check', CHECK_LABEL],
+        link: ['WhatsApp', { linked: 'Linked', unlinked: 'Unlinked' }],
+      }} />
+      <ListPager list={list} />
+      <Card pad={false} style={{ overflowX: 'auto' }}>
         {rows.length ? (
           <table className="tbl">
             <thead><tr><th>User</th><th>Contact</th><th>KYC</th><th>WhatsApp</th><th className="r">NGN balance</th><th>Status</th></tr></thead>
             <tbody>
               {rows.map((u) => (
                 <tr key={u.id} className="click" onClick={() => setSel(u)}>
-                  <td><div className="u-cell"><span className="avatar">{initials(u.name)}</span><div><b>{u.name}</b><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
+                  <td><div className="u-cell"><span className="avatar">{initials(u.name)}</span><div><button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); setSel(u); }}>{u.name}</button><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
                   <td className="dim">{u.phone}<div className="sm">{u.email}</div></td>
                   <td><Badge v={u.kyc}>{KYC_LABEL(u)}</Badge>{u.kycNote ? <div className="dim sm" style={{ marginTop: 4 }}>{u.kycNote}</div> : null}</td>
                   <td><Badge v={u.wa === 'active' ? 'whatsapp' : u.wa}>{u.wa === 'active' ? 'linked' : u.wa}</Badge></td>
@@ -471,11 +505,23 @@ function Users({ toast }) {
               ))}
             </tbody>
           </table>
-        ) : <Empty text={q ? 'No users match “' + q + '”.' : 'No users yet.'} />}
+        ) : !list.busy && !list.error && <Empty text="No users match these filters." />}
       </Card>
-      <Drawer open={!!sel} onClose={() => setSel(null)} title={sel ? sel.name : ''}>
-        {sel && (
+      <ListPager list={list} bottom />
+      <Drawer key={history ? 'history' : 'profile'} open={!!sel} onClose={close}
+        width={history ? 1180 : 460} title={sel ? (history ? 'Transaction history · ' : '') + sel.name + ' · #' + sel.id : ''}>
+        {sel && history && <React.Fragment>
+          <div className="history-nav">
+            <button className="btn ghost sm-btn" onClick={() => setHistory(false)}>← Back to customer</button>
+            <span className="sm">Only this customer’s transactions</span>
+          </div>
+          <Ledger key={sel.id} customer={sel} toast={toast} revision={revision} />
+        </React.Fragment>}
+        {sel && !history && (
           <div>
+            <button type="button" className="btn primary w100 history-open" onClick={() => setHistory(true)}>
+              <Icon name="txns" size={17} /> View all transactions <Icon name="arrow" size={16} />
+            </button>
             <div className="kv"><span>Strongest check</span><Badge v={sel.kyc}>{CHECK_LABEL[sel.kyc] || sel.kyc}</Badge></div>
             <div className="kv"><span>Tier</span><b>Tier {sel.tier}</b></div>
             {sel.kycNote ? <div className="kv"><span>Next tier</span><b>{sel.kycNote}</b></div> : null}

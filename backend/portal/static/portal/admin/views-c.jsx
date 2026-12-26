@@ -3,13 +3,14 @@ const { useState: useStateC } = React;
 const DC = window.ZADM;
 
 // ================= KYC QUEUE =================
-function KycQueue({ toast, refresh }) {
+function KycQueue({ toast, revision }) {
   const { can } = useRole();
   const checks = (it) => {
     const list = (it.pending_checks && it.pending_checks.length) ? it.pending_checks : [it.type];
     return list.map((c) => String(c || '').toUpperCase()).join(' and ');
   };
-  const [items, setItems] = useStateC(DC.KYCQ || []);
+  const list = usePortalList('kyc-queue', revision);
+  const items = list.rows;
   const [busyId, setBusyId] = useStateC(null);
   const act = async (it) => {
     const ok = await confirmAction({
@@ -21,7 +22,7 @@ function KycQueue({ toast, refresh }) {
     setBusyId(it.id);
     try {
       await ZAPI.kycReview(it.id, false);
-      setItems((current) => current.filter((x) => x !== it));
+      list.reload();
       toast('Cleared unverified submission for ' + it.user + ' (audit logged)');
     } catch (e) { toast('⚠ ' + e.message); }
     setBusyId(null);
@@ -29,7 +30,12 @@ function KycQueue({ toast, refresh }) {
   return (
     <div>
       <PageHead title="KYC follow-up" sub="Verification must finish through the customer's secure flow. Staff can clear an unverified submission so the customer can retry." />
-      <Card pad={false}>
+      <ListFilters list={list} dates="Joined" search="Name, phone, email or #ID…" choices={{
+        check: ['Unverified', { bvn: 'BVN', nin: 'NIN' }],
+        tier: ['Tier', { 1: 'Tier 1', 2: 'Tier 2', 3: 'Tier 3' }],
+      }} />
+      <ListPager list={list} />
+      <Card pad={false} style={{ overflowX: 'auto' }}>
         {items.length ? (
           <table className="tbl">
             <thead><tr><th>User</th><th>Unverified</th><th>Tier now</th><th>Verification state</th><th className="r">Joined</th><th className="r">Action</th></tr></thead>
@@ -50,17 +56,29 @@ function KycQueue({ toast, refresh }) {
               ))}
             </tbody>
           </table>
-        ) : <Empty text="Queue is clear — no pending reviews." />}
+        ) : !list.busy && !list.error && <Empty text="No pending submissions match." />}
       </Card>
+      <ListPager list={list} bottom />
       {!can.users && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
     </div>
   );
 }
 
 // ================= PRODUCTS: LOANS / SAVINGS / CARDS =================
-function Products({ toast, refresh }) {
-  const { can } = useRole();
+function Products(props) {
   const [tab, setTab] = useStateC('loans');
+  return <ProductList key={tab} tab={tab} setTab={setTab} {...props} />;
+}
+
+function ProductList({ tab, setTab, toast, refresh, revision }) {
+  const { can } = useRole();
+  const list = usePortalList('products', revision, undefined, tab);
+  const { outstanding, overdue, matured_due: matured } = list.data || {};
+  const states = {
+    loans: { active: 'Active', overdue: 'Overdue', repaid: 'Repaid' },
+    savings: { active: 'Active', matured: 'Matured', paid: 'Paid' },
+    cards: { active: 'Active', frozen: 'Frozen' },
+  };
   const [reminding, setReminding] = useStateC(null);
   const remind = async (l) => {
     if (reminding) return;
@@ -89,15 +107,13 @@ function Products({ toast, refresh }) {
   const sweep = async () => {
     const ok = await confirmAction({
       title: 'Run the maturity sweep now?',
-      body: (DC.MATURED_DUE || 0) + ' matured plan(s) will be paid out to customer wallets. Plans already paid are skipped.',
+      body: 'This pays out all eligible matured plans across all customers, including those outside these filters. Currently due across Zitch — ' + matured + '.',
       confirmLabel: 'Pay out matured plans',
     });
     if (!ok) return;
     try { const r = await ZAPI.runMaturities(); toast('Maturity sweep complete — ' + r.paid_out + ' plan(s) paid out (audit logged)'); refresh(); }
     catch (e) { toast('⚠ ' + e.message); }
   };
-  const outstanding = (DC.LOANS || []).reduce((s, l) => s + (l.status !== 'repaid' ? l.outstanding : 0), 0);
-  const overdue = (DC.LOANS || []).filter((l) => l.status === 'overdue').length;
   return (
     <div>
       <PageHead title="Products" sub="Loans, Fixed Save maturities and virtual cards." />
@@ -107,13 +123,17 @@ function Products({ toast, refresh }) {
         ))}
       </div>
 
-      {tab === 'loans' && (
-        <Card title="Loan book" sub={DC.fmtN(outstanding, 'NGN') + ' outstanding · ' + overdue + ' overdue'} pad={false}>
-          {DC.LOANS.length ? (
+      <ListFilters list={list} choices={{ status: ['Status', states[tab]] }}
+        dates={{ loans: 'Due', savings: 'Maturity', cards: 'Issued' }[tab]}
+        search={tab === 'cards' ? 'Last 4 digits, customer or #ID…' : 'Reference, customer or #ID…'} />
+      <ListPager list={list} />
+      {list.data && tab === 'loans' && (
+        <Card style={{ overflowX: 'auto' }} title="Loan book" sub={DC.fmtN(outstanding, 'NGN') + ' outstanding · ' + overdue + ' overdue across all matches'} pad={false}>
+          {list.rows.length ? (
             <table className="tbl">
               <thead><tr><th>Loan</th><th>Borrower</th><th className="r">Principal</th><th>Tenor</th><th>Due</th><th className="r">Outstanding</th><th>Status</th><th className="r">Action</th></tr></thead>
               <tbody>
-                {DC.LOANS.map((l) => (
+                {list.rows.map((l) => (
                   <tr key={l.id}>
                     <td className="mono">{l.id}</td>
                     <td><b>{l.user}</b></td>
@@ -130,18 +150,18 @@ function Products({ toast, refresh }) {
                 ))}
               </tbody>
             </table>
-          ) : <Empty text="No loans yet." />}
+          ) : <Empty text="No matching loans." />}
         </Card>
       )}
 
-      {tab === 'savings' && (
+      {list.data && tab === 'savings' && (
         <div className="grid-2-1">
-          <Card title="Fixed Save plans" sub="Matured plans settle on access; the sweep pays out the rest" pad={false}>
-            {DC.SAVINGS.length ? (
+          <Card title="Fixed Save plans" sub="View maturity dates, interest rates and payouts" pad={false}>
+            {list.rows.length ? (
               <table className="tbl">
                 <thead><tr><th>Plan</th><th>Saver</th><th className="r">Principal</th><th>Rate</th><th>Maturity</th><th className="r">Payout</th><th>Status</th></tr></thead>
                 <tbody>
-                  {DC.SAVINGS.map((s) => (
+                  {list.rows.map((s) => (
                     <tr key={s.id}>
                       <td className="mono">{s.id}</td>
                       <td><b>{s.user}</b></td>
@@ -154,27 +174,27 @@ function Products({ toast, refresh }) {
                   ))}
                 </tbody>
               </table>
-            ) : <Empty text="No Fixed Save plans yet." />}
+            ) : <Empty text="No matching plans." />}
           </Card>
-          <Card title="Maturity sweep" sub="run_maturities — idempotent per plan">
+          <Card title="Maturity sweep" sub="Applies to every customer, regardless of filters">
             <p className="dim sm" style={{ margin: '0 0 14px', lineHeight: 1.6 }}>
-              {DC.MATURED_DUE
-                ? DC.MATURED_DUE + ' matured plan(s) awaiting payout. The nightly cron also runs this — overlapping runs never double-pay.'
-                : 'No matured plans awaiting payout. The nightly cron keeps this clear; the button is safe to run anytime.'}
+              {matured
+                ? matured + ' matured plan(s) awaiting payout across Zitch.'
+                : 'No matured plans awaiting payout.'}
             </p>
-            <button className="btn primary w100" disabled={!can.money} onClick={sweep}><Icon name="check" size={15} /> Run maturities sweep</button>
+            <button className="btn primary w100" disabled={!can.money || !matured || list.busy} onClick={sweep}><Icon name="check" size={15} /> Run maturities sweep</button>
             {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
           </Card>
         </div>
       )}
 
-      {tab === 'cards' && (
-        <Card title="Virtual cards" sub="Funded from the Zitch wallet" pad={false}>
-          {DC.CARDS.length ? (
+      {list.data && tab === 'cards' && (
+        <Card style={{ overflowX: 'auto' }} title="Virtual cards" sub="Funded from the Zitch wallet" pad={false}>
+          {list.rows.length ? (
             <table className="tbl">
               <thead><tr><th>Card</th><th>Holder</th><th className="r">Balance</th><th>Status</th><th className="r">Action</th></tr></thead>
               <tbody>
-                {DC.CARDS.map((c) => (
+                {list.rows.map((c) => (
                   <tr key={c.id}>
                     <td className="mono">···· {c.last4} <span className="dim sm">{c.cur}</span></td>
                     <td><b>{c.user}</b></td>
@@ -189,19 +209,31 @@ function Products({ toast, refresh }) {
                 ))}
               </tbody>
             </table>
-          ) : <Empty text="No virtual cards yet." />}
+          ) : <Empty text="No matching cards." />}
         </Card>
       )}
+      <ListPager list={list} bottom />
     </div>
   );
 }
 
 // ================= PROVIDERS & RECONCILIATION =================
-function Recon({ toast, refresh }) {
+function Recon({ toast, refresh, revision }) {
+  const [tab, setTab] = useStateC('webhooks');
+  return <div>
+    <PageHead title="Providers & recon" sub="Webhook deliveries, reconciliation runs, and integration health." />
+    <div className="chips">
+      <button className={'chip' + (tab === 'webhooks' ? ' on' : '')} onClick={() => setTab('webhooks')}>Webhook log</button>
+      <button className={'chip' + (tab === 'runs' ? ' on' : '')} onClick={() => setTab('runs')}>Reconciliation runs</button>
+    </div>
+    <ReconLog key={tab} tab={tab} revision={revision} />
+    <ReconActions toast={toast} refresh={refresh} />
+    <ReconEvidence toast={toast} />
+  </div>;
+}
+
+function ReconActions({ toast, refresh }) {
   const { can } = useRole();
-  const reconRows = (DC.RECON && DC.RECON.rows) || [];
-  const webhooks = (DC.RECON && DC.RECON.webhooks) || [];
-  const runs = reconRows.filter((r) => String(r.action || '').startsWith('recon.'));
   const [running, setRunning] = useStateC(false);
   const runNow = async () => {
     const ok = await confirmAction({
@@ -215,16 +247,32 @@ function Recon({ toast, refresh }) {
     catch (e) { toast('⚠ ' + e.message); }
     setRunning(false);
   };
+  return <Card title="Reconcile all pending purchases" sub="This action applies across Zitch, regardless of filters.">
+    <button className="btn ghost" disabled={!can.money || running} onClick={runNow}>
+      {running ? 'Running…' : 'Run VTU reconciliation now'}
+    </button>
+    {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
+  </Card>;
+}
+
+function ReconLog({ tab, revision }) {
+  const list = usePortalList('recon', revision, undefined, tab);
+  const hooks = tab === 'webhooks';
   return (
     <div>
-      <PageHead title="Providers & recon" sub="Webhook deliveries, reconciliation runs, and integration health." />
-      <div className="grid-2-1">
-        <Card title="Webhook log" sub="Inbound callbacks, including the ones we refused" pad={false}>
-          {webhooks.length ? (
+      <ListFilters list={list} search={hooks ? 'Source, reference or action…' : 'Action or target…'} choices={hooks ? {
+        outcome: ['Outcome', { accepted: 'Accepted', rejected_token: 'Token rejected', rejected_ip: 'IP rejected',
+          rejected_signature: 'Signature rejected', rejected_method: 'Method rejected', bad_body: 'Bad body' }],
+        verified: ['Verified', { yes: 'Yes', no: 'No' }],
+      } : {}} />
+      <ListPager list={list} />
+      {list.data && <div className="grid-2-1">
+        {hooks ? <Card title="Webhook log" sub="Inbound callbacks, including the ones we refused" pad={false}>
+          {list.rows.length ? (
             <table className="tbl">
-              <thead><tr><th>Source</th><th>Result</th><th>Reference</th><th>Check</th><th className="r">When</th></tr></thead>
+              <thead><tr><th>Source</th><th>Result</th><th>Reference</th><th>Check</th><th className="r">When · WAT</th></tr></thead>
               <tbody>
-                {webhooks.map((w, i) => (
+                {list.rows.map((w, i) => (
                   <tr key={i}>
                     <td><b>{w.source || '—'}</b></td>
                     <td><span className="mono sm">{w.action || w.outcome || '—'}</span></td>
@@ -232,27 +280,23 @@ function Recon({ toast, refresh }) {
                     <td>{w.verified
                       ? <Badge v="success">verified</Badge>
                       : <Badge v="failed">{String(w.outcome || 'refused').replace(/_/g, ' ')}</Badge>}</td>
-                    <td className="r dim num">{DC.fmtT(w.t)}</td>
+                    <td className="r dim num">{watTime(w.t)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          ) : <Empty text="No webhook deliveries recorded yet." />}
-        </Card>
-        <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
-          <Card title="Reconciliation runs" sub="Cron + on-demand; all idempotent">
-            {runs.length ? runs.map((r, i) => (
-              <div key={i} className="kv tight">
-                <span><b className="mono sm">{r.action}</b><em className="dim sm"> · {DC.fmtT(r.t)}</em></span>
-                <span className="num sm">{JSON.stringify(r.after)}</span>
-              </div>
-            )) : <p className="dim sm" style={{ margin: 0 }}>No runs recorded yet — the crons log here from now on.</p>}
-            <button className="btn ghost w100" style={{ marginTop: 12 }} disabled={!can.money || running} onClick={runNow}>{running ? 'Running…' : 'Run VTU reconciliation now'}</button>
-            {!can.money && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
-          </Card>
+          ) : <Empty text="No matching webhook deliveries." />}
+        </Card> : <Card title="Reconciliation runs" sub="Scheduled and manual runs">
+          {list.rows.length ? list.rows.map((r, i) => (
+            <div key={i} className="kv tight">
+              <span><b className="mono sm">{r.action}</b> <span className="dim sm">{r.target} · {watTime(r.t)} WAT</span></span>
+              <span className="num sm">{JSON.stringify(r.after)}</span>
+            </div>
+          )) : <Empty text="No matching reconciliation runs." />}
+        </Card>}
           <Card title="Provider health">
             <div className="prov-list">
-              {(DC.PROVIDERS || []).map((p) => (
+              {(list.data.providers || []).map((p) => (
                 <div key={p.name} className="prov-row">
                   <div><div className="prov-name">{p.name}</div><div className="prov-role">{p.role}</div></div>
                   <div style={{ textAlign: 'right' }}><Badge v={p.status} /><div className="prov-up num">{p.uptime}</div></div>
@@ -260,9 +304,8 @@ function Recon({ toast, refresh }) {
               ))}
             </div>
           </Card>
-        </div>
-      </div>
-      <ReconEvidence toast={toast} />
+      </div>}
+      <ListPager list={list} bottom />
     </div>
   );
 }

@@ -3,36 +3,74 @@ const { useState: useStateB, useEffect: useEffectB, useRef: useRefB } = React;
 const DB = window.ZADM;
 
 // ================= WHATSAPP INBOX =================
-function WaInbox({ toast, refresh }) {
+function WaInbox({ toast, revision }) {
+  const list = usePortalList('inbox', revision);
+  const [selected, select] = useStateB(null);
+  const convos = list.rows;
+  const c = convos.find((x) => x.msisdn === selected) || convos[0];
+  // A new inbound message may reorder this list while the agent is typing.
+  useEffectB(() => { if (c && c.msisdn !== selected) select(c.msisdn); }, [c, selected]);
+  return (
+    <div>
+      <PageHead title="WhatsApp" sub="Search conversations by customer or phone. Dates filter last activity." />
+      <ListFilters list={list} search="Name, WhatsApp number or #ID…" dates="Active" choices={{
+        status: ['Handled by', { bot: 'Bot', human: 'Human', paused: 'Paused' }],
+        link: ['Account', { linked: 'Linked', unlinked: 'Unlinked' }],
+        ai: ['Chat AI switch', { on: 'On', off: 'Off' }],
+      }} />
+      <ListPager list={list} />
+      {c ? <div className="wa-layout">
+        <div className="card convo-list">
+          {convos.map((cv) => (
+            <button key={cv.msisdn} aria-pressed={cv.msisdn === c.msisdn} className={'convo' + (cv.msisdn === c.msisdn ? ' on' : '')}
+              onClick={() => select(cv.msisdn)}>
+              <span className="avatar">{cv.user === '(unlinked)' ? '?' : initials(cv.user)}</span>
+              <span className="convo-mid">
+                <b>{cv.user}</b>
+                <span className="dim sm">{cv.msisdn}</span>
+              </span>
+              <span className="convo-end">
+                <Badge v={cv.status} />
+                <span className="dim sm num" title={watTime(cv.last) + ' WAT'}>{DB.fmtT(cv.last)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <ChatPane key={c.msisdn} c={c} toast={toast} reload={list.reload} />
+      </div> : !list.busy && !list.error && <Card><Empty text="No conversations match these filters." /></Card>}
+    </div>
+  );
+}
+
+// A fresh pane per number prevents a late response or an unsent draft from
+// being displayed or sent to the next customer. Poll only the selected thread.
+function ChatPane({ c, toast, reload }) {
   const { can } = useRole();
-  const [convos, setConvos] = useStateB(DB.CONVOS || []);
-  // Selection is by phone number, not list position: the inbox is re-sorted by
-  // latest activity on every reload, so an index silently pointed at a
-  // different customer after a new message arrived.
-  const [selMsisdn, setSelMsisdn] = useStateB(((DB.CONVOS || [])[0] || {}).msisdn || null);
   const [msgs, setMsgs] = useStateB([]);
-  const [threadBusy, setThreadBusy] = useStateB(false);
+  const [threadBusy, setThreadBusy] = useStateB(true);
+  const [threadError, setThreadError] = useStateB('');
   const [reply, setReply] = useStateB('');
   const [sending, setSending] = useStateB(false);
+  const [messageQuery, setMessageQuery] = useStateB('');
   const scrollRef = useRefB(null);
-  const c = convos.find((x) => x.msisdn === selMsisdn) || convos[0];
-
-  const [fetchThread] = useLatestRequest((r) => { setMsgs(r.msgs || []); setThreadBusy(false); },
-    (e) => { setThreadBusy(false); toast('⚠ ' + e.message); });
-  const loadThread = (msisdn) => { setThreadBusy(true); fetchThread(() => ZAPI.thread(msisdn)); };
-  // A failing background poll says so once, not every 20 seconds.
-  const pollFailed = React.useRef(false);
-  const reload = () =>
-    ZAPI.call('inbox').then((r) => { pollFailed.current = false; DB.CONVOS = r.rows; setConvos(r.rows); if (c) loadThread(c.msisdn); })
-      .catch((e) => { if (!pollFailed.current) toast('⚠ ' + e.message); pollFailed.current = true; });
-  useEffectB(() => { if (c) loadThread(c.msisdn); else setMsgs([]); }, [c && c.msisdn]);
-  // Newest message is at the bottom; open the thread there.
-  useEffectB(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, [msgs]);
-  // New customer messages arrive while an agent is reading: poll the open thread.
   useEffectB(() => {
-    const id = setInterval(() => { if (!document.hidden) reload(); }, 20000);
-    return () => clearInterval(id);
-  }, [c && c.msisdn]);
+    let disposed = false;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await ZAPI.thread(c.msisdn, messageQuery);
+        if (!disposed) { setMsgs(r.msgs || []); setThreadError(''); }
+      } catch (e) {
+        if (!disposed) setThreadError(e.message);
+      } finally {
+        if (!disposed) setThreadBusy(false);
+      }
+    }, messageQuery ? 280 : 0);
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [c, messageQuery]);
+  useEffectB(() => {
+    const el = scrollRef.current;
+    if (el && msgs.length) el.scrollTop = el.scrollHeight;
+  }, [msgs.length, msgs.length && msgs[msgs.length - 1].t]);
 
   const act = async (fn, msg) => {
     try { await fn(); toast(msg); reload(); } catch (e) { toast('⚠ ' + e.message); }
@@ -50,27 +88,7 @@ function WaInbox({ toast, refresh }) {
     setSending(false);
   };
 
-  if (!convos.length) return (<div><PageHead title="WhatsApp" sub="Conversation monitor" /><Card><Empty text="No conversations yet — they appear as soon as a message hits the webhook." /></Card></div>);
-
   return (
-    <div>
-      <PageHead title="WhatsApp" sub="Conversation monitor — while a chat is with a human, the bot stays silent." />
-      <div className="wa-layout">
-        <div className="card convo-list">
-          {convos.map((cv) => (
-            <button key={cv.msisdn} className={'convo' + (c && cv.msisdn === c.msisdn ? ' on' : '')} onClick={() => setSelMsisdn(cv.msisdn)}>
-              <span className="avatar">{cv.user === '(unlinked)' ? '?' : initials(cv.user)}</span>
-              <span className="convo-mid">
-                <b>{cv.user}</b>
-                <span className="dim sm">{cv.msisdn}</span>
-              </span>
-              <span className="convo-end">
-                <Badge v={cv.status} />
-                <span className="dim sm num">{DB.fmtT(cv.last)}</span>
-              </span>
-            </button>
-          ))}
-        </div>
         <div className="card chat-pane">
           <div className="chat-pane-head">
             <div>
@@ -86,13 +104,21 @@ function WaInbox({ toast, refresh }) {
                 : <button className="btn primary sm-btn" disabled={!can.wa} onClick={() => act(() => ZAPI.handover(c.msisdn), 'Bot paused — conversation handed to you (audit logged)')}><Icon name="user" size={14} /> Take over</button>}
             </div>
           </div>
+          <div className="chat-find">
+            <SearchBox placeholder="Search this conversation…" value={messageQuery} busy={threadBusy}
+              onChange={(v) => { setMessageQuery(v); setMsgs([]); setThreadBusy(true); setThreadError(''); }} />
+            <span className="dim sm">Latest 200{messageQuery ? ' matches' : ' messages'} · WAT</span>
+          </div>
           <div className="chat-scroll" ref={scrollRef}>
+            {threadError && <div role="alert" className="list-error">{threadError}
+              <button className="btn ghost sm-btn" onClick={reload}>Retry</button></div>}
             {threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>Loading messages…</div>}
-            {!threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>No messages in this conversation yet.</div>}
+            {!threadError && !threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>{messageQuery ? 'No matching messages.' : 'No messages yet.'}</div>}
             {msgs.map((m, i) => (
               <div key={i} className={'bubble-row' + (m.dir === 'in' ? '' : ' out')}>
                 <div className={'bubble' + (m.dir === 'in' ? ' in' : m.agent ? ' agent' : ' bot')}>
                   {m.text}
+                  <div className="chat-time">{watTime(m.t)}</div>
                   {m.flagged && <span className="flag-tag"><Icon name="alert" size={11} /> flagged</span>}
                   {m.intent && (
                     <div className="intent num">⚙ {JSON.stringify(m.intent)}</div>
@@ -117,18 +143,17 @@ function WaInbox({ toast, refresh }) {
           </div>
           {!can.wa && <p className="rbac-note" style={{ padding: '0 16px 12px' }}><Icon name="lock" size={13} /> Support or super admin only.</p>}
         </div>
-      </div>
-    </div>
   );
 }
 
 // ================= BROADCASTS =================
-function Broadcasts({ toast, refresh }) {
+function Broadcasts({ toast, refresh, revision }) {
+  const list = usePortalList('broadcasts', revision);
   const { can } = useRole();
   const [cat, setCat] = useStateB('utility');
   const [tpl, setTpl] = useStateB('');
   const [busy, setBusy] = useStateB(false);
-  const { opted_in: optedIn = 0, linked = 0 } = DB.BC_META || {};
+  const { opted_in: optedIn = 0, linked = 0 } = list.data || {};
   const pending = (DB.APPROVALS || []).filter((r) => r.action === 'whatsapp.broadcast');
   const queue = async () => {
     setBusy(true);
@@ -167,13 +192,18 @@ function Broadcasts({ toast, refresh }) {
   return (
     <div>
       <PageHead title="Broadcasts" sub="Template campaigns over WhatsApp. STOP / UNSUBSCRIBE flips marketing opt-in off automatically." />
+      <ListFilters list={list} search="Template or sender…" dates="Created" choices={{
+        status: ['Status', { draft: 'Draft', queued: 'Queued', sending: 'Sending', done: 'Done' }],
+        category: ['Category', { utility: 'Utility', marketing: 'Marketing', authentication: 'Authentication' }],
+      }} />
+      <ListPager list={list} />
       <div className="grid-2-1">
-        <Card title="Campaigns" pad={false}>
-          {(DB.BROADCASTS || []).length ? (
+        <Card style={{ minWidth: 0, overflowX: 'auto' }} title="Campaigns" pad={false}>
+          {list.rows.length ? (
             <table className="tbl">
               <thead><tr><th>Template</th><th>Category</th><th>Status</th><th className="r">Queued</th><th className="r">Delivered</th><th className="r">Read</th><th className="r">Failed</th><th className="r">Unknown</th></tr></thead>
               <tbody>
-                {DB.BROADCASTS.map((b) => (
+                {list.rows.map((b) => (
                   <tr key={b.id}>
                     <td><b className="mono">{b.template}</b><div className="sm dim">{b.created} · {b.by}</div></td>
                     <td><Badge v={b.category === 'marketing' ? 'human' : 'bot'}>{b.category}</Badge></td>
@@ -187,7 +217,7 @@ function Broadcasts({ toast, refresh }) {
                 ))}
               </tbody>
             </table>
-          ) : <Empty text="No campaigns yet." />}
+          ) : !list.busy && !list.error && <Empty text="No campaigns match." />}
         </Card>
         <Card title="New broadcast" sub="Meta-approved templates only">
           <label className="f-label">Template name</label>
@@ -201,12 +231,13 @@ function Broadcasts({ toast, refresh }) {
               ? <React.Fragment><Icon name="alert" size={14} /> Marketing reaches only the <b>{optedIn.toLocaleString()}</b> opted-in users.</React.Fragment>
               : <React.Fragment><Icon name="check" size={14} /> Utility reaches all <b>{linked.toLocaleString()}</b> linked numbers.</React.Fragment>}
           </div>
-          <button className="btn primary w100" style={{ marginTop: 14 }} disabled={!can.broadcast || !tpl.trim() || busy} onClick={queue}>
+          <button className="btn primary w100" style={{ marginTop: 14 }} disabled={!list.data || !can.broadcast || !tpl.trim() || busy} onClick={queue}>
             <Icon name="megaphone" size={15} /> {busy ? 'Sending…' : 'Queue broadcast'}
           </button>
           {!can.broadcast && <p className="rbac-note"><Icon name="lock" size={13} /> Support or super admin only.</p>}
         </Card>
       </div>
+      <ListPager list={list} bottom />
       <div style={{ marginTop: 16 }}>
         <Card title="Pending approvals" sub="A campaign can only be approved by a different broadcast operator" pad={false}>
           {pending.length ? (
@@ -219,8 +250,8 @@ function Broadcasts({ toast, refresh }) {
                   <td>{(r.payload || {}).category || '—'}</td>
                   <td>{r.requested_by}{r.is_own_request ? ' (you)' : ''}</td>
                   <td className="r">
-                    <button className="btn ghost sm-btn" disabled={busy || !r.can_decide} onClick={() => decide(r.id, false)}>Reject</button>{' '}
-                    <button className="btn primary sm-btn" disabled={busy || !r.can_decide} onClick={() => decide(r.id, true)}>Approve</button>
+                    <button className="btn ghost sm-btn" disabled={!list.data || busy || !r.can_decide} onClick={() => decide(r.id, false)}>Reject</button>{' '}
+                    <button className="btn primary sm-btn" disabled={!list.data || busy || !r.can_decide} onClick={() => decide(r.id, true)}>Approve</button>
                   </td>
                 </tr>
               ))}</tbody>
@@ -470,15 +501,17 @@ function VoiceNotes({ cfg, can, toast, refresh }) {
 }
 
 // ================= AUDIT LOG =================
-function Audit({ toast }) {
-  const [q, setQ] = useStateB('');
-  const [rows, setRows] = useStateB(DB.AUDIT);
-  const [search, searching] = useLatestRequest((r) => { DB.AUDIT = r.rows; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
-  const refetch = (nq) => search(() => ZAPI.call('audit', { q: nq }), { debounce: true });
+function Audit({ revision }) {
+  const list = usePortalList('audit', revision);
+  const { rows } = list;
   return (
     <div>
-      <PageHead title="Audit log" sub="Append-only. Every admin action and sensitive event, with before/after." right={<SearchBox value={q} busy={searching} onChange={(v) => { setQ(v); refetch(v); }} placeholder="Search actor, action…" />} />
-      <Card pad={false}>
+      <PageHead title="Audit log" sub="Admin actions and sensitive events, with before and after values." />
+      <ListFilters list={list} search="Actor, action or target…" choices={{
+        actor: ['Actor type', { admin: 'Admin', user: 'User', system: 'System' }],
+      }} />
+      <ListPager list={list} />
+      <Card pad={false} style={{ overflowX: 'auto' }}>
         {rows.length ? (
           <table className="tbl">
             <thead><tr><th>Actor</th><th>Action</th><th>Target</th><th>Before → After</th><th className="r">When</th></tr></thead>
@@ -489,13 +522,14 @@ function Audit({ toast }) {
                   <td><span className="mono sm">{a.action}</span></td>
                   <td className="dim">{a.target}</td>
                   <td><span className="mono sm dim">{JSON.stringify(a.before)} → {JSON.stringify(a.after)}</span></td>
-                  <td className="r dim num">{DB.fmtT(a.t)}</td>
+                  <td className="r dim num">{watTime(a.t)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        ) : <Empty text={q ? 'No audit entries match.' : 'No audit entries yet.'} />}
+        ) : !list.error && !list.busy && <Empty text="No audit entries match." />}
       </Card>
+      <ListPager list={list} bottom />
     </div>
   );
 }

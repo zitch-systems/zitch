@@ -197,37 +197,137 @@ function ConfirmHost() {
   );
 }
 
-// ---- Search with debounce and stale-response guard ----
-// Each keystroke used to fire a request and whichever response landed last won,
-// so typing "ade" could leave the table showing the results for "a". Requests
-// are now debounced and only the newest one may update the view.
-function useLatestRequest(onData, onError, delay = 300) {
-  const seq = useRef(0);
-  const timer = useRef(null);
-  const [busy, setBusy] = useState(false);
-  const handlers = useRef({ onData, onError });
-  handlers.current = { onData, onError };
-  useEffect(() => () => { clearTimeout(timer.current); seq.current += 1; }, []);
-  const run = (fetcher, { debounce = false } = {}) => {
-    clearTimeout(timer.current);
-    const go = () => {
-      const mine = ++seq.current;
-      setBusy(true);
-      Promise.resolve().then(fetcher).then(
-        (data) => { if (mine === seq.current) { setBusy(false); handlers.current.onData(data); } },
-        (err) => { if (mine === seq.current) { setBusy(false); if (handlers.current.onError) handlers.current.onError(err); } },
-      );
+// A scoped ledger is local to its drawer. Filter edits and resets never touch
+// user_id. Do not put customer names, searches or message content in the URL.
+function usePortalList(path, revision, userId, section) {
+  const [query, setQuery] = useState({ fields: {}, page: 1, size: 25 });
+  const [result, setResult] = useState(null);
+  const [version, bump] = useState(0);
+  const { fields, page, size, debounce } = query;
+  // New explicit refreshes include new arrivals, even when on a later page.
+  const through = query.revision === revision ? query.through : undefined;
+  const key = JSON.stringify({ ...fields, section, page, page_size: size, user_id: userId, through_id: through });
+  const current = result && result.key === key ? result : null;
+  const data = current && current.data;
+  const error = current && current.error;
+  const busy = !current || current.busy;
+  useEffect(() => {
+    let disposed = false;
+    let timer;
+    const request = async () => {
+      if (disposed) return;
+      if (document.hidden && path === 'inbox' && polling) {
+        timer = setTimeout(request, 20000);
+        return;
+      }
+      try {
+        const response = await ZAPI.call(path, JSON.parse(key));
+        if (disposed) return;
+        if (!Array.isArray(response.rows) || !Number.isInteger(response.total))
+          throw new Error('Could not verify this page of results. Reload and try again.');
+        // Never display a broader response from an older server as one user's ledger.
+        if (userId !== undefined && response.rows.some((t) => t.user_id !== userId))
+          throw new Error('Customer mismatch. Refresh this history.');
+        setResult({ key, data: response, busy: false });
+      } catch (e) {
+        if (disposed) return;
+        setResult({ key, error: e.message, busy: false });
+      }
+      if (path === 'inbox') {
+        polling = true;
+        timer = setTimeout(request, 20000);
+      }
     };
-    if (debounce) timer.current = setTimeout(go, delay); else go();
+    let polling = false;
+    setResult((old) => old && old.key === key ? { ...old, busy: true, error: '' } : null);
+    timer = setTimeout(request, debounce ? 280 : 0);
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [path, key, revision, version]);
+  const update = (patch, delay = false) => setQuery((prev) => ({
+    fields: { ...prev.fields, ...patch }, page: 1, size: prev.size, debounce: delay,
+  }));
+  const reload = () => bump((n) => n + 1);
+  return {
+    fields, update, busy, error, reload, data, rows: data ? data.rows : [], size,
+    total: data ? data.total : 0, page: data ? data.page : page,
+    reset: () => setQuery({ fields: {}, page: 1, size }),
+    resize: (value) => setQuery({ fields, page: 1, size: value }),
+    go: (n) => setQuery({ fields, page: n, size, revision, through: data && data.through_id || undefined }),
   };
-  return [run, busy];
+}
+
+function ListFilters({ list, search, choices, dates = 'Date', amounts }) {
+  const { fields: f, update, busy, reset } = list;
+  const count = Object.values(f).filter(Boolean).length;
+  const period = (days) => {
+    const today = new Date(Date.now() + 3600000); // WAT, no daylight saving
+    const day = (offset) => new Date(+today - offset * 86400000).toISOString().slice(0, 10);
+    update({ from: day(days - 1), to: day(0) });
+  };
+  return (
+    <section className="list-filters" aria-label="Filters">
+      <div className="list-tools">
+        <SearchBox value={f.q || ''} busy={busy} onChange={(q) => update({ q }, true)} placeholder={search} />
+        <div className="date-presets">
+          {[[1, 'Today'], [7, '7 days'], [30, '30 days']].map(([days, label]) =>
+            <button key={days} type="button" className="chip" onClick={() => period(days)}>{label}</button>)}
+        </div>
+        <button className="btn ghost sm-btn" type="button" disabled={!count} onClick={reset}>
+          Clear filters{count ? ' (' + count + ')' : ''}
+        </button>
+      </div>
+      <div className="filter-grid">
+        {Object.entries(choices).map(([key, [label, options]]) =>
+          <label key={key}>{label}
+            <select value={f[key] || ''} onChange={(e) => update({ [key]: e.target.value })}>
+              <option value="">{key === 'sort' ? 'Newest first' : 'All'}</option>
+              {Object.entries(options).map(([value, text]) => <option value={value} key={value}>{text}</option>)}
+            </select>
+          </label>)}
+        {['from', 'to'].map((key) =>
+          <label key={key}>{dates} {key} · WAT
+            <input type="date" value={f[key] || ''} onChange={(e) => update({ [key]: e.target.value })} />
+          </label>)}
+        {amounts && ['min', 'max'].map((name) =>
+          <label key={name}>{name === 'min' ? 'Min' : 'Max'} amount
+            <input type="text" inputMode="decimal" maxLength={15} placeholder="Any"
+              value={f[name + '_amount'] || ''} onChange={(e) => update({ [name + '_amount']: e.target.value }, true)} />
+          </label>)}
+      </div>
+    </section>
+  );
+}
+
+function ListPager({ list, bottom = false }) {
+  const { busy, error, total, size, page, go } = list;
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (bottom && (pages === 1 || error)) return null;
+  if (error) return <div className="list-error" role="alert">{error}
+    <button type="button" className="btn ghost sm-btn" onClick={list.reload}>Retry</button></div>;
+  return <div className="list-pager">
+    <span role="status">{busy ? 'Loading…' : (total ? ((page - 1) * size + 1).toLocaleString() + '–' +
+      Math.min(total, page * size).toLocaleString() + ' of ' + total.toLocaleString() : '0 matches')}</span>
+    <div>
+      {!bottom && <label>Rows <select value={size} onChange={(e) => list.resize(Number(e.target.value))}>
+        {[25, 50, 100].map((n) => <option key={n}>{n}</option>)}
+      </select></label>}
+      <button type="button" className="btn ghost sm-btn" disabled={busy || page <= 1} onClick={() => go(page - 1)}>Previous</button>
+      <span>{page} / {pages}</span>
+      <button type="button" className="btn ghost sm-btn" disabled={busy || page >= pages} onClick={() => go(page + 1)}>Next</button>
+    </div>
+  </div>;
+}
+
+function watTime(value) {
+  return new Date(value).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short',
+    year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 function SearchBox({ value, onChange, placeholder, busy }) {
   return (
     <div className={'searchbox' + (busy ? ' busy' : '')}>
       <Icon name="search" size={15} />
-      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || 'Search…'}
+      <input type="search" maxLength={160} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || 'Search…'}
         aria-label={placeholder || 'Search'} />
     </div>
   );
@@ -271,6 +371,6 @@ function initials(name) {
 
 Object.assign(window, {
   Icon, Badge, Card, Kpi, Toggle, Drawer, RoleCtx, useRole, ROLES, CAN, ToastHost, toastKind,
-  ConfirmHost, confirmAction, useLatestRequest, useEscape, SearchBox, Empty, initials,
+  ConfirmHost, confirmAction, usePortalList, ListFilters, ListPager, watTime, useEscape, SearchBox, Empty, initials,
   ZLoader, ViewLoader,
 });
