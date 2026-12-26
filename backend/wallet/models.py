@@ -349,7 +349,9 @@ class CustomerNotice(models.Model):
     DISPUTE_RESOLVED = "dispute_resolved"
     TIER3_REFUSED = "tier3_refused"
     FACE_RETRY = "face_retry"
-    KINDS = [(kind, kind) for kind in (ACCOUNT_READY, DISPUTE_RESOLVED, TIER3_REFUSED, FACE_RETRY)]
+    TIER2_REFUSED = "tier2_refused"
+    KINDS = [(kind, kind) for kind in (ACCOUNT_READY, DISPUTE_RESOLVED, TIER3_REFUSED, FACE_RETRY,
+                                       TIER2_REFUSED)]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
                              related_name="customer_notices")

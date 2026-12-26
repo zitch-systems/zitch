@@ -1042,6 +1042,9 @@ def upgrade_wema_identity(user, data, *, checked=None):
                     user.pk, res.get("http_status") or (res.get("diagnostic") or {}).get("http_status"),
                     res.get("failure_category", ""), str(res.get("message") or "")[:200])
         _set_tier2_review(user, "rejected")
+        # Only the tier step failed: Tier 1 and the account number stay as they are.
+        from .notices import queue_tier2_refused
+        queue_tier2_refused(user, res.get("message"))
         if at_signup:
             return _signup_tier2_sent(user, "rejected")
         return fail(res.get("message", "Your bank could not confirm your face. Retake the selfie in good light."),

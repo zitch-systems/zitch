@@ -976,7 +976,13 @@ def _address(pa, user, data):
         if (pa.payload.get("t2") in ("pending", "confirmed") and _account_ready(user)
                 and _spend(pa, "tier3")):
             try:
-                send_tier3_address(user, house, street, match, lga)
+                _sent, state3, _saved = send_tier3_address(user, house, street, match, lga)
+                user.refresh_from_db()
+                if state3 == "not_confirmed" and user.face_verified:
+                    # Without Tier 2 the bank refuses any address; that one is
+                    # sent again once Tier 2 is confirmed (check_sent_tier2).
+                    from wallet.notices import queue_tier3_refused
+                    queue_tier3_refused(user, user.tier3_review_at)
             except Exception:  # noqa: BLE001 - the address is still saved below
                 log.warning("wa_signup_link_tier3_failed user=%s", user.pk)
         user.refresh_from_db()

@@ -116,6 +116,7 @@ def notice_unavailable(row) -> str:
         CustomerNotice.ACCOUNT_READY: _account_ready_owed,
         CustomerNotice.DISPUTE_RESOLVED: _dispute_owed,
         CustomerNotice.TIER3_REFUSED: _tier3_owed,
+        CustomerNotice.TIER2_REFUSED: _tier2_owed,
         CustomerNotice.FACE_RETRY: _face_retry_owed,
     }.get(notice.kind, lambda _row, _notice: "")(row, notice)
     if owed:
@@ -131,8 +132,17 @@ def notice_unavailable(row) -> str:
     return ""
 
 
+def _signing_up(user) -> bool:
+    """Still on the sign-up page, with the PIN not set yet."""
+    from whatsapp.models import PendingAction
+
+    return not user.transaction_pin and PendingAction.objects.filter(
+        user=user, action_type="signup_web", state="open",
+        expires_at__gt=timezone.now()).exists()
+
+
 def _account_ready_owed(row, notice) -> str:
-    from whatsapp.models import PendingAction, WaMessageLog
+    from whatsapp.models import WaMessageLog
 
     from .alerts import _active_msisdn
     from .services import customer_funding_account
@@ -144,9 +154,7 @@ def _account_ready_owed(row, notice) -> str:
         return "account_unavailable"
     if row.channel != "whatsapp":
         return ""
-    if not user.transaction_pin and PendingAction.objects.filter(
-            user=user, action_type="signup_web", state="open",
-            expires_at__gt=timezone.now()).exists():
+    if _signing_up(user):
         # Still on the sign-up page: its welcome message, sent when the PIN is
         # set, carries the number. Wait for it rather than send it twice.
         return "signup_in_progress"
@@ -176,7 +184,29 @@ def _tier3_owed(row, notice) -> str:
     user = notice.user
     user.refresh_from_db(fields=["address_verified", "tier3_review"])
     # Verified since, or a new address is already with the bank.
-    return "" if not user.address_verified and user.tier3_review == "rejected" else "no_longer_owed"
+    if user.address_verified or user.tier3_review != "rejected":
+        return "no_longer_owed"
+    return "signup_in_progress" if _signing_up(user) else ""
+
+
+def _tier2_owed(row, notice) -> str:
+    from whatsapp.models import PendingAction
+    from whatsapp.verification_web import ACTION_TYPE, PIN, READY
+
+    user = notice.user
+    user.refresh_from_db(fields=["face_verified", "tier2_review"])
+    # "pending" is still owed only for the check the bank never answered.
+    waiting_for = "pending" if notice.context.get("reason") == TIER2_NO_ANSWER else "rejected"
+    if user.face_verified or user.tier2_review != waiting_for:
+        return "no_longer_owed"
+    if _signing_up(user):
+        return "signup_in_progress"
+    if PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, payload__tier=2,
+                                    state__in=(PIN, READY), expires_at__gt=timezone.now()).exists():
+        # Trying again on an open page, which says what went wrong. The button
+        # in this message would close that page.
+        return "retry_page_open"
+    return ""
 
 
 def _face_retry_owed(row, notice) -> str:
@@ -258,6 +288,11 @@ def _send_chat(notice, msisdn):
 
         # The "Enter address" button opens a fresh 15-minute page.
         return send_address_page_result(notice.user, msisdn, TIER3_REFUSED_TEXT)
+    if notice.kind == CustomerNotice.TIER2_REFUSED:
+        from whatsapp.verification_web import send_face_page_result
+
+        # The "Enter NIN" button opens a fresh 15-minute page.
+        return send_face_page_result(notice.user, msisdn, tier2_refused_text(notice))
     if notice.context.get("reason"):
         return reply(msisdn, face_failed_text(
             notice.user, notice.context.get("kind", ""),
@@ -329,6 +364,26 @@ TIER3_REFUSED_SUMMARY = ("The bank could not verify your address, so your accoun
                          "to enter it again.")
 
 
+#: Why a Tier 2 notice went out. The bank's own words are never kept or shown:
+#: they can carry an identity number.
+TIER2_NIN, TIER2_CHECK, TIER2_NO_ANSWER = "nin", "check", "no_answer"
+_TIER2_HEADLINES = {
+    TIER2_NIN: "Your NIN was not accepted.",
+    TIER2_CHECK: "Your NIN and face check were not accepted.",
+    TIER2_NO_ANSWER: "We couldn't confirm your NIN and face check.",
+}
+
+
+def _tier2_headline(notice) -> str:
+    return _TIER2_HEADLINES.get(notice.context.get("reason"), _TIER2_HEADLINES[TIER2_CHECK])
+
+
+def tier2_refused_text(notice) -> str:
+    return (f"⚠️ *{_tier2_headline(notice)}*\n\n"
+            "Tap *Enter NIN* to enter it again and retake the face check. You'll need your BVN too.\n\n"
+            "Your account still works as normal.")
+
+
 def face_retry_text(kind: str) -> str:
     return (f"⚠️ Our partner bank could not confirm your {kind.upper()} face check just now. "
             "Nothing was lost - open the same face check link again in a few minutes. "
@@ -396,6 +451,9 @@ def _template_text(notice):
         number = (Wallet.objects.filter(user_id=notice.user_id)
                   .values_list("account_number", flat=True).first() or "")
         return TIER3_REFUSED_SUMMARY, _mask_account(number) if number else "Tier 3"
+    if notice.kind == CustomerNotice.TIER2_REFUSED:
+        return (f"{_tier2_headline(notice)} Your account still works as normal. Reply 8 in this "
+                "chat, then tap Upgrade to Tier 2 to enter it again and retake the face check."), "Tier 2"
     kind = str(notice.context.get("kind", "")).upper()
     if notice.context.get("reason"):
         text = face_failed_text(notice.user, kind, page_fault=bool(notice.context.get("page_fault")))
@@ -447,6 +505,26 @@ def queue_tier3_refused(user, refused_at) -> list:
     from .models import CustomerNotice
 
     return queue_notice(user, CustomerNotice.TIER3_REFUSED, refused_at.isoformat())
+
+
+def queue_tier2_refused(user, message="") -> list:
+    """Tell the customer the bank refused their NIN and face check. At most once
+    an hour, so quick retries on one page are not a message each."""
+    from .models import CustomerNotice
+
+    words = set("".join(c if c.isalpha() else " " for c in str(message).upper()).split())
+    reason = TIER2_NIN if "NIN" in words else TIER2_CHECK
+    return queue_notice(user, CustomerNotice.TIER2_REFUSED, f"{timezone.now():%Y-%m-%dT%H}",
+                        context={"reason": reason})
+
+
+def queue_tier2_no_answer(user) -> list:
+    """The bank never answered a sent NIN and face check. Once per customer: if
+    the bank stays silent, asking them again every day would not help."""
+    from .models import CustomerNotice
+
+    return queue_notice(user, CustomerNotice.TIER2_REFUSED, TIER2_NO_ANSWER,
+                        context={"reason": TIER2_NO_ANSWER})
 
 
 def queue_face_retry(user, kind: str, *, correlation: str = "", session_id=None) -> list:

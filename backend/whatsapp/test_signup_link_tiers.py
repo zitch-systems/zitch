@@ -101,6 +101,23 @@ class BankUnreachableTests(_LinkBase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.address, "12 Allen Avenue, Ikeja, Lagos")
 
+    def refuse_address(self, **fields):
+        self.verified()
+        self.upgrade.return_value = _bank(200, success=True, sent=True, tier2_state="pending", tier=1)
+        self.face()
+        User.objects.filter(pk=self.user.pk).update(tier3_review_at=timezone.now(), **fields)
+        self.tier3.return_value = (True, "not_confirmed", "x")
+        with patch("wallet.notices.queue_tier3_refused") as queued:
+            self.assertEqual(self.post("address", **ADDRESS).json()["state"]["stage"], "pin")
+        return queued
+
+    def test_a_refused_address_is_told_in_the_chat(self):
+        self.refuse_address(face_verified=True).assert_called_once()
+
+    def test_an_address_refused_before_tier_2_is_not_blamed_on_the_customer(self):
+        """The bank refuses any address without Tier 2; it goes again after."""
+        self.refuse_address().assert_not_called()
+
     def test_the_page_handles_the_bank_answer(self):
         page = self.tap().content.decode()
         self.assertIn("data.status === 'bank'", page)
