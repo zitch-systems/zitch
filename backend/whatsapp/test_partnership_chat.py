@@ -231,7 +231,8 @@ class PartnershipCustomerChatTests(TestCase):
         with patch.object(router, "customer_funding_account", return_value=funding), \
                 patch.object(router, "reply") as reply:
             router._send_account_details(MSISDN, self.wallet)
-            account_message = reply.call_args.args[1]
+            # The number to copy goes after it, on its own.
+            account_message = reply.call_args_list[0].args[1]
             router._do_balance(self.user, MSISDN)
             balance_message = reply.call_args.args[1]
         for message in (account_message, balance_message):

@@ -145,6 +145,7 @@ def notice_unavailable(row) -> str:
         CustomerNotice.TIER2_REFUSED: _tier2_owed,
         CustomerNotice.FACE_RETRY: _face_retry_owed,
         CustomerNotice.WELCOME_VIDEO: _welcome_video_owed,
+        CustomerNotice.ADD_MONEY: _add_money_owed,
     }.get(notice.kind, lambda _row, _notice: "")(row, notice)
     if owed:
         return owed
@@ -212,6 +213,16 @@ def _welcome_video_owed(row, notice) -> str:
         # WhatsApp's rule: not until the customer writes to us again.
         return "chat_window_closed"
     return ""
+
+
+def _add_money_owed(row, notice) -> str:
+    from whatsapp.add_money import not_owed
+
+    from .alerts import WINDOW_CLOSED, _active_msisdn
+
+    if row.error_code == WINDOW_CLOSED:
+        return "no_longer_owed"     # a reminder is never worth the paid template
+    return not_owed(notice.user, _active_msisdn(notice.user_id))
 
 
 def _dispute(notice):
@@ -307,6 +318,10 @@ def send_notice(row):
         return {"success": False, "not_dispatched": True, "code": "no_active_link"}
     if notice.kind == CustomerNotice.WELCOME_VIDEO:
         return send_how_to_video(msisdn, fresh=row.attempts > 1)
+    if notice.kind == CustomerNotice.ADD_MONEY:
+        from whatsapp.add_money import send_reminder
+
+        return send_reminder(notice.user, msisdn)
     summary, reference = _template_text(notice)
     if row.error_code == WINDOW_CLOSED or not whatsapp_window_open(msisdn):
         # No message from the customer in the last day: free-form text would be
@@ -324,12 +339,15 @@ def send_notice(row):
 
 def _send_chat(notice, msisdn):
     """The free-form message, for a customer inside the 24-hour window."""
-    from whatsapp.router import reply
+    from whatsapp.router import reply, send_number_to_copy
 
     from .models import CustomerNotice
 
     if notice.kind == CustomerNotice.ACCOUNT_READY:
-        return reply(msisdn, _account_ready_text(notice.user))
+        result = reply(msisdn, _account_ready_text(notice.user))
+        if isinstance(result, dict) and result.get("success") is True:
+            send_number_to_copy(msisdn, _funding(notice.user).get("account_number"))
+        return result
     if notice.kind == CustomerNotice.DISPUTE_RESOLVED:
         return reply(msisdn, _dispute_text(notice))
     if notice.kind == CustomerNotice.TIER3_REFUSED:

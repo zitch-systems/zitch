@@ -17,8 +17,10 @@ class WemaWhatsAppFundingSafetyTests(SimpleTestCase):
         with patch.object(router, "customer_funding_account", return_value=funding), \
              patch.object(router, "reply") as reply:
             router._send_account_details("recipient-test", wallet)
-        reply.assert_called_once()
-        return reply.call_args.args[1]
+        # An account that can be paid into is followed by its number, to copy.
+        self.assertEqual([call.args[1] for call in reply.call_args_list[1:]],
+                         [funding["account_number"]] if funding["can_fund"] else [])
+        return reply.call_args_list[0].args[1]
 
     def test_unavailable_cutover_does_not_advertise_stale_account(self):
         msg = self._message({

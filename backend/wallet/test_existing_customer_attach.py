@@ -91,10 +91,11 @@ class RepairSweepTellsTheCustomerTests(TestCase):
                 self.captureOnCommitCallbacks(execute=True):
             result = repair_missing_funding_accounts()
         self.assertEqual(result["repaired"], 1)
-        sent.assert_called_once()
-        self.assertEqual(sent.call_args.args[0], "2348011117005")
-        self.assertIn("account number is ready", sent.call_args.args[1])
-        self.assertIn("0452881679", sent.call_args.args[1])
+        details, number = (call.args for call in sent.call_args_list)
+        self.assertEqual(details[0], "2348011117005")
+        self.assertIn("account number is ready", details[1])
+        self.assertIn("0452881679", details[1])
+        self.assertEqual(number, ("2348011117005", "0452881679"))
         self.assertFalse(PendingAction.objects.filter(user=self.user).exists())
 
     def test_nothing_is_sent_while_the_account_is_still_missing(self):

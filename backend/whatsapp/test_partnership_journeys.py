@@ -149,8 +149,9 @@ class PartnershipJourneyTests(TestCase):
              patch.object(router, "bank_spend_error", return_value=funding["migration_message"]), \
              patch.object(router, "_start_kyc") as identity:
             router._send_account_details(MSISDN, wallet)
-            self.assertIn("0100000456", reply.call_args.args[1])
-            self.assertIn("balance needs review", reply.call_args.args[1])
+            details = reply.call_args_list[0].args[1]
+            self.assertIn("0100000456", details)
+            self.assertIn("balance needs review", details)
             router._start_transfer(self.user, MSISDN)
             self.assertIn(funding["migration_message"], reply.call_args.args[1])
         identity.assert_not_called()

@@ -831,7 +831,7 @@
       case '3': asked = { of: 'airtime', said: '' }; return reply(f, formCard('📱 *Airtime / Data*\n\nTap *Buy airtime or data* to use the secure form, or type it here - "1k airtime" or "data for 08166938327".', 'Buy airtime or data', () => airtimeForm(kind)));
       case '4': asked = { of: 'bill', said: '' }; return reply(f, formCard('💡 *Pay a bill*\n\nTap *Pay a bill* to use the secure form, or type *electricity* or *cable* to carry on here in the chat.', 'Pay a bill', () => billForm(kind)));
       case '5': return reply(f, 'Exam PINs are not available right now. Your wallet has not been debited.');
-      case '6': return reply(f, `🏦 *Add money to your wallet*\n\nTransfer to your dedicated Zitch account from any bank. Your wallet is credited automatically once the transfer arrives.\n\n🔢 *${account.number}*\n🏛️ ${account.bank}\n👤 ${ME}\n\nSend money to it whenever you're ready, then reply *1* to see your balance.`);
+      case '6': return reply(f, `🏦 *Add money to your wallet*\n\nTransfer to your dedicated Zitch account from any bank. Your wallet is credited automatically once the transfer arrives.\n\n🔢 *${account.number}*\n🏛️ ${account.bank}\n👤 ${ME}\n\nSend money to it whenever you're ready, then reply *1* to see your balance.`).then(() => reply(f, account.number, 500));
       case '7': return reply(f, `🧾 *My account details*\n\n${DETAILS}`);
       case '8': return reply(f, {
         text: TIERS, buttons: [says('Upgrade to Tier 2', TIERS, () => tip('Verification isn’t on this page. Start a real chat to verify your account.')), says('Later', TIERS, g => reply(g, 'No problem. Reply *8* whenever you want to continue upgrading.', 600))]

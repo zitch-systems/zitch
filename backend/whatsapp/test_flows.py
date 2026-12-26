@@ -1356,7 +1356,7 @@ class SignupFormFlowTests(TestCase):
         self._phone_and_code(ob, "08099990001")
         rejected = self._submit(ob, pin="123456")
         self.assertEqual(rejected["screen"], PIN_RETRY)
-        self.assertIn("less predictable", rejected["data"]["error"])
+        self.assertIn("too easy to guess", rejected["data"]["error"])
         ob.refresh_from_db()
         self.assertNotIn("flow_pin_hash", ob.payload)
         self.assertEqual(ob.payload["flow_screen"], PIN_RETRY)
