@@ -602,6 +602,16 @@ class Chat:
         self.page.press(".wa-bar input", "Enter")
         self.hears(*wanted)
 
+    def add_money(self, text):
+        """The account details, then the number on its own, to copy."""
+        def answered():
+            said = [" ".join(m.split()) for m in self.thread.locator(".msg:not(.dots)").all_inner_texts()[-2:]]
+            return (len(said) == 2 and all(w in said[0] for w in ("Add money to your wallet", "8137025496", "Wema Bank"))
+                    and re.fullmatch(r"(Zitch: )?8137025496 \d+:\d\d [AP]M", said[1]))
+        self.page.fill(".wa-bar input", text)
+        self.page.press(".wa-bar input", "Enter")
+        until(f"the account details and then the number, for {text!r}", answered)
+
     def button(self, label):
         # Not while the chat still glides: Playwright would then scroll the page itself to get at the button.
         self.page.evaluate("""async () => { const wa = document.querySelector('#chat .wa');
@@ -656,15 +666,14 @@ def chat(browser):
         "bill": ("Pay a bill", "electricity", "cable"),
         "balance": (f"💰 Your Zitch balance is {naira(money)}.",),
         "history": ("Your last 7 transactions", "Zitch-Statement-", "Transfer to ADA OBI", f"Balance: {naira(money)}"),
-        "add money": ("Add money to your wallet", "8137025496", "Wema Bank"),
-        "account": ("Add money to your wallet", "8137025496"),
-        "account number": ("Add money to your wallet", "8137025496"),
         "account details": ("My account details",),
         "help": ("Zitch help & information", "customer support 24/7: https://wa.me/2349062831750"),
         "Hi": ("what would you like to do?", "11.", "My saved people", "12.", "Reset PIN"),
     }
     for text, wanted in rows.items():
         c.say(text, *wanted)
+    for text in ("add money", "account", "account number"):
+        c.add_money(text)
     support = set(re.findall(r"customer support 24/7: https://wa\.me/(\d+)", c.thread.inner_text()))
     assert support == {"2349062831750"}, ("the bot has one number for customer support", support)
     links = {tuple(x) for x in c.thread.locator("a.lnk").evaluate_all("a => a.map(e => [e.textContent, e.getAttribute('href')])")}
@@ -795,10 +804,12 @@ def chat(browser):
 
     # The menu, typed and tapped.
     for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs are not available right now.",
-                         "6": "Add money to your wallet", "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
+                         "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
                          "10": "Scan a payment code", "11": "My saved people", "12": "Reset your PIN", "I forgot my pin": "Reset your PIN"}.items():
         c.say("menu", "what would you like to do?")  # with a card open, a number is an answer to that card
         c.say(item, wanted)
+    c.say("menu", "what would you like to do?")
+    c.add_money("6")
     c.say("menu", "what would you like to do?")
     c.button("Menu")
     c.form("What would you like to do?", "My saved people")
