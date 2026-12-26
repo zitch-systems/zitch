@@ -36,6 +36,16 @@ The account begins unverified. Required contact proofs are completed before iden
 
 An uncertain account-creation result remains under review. Do not delete the attempt or create another account blindly. An existing successful identity proof must not be replaced by another onboarding loop.
 
+### How-to video for new customers
+
+When the bank issues a customer's first account number, the backend queues one how-to video for their WhatsApp chat (`queue_welcome_video` in `backend/wallet/notices.py`). The worker sends it from the same outbox as transaction alerts, so it is retried and never queued twice.
+
+- It waits until the customer has set a transaction PIN and the chat has shown the account number.
+- It is a free-form message. If the customer's 24-hour window has closed, it waits for their next message. After 7 days it is dropped.
+- It is not queued for a customer with no linked WhatsApp, or with earlier transactions.
+
+The file is `backend/whatsapp/assets/zitch-how-to.mp4`. To change the video, replace the file and deploy. WhatsApp needs an MP4 under 16 MB with H.264 video (Main or Baseline profile, no B-frames) and AAC sound; `wallet/test_welcome_video.py` checks this.
+
 ## Authorization and payment outcomes
 
 PIN authorization and insertion into the execution queue occur atomically. Worker retries use the original durable action/reference and cannot create a second purchase. Queued unlocks require the same current linked channel and credential state; unlinking or changing credentials invalidates the queued unlock.

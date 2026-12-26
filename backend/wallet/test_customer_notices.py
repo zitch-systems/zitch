@@ -66,7 +66,7 @@ class AccountReadyNoticeTests(TestCase):
         self.assertIn("Transfer to your dedicated Zitch account from any bank", text)
         self.template.assert_not_called()
         self.assertEqual(self.delivery().state, Delivery.ACCEPTED)
-        self.assertEqual(CustomerNotice.objects.count(), 1)
+        self.assertEqual(CustomerNotice.objects.filter(kind=CustomerNotice.ACCOUNT_READY).count(), 1)
 
     def test_after_the_chat_window_closed_the_number_goes_as_the_approved_template(self):
         """Nobody had written in a day: Meta would accept free-form text and then
