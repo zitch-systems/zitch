@@ -33,13 +33,14 @@ class PortalFilterTests(PortalTestCase):
                                           transaction_status=status, service="Transfer", **kwargs)
 
     def test_exact_customer_over_100_rows_and_stable_tie_break_after_new_arrival(self):
-        Transaction.objects.bulk_create([
-            Transaction(user=self.a, reference=f"T{i:04d}", amount=1, service="Transfer")
-            for i in range(103)
-        ])
-        # The same names and identical timestamps must never affect the scope.
-        Transaction.objects.create(user=self.b, reference="OUTSIDE", amount=1, service="Transfer")
-        Transaction.objects.filter(user=self.a).update(created=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        # Ledger timestamps are immutable. Give both customers the same
+        # timestamp on insertion to exercise the secondary ordering by ID.
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 1, tzinfo=timezone.utc)):
+            Transaction.objects.bulk_create([
+                Transaction(user=self.a, reference=f"T{i:04d}", amount=1, service="Transfer")
+                for i in range(103)
+            ])
+            Transaction.objects.create(user=self.b, reference="OUTSIDE", amount=1, service="Transfer")
         first = self.read(user_id=self.a.pk)
         self.assertEqual((first["total"], len(first["rows"])), (103, 100))
         self.txn("NEW")
@@ -66,8 +67,8 @@ class PortalFilterTests(PortalTestCase):
         start = datetime(2026, 12, 24, 23, tzinfo=timezone.utc)
         for i, when in enumerate((start - timedelta(seconds=1), start,
                                   start + timedelta(days=1, microseconds=-1), start + timedelta(days=1))):
-            row = self.txn(f"TEST{i}", meta={"channel": "whatsapp", "description": "Sample service"})
-            Transaction.objects.filter(pk=row.pk).update(created=when)
+            with patch("django.utils.timezone.now", return_value=when):
+                self.txn(f"TEST{i}", meta={"channel": "whatsapp", "description": "Sample service"})
         params = {"from": "2026-12-25", "to": "2026-12-25", "type": "transfer", "status": "successful",
                   "direction": "out", "min_amount": "25.35", "max_amount": "25.35", "currency": "NGN",
                   "q": "Sample service", "channel": "whatsapp", "user_id": self.a.pk}
