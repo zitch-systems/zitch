@@ -23,6 +23,8 @@
 /* The water darkens behind the words and leaves the boat alone. */
 .talk::before { content: ""; position: absolute; z-index: -1; inset: auto 0 0; height: calc(90% + var(--more) * 60); background: radial-gradient(84% 124% at 0 100%, rgba(3, 30, 26, .95) calc(26% + var(--more) * 14), rgba(3, 30, 26, .66) calc(52% + var(--more) * 18), rgba(3, 30, 26, 0) calc(80% + var(--more) * 18)); }
 .talk :focus-visible { outline-color: #fff; }
+/* The words stand on the bottom edge, so each line that arrives late would push up the ones above. They show once the phone after them has begun. */
+.hero:not(:has(+ .field)) { visibility: hidden; }
 .hero { align-self: end; padding-block: calc(var(--top) + 12px) clamp(24px, 4.4vh, 52px); }
 .hero h1 { font-size: clamp(3rem, min(5.9vw, 11.6vh), 7.2rem); line-height: .95; letter-spacing: -.045em; font-weight: 800; text-shadow: 0 0 .5em rgba(3, 30, 26, .5); }
 .hero .lede { margin-top: .9em; max-width: 29em; font-size: clamp(1.1rem, .95rem + .55vw, 1.4rem); line-height: 1.45; color: #e9f6f3; text-shadow: 0 0 .8em rgba(3, 30, 26, .7); }

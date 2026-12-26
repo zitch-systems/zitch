@@ -388,9 +388,10 @@ def steady(browser):
                 assert sum(j[0] for j in jumps) < most, (path, width, f"{late} files late", jumps)
                 close(page, expected=("status of 404",) if path == "/not-a-page" else ())
     # And when the page itself arrives in parts. A browser that doesn't know rel="expect" shows the first part right away:
-    # the phone and the row under it have their places before they are there.
+    # the words wait until they are all there, and the phone and the row under it have their places before they are there.
     for width, height in ((390, 844), (820, 1180), (1440, 900)):
-        for part, more in (('class="hero-bank"', {}), ('id="chat"', {"X-Old": "1"}), ('class="ctl"', {"X-Old": "1"})):
+        for part, more in (('class="hero-bank"', {}), ('class="hero-act"', {"X-Old": "1"}), ('class="hero-bank"', {"X-Old": "1"}),
+                           ('id="chat"', {"X-Old": "1"}), ('class="ctl"', {"X-Old": "1"})):
             page = visit(browser, "/", width, height, extra_http_headers={"X-Halves": part, **more})
             page.wait_for_timeout(300)
             jumps = page.evaluate("jumps")
