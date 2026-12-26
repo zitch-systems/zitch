@@ -21,17 +21,26 @@ WINDOW = timedelta(hours=24)
 REPLY_WAIT = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
-STOP_WORDS = ("stop", "unsubscribe", "stop promotions")
+#: The words ``whatsapp.router`` takes as an opt-out, however they were typed.
+STOP = r"^\s*(stop|unsubscribe|stop promotions)\s*$"
+
+
+def asked_to_stop(msisdns) -> set:
+    """The numbers that ever told us to stop. WhatsApp's policy is to keep to that,
+    also when they write again later for something else."""
+    return set(WaMessageLog.objects.filter(
+        msisdn__in=msisdns, direction=WaMessageLog.IN, text__iregex=STOP)
+        .order_by().values_list("msisdn", flat=True).distinct())
 
 
 def _waiting(now) -> list:
     """Numbers to send it to now, longest wait first."""
-    from wallet.models import CustomerNotice
+    from wallet.models import CustomerNotice, TransactionAlertDelivery
 
     wrote = (WaMessageLog.objects.filter(direction=WaMessageLog.IN, created__gte=now - WINDOW)
              .exclude(msisdn="").order_by("created", "pk"))
     latest = {row["msisdn"]: row for row in
-              wrote.values("msisdn", "text", "processed_at", "created")}
+              wrote.values("msisdn", "processed_at", "created")}
     for msisdn, due in HowToVideo.objects.filter(msisdn__in=latest).values_list(
             "msisdn", "next_attempt_at"):
         if due is None or due > now:
@@ -40,12 +49,16 @@ def _waiting(now) -> list:
         return []
     links = WhatsAppLink.objects.filter(status=WhatsAppLink.ACTIVE, wa_msisdn__in=latest)
     skip = set(links.filter(user__is_active=False).values_list("wa_msisdn", flat=True))
-    skip |= set(links.filter(user__customer_notices__kind=CustomerNotice.WELCOME_VIDEO)
-                .values_list("wa_msisdn", flat=True))
+    # Sent or still owed the first send. One dropped unsent does not count.
+    skip |= set(links.filter(user__in=TransactionAlertDelivery.objects.filter(
+        notice__kind=CustomerNotice.WELCOME_VIDEO)
+        .exclude(state=TransactionAlertDelivery.SKIPPED).values("notice__user"))
+        .values_list("wa_msisdn", flat=True))
+    skip |= asked_to_stop(latest)
     skip |= set(ConversationState.objects.filter(msisdn__in=latest)
                 .exclude(status=ConversationState.BOT).values_list("msisdn", flat=True))
     return [msisdn for msisdn, row in latest.items()
-            if msisdn not in skip and row["text"].strip().lower() not in STOP_WORDS
+            if msisdn not in skip
             and (row["processed_at"] or row["created"] <= now - REPLY_WAIT)]
 
 

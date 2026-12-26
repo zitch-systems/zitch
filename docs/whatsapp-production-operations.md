@@ -38,7 +38,7 @@ An uncertain account-creation result remains under review. Do not delete the att
 
 ### How-to video
 
-Everyone who writes to Zitch is sent the how-to video once, a few seconds after the reply to their message (`backend/whatsapp/how_to_video.py`, run by the worker every 5 seconds). No account, account number or PIN is needed. It is not sent to a suspended customer, to someone whose last message is "stop", or while a person from support has the chat. The log says `how_to_video_sent` or `how_to_video_not_sent`.
+Everyone who writes to Zitch is sent the how-to video once, a few seconds after the reply to their message (`backend/whatsapp/how_to_video.py`, run by the worker every 5 seconds). No account, account number or PIN is needed. It is not sent to a suspended customer, to anyone who ever wrote "stop" or "unsubscribe", or while a person from support has the chat. The log says `how_to_video_sent` or `how_to_video_not_sent`.
 
 The file is `backend/whatsapp/assets/zitch-how-to.mp4`. To change the video, replace the file and deploy. WhatsApp needs an MP4 under 16 MB with H.264 video (Main or Baseline profile, no B-frames) and AAC sound; `wallet/test_welcome_video.py` checks this.
 

@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from wallet.models import CustomerNotice
+from wallet.models import CustomerNotice, TransactionAlertDelivery
 from wallet.notices import queue_notice
 from wallet.test_welcome_video import WHATSAPP, FakeGraph
 from wallet.tests import make_user
@@ -85,6 +85,19 @@ class HowToVideoTests(TestCase):
     def test_someone_who_says_stop_does_not_get_it(self):
         self.writes(text="STOP")
         self.assertEqual(send_due(), 0)
+
+    def test_someone_who_said_stop_before_does_not_get_it_when_they_write_again(self):
+        """WhatsApp's policy: a request to stop is kept, not forgotten."""
+        self.writes(text=" Unsubscribe ", ago=timedelta(days=40))
+        self.writes(text="menu")
+        self.assertEqual(send_due(), 0)
+
+    def test_a_customer_whose_first_one_was_dropped_unsent_gets_it_when_they_write(self):
+        queue_notice(self.joined(), CustomerNotice.WELCOME_VIDEO, "how-to")
+        TransactionAlertDelivery.objects.update(state=TransactionAlertDelivery.SKIPPED)
+        self.writes()
+        send_due()
+        self.assertEqual(self.got(), [NEW])
 
     def test_it_does_not_interrupt_a_person_from_support(self):
         self.writes()
