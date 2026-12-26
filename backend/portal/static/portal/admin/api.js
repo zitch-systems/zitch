@@ -84,11 +84,8 @@ window.ZAPI = (function () {
       const s = await call('summary');
       D.SUMMARY = s; D.VOLUME_14D = s.volume_14d; D.PROVIDERS = s.providers;
     },
-    users: async (q) => { const r = await call('users', { q }); D.USERS = r.rows; D.USERS_TOTAL = r.total; },
-    txns: async (q, type, includeReviews = true) => {
-      const txns = await call('transactions', { q, type });
-      D.TXNS = txns.rows;
-      if (!includeReviews) return;
+    // Paged reads are owned by usePortalList, including refresh and polling.
+    txns: async () => {
       if (!(me && me.caps && me.caps.money)) {
         D.APPROVALS = [];
         D.REVERSAL_CASES = [];
@@ -113,19 +110,14 @@ window.ZAPI = (function () {
       D.FUNDING_REVIEW_DISPOSITIONS = funding.dispositions || [];
       D.UNBACKED_CASES = unbacked.cases || [];
     },
-    inbox: async () => { D.CONVOS = (await call('inbox')).rows; },
     broadcasts: async () => {
-      const [r, a] = await Promise.all([call('broadcasts'), call('approvals', { status: 'pending' })]);
-      D.BROADCASTS = r.rows; D.BC_META = { opted_in: r.opted_in, linked: r.linked };
-      D.APPROVALS = a.rows;
+      D.APPROVALS = (await call('approvals', { status: 'pending' })).rows;
     },
-    audit: async (q) => { D.AUDIT = (await call('audit', { q })).rows; },
     fx: async () => { D.FX = await call('fx'); },
     products: async () => {
       const r = await call('products');
       D.LOANS = r.loans; D.SAVINGS = r.savings; D.CARDS = r.cards; D.MATURED_DUE = r.matured_due;
     },
-    kyc: async () => { D.KYCQ = (await call('kyc-queue')).rows; },
     recon: async () => { const r = await call('recon'); D.RECON = r; D.PROVIDERS = r.providers; },
     ai: async () => { D.AI = await call('ai'); },
     aiConfig: async () => {
@@ -148,9 +140,9 @@ window.ZAPI = (function () {
 
   // which loaders feed which nav view (portal.jsx refreshes on view switch)
   const VIEW_LOADERS = {
-    overview: ['summary'], users: ['users'], kyc: ['kyc'], txns: ['txns'],
-    fx: ['fx'], products: ['products'], wa: ['inbox'], broadcasts: ['broadcasts'],
-    ai: ['ai', 'aiConfig'], recon: ['recon'], audit: ['audit'], settings: ['settings', 'djangoAdmin'],
+    overview: ['summary'], users: [], kyc: [], txns: ['txns'],
+    fx: ['fx'], products: ['products'], wa: [], broadcasts: ['broadcasts'],
+    ai: ['ai', 'aiConfig'], recon: ['recon'], audit: [], settings: ['settings', 'djangoAdmin'],
   };
   async function loadView(view, ...args) {
     await Promise.all((VIEW_LOADERS[view] || []).map((k) => load[k](...args)));
@@ -172,7 +164,7 @@ window.ZAPI = (function () {
     loanRemind: (reference) => call('loan-remind', { reference }),
     runMaturities: () => call('run-maturities'),
     runRecon: () => call('run-recon'),
-    thread: (msisdn) => call('thread', { msisdn }),
+    thread: (msisdn, q) => call('thread', { msisdn, q }),
     convAi: (msisdn, enabled) => call('conv-ai', { msisdn, enabled }),
     aiGlobal: (enabled) => call('ai-global', { enabled }),
     settingSave: (key, value) => call('setting-save', { key, value }),

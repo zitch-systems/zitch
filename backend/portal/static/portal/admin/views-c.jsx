@@ -3,13 +3,14 @@ const { useState: useStateC } = React;
 const DC = window.ZADM;
 
 // ================= KYC QUEUE =================
-function KycQueue({ toast, refresh }) {
+function KycQueue({ toast, revision }) {
   const { can } = useRole();
   const checks = (it) => {
     const list = (it.pending_checks && it.pending_checks.length) ? it.pending_checks : [it.type];
     return list.map((c) => String(c || '').toUpperCase()).join(' and ');
   };
-  const [items, setItems] = useStateC(DC.KYCQ || []);
+  const list = usePortalList('kyc-queue', revision);
+  const items = list.rows;
   const [busyId, setBusyId] = useStateC(null);
   const act = async (it) => {
     const ok = await confirmAction({
@@ -21,7 +22,7 @@ function KycQueue({ toast, refresh }) {
     setBusyId(it.id);
     try {
       await ZAPI.kycReview(it.id, false);
-      setItems((current) => current.filter((x) => x !== it));
+      list.reload();
       toast('Cleared unverified submission for ' + it.user + ' (audit logged)');
     } catch (e) { toast('⚠ ' + e.message); }
     setBusyId(null);
@@ -29,7 +30,12 @@ function KycQueue({ toast, refresh }) {
   return (
     <div>
       <PageHead title="KYC follow-up" sub="Verification must finish through the customer's secure flow. Staff can clear an unverified submission so the customer can retry." />
-      <Card pad={false}>
+      <ListFilters list={list} dates="Joined" search="Name, phone, email or #ID…" choices={{
+        check: ['Unverified', { bvn: 'BVN', nin: 'NIN' }],
+        tier: ['Tier', { 1: 'Tier 1', 2: 'Tier 2', 3: 'Tier 3' }],
+      }} />
+      <ListPager list={list} />
+      <Card pad={false} style={{ overflowX: 'auto' }}>
         {items.length ? (
           <table className="tbl">
             <thead><tr><th>User</th><th>Unverified</th><th>Tier now</th><th>Verification state</th><th className="r">Joined</th><th className="r">Action</th></tr></thead>
@@ -50,8 +56,9 @@ function KycQueue({ toast, refresh }) {
               ))}
             </tbody>
           </table>
-        ) : <Empty text="Queue is clear — no pending reviews." />}
+        ) : !list.busy && !list.error && <Empty text="No pending submissions match." />}
       </Card>
+      <ListPager list={list} bottom />
       {!can.users && <p className="rbac-note"><Icon name="lock" size={13} /> Finance or super admin only.</p>}
     </div>
   );

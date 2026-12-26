@@ -40,9 +40,10 @@ from whatsapp import ai
 from whatsapp.ops import record_audit
 from whatsapp.router import reply as wa_reply
 
+from . import filters
 from .roles import CAPS, ROLES, caps_of, require_cap, role_of
 
-PAGE = 100  # hard cap on list sizes; the SPA paginates client-side
+PAGE = 100  # maximum rows returned by a list read
 
 
 # --------------------------------------------------------------------------- #
@@ -188,7 +189,7 @@ _REVIEW_UNSET = object()
 def _txn_row(t, review=_REVIEW_UNSET) -> dict:
     from wallet.review_state import transaction_review_map
 
-    meta = t.meta or {}
+    meta = t.meta if isinstance(t.meta, dict) else {}
     if review is _REVIEW_UNSET:
         review = transaction_review_map([t]).get(t.pk)
     under_review = review is not None
@@ -198,9 +199,11 @@ def _txn_row(t, review=_REVIEW_UNSET) -> dict:
         amt = -amt
     return {
         "id": t.reference,
+        "user_id": t.user_id,
+        "direction": t.direction,
         "user": (f"{t.user.first_name} {t.user.last_name}".strip() or t.user.username),
-        "type": _txn_type(t.service),
-        "channel": meta.get("channel", "app"),
+        "type": filters.txn_type(t.service),
+        "channel": meta.get("channel") or "app",
         "desc": meta.get("description") or t.service,
         "amt": amt,
         "cur": t.currency,
@@ -219,14 +222,6 @@ def _txn_row(t, review=_REVIEW_UNSET) -> dict:
             and not is_bank_payout(t)
         ),
     }
-
-
-def _txn_type(service: str) -> str:
-    s = (service or "").lower()
-    for key in ("transfer", "fx", "convert", "fund", "airtime", "data", "electricity", "cable", "exam", "betting", "card", "loan", "save"):
-        if key in s:
-            return "fx" if key == "convert" else key
-    return "other"
 
 
 # --------------------------------------------------------------------------- #
@@ -329,18 +324,10 @@ def _user_rows(qs):
 
 @api
 @require_cap()
-def users(request):
-    q = text_field(request.data, "q").strip()
-    qs = User.objects.filter(is_staff=False).order_by("-date_joined")
-    if q:
-        qs = qs.filter(
-            Q(first_name__icontains=q) | Q(last_name__icontains=q)
-            | Q(username__icontains=q) | Q(email__icontains=q) | Q(phone__icontains=q)
-        )
-    # `total` reflects the ACTIVE filter — the header reads "<total> users ·
-    # <rows> shown", which lied whenever a search was active (all-users count
-    # next to a filtered page).
-    return ok(rows=_user_rows(qs), total=qs.count())
+@filters.filtered
+def users(request, f):
+    qs, page = f.paginate(filters.users(f))
+    return ok(rows=_user_rows(qs), **page)
 
 
 @api
@@ -392,18 +379,14 @@ def user_action(request):
 
 @api
 @require_cap()
-def kyc_queue(request):
-    """Users whose submitted identity (BVN/NIN) hasn't verified, or who are
-    still below the tier their verified checks support — a support follow-up list.
-
-    Only ACTIONABLE rows: a bare Q(tier=0) (as before) also listed every fresh
-    signup with nothing submitted — rows approve provably no-ops on and reject
-    can't clear, so the queue grew forever. A tier-0 user belongs here only when
-    their verified checks already support Tier 1 (a stale/derived-tier mismatch
-    a secure verification flow must resolve). No row authorizes manual proof."""
-    qs = User.objects.filter(is_staff=False, is_active=True).filter(
-        Q(bvn_hash__gt="", bvn_verified=False) | Q(nin_hash__gt="", nin_verified=False)
-    ).order_by("-date_joined")
+@filters.filtered
+def kyc_queue(request, f):
+    """Only unverified submissions. If both are pending, show both on either search."""
+    check = f.choice("check", ("bvn", "nin"))
+    bvn = Q(bvn_hash__gt="", bvn_verified=False)
+    nin = Q(nin_hash__gt="", nin_verified=False)
+    qs = filters.customers(f).filter(is_active=True).filter({"bvn": bvn, "nin": nin}.get(check, bvn | nin))
+    items, page = f.paginate(qs)
     rows = [
         {
             "user": (f"{u.first_name} {u.last_name}".strip() or u.username),
@@ -419,9 +402,9 @@ def kyc_queue(request):
             # that clearing a submission never makes.
             "tier": u.tier,
         }
-        for u in qs[:PAGE]
+        for u in items
     ]
-    return ok(rows=rows)
+    return ok(rows=rows, **page)
 
 
 @api
@@ -477,25 +460,22 @@ def kyc_review(request):
 # --------------------------------------------------------------------------- #
 @api
 @require_cap()
-def transactions(request):
+@filters.filtered
+def transactions(request, f):
     from wallet.review_state import transaction_review_map
 
-    q = text_field(request.data, "q").strip()
-    typ = (text_field(request.data, "type") or "all").lower()
-    qs = Transaction.objects.select_related("user").order_by("-created")
-    if typ != "all":
-        if typ == "fx":
-            qs = qs.filter(Q(service__icontains="fx") | Q(service__icontains="convert"))
-        else:
-            qs = qs.filter(service__icontains=typ)
-    if q:
-        qs = qs.filter(
-            Q(reference__icontains=q) | Q(user__first_name__icontains=q)
-            | Q(user__last_name__icontains=q) | Q(service__icontains=q)
-        )
-    rows = list(qs[:PAGE])
+    qs = filters.ledger(f)
+    # Hold a high-water mark across pages. New arrivals cannot shift older rows
+    # to a different page mid-investigation. A refresh starts a new snapshot.
+    through = f.integer("through_id", None)
+    if through is None:
+        through = Transaction.objects.order_by("-pk").values_list("pk", flat=True).first()
+    if through:
+        qs = qs.filter(pk__lte=through)
+    items, page = f.paginate(qs)
+    rows = list(items)
     reviews = transaction_review_map(rows)
-    return ok(rows=[_txn_row(t, reviews.get(t.pk)) for t in rows])
+    return ok(rows=[_txn_row(t, reviews.get(t.pk)) for t in rows], through_id=through, **page)
 
 
 @api
@@ -519,6 +499,10 @@ def txn_requery(request):
             status=409,
             code="wrong_reconciliation_rail",
         )
+    # Match canRequery even when an operator has a stale detail panel open.
+    from wallet.review_state import transaction_review_map
+    if txn.pk in transaction_review_map([txn]):
+        return fail("This payment is under review", status=409, code="under_review")
     result = vtu_requery(txn.reference)
     status = settle_or_refund(txn, result)
     record_audit("txn.requery", actor=request.user_obj, target=ref,
@@ -749,17 +733,13 @@ def recon_run(request):
 # --------------------------------------------------------------------------- #
 @api
 @require_cap()
-def inbox(request):
-    # The 50 most recently active numbers, with each one's last message time,
-    # in one query (an unordered distinct picked an arbitrary 50, then each row
-    # cost a query of its own).
-    recent = list(
-        WaMessageLog.objects.order_by().values("msisdn")
-        .annotate(last=Max("created")).order_by("-last")[:50]
-    )
+@filters.filtered
+def inbox(request, f):
+    grouped = WaMessageLog.objects.order_by().values("msisdn").annotate(last=Max("created"))
+    recent, page = f.paginate(filters.inbox(grouped, f), default=50)
     msisdns = [r["msisdn"] for r in recent]
     last_seen = {r["msisdn"]: r["last"] for r in recent}
-    states = {c.msisdn: c for c in ConversationState.objects.filter(msisdn__in=msisdns)}
+    states = {c.msisdn: c for c in ConversationState.objects.select_related("assigned_agent").filter(msisdn__in=msisdns)}
     links = {
         l.wa_msisdn: l
         for l in WhatsAppLink.objects.filter(wa_msisdn__in=msisdns, status=WhatsAppLink.ACTIVE).select_related("user")
@@ -777,20 +757,23 @@ def inbox(request):
             "agent": (st.assigned_agent.username if st and st.assigned_agent else None),
             "last": last.isoformat() if last else None,
         })
-    rows.sort(key=lambda r: r["last"] or "", reverse=True)
-    return ok(rows=rows)
+    return ok(rows=rows, **page)
 
 
 @api
 @require_cap()
-def thread(request):
+@filters.filtered
+def thread(request, f):
     msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
     # LATEST 200, oldest-first for display. Slicing the ascending queryset (as
     # before) pinned a long conversation to its OLDEST 200 rows — the inbox
     # thread never showed anything new once a chat passed 200 messages.
-    latest = list(WaMessageLog.objects.filter(msisdn=msisdn).order_by("-created", "-id")[:200])
+    messages = WaMessageLog.objects.filter(msisdn=msisdn)
+    if f.q:
+        messages = messages.filter(text__icontains=f.q)
+    latest = list(messages.order_by("-created", "-id")[:200])
     msgs = [
         {
             "dir": m.direction.lower(),
@@ -822,7 +805,17 @@ def conv_ai(request):
 
 @api
 @require_cap()
-def broadcasts(request):
+@filters.filtered
+def broadcasts(request, f):
+    qs = f.dates(Broadcast.objects.select_related("created_by"))
+    if f.q:
+        qs = qs.filter(Q(template_name__icontains=f.q) | Q(created_by__email__icontains=f.q)
+                       | Q(created_by__username__icontains=f.q))
+    for field, options in (("category", Broadcast.CATEGORIES), ("status", Broadcast.STATUSES)):
+        value = f.choice(field, dict(options))
+        if value:
+            qs = qs.filter(**{field: value})
+    items, page = f.paginate(qs.order_by("-created", "-pk"))
     rows = [
         {
             "id": b.id,
@@ -834,12 +827,13 @@ def broadcasts(request):
             "queued": b.count_queued, "sent": b.count_sent, "delivered": b.count_delivered,
             "read": b.count_read, "failed": b.count_failed, "unknown": b.count_unknown,
         }
-        for b in Broadcast.objects.select_related("created_by").order_by("-created")[:PAGE]
+        for b in items
     ]
     return ok(
         rows=rows,
         opted_in=WhatsAppLink.objects.filter(status=WhatsAppLink.ACTIVE, marketing_opt_in=True).count(),
         linked=WhatsAppLink.objects.filter(status=WhatsAppLink.ACTIVE).count(),
+        **page,
     )
 
 
@@ -1087,19 +1081,26 @@ def _actor_emails(rows):
 
 @api
 @require_cap()
-def audit(request):
-    q = text_field(request.data, "q").strip()
-    qs = AuditLog.objects.order_by("-created")
+@filters.filtered
+def audit(request, f):
+    from django.db.models import CharField
+    from django.db.models.functions import Cast
+
+    q = f.q
+    qs = f.dates(AuditLog.objects.order_by("-created", "-pk"))
+    actor = f.choice("actor", ("user", "admin", "system"))
+    if actor:
+        qs = qs.filter(actor_type=actor)
     if q:
         # Console rows store the operator's numeric id, but the screen shows their
         # email, so a search for the email must also match their id.
-        staff_ids = [str(i) for i in User.objects.filter(is_staff=True).filter(
-            Q(email__icontains=q) | Q(username__icontains=q)).values_list("id", flat=True)[:50]]
+        staff_ids = User.objects.filter(is_staff=True).filter(
+            Q(email__icontains=q) | Q(username__icontains=q)).values_list(Cast("id", CharField()), flat=True)
         qs = qs.filter(Q(action__icontains=q) | Q(target__icontains=q) | Q(actor_id__icontains=q)
                        | Q(actor_id__in=staff_ids))
-    rows = list(qs[:PAGE])
+    rows, page = f.paginate(qs)
     emails = _actor_emails(rows)
-    return ok(rows=[_audit_row(a, emails) for a in rows])
+    return ok(rows=[_audit_row(a, emails) for a in rows], **page)
 
 
 @api

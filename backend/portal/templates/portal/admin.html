@@ -258,6 +258,75 @@ a.side-link{text-decoration:none;}
   .login-card{width:calc(100vw - 32px);}
 }
 
+/* Filter labels stay visible when a control has a value. */
+.list-filters{padding:14px 16px 16px;background:var(--card);border:1px solid var(--line);border-radius:14px;}
+.list-tools,.date-presets,.list-pager,.list-pager>div,.history-nav,.list-error,.chat-find{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+.list-tools .searchbox,.chat-find .searchbox{flex:1;min-width:min(260px,100%);}
+.list-tools input,.chat-find input,.chat-input input{min-width:0;}
+.date-presets{gap:5px;}
+.filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:12px;margin-top:14px;}
+.filter-grid label{display:flex;min-width:0;flex-direction:column;gap:6px;color:var(--navy);font-weight:600;font-size:12px;}
+.filter-grid select,.filter-grid input,.list-pager select{font:400 13px Inter,system-ui,sans-serif;border:1px solid #D7E1E5;
+  border-radius:8px;background:white;color:var(--navy);padding:0 9px;min-height:37px;min-width:0;width:100%;}
+.filter-grid select:focus,.filter-grid input:focus,.list-pager select:focus,.row-link:focus-visible{outline:2px solid var(--teal);outline-offset:1px;}
+.list-pager,.history-nav{justify-content:space-between;color:var(--t2);font-size:12.5px;min-height:36px;margin:10px 0;font-variant-numeric:tabular-nums;}
+.list-pager select{min-height:31px;width:auto;margin-left:4px;}
+.list-error{background:#FDEAEA;color:#93211A;padding:10px 14px;border-radius:9px;margin:12px 0;}
+.row-link{font:inherit;background:none;border:0;color:var(--navy);font-weight:600;cursor:pointer;text-align:left;padding:0;overflow-wrap:anywhere;}
+.row-link:hover{color:var(--teal-deep);text-decoration:underline;}
+.history-nav{margin:0 0 12px;}
+.history-open{margin-bottom:12px;}
+.history-open svg:last-child{margin-left:auto;}
+.ledger .tbl td,.ledger .tbl th{padding:12px 14px;}
+.ledger .tbl td.mono{min-width:150px;max-width:245px;}
+.ledger .tbl td.dim:not(.num){min-width:135px;}
+.ledger .tbl td.dim,.drawer-head .card-title,.drawer .kv b,.bubble,.convo-mid b{overflow-wrap:anywhere;}
+.drawer-actions{flex-wrap:wrap;}
+.drawer-body{overscroll-behavior:contain;}
+body:has(.drawer-veil){overflow:hidden;}
+body:has(.drawer-veil) .side-edge{display:none;}
+.drawer-veil:not(.modal-veil){z-index:95;}
+@media(min-width:900px){
+  .ledger .filter-grid{grid-template-columns:repeat(5,minmax(0,1fr));}
+}
+.convo-list{max-height:600px;overflow-y:auto;min-width:0;}
+.convo-list .convo{flex-shrink:0;}
+.chat-pane{min-width:0;}
+.chat-find{padding:10px 16px;border-bottom:1px solid var(--line);}
+.chat-time{font-size:10.5px;margin-top:5px;opacity:.78;text-align:right;}
+.chat-scroll{min-height:120px;}
+.wa-layout .chat-pane-head>div{flex-wrap:wrap;overflow-wrap:anywhere;}
+@media(max-width:960px){
+  .wa-layout{grid-template-columns:minmax(0,1fr);}
+  .convo-list{max-height:218px;}
+}
+@media(max-width:720px){
+  .filter-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+  .filter-grid input,.filter-grid select{padding:0 5px;max-width:100%;}
+  .list-filters{padding:11px;}
+  .list-pager>div{gap:6px;}
+  .list-pager .btn,.list-tools .btn,.date-presets .chip{padding:7px 9px;}
+  .list-tools{justify-content:space-between;gap:8px;}
+  .list-tools .searchbox{flex-basis:100%;}
+  .drawer-body{padding:14px;}
+  .ledger .tbl,.ledger .tbl tbody{display:block;}
+  .ledger .tbl thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+  .ledger .tbl tr{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:14px;gap:7px 12px;
+    align-items:center;border-bottom:1px solid var(--line);}
+  .ledger .tbl tr:last-child{border:0;}
+  .ledger .tbl tr td{padding:0;border:0;overflow-wrap:anywhere;min-width:0;font-size:12px;}
+  .ledger .tbl td.dim:not(.num){min-width:0;}
+  .ledger .tbl td.mono{min-width:0;max-width:none;}
+  .ledger .tbl td:nth-last-child(3){grid-area:1/2;font-weight:700;font-size:14px;}
+  .ledger .tbl td:nth-last-child(2){grid-area:2/2;text-align:right;}
+  .ledger .tbl td:last-child{grid-area:3/2;white-space:normal;font-size:11px;}
+  .ledger .tbl td:nth-last-child(4){grid-column:1;}
+  .ledger .tbl td:nth-last-child(6) .dim{display:inline;margin-left:4px;}
+  .drawer-head{padding:12px 14px;}
+  .chat-pane{height:70vh;min-height:485px;}
+  .bubble{max-width:86%;}
+}
+
 /* --- live portal: login + state --- */
 .login-veil { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg, #F4F6F8); }
 .login-card { width: 360px; padding: 28px 26px; display: block; }
