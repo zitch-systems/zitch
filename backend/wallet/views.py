@@ -1007,13 +1007,11 @@ def upgrade_wema_identity(user, data, *, checked=None):
     if _identity_owned_by_another_user(user, WemaProvisioningAttempt.NIN, nin):
         return fail("This NIN is already linked to another Zitch account", status=409)
 
-    # Zitch's own limiter (17 Nov 2026): sign-up sends the Tier 2 details in the
-    # background, and the customer stays on Tier 1 limits until they tap Tier 2
-    # (kyc_claim_tier), however soon the bank confirms. An upgrade the customer
-    # submits from the Tier 2 page is that tap, so it applies at once; it never
-    # releases Tier 3, which waits for its own tap.
+    # Tier 2 applies as soon as the bank confirms it, from sign-up too (26 Dec
+    # 2026; it waited for the customer's tap before). It never releases Tier 3,
+    # which waits for its own tap.
     at_signup = data.get("at_signup") is True
-    cap = 1 if (at_signup and user.tier < 2) else max(user.tier_cap, 2)
+    cap = 2 if (at_signup and user.tier < 2) else max(user.tier_cap, 2)
     if user.tier_cap != cap:
         User.objects.filter(pk=user.pk).update(tier_cap=cap)
         user.tier_cap = cap
@@ -1104,9 +1102,9 @@ def _keep_signup_marker(user):
 
 
 def _signup_tier2_sent(user, state):
-    """Sign-up's answer: the details went to the bank. The customer stays on
-    Tier 1 limits whatever the bank said, until they tap Tier 2. The app shows
-    nothing about it during sign-up."""
+    """Sign-up's answer: the details went to the bank. The customer is
+    on Tier 1 limits until the bank confirms Tier 2. The app shows nothing about
+    it during sign-up."""
     return JsonResponse({"success": True, "sent": True, "tier2_state": state, "tier": user.tier},
                         status=200)
 
@@ -1214,10 +1212,11 @@ def confirm_wema_tier2(user, *, bvn="", nin="", ref="wema_tier2", account_number
                 return fail("Verify your BVN or NIN (Tier 1) before the Tier 2 face check.",
                             status=409, code="tier1_required")
             user.face_verified = True
-            # The bank confirmed it: nothing is left to review. The tier itself
-            # follows tier_cap: a sign-up check waits for the customer's tap.
+            # The bank confirmed it: nothing is left to review, and a hold left
+            # from an earlier sign-up goes. Tier 3 keeps its own.
             user.tier2_review, user.tier2_review_at = "", None
-            fields += ["tier2_review", "tier2_review_at"]
+            user.tier_cap = max(user.tier_cap, 2)
+            fields += ["tier2_review", "tier2_review_at", "tier_cap"]
             user.recompute_tier()
             user.save(update_fields=fields)
             for kind, (identity_hash, last4) in identities.items():

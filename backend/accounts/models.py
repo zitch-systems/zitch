@@ -212,11 +212,9 @@ class User(AbstractUser):
     nin_last4 = models.CharField(max_length=4, blank=True, default="")
     nin_verified = models.BooleanField(default=False)
     face_verified = models.BooleanField(default=False)
-    # The highest tier the customer has asked for. Sign-up sends the Tier 2
-    # details (NIN + live face) to the bank straight away, but the customer stays
-    # on Tier 1 until they tap Verify Tier 2 (review, Nov 2026): then a tier the
-    # bank already confirmed applies at once. 3 = no cap, the default for every
-    # existing account and for any explicit upgrade.
+    # The highest tier that may apply. 2 holds a verified address until the
+    # customer taps Tier 3; Tier 2 applies as soon as the bank confirms it (26 Dec
+    # 2026; 1 held it for a tap before). 3 = no cap, the default.
     tier_cap = models.PositiveSmallIntegerField(default=3)
     # Where the bank's Tier 2 check stands when it is not confirmed yet:
     # "pending" (sent, no answer) or "rejected" (the bank refused it). Empty once

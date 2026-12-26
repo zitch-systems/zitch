@@ -1,15 +1,12 @@
-"""Sign-up sends the Tier 2 details to the bank; a tap on Tier 2 applies them later.
+"""Sign-up sends the Tier 2 details to the bank; Tier 2 applies once it confirms.
 
-Zitch's own limiter (17 Nov 2026): the details go in the background with nothing
-shown, and the account stays on Tier 1 limits until the customer taps Tier 2,
-however soon the bank confirms. Tier 3 waits for its own tap the same way. A
-check the bank refused answers "needs_review" on the tap (the app's pop-up).
+26 Dec 2026: Tier 2 no longer waits for the customer's tap (it did from
+17 Nov 2026). The customer is on Tier 1 only until the bank confirms the NIN and
+face check. Tier 3 still waits for its own tap.
 
-Review, Nov 2026: the customer gives BVN, NIN, a face check and the address at
-sign-up and everything goes to the bank at once, but they stay on Tier 1 until
-they tap Verify Tier 2 on Account limits. Then: a check the bank already
-confirmed upgrades them at once, one it is still running shows Processing, and
-one it refused (or that was never sent) asks for the NIN and face check again.
+A tap on Verify Tier 2 meanwhile reads the bank: one it is still running shows
+Processing, and one it refused (or that was never sent) asks for the NIN and
+face check again ("needs_review", the app's pop-up).
 """
 import json
 import time
@@ -59,20 +56,21 @@ class TierClaimTests(TestCase):
         with patch("utility.wema.get_kyc_status", return_value=bank_state):
             return self._post("/api/kyc/claim/", {"tier": tier})
 
-    def test_a_check_the_bank_confirmed_at_sign_up_waits_for_verify_then_applies_at_once(self):
+    def test_a_check_the_bank_confirms_at_sign_up_applies_without_a_tap(self):
         r = self._signup_send({"success": True, "raw": {"message": "ok"}}, BANK_TIER_2)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["tier2_state"], "confirmed")
         self.user.refresh_from_db()
         self.assertTrue(self.user.face_verified)
         self.assertTrue(self.user.nin_verified)
-        self.assertEqual(self.user.tier, 1, "still Tier 1 until the customer asks")
+        self.assertEqual(self.user.tier, 2)
+        self.assertEqual(self.user.tier_cap, 2, "Tier 3 still waits for its own tap")
         with patch("utility.wema.get_kyc_status", return_value=BANK_TIER_2):
             status = self._post("/api/kyc/status/").json()
-        self.assertEqual(status["tier"], 1)
-        self.assertEqual(status["tier2_state"], "ready")
+        self.assertEqual(status["tier"], 2)
+        self.assertEqual(status["tier2_state"], "done")
 
-        r = self._claim(bank_state=BANK_TIER_2)
+        r = self._claim(bank_state=BANK_TIER_2)     # an app that still shows the button
         self.assertEqual(r.json()["state"], "upgraded")
         self.assertEqual(r.json()["tier"], 2)
         self.user.refresh_from_db()
@@ -297,6 +295,34 @@ class TierClaimTests(TestCase):
     def test_a_bad_tier_is_refused(self):
         self.assertEqual(self._claim(tier="x").status_code, 400)
         self.assertEqual(self._claim(tier=4).status_code, 400)
+
+
+class ReleaseConfirmedTierTests(TestCase):
+    """Customers the bank confirmed while Tier 2 still waited for their tap."""
+
+    def release(self):
+        from importlib import import_module
+
+        from django.apps import apps
+        import_module("accounts.migrations.0047_release_confirmed_tier_2").release(apps, None)
+
+    def held(self, phone, **fields):
+        user, _ = make_user(phone, f"{phone}@example.test")
+        User.objects.filter(pk=user.pk).update(**{
+            "face_verified": True, "bvn_verified": True, "phone_verified": True,
+            "tier": 1, "tier_cap": 1, **fields})
+        return user
+
+    def test_only_confirmed_customers_move_to_tier_2(self):
+        ready = self.held("08030000801")
+        with_address = self.held("08030000802", address_verified=True)
+        no_face = self.held("08030000803", face_verified=False)
+        no_phone = self.held("08030000804", phone_verified=False)
+        self.release()
+        self.assertEqual([User.objects.get(pk=u.pk).tier
+                          for u in (ready, with_address, no_face, no_phone)], [2, 2, 1, 1])
+        # Nobody is left held: Tier 2 applies when the missing check passes.
+        self.assertFalse(User.objects.filter(tier_cap__lt=2).exists())
 
 
 class TierCapTests(TestCase):

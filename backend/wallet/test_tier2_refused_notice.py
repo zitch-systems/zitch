@@ -186,7 +186,7 @@ class SweepTests(_Base):
         self.sweep(TIER_2)
         self.user.refresh_from_db()
         self.assertTrue(self.user.nin_verified and self.user.face_verified)
-        self.assertEqual(self.user.tier, 1)        # Tier 2 still waits for their tap
+        self.assertEqual((self.user.tier, self.user.tier_cap), (2, 2))    # Tier 3 waits for a tap
         self.cta.assert_not_called()
         self.reply.assert_not_called()
 

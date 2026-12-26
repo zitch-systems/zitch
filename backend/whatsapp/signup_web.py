@@ -813,8 +813,7 @@ def _bvn_change(pa, user, data):
 @sensitive_variables("image", "turns", "bvn", "nin")
 def _face(pa, user, data):
     """Check the live face here, then send BVN, NIN and the photo to the bank
-    once, as sign-up's Tier 2 request (the customer stays on Tier 1 until they
-    tap Tier 2). A refused photo is never sent; the customer tries again."""
+    once, as sign-up's Tier 2 request (Tier 2 applies when the bank confirms). A refused photo is never sent; the customer tries again."""
     from wallet import face_check
     from wallet.views import upgrade_wema_identity
 

@@ -988,7 +988,7 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
 
     Nobody asked the bank about these again unless the customer did, so its
     answer was missed once the read-back window closed (26 Dec 2026). A yes is
-    recorded quietly: Tier 2 still waits for the customer's tap. No answer after
+    recorded and Tier 2 applies at once, without a message. No answer after
     a day is told once. Checks from the face page are notify_face_results'."""
     from accounts.views import TIER2_REVIEW_PATIENCE
     from wallet.models import CustomerNotice

@@ -69,7 +69,7 @@ def kyc_steps(users) -> dict:
                  tier2(u, "NIN", u.nin_verified, "nin"), face, address(u)]
         note = ""
         if u.tier < 2:
-            note = {"verified": "Tier 2 ready, customer has not tapped Upgrade",
+            note = {"verified": "Tier 2 checks passed, Tier 1 not finished",
                     "waiting": "Tier 2 waiting for Wema",
                     "no_answer": "Tier 2 sent, no answer from Wema",
                     "rejected": "Tier 2 rejected by Wema"}.get(face["state"], "")

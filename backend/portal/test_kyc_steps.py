@@ -72,9 +72,9 @@ class KycStepsTests(TestCase):
         note = lambda: kyc_steps([self.user])[self.user.pk]["note"]  # noqa: E731
         self.states(phone_verified=True, bvn_verified=True, tier2_review="pending", tier2_review_at=now)
         self.assertEqual(note(), "Tier 2 waiting for Wema")
-        self.states(tier2_review="", nin_verified=True, face_verified=True, tier_cap=1)
-        self.assertEqual(note(), "Tier 2 ready, customer has not tapped Upgrade")
-        self.states(tier=2)
+        self.states(tier2_review="", nin_verified=True, face_verified=True, phone_verified=False)
+        self.assertEqual(note(), "Tier 2 checks passed, Tier 1 not finished")
+        self.states(phone_verified=True, tier=2)
         self.assertEqual(note(), "")
 
     def test_no_numbers_or_address_in_the_row(self):
