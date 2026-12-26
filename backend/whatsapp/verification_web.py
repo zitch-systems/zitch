@@ -958,7 +958,7 @@ FACE_REFRESH_TEXT = ("This page has been updated. Refresh it, then take the face
                      "Your link still works.")
 FACE_RECEIVED_TEXT = ("📸 *Face check received.*\n\n"
                       "Your bank is now verifying your Tier 2 upgrade. We'll message you "
-                      "here with the result, usually within a few minutes.")
+                      "here with the result. This can take up to 24 hours.")
 FACE_DONE_TEXT = ("✅ *Tier 2 verification complete.*\n\n"
                   "Your face check passed and your account limits have been upgraded.")
 FACE_FAILED_TEXT = ("❌ *Your face check wasn't confirmed.*\n\n"

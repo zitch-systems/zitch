@@ -21,7 +21,16 @@ WINDOW = timedelta(hours=24)
 REPLY_WAIT = timedelta(minutes=1)
 RETRY_AFTER = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
-STOP_WORDS = ("stop", "unsubscribe", "stop promotions")
+#: A whole message that opts out, as the chat answers it (router.handle_inbound).
+STOP_MESSAGE = r"^\s*(stop|unsubscribe|stop promotions)\s*[.!]*\s*$"
+
+
+def said_stop(msisdns) -> set:
+    """Which of these numbers have ever asked us to stop. Read from the messages:
+    the link's ``marketing_opt_in`` is off for people who never said anything."""
+    return set(WaMessageLog.objects.filter(
+        msisdn__in=list(msisdns), direction=WaMessageLog.IN, text__iregex=STOP_MESSAGE)
+        .values_list("msisdn", flat=True))
 
 
 def _waiting(now) -> list:
@@ -31,7 +40,7 @@ def _waiting(now) -> list:
     wrote = (WaMessageLog.objects.filter(direction=WaMessageLog.IN, created__gte=now - WINDOW)
              .exclude(msisdn="").order_by("created", "pk"))
     latest = {row["msisdn"]: row for row in
-              wrote.values("msisdn", "text", "processed_at", "created")}
+              wrote.values("msisdn", "processed_at", "created")}
     for msisdn, due in HowToVideo.objects.filter(msisdn__in=latest).values_list(
             "msisdn", "next_attempt_at"):
         if due is None or due > now:
@@ -39,13 +48,14 @@ def _waiting(now) -> list:
     if not latest:
         return []
     links = WhatsAppLink.objects.filter(status=WhatsAppLink.ACTIVE, wa_msisdn__in=latest)
-    skip = set(links.filter(user__is_active=False).values_list("wa_msisdn", flat=True))
+    skip = said_stop(latest)
+    skip |= set(links.filter(user__is_active=False).values_list("wa_msisdn", flat=True))
     skip |= set(links.filter(user__customer_notices__kind=CustomerNotice.WELCOME_VIDEO)
                 .values_list("wa_msisdn", flat=True))
     skip |= set(ConversationState.objects.filter(msisdn__in=latest)
                 .exclude(status=ConversationState.BOT).values_list("msisdn", flat=True))
     return [msisdn for msisdn, row in latest.items()
-            if msisdn not in skip and row["text"].strip().lower() not in STOP_WORDS
+            if msisdn not in skip
             and (row["processed_at"] or row["created"] <= now - REPLY_WAIT)]
 
 

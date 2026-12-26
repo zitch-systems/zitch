@@ -7,8 +7,8 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from wallet.models import CustomerNotice
-from wallet.notices import queue_notice
+from wallet.models import CustomerNotice, TransactionAlertDelivery
+from wallet.notices import notice_unavailable, queue_notice
 from wallet.test_welcome_video import WHATSAPP, FakeGraph
 from wallet.tests import make_user
 from whatsapp.how_to_video import send_due
@@ -85,6 +85,28 @@ class HowToVideoTests(TestCase):
     def test_someone_who_says_stop_does_not_get_it(self):
         self.writes(text="STOP")
         self.assertEqual(send_due(), 0)
+
+    def test_someone_who_said_stop_before_does_not_get_it_when_they_write_again(self):
+        for word in ("STOP", " Stop. ", "unsubscribe", "stop promotions"):
+            with self.subTest(word=word):
+                WaMessageLog.objects.all().delete()
+                self.writes(text=word, ago=timedelta(days=20))
+                self.writes(text="hi")
+                self.assertEqual(send_due(), 0)
+        self.assertEqual(self.got(), [])
+
+    def test_a_sentence_with_stop_in_it_is_not_an_opt_out(self):
+        self.writes(text="stop my card", ago=timedelta(hours=1))
+        self.writes(text="hi")
+        self.assertEqual(send_due(), 1)
+
+    def test_an_existing_customer_who_said_stop_is_not_owed_it(self):
+        queue_notice(self.joined(), CustomerNotice.WELCOME_VIDEO, "how-to")
+        row = TransactionAlertDelivery.objects.get(notice__kind=CustomerNotice.WELCOME_VIDEO)
+        self.writes()
+        self.assertEqual(notice_unavailable(row), "")
+        self.writes(text="Stop", ago=timedelta(days=3))
+        self.assertEqual(notice_unavailable(row), "no_longer_owed")
 
     def test_it_does_not_interrupt_a_person_from_support(self):
         self.writes()
