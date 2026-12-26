@@ -182,6 +182,9 @@ class User(AbstractUser):
     self_txn_limit = models.DecimalField(max_digits=14, decimal_places=2,
                                         null=True, blank=True)
     transaction_pin = models.CharField(max_length=128, blank=True, default="")
+    #: The hash of the PIN chosen at the start of a WhatsApp sign-up. It pays for
+    #: nothing until use_signup_pin() makes it the transaction PIN, at the end.
+    signup_pin = models.CharField(max_length=128, blank=True, default="", db_default="")
     pin_failed_attempts = models.PositiveSmallIntegerField(default=0)
     pin_locked_until = models.DateTimeField(null=True, blank=True)
     #: Consecutive lockouts with no correct PIN in between — the escalation
@@ -283,12 +286,23 @@ class User(AbstractUser):
     #: dropped — which is exactly how a WhatsApp PIN reset used to leave the old
     #: PIN's lockout in place, so the customer set a new PIN and still could not
     #: spend. Naming the set once is what stops the surfaces drifting again.
-    PIN_UPDATE_FIELDS = ("transaction_pin", "pin_reset_required",
+    PIN_UPDATE_FIELDS = ("transaction_pin", "signup_pin", "pin_reset_required",
                          "pin_failed_attempts", "pin_locked_until",
                          "pin_lockout_strikes")
 
     def set_transaction_pin(self, raw_pin: str) -> None:
-        self.transaction_pin = make_password(raw_pin)
+        self._put_transaction_pin(make_password(raw_pin))
+
+    def use_signup_pin(self) -> bool:
+        """Sign-up is finished: the PIN chosen at its start begins to work."""
+        if not self.signup_pin or self.transaction_pin:
+            return False
+        self._put_transaction_pin(self.signup_pin)
+        return True
+
+    def _put_transaction_pin(self, hashed: str) -> None:
+        self.transaction_pin = hashed
+        self.signup_pin = ""
         # Setting a PIN is what clears the reset demand, whichever surface set
         # it. The flag is the only thing that knows a hash is a short old one:
         # a hash cannot be measured, so the length has to be recorded when it

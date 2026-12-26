@@ -151,23 +151,20 @@ def _resend_code(ob) -> dict:
 
 
 def submit_verify_password(ob, data: dict) -> dict:
-    """The SMS code and the app password, typed on one encrypted page.
+    """The SMS code and the new 6-digit PIN, typed on one encrypted page.
 
-    The password is checked FIRST, with the same rule SIGNUP_PASSWORD applies:
-    refusing it costs no code attempt, and a correct code is only consumed when
+    The PIN is checked FIRST, with the same rule as everywhere else: refusing it costs no code attempt, and a correct code is only consumed when
     everything else on the page is acceptable - so there is never a state where
     the phone is proved but the page still has to be submitted again.
 
     Same-screen re-renders here are fine: the code box is visible, and the
-    password boxes keep what was typed, exactly as SIGNUP_PASSWORD does.
+    refusal is repeated as a pop-up beside the button.
     """
-    from django.contrib.auth.hashers import make_password
-
-    from .router import check_onboarding_phone_code
+    from .router import check_onboarding_phone_code, finish_onboarding_from_flow
 
     if data.get("resend"):
         return _resend_code(ob)
-    rejection = F.signup_password_error(ob, data)
+    rejection = F.signup_secret_error(ob, data)
     if rejection:
         return verify_password_screen(ob, error=rejection)
     if not ob.payload.get("phone_verified_flow"):
@@ -178,12 +175,14 @@ def submit_verify_password(ob, data: dict) -> dict:
             ob.save(update_fields=["payload"])
         if status != "ok":
             return verify_password_screen(ob, error=message)
-    # Only the hash is ever written - see flows._submit_signup_password.
-    ob.payload["flow_pw_hash"] = make_password(str(data.get("password", "")))
+    F.keep_signup_secret(ob, data)
     from .release4 import signup_after_password
     following = signup_after_password(ob)
     if following is not None:
         return following
+    if ob.payload.get("signup_pin_hash"):
+        # No identity step in this form: the PIN was the last thing to choose.
+        return F._success_screen(finish_onboarding_from_flow(ob, ""))
     ob.step = F.FLOW_PIN_STATE
     ob.payload["flow_screen"] = F.PIN_CHAIN
     ob.save(update_fields=["payload", "step"])

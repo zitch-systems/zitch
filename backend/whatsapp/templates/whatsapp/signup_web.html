@@ -513,7 +513,7 @@
       var known = id === 'state' ? !!same(STATES, el.value) : !!same(LGAS[same(STATES, $('state').value)] || [], el.value);
       show(suf.querySelector('.ok'), known); show(suf.querySelector('.down'), !known);
     });
-    $('sub').textContent = bankOff ? 'Add the address where you live, then create your PIN.'
+    $('sub').textContent = bankOff ? (st.pin_chosen ? 'Add the address where you live to finish.' : 'Add the address where you live, then create your PIN.')
       : !bvnDone ? 'Verify your BVN and NIN, take a quick face check, then add the address where you live.'
       : t2Done ? 'Your BVN is verified, and your NIN and face check are in. Now add your address.'
       : (st.t2 === 'later' || st.t2 === 'off') ? 'Your BVN is verified. Now add the address where you live.'
@@ -1181,6 +1181,7 @@
       mark(data.field, true);
       return refused(data, 'Check your details', function () { var el = $(data.field); if (el && !el.disabled) el.focus(); });
     }
+    if (st.stage === 'done' && data.first_name) $('welcome').textContent = 'Welcome to Zitch, ' + data.first_name + '!';
     window.scrollTo(0, 0);
   });
 

@@ -38,6 +38,14 @@ PIN_STEP_TEXT = ("🔐 One step left: set your 6-digit transaction PIN to make p
                  "Reply *set pin* to set it now.")
 
 
+def pin_step_text(user) -> str:
+    """The step left before this customer can pay. One who chose a PIN at the
+    start of sign-up only has to finish it."""
+    if user.signup_pin:
+        return "🔐 One step left: reply *continue* to finish your sign-up and start making payments."
+    return PIN_STEP_TEXT
+
+
 def _channels(kind):
     from .models import CustomerNotice
 
@@ -323,7 +331,7 @@ def _account_ready_text(user) -> str:
     if not user.transaction_pin:
         # Sign-up stops before the PIN when the account comes late, so the
         # customer is told the one step left before they can pay.
-        text += "\n\n" + PIN_STEP_TEXT
+        text += "\n\n" + pin_step_text(user)
     elif name_check_attempt(user) is not None:
         text += "\n\nOne step left before you can pay: reply *8* to confirm your name."
     return text
@@ -454,7 +462,9 @@ def _template_text(notice):
                    f"{funding.get('bank_name') or 'Wema Bank'}{name}. Transfer money to it from "
                    "any bank to add money to your Zitch wallet; it is credited automatically.")
         if not notice.user.transaction_pin:
-            summary += " Then reply set pin in this chat to set your transaction PIN."
+            summary += (" Then reply continue in this chat to finish your sign-up."
+                        if notice.user.signup_pin else
+                        " Then reply set pin in this chat to set your transaction PIN.")
         return summary, notice.subject
     if notice.kind == CustomerNotice.DISPUTE_RESOLVED:
         case, reference, outcome, follow_up, note = _dispute_parts(notice)

@@ -110,7 +110,9 @@ class Release3FlowJsonTests(SimpleTestCase):
     # file exists, and logos are added only after the Flow is republished.
     # 25 Dec 2026: PRIVACY_NOTICE's Continue also sends `notice`, the version of the
     # wording it showed. The server reads a form that sends none as the one before.
-    OLD_CONTRACT_SHA256 = "6e28c2c8da4fbba590330ce38853d28a124a9bb232d382ed2827203ed6134a63"
+    # 26 Dec 2026: VERIFY_PASSWORD sends the 6-digit PIN in place of an app password. The
+    # server still takes the password from a form opened before that was published.
+    OLD_CONTRACT_SHA256 = "6d26d9a3501e3b475a9df6a147a2b784f46084d485cda5ababd3cc4dd1fba5d0"
 
     def test_the_existing_screens_contract_is_unchanged(self):
         contract = {}

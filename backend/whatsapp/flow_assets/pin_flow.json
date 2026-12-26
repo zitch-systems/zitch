@@ -830,23 +830,23 @@
               },
               {
                 "type": "TextInput",
-                "name": "password",
-                "label": "Create a password",
-                "input-type": "password",
+                "name": "pin",
+                "label": "Create a 6-digit PIN",
+                "input-type": "passcode",
                 "required": true,
-                "helper-text": "At least 8 characters, with a letter, a number and a symbol",
-                "min-chars": 8,
-                "max-chars": 64
+                "helper-text": "You'll use it to approve payments. Avoid 123456 or 000000",
+                "min-chars": 6,
+                "max-chars": 6
               },
               {
                 "type": "TextInput",
-                "name": "confirm_password",
-                "label": "Confirm password",
-                "input-type": "password",
+                "name": "confirm_pin",
+                "label": "Confirm your PIN",
+                "input-type": "passcode",
                 "required": true,
-                "helper-text": "Type it again",
-                "min-chars": 8,
-                "max-chars": 64
+                "helper-text": "Type the same 6 digits again",
+                "min-chars": 6,
+                "max-chars": 6
               },
               {
                 "type": "Footer",
@@ -855,8 +855,8 @@
                   "name": "data_exchange",
                   "payload": {
                     "phone_code": "${form.phone_code}",
-                    "password": "${form.password}",
-                    "confirm_password": "${form.confirm_password}"
+                    "pin": "${form.pin}",
+                    "confirm_pin": "${form.confirm_pin}"
                   }
                 }
               }
@@ -930,23 +930,23 @@
               },
               {
                 "type": "TextInput",
-                "name": "password",
-                "label": "Create a password",
-                "input-type": "password",
+                "name": "pin",
+                "label": "Create a 6-digit PIN",
+                "input-type": "passcode",
                 "required": true,
-                "helper-text": "At least 8 characters, with a letter, a number and a symbol",
-                "min-chars": 8,
-                "max-chars": 64
+                "helper-text": "You'll use it to approve payments. Avoid 123456 or 000000",
+                "min-chars": 6,
+                "max-chars": 6
               },
               {
                 "type": "TextInput",
-                "name": "confirm_password",
-                "label": "Confirm password",
-                "input-type": "password",
+                "name": "confirm_pin",
+                "label": "Confirm your PIN",
+                "input-type": "passcode",
                 "required": true,
-                "helper-text": "Type it again",
-                "min-chars": 8,
-                "max-chars": 64
+                "helper-text": "Type the same 6 digits again",
+                "min-chars": 6,
+                "max-chars": 6
               },
               {
                 "type": "Footer",
@@ -955,8 +955,8 @@
                   "name": "data_exchange",
                   "payload": {
                     "phone_code": "${form.phone_code}",
-                    "password": "${form.password}",
-                    "confirm_password": "${form.confirm_password}"
+                    "pin": "${form.pin}",
+                    "confirm_pin": "${form.confirm_pin}"
                   }
                 }
               }

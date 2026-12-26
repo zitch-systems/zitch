@@ -946,7 +946,7 @@ class Release2FlowJsonTests(SimpleTestCase):
         self.assertIn("Step 2", [c.get("text") for c in verify["layout"]["children"]])
         labels = [c.get("label") or c.get("text") for c in verify["layout"]["children"][-1]["children"]]
         self.assertEqual(labels[:4], ["Enter the code", "Resend code",
-                                      "Create a password", "Confirm password"])
+                                      "Create a 6-digit PIN", "Confirm your PIN"])
         meter = next(c for c in _BY_ID["BILL_SCREEN"]["layout"]["children"][-1]["children"]
                      if c.get("name") == "meter")
         self.assertEqual(meter["helper-text"], "11–13 digits")
@@ -957,5 +957,5 @@ class Release2FlowJsonTests(SimpleTestCase):
     def test_password_and_code_inputs_are_masked_or_numeric(self):
         form = _BY_ID["VERIFY_PASSWORD"]["layout"]["children"][-1]["children"]
         kinds = {c["name"]: c["input-type"] for c in form if c.get("type") == "TextInput"}
-        self.assertEqual(kinds, {"phone_code": "number", "password": "password",
-                                 "confirm_password": "password"})
+        self.assertEqual(kinds, {"phone_code": "number", "pin": "passcode",
+                                 "confirm_pin": "passcode"})

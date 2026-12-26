@@ -392,6 +392,7 @@ def _erase_user_data(user, *, actor=None, note=""):
     user.bvn_hash = ""
     user.nin_hash = ""
     user.transaction_pin = ""
+    user.signup_pin = ""
     user.save()
 
     # The same BVN/NIN hash is also written wherever a verification ran. Clearing it

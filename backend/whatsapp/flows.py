@@ -1944,6 +1944,34 @@ def _submit_signup_password(ob, data: dict) -> dict:
     return _pin_screen(_ob_summary(ob), screen=PIN_CHAIN)
 
 
+def keep_signup_secret(ob, data: dict) -> None:
+    """Hold what the code page chose, only ever as a hash.
+
+    The page asks for the 6-digit PIN (26 Dec 2026). A form opened from the copy
+    published before that still posts an app password, and is taken as one."""
+    from django.contrib.auth.hashers import make_password
+
+    if "pin" in data:
+        ob.payload["signup_pin_hash"] = make_password(str(data["pin"]))
+    else:
+        ob.payload["flow_pw_hash"] = make_password(str(data.get("password", "")))
+
+
+def signup_secret_error(ob, data: dict) -> str:
+    """Why the PIN (or the older page's password) is refused, or ""."""
+    from accounts.models import transaction_pin_rejection
+
+    if "pin" not in data:
+        return signup_password_error(ob, data)
+    pin = str(data["pin"] or "")
+    if not re.fullmatch(r"[0-9]{6}", pin):
+        return "Your PIN must be exactly 6 digits."
+    if pin != str(data.get("confirm_pin") or ""):
+        return "Those PINs don't match. Enter the same 6 digits in both boxes."
+    rejected = transaction_pin_rejection(pin)
+    return (rejected.rstrip(".") + ".") if rejected else ""
+
+
 def signup_password_error(ob, data: dict) -> str:
     """Why the posted password pair is refused, or "" when it is acceptable.
 
