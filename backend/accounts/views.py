@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
@@ -1309,8 +1310,10 @@ def set_transaction_pin(request):
                     return fail("Enter your current PIN to change it",
                                 status=403, code="current_pin_required")
             else:
+                # First-time setup whose answer was lost: the app moves on when it
+                # sees this code. The PIN on the account is not changed.
                 return fail("Enter your current PIN to change it",
-                            status=403, code="current_pin_required")
+                            status=403, code="password_required")
         # set_transaction_pin also clears pin_reset_required and the whole
         # brute-force lockout (counter, deadline and escalation strikes), so a
         # legitimate reset isn't blocked by a stale lock against the PIN it just
@@ -2306,7 +2309,7 @@ def kyc_claim_tier(request):
 
 
 @api
-@ratelimit("kyc_status", limit=120, window=600)
+@ratelimit("kyc_status", limit=300, window=600)
 @require_user
 def kyc_status(request):
     """POST /api/kyc/status/ {access_token} -> tier + verification flags"""
@@ -2623,7 +2626,20 @@ def _start_bank_identity(request, kind):
     raw = request.data.get(kind)
     if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{11}", raw.strip()):
         return fail(f"Enter your 11-digit {kind.upper()}")
-    return start_wema_identity(request.user_obj, **{kind: request.data.get(kind)})
+    user, raw = request.user_obj, raw.strip()
+    if (getattr(user, f"{kind}_verified") and get_or_create_wallet(user).account_number
+            and hmac.compare_digest(hash_identifier(raw), getattr(user, f"{kind}_hash") or "")):
+        # The answer to an earlier code was lost on its way to the app.
+        return ok(success=True, already=True, message=f"Your {kind.upper()} is already verified.",
+                  **_kyc_state(user))
+    response = start_wema_identity(user, **{kind: raw})
+    body = json.loads(response.content)
+    if body.get("reused") and body.get("tracking_id"):
+        # The earlier request is still open: the bank sends nothing unless asked.
+        from whatsapp.router import bank_resend
+
+        bank_resend(user, body["tracking_id"], bvn=kind == "bvn")
+    return response
 
 
 def _confirm_bank_identity(request, kind):
@@ -2640,6 +2656,12 @@ def _confirm_bank_identity(request, kind):
     if not WemaProvisioningAttempt.objects.filter(
             user=user, tracking_id=tracking, identity_type=kind,
             status=WemaProvisioningAttempt.PENDING).exists():
+        if getattr(user, f"{kind}_verified") and WemaProvisioningAttempt.objects.filter(
+                user=user, tracking_id=tracking, identity_type=kind,
+                status=WemaProvisioningAttempt.VERIFIED).exists():
+            # This code already worked; its answer was lost on its way to the app.
+            return ok(success=True, already=True, message=f"Your {kind.upper()} is verified.",
+                      **_kyc_state(user))
         return fail("This verification request has expired. Start account setup again.", status=400)
     payload, status = complete_wema_provisioning(user, otp, tracking)
     if payload.get("success"):
@@ -2981,7 +3003,10 @@ def kyc_face_start(request):
     if binding:
         return fail(binding, status=400)
     if wema.face_verify_paused():
-        return fail(f"{wema.FACE_PAUSED_TEXT} Please use the SMS code instead.",
+        verified = user.bvn_verified or user.nin_verified
+        return fail(f"{wema.FACE_PAUSED_TEXT} "
+                    + ("Your verified details are safe. Please try again later." if verified
+                       else "Please use the SMS code instead."),
                     status=503, code="face_paused")
     if not wema.face_verify_live():
         # Never fabricate a passed biometric check. Off a configured deploy this is
@@ -3221,6 +3246,9 @@ def kyc_tier3_send(request):
     if not lga:
         return fail("Enter your local government area.")
     sent, state3, address = send_tier3_address(request.user_obj, house, street, match, lga)
+    if state3 == "unreachable":
+        # Installed apps know this answer: saved, not confirmed, send it again.
+        state3 = "not_confirmed"
     return ok(success=True, sent=sent, tier3_state=state3, address=address)
 
 
@@ -3322,6 +3350,11 @@ def send_tier3_address(user, house, street, state, lga):
         log.info("kyc_tier3_already_verified user=%s account=%s", user.pk, wallet.account_number)
         outcome = grant_tier3_once_bank_shows_it(user, wallet)
         return True, ("ready" if outcome in ("verified", "already_verified") else "processing"), user.address
+    from wallet.views import _never_reached_bank
+    if _never_reached_bank(res):
+        # The address is saved; the bank has not refused anything.
+        log.warning("kyc_tier3_unreachable user=%s", user.pk)
+        return False, "unreachable", user.address
     # Nothing is with the bank any more. Left set by an earlier send that was never
     # answered, the flag blocked the corrected address for five days.
     User.objects.filter(pk=user.pk).update(

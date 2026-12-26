@@ -489,7 +489,7 @@ class CredentialSecurityTests(TestCase):
         token = AccessToken.issue(user).key
         # No proof at all -> rejected.
         res, body = self.post("/api/set-transaction-pin/", {"access_token": token, "pin": "975310"})
-        self.assertEqual((res.status_code, body.get("code")), (403, "current_pin_required"))
+        self.assertEqual((res.status_code, body.get("code")), (403, "password_required"))
         self.assertTrue(User.objects.get(pk=user.pk).check_transaction_pin("1234"))  # unchanged
         # A WRONG current PIN is rejected too.
         res, body = self.post("/api/set-transaction-pin/", {

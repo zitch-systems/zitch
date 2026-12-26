@@ -1056,7 +1056,7 @@ def create_wallet_request(phone: str, email: str, *, bvn: str = "", nin: str = "
         # original for support.
         if accepted and not tracking:
             return {"success": False, "tracking_id": "", "otp_destination": dest,
-                    "otp_destination_kind": kind,
+                    "otp_destination_kind": kind, "code": "existing_customer",
                     "message": "We couldn't complete your account setup. "
                                "Please contact support.", "raw": data}
         message = _msg(data)
@@ -1169,7 +1169,10 @@ def resend_wallet_otp(phone: str, tracking_id: str, *, bvn: bool = False) -> dic
             # The gateway's "Resource not found" means nothing to a customer.
             # The code cannot be sent again; the face check needs no code.
             return {"success": False, "code": "resend_unavailable",
-                    "message": "We couldn't send a new code just now. Use Face check "
+                    "message": "We couldn't send a new code just now. Enter the code you "
+                               "already received, or try again later."
+                               if face_verify_paused() else
+                               "We couldn't send a new code just now. Use Face check "
                                "instead - it doesn't need a code - or enter the code "
                                "you already received."}
         return {"success": 200 <= resp.status_code < 300 and _kyc_ok(data),
@@ -1939,6 +1942,9 @@ def upgrade_tier3(account_number: str, address) -> dict:
                      {"accountNumber": account_number,
                       "residentialAddress": _residential_address(address)})
         return _upgrade_response(resp)
+    except requests.ReadTimeout as exc:
+        # It may be with the bank: its address webhook or read-back decides.
+        return _unreachable(exc, pending=True)
     except requests.RequestException as exc:
         return _unreachable(exc)
     except ValueError:

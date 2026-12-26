@@ -2713,6 +2713,16 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
 
 
 def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
+    """The account, its wallet and its chat link, or none of them: a failure
+    half-way left a phone number that could neither sign up again nor sign in."""
+    with db_transaction.atomic():
+        user = _open_onboarded_account(ob, msisdn, pin)
+    if user is not None:
+        signup_alert.announce(user)
+    return user
+
+
+def _open_onboarded_account(ob: WaOnboarding, msisdn: str, pin: str):
     """Create the account a signup describes, its wallet and its chat link.
 
     None when the phone already has an account. Sends nothing: the caller says
@@ -2776,7 +2786,6 @@ def _create_onboarded_user(ob: WaOnboarding, msisdn: str, pin: str):
     WhatsAppLink.objects.create(
         user=user, wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE, linked_at=timezone.now(),
     )
-    signup_alert.announce(user)
     return user
 
 
@@ -5483,6 +5492,14 @@ EXISTING_ACCOUNT_RECONNECT_MESSAGE = (
     "verification.")
 
 
+def record_existing_customer(user, kind: str) -> None:
+    """Keep the refusal, once, so every later reply knows where the setup stands."""
+    if not AuditLog.objects.filter(action=_EXISTING_CUSTOMER_REVIEW, target=f"user:{user.pk}",
+                                   after__identity_type=kind).exists():
+        AuditLog.objects.create(actor_type="system", action=_EXISTING_CUSTOMER_REVIEW,
+                                target=f"user:{user.pk}", after={"identity_type": kind})
+
+
 def _existing_customer_setup_status(user) -> tuple[str, str] | None:
     """Keep a refused SMS setup visible after its temporary chat action ends."""
     if user.bvn_verified or user.nin_verified:
@@ -5804,12 +5821,9 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
                   "We reconnected the account. Your verified identity details are up to date; "
                   "reply *8* anytime to review what is left.")
             return "adopted"
-        if wallet_views._ALREADY_ONBOARDED.search(res.get("message", "") or ""):
+        if wallet_views.bank_has_customer(res):
             _record_identity_review(pa.payload.get("id_type", "id"), "Wema Wallet Service returned customer already exists")
-            AuditLog.objects.create(
-                actor_type="system", action=_EXISTING_CUSTOMER_REVIEW,
-                target=f"user:{user.pk}", after={"identity_type": kind},
-            )
+            record_existing_customer(user, kind)
             # The bank already holds an account for this identity and refuses a
             # second one BEFORE sending any code, so SMS OTP can never finish here,
             # and the adoption above needs an identity this customer has not yet
@@ -5844,6 +5858,9 @@ def _account_submit_identity(pa: PendingAction, user, msisdn: str, digits: str,
         reply(msisdn, f"⚠️ {res.get('message', 'Account setup failed - please try again later.')}"
                       + retry_hint)
         return "fail"
+    if res.get("reused"):
+        # The earlier request is still open: the bank sends nothing unless asked.
+        bank_resend(user, str(res.get("tracking_id") or ""), bvn=using_bvn)
     pa.payload["tracking_id"] = str(res.get("tracking_id") or "")
     pa.payload["using_bvn"] = using_bvn
     _touch(pa, state="otp", payload=pa.payload)

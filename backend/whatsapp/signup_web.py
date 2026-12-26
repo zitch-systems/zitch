@@ -732,6 +732,9 @@ def _bvn_start(pa, user, data):
         p["sent_to"] = str(body.get("otp_destination") or "")[:24]
         _new_code_sent(pa)
         _save(pa)
+        if body.get("reused"):
+            # The earlier request is still open: the bank sends nothing unless asked.
+            return _bvn_resend(pa, user, data)
         return _answer(pa, user, sent=True)
     if response.status_code in (200, 202) and (body.get("success") or body.get("pending")
                                               or body.get("already")):
@@ -744,12 +747,14 @@ def _bvn_start(pa, user, data):
                        message=body.get("message") or BANK_DOWN_TEXT)
     message = str(body.get("message") or "")
     # The kind only: the message can carry details about the customer.
-    existing = "already registered" in message
+    existing = body.get("code") == "existing_customer" or "already registered" in message
     log.info("wa_signup_link_bvn_refused user=%s status=%s existing_customer=%s",
              user.pk, response.status_code, existing)
-    if existing and _face_paused():
-        from .router import _page_existing_customer
+    if existing:
+        from .router import _page_existing_customer, record_existing_customer
 
+        record_existing_customer(user, "bvn")
+    if existing and _face_paused():
         _page_existing_customer(user, "bvn")
         return _answer(pa, user, ok=False, http_status=409, field="bvn",
                        title="You already have an account",
@@ -799,6 +804,15 @@ def _bvn_code(pa, user, data):
         pa.payload.pop("tracking", None)
         _save(pa)
         return _answer(pa, user)
+    if payload.get("code") == "bank_unavailable":
+        _give_back(pa, "codes")
+        return _answer(pa, user, ok=False, http_status=503, title="Verification failed",
+                       message=BANK_DOWN_TEXT)
+    if status == 409:   # the code was right, the account needs a person: not a code error
+        pa.payload.pop("tracking", None)
+        _save(pa)
+        return _answer(pa, user, ok=False, http_status=409, field="bvn", title="Verification failed",
+                       message=payload.get("message") or "Please contact Zitch support.")
     if status == 400:   # the attempt is over: the same code cannot help
         pa.payload.pop("tracking", None)
         _save(pa)
@@ -817,7 +831,9 @@ def _bvn_resend(pa, user, data):
         return _answer(pa, user, ok=False, http_status=409, message="Send your BVN first.")
     if not _spend(pa, "resends"):
         return _answer(pa, user, ok=False, http_status=429,
-                       message="No more resends for today. Use the face check instead.")
+                       message="No more resends for today. Enter the code already sent, or try "
+                               "again tomorrow." if _face_paused() else
+                       "No more resends for today. Use the face check instead.")
     try:
         res = wema_provider.resend_wallet_otp(user.phone or "", tracking, bvn=True)
     except Exception:  # noqa: BLE001

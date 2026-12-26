@@ -434,6 +434,12 @@ _ALREADY_ONBOARDED = re.compile(
 )
 
 
+def bank_has_customer(res) -> bool:
+    """The bank refused to open an account because it already holds one."""
+    return bool(res.get("code") == "existing_customer"
+                or _ALREADY_ONBOARDED.search(res.get("message", "") or ""))
+
+
 def _adopt_existing_wema_account(user, *, using_bvn: bool, reason: str) -> dict | None:
     """Attach the NUBAN the bank ALREADY holds for this customer. None if there isn't one.
 
@@ -696,12 +702,19 @@ def start_wema_identity(user, *, bvn="", nin=""):
                     "selfie together."
                 ),
             ))
-        if _ALREADY_ONBOARDED.search(res.get("message", "") or ""):
+        if bank_has_customer(res):
             # Wema confirmed existing Wema customers can onboard, so this is not
             # a customer instruction to retry forever. It means Wallet Service
             # rejected one of the submitted creation fields as a duplicate and
             # support needs the provider-side reason/profile outcome.
-            return fail("Your bank says these details are already registered. Contact Zitch support and we'll sort your account setup out.", status=409)
+            if wema_provider.face_verify_paused():
+                # No other way in while the bank's face page is down: tell the team.
+                from whatsapp.router import _page_existing_customer, record_existing_customer
+                kind = "bvn" if using_bvn else "nin"
+                record_existing_customer(user, kind)
+                _page_existing_customer(user, kind)
+            return fail("Your bank says these details are already registered. Contact Zitch support and we'll sort your account setup out.", status=409,
+                        code="existing_customer")
         # Labelled when the bank did not answer, so the sign-up page does not count
         # it as one of the customer's tries.
         return fail(res.get("message", "Couldn't start account creation"), status=502,
@@ -713,6 +726,8 @@ def start_wema_identity(user, *, bvn="", nin=""):
     return ok(success=True, otp_required=True, tracking_id=res.get("tracking_id", ""),
               **_otp_delivery(res, using_bvn=using_bvn),
               using_bvn=using_bvn, mock=res.get("mock", False),
+              # The earlier request is still open, so the bank sent nothing new.
+              reused=bool(res.get("reused")),
               # The bank's own success wording is dropped here on purpose. It is
               # free text from a Wallet Service that fronts both identity rails, so
               # it is not guaranteed to name the identity the customer actually
@@ -789,7 +804,8 @@ def complete_wema_provisioning(user, otp: str, tracking_id: str,
                     log.warning("wema_otp_attempts_exhausted user=%s attempt=%s", user.id, attempt.pk)
                     return {"success": False,
                             "message": "Too many incorrect codes. Start account setup again."}, 400
-                return {"success": False, "message": val.get("message", "OTP verification failed")}, 502
+                return {"success": False, "message": val.get("message", "OTP verification failed"),
+                        **({} if "raw" in val else {"code": "bank_unavailable"})}, 502
             # A slow accepted response retains the valid submission timestamp.
             attempt.otp_verified_at = submitted_at
             attempt.save(update_fields=["otp_verified_at"])
@@ -997,6 +1013,14 @@ def upgrade_wema_identity(user, data, *, checked=None):
         return fail("That BVN does not match the BVN already verified on this account.", status=409)
     if nin and user.nin_verified and not hmac.compare_digest(hash_identifier(nin), user.nin_hash):
         return fail("That NIN does not match the NIN already verified on this account.", status=409)
+    if (user.bvn_verified and user.nin_verified and user.face_verified
+            and user.tier >= 2 and (wallet.bank_tier or 0) >= 2):
+        # Confirmed here and at the bank (an earlier answer was lost): never sent again.
+        if data.get("at_signup") is True:
+            return _signup_tier2_sent(user, "confirmed")
+        return ok(**_account_payload(wallet, upgraded=True, tier=user.tier,
+                                     bvn_verified=user.bvn_verified, nin_verified=user.nin_verified,
+                                     face_verified=True, message="Bank identity upgrade complete"))
     photo = checked
     if photo is None:
         photo, refusal = _checked_selfie(user, data)
@@ -1031,6 +1055,11 @@ def upgrade_wema_identity(user, data, *, checked=None):
         # nothing is marked, and the customer sends the same photo again.
         log.warning("wema_tier2_unreachable user=%s error_type=%s", user.pk,
                     (res.get("diagnostic") or {}).get("error_type", ""))
+        if at_signup and checked is None:
+            # The app cannot leave this step for later by itself. Sign-up goes on;
+            # the customer finishes Tier 2 from the app afterwards.
+            return JsonResponse({"success": True, "sent": False, "tier2_state": "not_sent",
+                                 "tier": user.tier}, status=200)
         return fail("We couldn't reach your bank just now. Please try again in a moment.",
                     status=503, code="bank_unavailable")
     if not res.get("success"):
@@ -1059,7 +1088,23 @@ def upgrade_wema_identity(user, data, *, checked=None):
         _set_tier2_review(user, "pending")
         _keep_signup_marker(user)
         return _signup_tier2_sent(user, "pending")
+    if at_signup and _body_code(response) == "identity_review_required":
+        # The bank moved the account up but holds it in another name: a person has
+        # to look. Sending the same photo again cannot help.
+        from utility.alerts import alert
+
+        alert("Bank confirmed Tier 2 but the account name does not match the customer",
+              level="error", user_id=user.pk)
+        _set_tier2_review(user, "pending")
+        return _signup_tier2_sent(user, "pending")
     return response
+
+
+def _body_code(response) -> str:
+    try:
+        return str(json.loads(response.content).get("code") or "")
+    except (ValueError, AttributeError):
+        return ""
 
 
 def _never_reached_bank(res) -> bool:

@@ -1284,6 +1284,8 @@
   }
   if (st.notice) notice(st.face_paused ? 'Face check not available' : 'Face check not confirmed', st.notice);
   render();
+  // A reloaded page, or a new link, with a code still on its way.
+  if (st.stage === 'identity' && st.bvn === 'code') startCountdown();
 })();
 </script>
 {% endif %}
