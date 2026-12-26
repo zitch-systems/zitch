@@ -265,7 +265,8 @@ class RenderBlueprintSafetyTests(SimpleTestCase):
                               text, re.MULTILINE | re.DOTALL).group(0)
             # purge_expired_sessions must cut off at the API's own token lifetimes.
             for key in ("TOKEN_TTL_HOURS", "ADMIN_TOKEN_TTL_HOURS", "REFRESH_ABSOLUTE_DAYS",
-                        "OPS_ALERT_EMAILS", "SENTRY_DSN", "WEMA_SOURCE_ACCOUNT"):
+                        "OPS_ALERT_EMAILS", "KNOWN_BALANCE_DIFFERENCES", "SENTRY_DSN",
+                        "WEMA_SOURCE_ACCOUNT"):
                 self.assertIn(f"fromService: {{type: web, name: zitch-api-ry6y, envVarKey: {key}}}",
                               block, f"{filename} scheduler cron must inherit {key}")
             # The scheduler decides per run whether findings fail it.

@@ -41,6 +41,7 @@ from django.utils import timezone
 from utility import wema
 from utility.providers import vas_requery
 from utility.reconciliation import alert_due, claim_status_lookup, recorded_vas_outcome
+from wallet.known_differences import known_differences
 from wallet.models import Wallet, WemaFaceSession, WemaProvisioningAttempt
 from wallet.reconciliation import reconcile_account_history
 from wallet.services import (
@@ -700,13 +701,18 @@ class Command(BaseCommand):
         # gateway call failed, that's an auth/connectivity outage (not a quiet
         # no-op) — page it so "nothing is crediting" doesn't go unnoticed.
         from utility.alerts import alert
-        if history_blocked:
+        # An account whose old difference was checked and left as it is keeps its
+        # spending hold, but its opening review is not emailed every six hours.
+        known = known_differences()
+        new_blocked = [row for row in history_blocked_rows
+                       if not (row[1] in known and row[2] == "history_opening_review")]
+        if new_blocked:
             alert(
                 "reconcile_wema: bank statement coverage or opening balance "
                 "requires review; confirmed rows were applied, unresolved windows "
                 "will be retried, and unknown opening balances cannot be spent",
-                level="error", wallets=history_blocked,
-                **coverage_review_context(history_blocked_rows),
+                level="error", wallets=len(new_blocked),
+                **coverage_review_context(new_blocked),
             )
         if scanned and fetch_failures == scanned:
             from utility.reconciliation import bank_read_failure_summary

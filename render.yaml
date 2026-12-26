@@ -467,6 +467,9 @@ services:
       # Who is emailed when a new customer signs up. Blank sends nothing.
       - key: SIGNUP_ALERT_EMAILS
         sync: false
+      # Old balance differences not to email about (wallet/known_differences.py).
+      - key: KNOWN_BALANCE_DIFFERENCES
+        sync: false
       - key: WHATSAPP_MODE
         sync: false
       - key: WHATSAPP_BASE_URL
@@ -795,6 +798,8 @@ services:
       # Who is emailed about findings and failed jobs.
       - key: OPS_ALERT_EMAILS
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: OPS_ALERT_EMAILS}
+      - key: KNOWN_BALANCE_DIFFERENCES
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: KNOWN_BALANCE_DIFFERENCES}
       # OPS_ALERT_EMAILS falls back to this when blank (zitch_api/settings.py).
       - key: DJANGO_SUPERUSER_EMAIL
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: DJANGO_SUPERUSER_EMAIL}
