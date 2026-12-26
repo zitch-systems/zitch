@@ -854,6 +854,29 @@ def send_address_page_result(user, msisdn, body: str) -> dict:
     return sent if isinstance(sent, dict) else {"success": False}
 
 
+def send_face_page_result(user, msisdn, body: str) -> dict:
+    """Send `body` with an "Enter NIN" button that opens a fresh Tier 2 page
+    (BVN, NIN and the face check), returning Meta's answer. Never raises."""
+    from wallet.views import tier2_face_available
+
+    from .providers import send_cta_url
+    from .router import reply
+
+    url = ""
+    try:
+        if tier2_face_available():
+            url = face_link(user, msisdn)
+    except Exception:  # noqa: BLE001 - account not eligible or origin misconfigured
+        log.warning("wa_tier2_face_page_unavailable user=%s", getattr(user, "pk", None))
+    if url:
+        sent = send_cta_url(msisdn, body, url, cta="Enter NIN",
+                            footer="The link expires in 15 minutes")
+    else:
+        sent = reply(msisdn, body.split("\n\n")[0] + "\n\nYour account still works as normal. "
+                     "To try again later, reply *8*, then tap *Upgrade to Tier 2*.")
+    return sent if isinstance(sent, dict) else {"success": False}
+
+
 def notify_tier3_refused(user, msisdn: str = "") -> bool:
     """Tell the customer in WhatsApp that the bank refused their address. The
     only Tier 3 message sent unasked. Never raises."""
@@ -958,6 +981,88 @@ def notify_face_results(limit: int = FACE_SWEEP_LIMIT) -> int:
             # The bank refused it, or it is no longer being tracked.
             notified += _finish_face(pa, "failed")
     return notified
+
+
+def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
+    """Follow up NIN and face checks sent at sign-up or in the app.
+
+    Nobody asked the bank about these again unless the customer did, so its
+    answer was missed once the read-back window closed (26 Dec 2026). A yes is
+    recorded and Tier 2 applies at once, without a message. No answer after
+    a day is told once. Checks from the face page are notify_face_results'."""
+    from accounts.views import TIER2_REVIEW_PATIENCE
+    from wallet.models import CustomerNotice
+    from wallet.notices import TIER2_NO_ANSWER
+    from wallet.views import tier2_face_pending
+
+    now = timezone.now()
+    users = (get_user_model().objects
+             .filter(is_active=True, tier2_review="pending", face_verified=False,
+                     tier2_review_at__gte=now - timedelta(days=7))
+             .exclude(pk__in=PendingAction.objects.filter(
+                 action_type=ACTION_TYPE, payload__tier=2, state__in=(FACE_PENDING, FACE_FAILED),
+                 created__gte=now - timedelta(days=7)).values("user_id"))
+             .exclude(pk__in=CustomerNotice.objects.filter(
+                 kind=CustomerNotice.TIER2_REFUSED, subject=TIER2_NO_ANSWER).values("user_id"),
+                 tier2_review_at__lt=now - TIER2_REVIEW_PATIENCE)
+             .order_by("tier2_review_at")[:limit])
+    for user in users:
+        try:
+            _check_sent_tier2(user, expired=now - user.tier2_review_at > TIER2_REVIEW_PATIENCE,
+                              tracked=tier2_face_pending(user))
+        except Exception:  # noqa: BLE001 - one customer must not stop the rest
+            log.warning("wa_sent_tier2_check_failed user=%s", user.pk, exc_info=True)
+
+
+def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> None:
+    from django.core.cache import cache
+
+    from wallet import views as wallet_views
+    from wallet.address_verification import bank_tier_number
+    from wallet.models import Wallet
+    from wallet.notices import queue_tier2_no_answer
+
+    if tracked:
+        confirmed = wallet_views.refresh_tier2_face(user)
+    elif expired:
+        # One last look before saying it was not confirmed; hourly at most, when
+        # the bank cannot be asked.
+        if not cache.add(f"wa_sent_tier2_last_look:{user.pk}", 1, 3600):
+            return
+        account = (Wallet.objects.filter(user=user).values_list("account_number", flat=True).first() or "")
+        if not account:
+            return
+        status = wallet_views.wema_provider.get_kyc_status(account)
+        if not status.get("success") or status.get("mock"):
+            return                      # the bank could not be asked: next sweep
+        if bank_tier_number(status.get("tier")) not in (2, 3):
+            log.info("wa_sent_tier2_no_answer user=%s", user.pk)
+            queue_tier2_no_answer(user)
+            return
+        wallet_views.confirm_wema_tier2(user, account_number=account)
+        user.refresh_from_db()
+        confirmed = user.face_verified
+    else:
+        return
+    if confirmed:
+        log.info("wa_sent_tier2_confirmed user=%s", user.pk)
+        _send_saved_address(user)
+
+
+def _send_saved_address(user) -> None:
+    """Tier 2 is confirmed: the bank can now take the address kept at sign-up."""
+    from accounts.views import saved_address_parts, send_tier3_address
+    from wallet.notices import queue_tier3_refused
+
+    user.refresh_from_db()
+    parts = saved_address_parts(user.address)
+    if not parts or user.address_verified or user.address_verification_pending:
+        return
+    house, street, lga, state = parts
+    _sent, state3, _address = send_tier3_address(user, house, street, state, lga)
+    if state3 == "not_confirmed":
+        user.refresh_from_db()
+        queue_tier3_refused(user, user.tier3_review_at)
 
 
 def face_link(user, msisdn) -> str:

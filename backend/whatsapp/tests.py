@@ -2731,7 +2731,7 @@ class ChatSignupEntryTests(TestCase):
         self.assertIn("✅ Your name", reply)
         self.assertIn("✅ Email address", reply)
         self.assertIn("⬜ Phone number", reply)
-        self.assertIn("⬜ Transaction PIN", reply)
+        self.assertIn("⬜ 6-digit PIN", reply)
 
     @override_settings(WHATSAPP=WA)
     def test_a_code_typed_into_the_chat_keeps_delete_it_advice_uncluttered(self):

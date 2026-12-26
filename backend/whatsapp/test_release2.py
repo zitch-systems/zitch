@@ -25,7 +25,7 @@ from transfers.models import Bank
 from utility.catalogue_fixtures import map_billers
 from wallet.models import Transaction
 
-from . import flows, release2
+from . import flows, providers, release2
 from .flows import handle_flow_request, sign_flow_token, sign_onboarding_token
 from .models import PendingAction, WaMessageLog, WaOnboarding, WhatsAppLink
 from .test_flow_e2e import FlowContractMixin
@@ -676,8 +676,12 @@ class MenuFormTests(_MoneyBase):
         sent, flow = self.say("Hi")
         flow.assert_called_once()
         self.assertEqual(sent, [])
-        self.assertTrue(WaMessageLog.objects.filter(
-            direction=WaMessageLog.OUT, text__contains="*1.*").exists())
+        # The sender itself records the card, once.
+        args, kwargs = flow.call_args
+        with patch("whatsapp.providers._send_payload", return_value={"success": True}):
+            providers.send_flow(*args, **kwargs)
+        self.assertEqual(WaMessageLog.objects.filter(
+            direction=WaMessageLog.OUT, text__contains="*1.*").count(), 1)
 
     def test_rejected_menu_card_falls_back_to_one_text(self):
         from .router import handle_inbound
@@ -942,7 +946,7 @@ class Release2FlowJsonTests(SimpleTestCase):
         self.assertIn("Step 2", [c.get("text") for c in verify["layout"]["children"]])
         labels = [c.get("label") or c.get("text") for c in verify["layout"]["children"][-1]["children"]]
         self.assertEqual(labels[:4], ["Enter the code", "Resend code",
-                                      "Create a password", "Confirm password"])
+                                      "Create a 6-digit PIN", "Confirm your PIN"])
         meter = next(c for c in _BY_ID["BILL_SCREEN"]["layout"]["children"][-1]["children"]
                      if c.get("name") == "meter")
         self.assertEqual(meter["helper-text"], "11–13 digits")
@@ -953,5 +957,5 @@ class Release2FlowJsonTests(SimpleTestCase):
     def test_password_and_code_inputs_are_masked_or_numeric(self):
         form = _BY_ID["VERIFY_PASSWORD"]["layout"]["children"][-1]["children"]
         kinds = {c["name"]: c["input-type"] for c in form if c.get("type") == "TextInput"}
-        self.assertEqual(kinds, {"phone_code": "number", "password": "password",
-                                 "confirm_password": "password"})
+        self.assertEqual(kinds, {"phone_code": "number", "pin": "passcode",
+                                 "confirm_pin": "passcode"})

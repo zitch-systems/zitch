@@ -555,6 +555,11 @@ WEMA = {
     # Pilot is the approved Wema environment for this rollout. Keep this non-secret
     # fallback so a worker/API env-var drift cannot resurrect the old DEV host.
     "FACE_VERIFY_URL": _face_verify_url,
+    # The bank's own face page fails on their side (26 Dec 2026). Paused, the face
+    # option stays on every BVN step and says it is temporarily not available.
+    # Set to false once the bank has fixed the page. Tier 2's face check is ours
+    # and is not affected.
+    "FACE_PAUSED": env_bool("WEMA_FACE_PAUSED", not TESTING),
     # Pilot diagnostic only: Wema's pilot page currently fails when cb_uri is
     # supplied. Keep enabled for the real flow; disable only to isolate the
     # hosted verifier before Wema confirms its callback contract.
@@ -945,6 +950,10 @@ WHATSAPP_FLOW = {
                       in ("1", "true", "yes", "on"),
     "VERIFY_PASSWORD_SCREEN": os.environ.get("WHATSAPP_FLOW_VERIFY_PASSWORD_SCREEN", "").strip().lower()
                               in ("1", "true", "yes", "on"),
+    # VERIFY_RESUME: the same page as an opening page, for "Continue sign-up".
+    # OFF opens the details page again instead.
+    "VERIFY_RESUME_SCREEN": os.environ.get("WHATSAPP_FLOW_VERIFY_RESUME_SCREEN", "").strip().lower()
+                            in ("1", "true", "yes", "on"),
     "LOGIN_ONE_SCREEN": os.environ.get("WHATSAPP_FLOW_LOGIN_ONE_SCREEN", "").strip().lower()
                         in ("1", "true", "yes", "on"),
     "BILL_FORM": os.environ.get("WHATSAPP_FLOW_BILL_FORM", "").strip().lower()

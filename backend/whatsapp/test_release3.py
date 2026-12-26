@@ -110,7 +110,9 @@ class Release3FlowJsonTests(SimpleTestCase):
     # file exists, and logos are added only after the Flow is republished.
     # 25 Dec 2026: PRIVACY_NOTICE's Continue also sends `notice`, the version of the
     # wording it showed. The server reads a form that sends none as the one before.
-    OLD_CONTRACT_SHA256 = "6e28c2c8da4fbba590330ce38853d28a124a9bb232d382ed2827203ed6134a63"
+    # 26 Dec 2026: VERIFY_PASSWORD sends the 6-digit PIN in place of an app password. The
+    # server still takes the password from a form opened before that was published.
+    OLD_CONTRACT_SHA256 = "6d26d9a3501e3b475a9df6a147a2b784f46084d485cda5ababd3cc4dd1fba5d0"
 
     def test_the_existing_screens_contract_is_unchanged(self):
         contract = {}
@@ -126,7 +128,7 @@ class Release3FlowJsonTests(SimpleTestCase):
                                            separators=(",", ":")).encode()).hexdigest()
         self.assertEqual(digest, self.OLD_CONTRACT_SHA256)
         self.assertEqual([s["id"] for s in _DOC["screens"]
-                          if s["id"] not in NEW + RELEASE4 + RELEASE5], self.OLD)
+                          if s["id"] not in (*NEW, *RELEASE4, *RELEASE5, "VERIFY_RESUME")], self.OLD)
 
     def test_existing_routes_are_kept_and_only_the_menu_gains_new_ones(self):
         expected_menu = ["TRANSFER_CHAIN", "VTU_CHAIN", "BILL_CHAIN", "SEND_MONEY_CHAIN",
@@ -143,7 +145,7 @@ class Release3FlowJsonTests(SimpleTestCase):
         path = Path(whatsapp.__file__).parent / "flow_assets" / "pin_flow.json"
         raw = path.read_text()
         self.assertEqual(_DOC["version"], "6.3")   # 6.3 for the airtime ChipsSelector
-        self.assertEqual(len(_DOC["screens"]), 49)   # 40 + Release 4's 7 + Release 5's 2
+        self.assertEqual(len(_DOC["screens"]), 50)   # 40 + Release 4's 7 + Release 5's 2 + VERIFY_RESUME
         self.assertLess(len(raw.encode()), 750_000)
         self.assertEqual(raw, json.dumps(_DOC, indent=2, ensure_ascii=True) + "\n")
 

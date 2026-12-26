@@ -433,6 +433,7 @@ function Users({ toast }) {
   // The strongest check passed, and the tier the server computed. The tier is
   // not a function of the check (BVN or NIN gives Tier 1; face gives Tier 2), so
   // it comes from the row rather than from this label.
+  const STEP_BADGE = { verified: 'success', waiting: 'pending', no_answer: 'pending', filled: 'sending', rejected: 'failed', none: 'none' };
   const CHECK_LABEL = { face: 'Face verified', nin: 'NIN verified', bvn: 'BVN verified', pending: 'Pending' };
   const KYC_LABEL = (u) => (u.kyc === 'pending' ? 'Pending' : 'Tier ' + u.tier + ' · ' + (CHECK_LABEL[u.kyc] || u.kyc));
   const [search, searching] = useLatestRequest((r) => { D.USERS = r.rows; D.USERS_TOTAL = r.total; setRows(r.rows); }, (e) => toast('⚠ ' + e.message));
@@ -462,7 +463,7 @@ function Users({ toast }) {
                 <tr key={u.id} className="click" onClick={() => setSel(u)}>
                   <td><div className="u-cell"><span className="avatar">{initials(u.name)}</span><div><b>{u.name}</b><div className="dim sm">#{u.id} · joined {u.joined}</div></div></div></td>
                   <td className="dim">{u.phone}<div className="sm">{u.email}</div></td>
-                  <td><Badge v={u.kyc}>{KYC_LABEL(u)}</Badge></td>
+                  <td><Badge v={u.kyc}>{KYC_LABEL(u)}</Badge>{u.kycNote ? <div className="dim sm" style={{ marginTop: 4 }}>{u.kycNote}</div> : null}</td>
                   <td><Badge v={u.wa === 'active' ? 'whatsapp' : u.wa}>{u.wa === 'active' ? 'linked' : u.wa}</Badge></td>
                   <td className="r num">{D.fmtN((u.wallets || {}).NGN || 0, 'NGN')}</td>
                   <td><Badge v={u.status} /></td>
@@ -477,6 +478,18 @@ function Users({ toast }) {
           <div>
             <div className="kv"><span>Strongest check</span><Badge v={sel.kyc}>{CHECK_LABEL[sel.kyc] || sel.kyc}</Badge></div>
             <div className="kv"><span>Tier</span><b>Tier {sel.tier}</b></div>
+            {sel.kycNote ? <div className="kv"><span>Next tier</span><b>{sel.kycNote}</b></div> : null}
+            {(sel.kycSteps || []).length > 0 && <h4 className="drawer-sec">KYC submitted</h4>}
+            {(sel.kycSteps || []).map((s) => (
+              <div className="kv" key={s.step}>
+                <span>{s.step}</span>
+                <span style={{ textAlign: 'right' }}>
+                  <Badge v={STEP_BADGE[s.state] || 'none'}>{s.label}</Badge>
+                  {s.at ? <div className="dim sm" style={{ marginTop: 3 }}>{new Date(s.at).toLocaleString('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</div> : null}
+                </span>
+              </div>
+            ))}
+            {(sel.kycSteps || []).length > 0 && <h4 className="drawer-sec">Account</h4>}
             <div className="kv"><span>Account status</span><Badge v={sel.status} /></div>
             <div className="kv"><span>WhatsApp</span><b>{sel.wa === 'active' ? 'Linked · AI ' + (sel.aiEnabled ? 'on' : 'off') : sel.wa}</b></div>
             <div className="kv"><span>Marketing opt-in</span><b>{sel.marketingOptIn ? 'Yes' : 'No'}</b></div>

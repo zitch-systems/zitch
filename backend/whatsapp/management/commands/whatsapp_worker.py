@@ -274,9 +274,11 @@ class Command(BaseCommand):
                 return
             try:
                 close_old_connections()
+                from whatsapp.verification_web import check_sent_tier2
                 from whatsapp.verification_web import notify_face_results as sweep
 
                 sweep()
+                check_sent_tier2()
             except Exception:  # noqa: BLE001 - the next sweep retries
                 self.stderr.write("face result check failed; retrying")
             finally:
