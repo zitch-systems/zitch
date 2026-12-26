@@ -46,6 +46,10 @@ When the bank issues a customer's first account number, the backend queues one h
 
 The file is `backend/whatsapp/assets/zitch-how-to.mp4`. To change the video, replace the file and deploy. WhatsApp needs an MP4 under 16 MB with H.264 video (Main or Baseline profile, no B-frames) and AAC sound; `wallet/test_welcome_video.py` checks this.
 
+Customers who already had an account number when the video launched are queued once by
+migration `wallet.0040`. They get it at once if they wrote in the last 24 hours, otherwise
+after their next message, for up to 7 days.
+
 ## Authorization and payment outcomes
 
 PIN authorization and insertion into the execution queue occur atomically. Worker retries use the original durable action/reference and cannot create a second purchase. Queued unlocks require the same current linked channel and credential state; unlinking or changing credentials invalidates the queued unlock.

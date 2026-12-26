@@ -220,6 +220,9 @@ def _welcome_video_owed(row, notice) -> str:
         # The approved template cannot carry a video. The next message the
         # customer sends opens the window, and the video follows it.
         return "chat_window_closed"
+    if notice.context.get("existing_customer"):
+        # Queued by migration 0040: they were told their number long ago.
+        return ""
     if waited < WELCOME_VIDEO_NUMBER_WAIT and not WaMessageLog.objects.filter(
             msisdn=msisdn, direction=WaMessageLog.OUT, processing_error="",
             created__gte=notice.created, text__contains=number).exists():
