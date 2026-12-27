@@ -137,6 +137,7 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
     described = llm.describe_image(data, mime).strip()
     if not described:
         return "", CANNOT_READ["image"], None
+    no_payment = _shows_no_payment(described)
     request, described = payment_request(described)
     if request:
         # A picture of payment details IS the request. Routed as a typed
@@ -147,6 +148,10 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
         if caption.strip():
             return f"{caption.strip()}\n{request}", "", None
         return request, "", None
+    if no_payment and not caption.strip():
+        # Said to be a picture, or its description reads as the customer's own
+        # words (27 Dec 2026: a page that would not open).
+        return PLAIN_PICTURE.format(described), "", None
     # The caption leads: it is what the customer actually asked for, and the
     # description is context for it. Reversed, a model reading the pair tends to
     # answer the picture instead of the request.
@@ -173,6 +178,24 @@ _KEYS = ("type", "account", "bank", "phone", "network", "plan", "meter", "disco"
 _FIELD = re.compile(
     r"\b(" + "|".join(_KEYS) + r")\s*=\s*(.*?)(?=\s+\b(?:" + "|".join(_KEYS) + r")\s*=|$)", re.I)
 _EMPTY = ("none", "n/a", "na", "unknown", "-", "null", "not shown", "")
+
+
+#: How a picture that shows no payment is routed when nothing was typed with it.
+PLAIN_PICTURE = "(The customer sent a picture and typed nothing. It shows: {})"
+
+
+def is_plain_picture(text: str) -> bool:
+    return (text or "").startswith(PLAIN_PICTURE.partition("{")[0])
+
+
+def _shows_no_payment(described: str) -> bool:
+    """Whether the reader's PAYMENT line is there and names nothing to pay."""
+    described = re.sub(r"[ \t]+", " ", described or "")
+    match = _PAYMENT_LINE.search(described)
+    if not match or _ACCOUNT_LINE.search(described):
+        return False
+    return not any(value.strip().strip("*`'\".,;").strip().lower() not in _EMPTY
+                   for key, value in _FIELD.findall(match.group(1)) if key.lower() != "type")
 
 
 def _digits(value: str) -> str:
