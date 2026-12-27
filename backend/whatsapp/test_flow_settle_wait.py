@@ -193,7 +193,7 @@ class SettleWaitTests(TestCase):
             "data": {"close": True},
         })
         self.assertEqual(response["screen"], flows.RESULT_SCREEN)
-        self.assertEqual(response["data"]["status"], "⏳ Pending")
+        self.assertEqual(response["data"]["status"], "⏳ Processing your payment…")
         self.assertNotIn("extension_message_response", response["data"])
 
     @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=2)
@@ -232,7 +232,7 @@ class SettleWaitTests(TestCase):
         pa.save(update_fields=["state"])
         txn = _ledger(self.user, pa.pk, Transaction.PENDING)
         response = flows.handle_flow_request({"action": "INIT", "flow_token": token})
-        self.assertEqual(response["data"]["status"], "⏳ Pending")
+        self.assertEqual(response["data"]["status"], "⏳ Processing your payment…")
         txn.transaction_status = Transaction.SUCCESS
         txn.save(update_fields=["transaction_status"])
         response = flows.handle_flow_request({"action": "INIT", "flow_token": token})

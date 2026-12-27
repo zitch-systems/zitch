@@ -263,6 +263,8 @@ def files(_):
     assert stamps.returncode == 0, stamps.stdout
 
     sources = {p.name: p.read_text(encoding="utf-8") for p in SITE.glob("*.html")}
+    assert "Demo only" not in sources["index.html"]
+    assert "December 2026 prices" not in sources["index.html"]
     tags = {name: Tags(source) for name, source in sources.items()}
     allowed = ("https://wa.me/2349062831750", "https://wa.me/2348166938327", "https://instagram.com/zitchng", "https://facebook.com/zitchng",
                "https://www.ndpc.gov.ng", "mailto:support@zitch.ng", "https://zitch.ng/")

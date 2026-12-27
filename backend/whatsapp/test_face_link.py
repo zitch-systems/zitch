@@ -360,7 +360,7 @@ class FaceLinkTests(TestCase):
         # or smile: the server only ever measured one turn).
         self.assertNotIn("brightness", body.lower())
         self.assertNotIn("lv-bright", self._static("liveness.css"))
-        self.assertIn("Your face is too dark. Face a light or a window.", body)
+        self.assertIn("More light needed. Face a window or lamp with the light in front of you.", body)
         self.assertNotIn("smile", body.lower())
         # The page carries no partner-bank line (removed 10 Dec 2026).
         self.assertNotIn("CBN-licensed bank", body)

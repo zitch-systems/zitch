@@ -51,10 +51,11 @@
   var FRONT_MIN_MS = 1200;       // the straight look lasts at least this long
   var FRAME_MS = 60;             // ~16 detections a second at most
   var SNAP_MS = 250;             // at most 4 JPEG encodes a second
-  var DARK = 70;                 // mean face luma (0-255) that needs more light
-  var LIGHT = 85;                // ... and the level that clears the hint
+  // Match the server's exposure limits. The preview is a guide, never proof.
+  var DARK = 40, BRIGHT = 228;
+  var LIGHT_INTERVAL_MS = 200;
   var LOST_RESET_MS = 4000;      // face gone this long: start the moves again
-  var SLOW_MS = 60000;           // offer the manual photo after this long
+  var SLOW_MS = 15000;           // offer timed capture without forcing a switch
   var FRONT_SIDE = 1280;         // straight frames: the photo the bank matches
   // Turn frames are only measured by our server. 640 keeps the short side at
   // 360 px on a 16:9 camera (480 gave 270x480, which the server once refused).
@@ -289,6 +290,31 @@
     }
   }
 
+  var GLARE_HINT = 'Step out of direct light so we can see your face.';
+
+  // Without landmarks (timed capture or no face yet) sample the centre of
+  // the preview. If pixel reads are unavailable, leave the check to the server.
+  function exposure(video, box) {
+    var w = video.videoWidth, h = video.videoHeight;
+    var level = faceLuma(video, box || { x: w * 0.3, y: h * 0.25, w: w * 0.4, h: h * 0.5 });
+    if (level < 0) return '';
+    if (level < DARK) return 'dark';
+    return level > BRIGHT ? 'bright' : '';
+  }
+
+  // Timed capture, when the model cannot load. Offer the camera app if
+  // the preview stays unusable. A closed or restarted camera owns no UI.
+  async function waitForLight(video, ui, stale) {
+    for (var i = 0; i <= 20 && !stale(); i++) {
+      var light = exposure(video);
+      ui.dark(light === 'dark');
+      ui.hint(light === 'bright' ? GLARE_HINT : '');
+      if (!light) return true;
+      if (i < 20) await new Promise(function (resolve) { setTimeout(resolve, 250); });
+    }
+    return false;
+  }
+
   /**
    * Guide the customer through the moves on a playing <video>.
    * ui: { step(doneCount, name), prompt(name), hint(text|''), dark(bool),
@@ -301,9 +327,9 @@
     };
     var stopped = false, raf = 0;
     var step = 0, hold = 0, frontHold = 0, errors = 0;
-    var lastRun = 0, lastVideoTime = -1, lastTs = 0, lastSeen = now(), lastLuma = 0, lastSnap = 0;
+    var lastRun = 0, lastVideoTime = -1, lastTs = 0, lastSeen = now(), lastLuma = -Infinity, lastSnap = 0;
     var lastTurnSnap = 0, partSince = 0, stepSince = now();
-    var started = now(), slowSent = false, dark = false, hint = '';
+    var started = now(), slowSent = false, light = '', hint = '';
     // Straight candidates ({score, t, canvas}) and, per side, the widest turn
     // ({amount, peak, steady}: steady is the first frame past TURN).
     var fronts = [], turned = { left: null, right: null };
@@ -313,7 +339,7 @@
     }
 
     function reset() {
-      step = 0; hold = 0; partSince = 0; stepSince = now();
+      step = 0; hold = 0; frontHold = 0; partSince = 0; stepSince = now();
       fronts = []; turned = { left: null, right: null };
       call('step', 0, STEPS[0]);
       call('prompt', STEPS[0]);
@@ -385,15 +411,29 @@
 
     function analyse(result, t) {
       var faces = (result && result.faceLandmarks) || [];
-      if (!faces.length) {
-        hold = 0;
-        if (t - lastSeen > 1200) setHint('Keep your face inside the circle');
-        if (t - lastSeen > LOST_RESET_MS && step > 0) { lastSeen = t; reset(); }
+      var m = faces.length === 1
+        ? measure(faces[0], result.faceBlendshapes && result.faceBlendshapes[0], video.videoWidth, video.videoHeight)
+        : null;
+      if (t - lastLuma >= LIGHT_INTERVAL_MS) {
+        lastLuma = t;
+        var nextLight = exposure(video, m && m.box);
+        if (nextLight !== light) {
+          light = nextLight;
+          call('dark', light === 'dark');
+        }
+      }
+      if (!m || light) {
+        hold = frontHold = partSince = 0;
+        if (light === 'dark') setHint('');
+        else if (light === 'bright') setHint(GLARE_HINT);
+        else if (faces.length > 1) setHint('Only your face should be in the circle');
+        else setHint(t - lastSeen > 1200 ? 'Keep your face inside the circle' : '');
+        // Never advance or keep new frames in unusable light. After a long
+        // interruption take both photos again, so they belong to one attempt.
+        if (t - lastSeen > LOST_RESET_MS && (step > 0 || fronts.length)) reset();
         return;
       }
       lastSeen = t;
-      if (faces.length > 1) { hold = 0; setHint('Only your face should be in the circle'); return; }
-      var m = measure(faces[0], result.faceBlendshapes && result.faceBlendshapes[0], video.videoWidth, video.videoHeight);
       var sized = m.w >= 0.22 && m.w <= 0.95;
       // Turning shrinks the eye distance as seen by the camera, so only the
       // straight photo (the one the bank gets) is held to MIN_EYE_PX.
@@ -402,8 +442,9 @@
       var want = STEPS[step];
       var toward = want === 'turn' ? Math.abs(m.yaw) : 0;
       partSince = toward >= TURN_FROM && toward < TURN ? (partSince || t) : 0;
-      if (m.w < 0.22 || !near) setHint('Move a little closer');
-      else if (m.w > 0.95) setHint('Move back a little');
+      // A face that is too large also fails 'near'. Check it first.
+      if (m.w > 0.95) setHint('Move back a little so your whole face fits.');
+      else if (!near) setHint('Move a little closer');
       // Past ~50 degrees the far eye hides and our server cannot measure the
       // frame: ask for less, rather than ending the move with nothing to send.
       else if (toward > TURN_MAX) setHint('Too far. Turn back a little');
@@ -411,17 +452,10 @@
       // Turning moves the face off centre; only nudge when not mid-turn.
       else if (!centred && toward < TURN_FROM) setHint('Centre your face in the circle');
       else if (want === 'frontal' && Math.abs(m.yaw) >= FRONTAL) setHint('Look straight at the camera');
+      else if (want === 'frontal' && (m.pitch <= 0.2 || m.pitch >= 0.75)) setHint('Hold the phone at eye level and keep your chin level.');
       else if (want === 'frontal' && m.blink >= EYES_OPEN) setHint('Keep your eyes open');
+      else if (want === 'turn' && toward >= TURN) setHint('Hold there for a moment.');
       else setHint('');
-
-      if (t - lastLuma > 400) {
-        lastLuma = t;
-        var luma = faceLuma(video, m.box);
-        if (luma >= 0) {
-          var nowDark = dark ? luma < LIGHT : luma < DARK;
-          if (nowDark !== dark) { dark = nowDark; call('dark', dark); }
-        }
-      }
 
       // The selfie: the best frontal frames seen while the moves run.
       var frontal = Math.abs(m.yaw) < FRONTAL && m.pitch > 0.2 && m.pitch < 0.75 &&
@@ -429,14 +463,14 @@
       frontHold = frontal ? frontHold + 1 : 0;
       if (frontal && frontHold >= 2 && t - lastSnap > SNAP_MS) {
         keepFront(1 - 2.5 * Math.abs(m.yaw) - Math.abs(m.cx - 0.5) - Math.abs(m.cy - 0.5) -
-          0.6 * m.blink - 0.3 * m.smile - Math.abs(m.w - 0.55) - (dark ? 0.3 : 0), t);
+          0.6 * m.blink - 0.3 * m.smile - Math.abs(m.w - 0.55), t);
       }
-      if (sized) keepTurn(m.yaw > 0 ? 'left' : 'right', Math.abs(m.yaw), t);
+      if (sized && want === 'turn') keepTurn(m.yaw > 0 ? 'left' : 'right', Math.abs(m.yaw), t);
 
       if (step < STEPS.length) {
         // The straight look is done once a good straight photo is kept; the
         // turn, once the head is held far enough to either side.
-        var ok = want === 'frontal' ? fronts.length > 0 && t - stepSince >= FRONT_MIN_MS
+        var ok = want === 'frontal' ? frontal && fronts.length > 0 && t - stepSince >= FRONT_MIN_MS
           : sized && Math.abs(m.yaw) > TURN && Math.abs(m.yaw) <= TURN_MAX && turnKept();
         hold = ok ? hold + 1 : 0;
         if (hold >= HOLD_FRAMES) {
@@ -479,6 +513,8 @@
       analyse(result, t);
     }
 
+    call('hint', '');
+    call('dark', false);
     call('step', 0, STEPS[0]);
     call('prompt', STEPS[0]);
     raf = requestAnimationFrame(tick);
@@ -512,8 +548,8 @@
   }
 
   var PROMPTS = {
-    frontal: 'Look straight at the camera',
-    turn: 'Now slowly turn your head to one side',
+    frontal: 'Look straight at the camera and hold still',
+    turn: 'Slowly turn your head to either side. Keep the phone still.',
     done: 'Done — hold on'
   };
   var ARROWS = { frontal: '•', turn: '↔', done: '✓' };
@@ -557,6 +593,7 @@
     load: load,
     session: session,
     snapshot: snapshot,
+    waitForLight: waitForLight,
     stage: stage,
     wakeLock: wakeLock,
     TURN: TURN,

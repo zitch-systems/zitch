@@ -57,13 +57,13 @@
     </label>
     <button type="button" id="send" class="hidden">Use this photo</button>
     <button type="button" id="retake" class="ghost hidden">Retake</button>
-    <button type="button" id="manual" class="link hidden">Having trouble? Take a photo instead</button>
+    <button type="button" id="manual" class="link hidden">Having trouble? Use timed capture</button>
   </div>
 
   <p class="message hidden" id="status" role="status" aria-live="polite"></p>
   <a class="back hidden" id="back" href="{{ return_to }}" rel="noreferrer">Return to WhatsApp</a>
   <ul class="tips" id="tips">
-    <li>Hold the phone at eye level, in good light.</li>
+    <li>Hold the phone at eye level. Face a window or lamp so the light falls on your face.</li>
     <li>Keep your whole face inside the circle.</li>
   </ul>
 
@@ -77,7 +77,7 @@
   var nonce = (document.currentScript && document.currentScript.nonce) || '';
   var LV = window.ZitchLiveness || null;
   var DONE_TEXT = '✅ Tier 2 complete — Verification ongoing. We’ll confirm in WhatsApp shortly.';
-  var MANUAL_TEXT = 'Look straight at the camera, then slowly turn your head to one side when asked. The photos are taken for you.';
+  var MANUAL_TEXT = 'Keep the phone still. Follow the prompts and the camera will take both photos.';
   // Straight photos go to the bank (our server keeps the clearest); the
   // head-turn frames are only measured by our server. Never mirrored: the
   // bank compares the photo with the one on the customer's ID.
@@ -188,7 +188,7 @@
   var PROMPTS = {
     frontal: ['Look straight at the camera and hold still', '•'],
     left: ['Now slowly turn your head to one side', '↔'],
-    back: ['Keep turning slowly, then come back', '↔']
+    back: ['Hold that position, then slowly face forward', '↔']
   };
   function showPrompt(name) {
     show(moves, true); show(chips, false);
@@ -243,6 +243,9 @@
     manualRunning = true;
     frames = []; turns = [];
     show(manualBtn, false);
+    if (ui.hint) ui.hint('');
+    if (ui.dark) ui.dark(false);
+    setHint('');
     showPrompt('frontal');
     // The camera may still be starting.
     for (var waited = 0; !video.videoWidth && waited < VIDEO_WAIT_MS; waited += 200) {
@@ -251,6 +254,12 @@
     }
     if (!video.videoWidth) { manualRunning = false; return usePicker(); }
     await sleep(STRAIGHT_LEAD);
+    if (stale()) return;
+    if (LV && LV.waitForLight) {
+      var ready = await LV.waitForLight(video, ui, stale);
+      if (stale()) return;
+      if (!ready) return usePicker('Try the camera app. Face a window or lamp and avoid direct sunlight.');
+    }
     for (var i = 0; i < STRAIGHT_FRAMES; i++) {
       if (stale()) return;
       frames.push(videoFrame(FRONT_SIDE, 0.85));
@@ -281,7 +290,7 @@
       stopCamera();
       frames = (result && result.frames) || [];
       turns = (result && result.turns) || [];
-      if (!frames.length || !turns.length) return begin('Turn your head only part of the way, about a quarter turn, and try again.');
+      if (!frames.length || !turns.length) return begin('Keep the phone still. Turn your head a little to one side, keeping both eyes visible.');
       // Let the tick show for a moment before the photo replaces it.
       preview(frames[0], true);
       ring('done');
@@ -387,7 +396,7 @@
         pickStep = 'turn';
         pickLabel.textContent = 'Now take one with your head turned to one side';
         show(pick, true);
-        say('Step 2 of 2: turn your head to one side, then take the photo.');
+        say('Step 2 of 2. Keep the phone still and turn your head slightly. Keep both eyes visible.');
       } else {
         turns = [jpeg(canvas, 0.8)];
         show(pick, false);

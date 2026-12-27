@@ -3561,7 +3561,7 @@ def authorise_flow_execution(pa: PendingAction, user) -> str:
     # The worker may finish after this exchange times out. Keep a short-lived,
     # token-scoped pointer so the published RESULT screen's Done exchange can
     # re-read the ledger instead of closing on stale Pending.
-    from .flows import remember_pending
+    from .flows import PAYMENT_PROCESSING, remember_pending
     if pa.action_type != "unlock":
         remember_pending(pa, user)
     # Same safety net the webhook uses for a worker that isn't running, and off
@@ -3598,8 +3598,7 @@ def authorise_flow_execution(pa: PendingAction, user) -> str:
     # yet, and a tick here would read as "done" for a payment that may still
     # fail - the one thing a banking channel must never say. The receipt in the
     # chat remains the authoritative outcome.
-    return Outcome("Your payment is processing. Tap Done to check its status; "
-                   "we will also confirm the outcome in the chat.", OUTCOME_PENDING)
+    return Outcome(PAYMENT_PROCESSING, OUTCOME_PENDING)
 
 
 #: What the settled screen calls each action. "Sent" is true of a transfer and
@@ -3650,36 +3649,12 @@ def _await_settlement(action_id: int, user, action_type: str = "", success: str 
     """Poll the ledger for this action's outcome, briefly. Returns a tagged
     Outcome once the row is terminal, or None if it is still processing.
 
-    Bounded by WHATSAPP_FLOW_SETTLE_WAIT (8s maximum). Meta
-    allows the data-exchange about ten seconds before showing the customer
-    "Couldn't load content. Try again later." - the failure that moving
-    execution off this thread was introduced to fix - so this deliberately stays
-    far from that ceiling. It also occupies a gunicorn thread, and the web dyno
-    serves /healthz from the same pool of eight.
-
-    Waiting changes NOTHING about the payment: it is queued and executing either
-    way, and the chat receipt is sent by the worker regardless. All this decides
-    is which heading the closing screen can honestly show.
+    The worker continues independently and sends the final result in chat.
+    Only a result already confirmed by the ledger may show as successful.
     """
-    from wallet.models import Transaction
+    from .flows import settlement_wait_budget, settle_wait_slot
 
-    configured_budget = getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 3)
-    budget = 3 if configured_budget is None else float(configured_budget)
-    # Airtime waits like every other product. It was cut to 200 ms while Wema's
-    # gateway was failing and airtime sat on Pending for the whole six seconds;
-    # with the gateway answering, Wema confirms airtime 3.8-5.9 s after the PIN
-    # is accepted (live traces, 18 Dec), so the cut turned every purchase that
-    # was about to succeed into "Pending". Never cancels or retries the purchase.
-    # Eight, not six: on 19 Dec two transfers were confirmed 0.2 and 0.5 s after
-    # a 6 s wait gave up. The exchange deadline below still has the last word.
-    budget = max(0, min(budget, 8))
-    # Never past the exchange's own deadline: the PIN check and the queueing
-    # before this point already spent part of Meta's ~10s, and a fixed budget
-    # on top of a slow start is how "Couldn't load content" happened.
-    from .flows import flow_time_left, settle_wait_slot
-    left = flow_time_left()
-    if left is not None:
-        budget = min(budget, left - 0.5)
+    budget = settlement_wait_budget()
     if budget <= 0:
         return None
     # The key every executor stamps its ledger row with - except FX, which has
