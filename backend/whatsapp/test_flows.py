@@ -341,9 +341,10 @@ class FlowExecutionOffMetasClockTests(TestCase):
         # rejected digits still in a box fixed at 6/6, which then refuses new
         # keystrokes. RESULT carries no form at all.
         self.assertEqual(resp["screen"], RESULT_SCREEN)
-        self.assertIn("processing", resp["data"]["message"].lower())
-        self.assertIn("check its status", resp["data"]["message"].lower())
-        self.assertEqual(resp["data"]["status"], "⏳ Pending")
+        self.assertEqual(resp["data"]["message"],
+                         "Do not pay again. Tap Done to check the status, or close this form. "
+                         "We’ll send the result in this chat.")
+        self.assertEqual(resp["data"]["status"], "⏳ Processing your payment…")
 
     def test_a_held_panel_still_answers_a_complete_screen(self):
         """Holding the panel open is only safe if the reply is renderable: a
@@ -377,6 +378,26 @@ class FlowExecutionOffMetasClockTests(TestCase):
         receipts = [r.text for r in WaMessageLog.objects.filter(
             msisdn=MSISDN, direction=WaMessageLog.OUT)]
         self.assertTrue(any("Transfer receipt" in t for t in receipts))
+
+    def test_quick_confirm_and_done_keep_one_job_until_the_receipt_arrives(self):
+        from django.conf import settings
+        from .flows import handle_flow_request
+        from .jobs import process_inbound_message
+
+        pa = _transfer_action(self.user)
+        token = sign_flow_token(pa)
+        done = {"action": "data_exchange", "flow_token": token, "data": {"close": True}}
+        with override_settings(WHATSAPP_FLOW_SETTLE_WAIT=settings.FLOW_SETTLE_LIMIT_SECONDS):
+            first = self.submit_pin(pa)
+            self.assertIn("Do not pay again", first["data"]["message"])
+            self.assertEqual(first["data"]["status"], "⏳ Processing your payment…")
+            self.assertEqual(handle_flow_request(done)["data"]["status"], "⏳ Processing your payment…")
+            self.assertEqual(self.jobs_for(pa).count(), 1)
+            self.assertEqual(process_inbound_message(self.jobs_for(pa).get().pk), "processed")
+            self.assertEqual(handle_flow_request(done)["data"]["status"], "✅ Successful")
+            self.assertEqual(self.jobs_for(pa).count(), 1)
+            self.assertTrue(WaMessageLog.objects.filter(
+                msisdn=MSISDN, direction=WaMessageLog.OUT, text__contains="Transfer receipt").exists())
 
     def test_confirming_twice_queues_one_payment(self):
         # Meta showed an error and the customer tapped Confirm again. That must

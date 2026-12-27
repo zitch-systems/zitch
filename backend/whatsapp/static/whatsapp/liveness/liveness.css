@@ -65,8 +65,16 @@ body.lv-flash .lv-ring { box-shadow: 0 0 0 22px #fff, 0 0 0 23px #dfe7e1, 0 0 60
 [data-lv-state="frontal"] .lv-chips li.current { background: #e6efff; color: #1247b3; outline-color: #4da3ff; }
 .lv-chips li.done { background: #12864a; color: #fff; }
 .lv-chips li.done::before { content: "✓ "; }
-.lv-hint { margin: 6px 0; color: #7a5a00; font-size: 14px; font-weight: 600; }
-.lv-dark { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: #fff5de; color: #7a5a00; font-size: 14px; font-weight: 600; }
+.lv-hint, .lv-dark {
+  margin: 10px auto 4px; max-width: 320px; padding: 9px 12px; border-radius: 12px;
+  background: #fff3d9; color: #754000; font-size: 14px; font-weight: 650; line-height: 1.4;
+}
+.lv-prompt { line-height: 1.3; text-wrap: balance; }
+@media (max-width: 360px), (max-height: 680px) {
+  .lv-ring { width: 224px; height: 224px; margin: 24px auto; }
+  .lv-frame { width: 196px; height: 196px; }
+  .lv-prompt { font-size: 16px; }
+}
 /* Small phones: the turn prompt takes two lines, so the look-straight line
    keeps the same height (nothing jumps between the moves), and the chevrons
    stay on the screen. */

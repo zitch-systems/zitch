@@ -8,6 +8,7 @@ the success.
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 
@@ -16,6 +17,7 @@ from whatsapp import flows
 from whatsapp.test_flows import _make_user, _transfer_action
 
 PENDING = "⏳ Pending"
+PROCESSING = "⏳ Processing your payment…"
 SUCCESS = "✅ Successful"
 FAILED = "❌ Not completed"
 
@@ -53,6 +55,18 @@ class DoneRecheckTests(TestCase):
                 {"action": "data_exchange", "flow_token": self.token, "data": {"close": True}})
         return response, clock["now"] - 100.0, clock["sleeps"]
 
+    @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=settings.FLOW_SETTLE_LIMIT_SECONDS)
+    def test_quick_done_does_not_lose_the_late_result(self):
+        pending, waited, _ = self.done()
+        self.assertLessEqual(waited, 0.25)
+        self.assertEqual(pending["data"]["status"], PROCESSING)
+        self.assertIn("Do not pay again", pending["data"]["message"])
+        self.txn.transaction_status = Transaction.SUCCESS
+        self.txn.save(update_fields=["transaction_status"])
+        settled, waited, _ = self.done()
+        self.assertEqual(settled["data"]["status"], SUCCESS)
+        self.assertEqual(waited, 0)
+
     @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=8, WHATSAPP_FLOW_RESPONSE_BUDGET=None)
     def test_done_waits_up_to_eight_seconds_under_the_default_budget(self):
         # Seven seconds of re-reads at 0.25 s each: past the old 6 s cap.
@@ -71,7 +85,7 @@ class DoneRecheckTests(TestCase):
 
     def test_done_stays_pending_once_the_wait_runs_out(self):
         response, waited, _ = self.done()
-        self.assertEqual(response["data"]["status"], PENDING)
+        self.assertEqual(response["data"]["status"], PROCESSING)
         self.assertEqual(response["data"]["message"], flows.STILL_PROCESSING)
         self.assertAlmostEqual(waited, 6.0)
         # And the next Done after the bank answers still shows the outcome.
@@ -89,7 +103,7 @@ class DoneRecheckTests(TestCase):
     @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=0)
     def test_zero_wait_answers_at_once(self):
         response, waited, sleeps = self.done()
-        self.assertEqual(response["data"]["status"], PENDING)
+        self.assertEqual(response["data"]["status"], PROCESSING)
         self.assertEqual((waited, sleeps), (0, 0))
 
     def test_settled_payment_answers_without_waiting(self):

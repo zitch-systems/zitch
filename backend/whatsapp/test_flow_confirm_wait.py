@@ -1,19 +1,10 @@
-"""The confirm exchange waits long enough for Wema's usual transfer answer.
-
-Live traces, 19 Dec, after Done learned to wait: two transfers still opened on
-"Pending", and each one's success callback arrived just after the confirm
-exchange had stopped waiting (seconds from the exchange's start):
-
-    pa 583   PIN checked +0.65   gave up +6.68   Wema success +7.21
-    pa 586   PIN checked +0.67   gave up +6.85   Wema success +7.01
-
-The wait was capped at 6 s inside a 7.5 s exchange budget. Meta allows the
-exchange 10 s ("timeout_error: It took more than 10 seconds to process the
-endpoint request"), so the wait can run to 8 s and still answer well inside it.
+"""Confirm gives quick feedback while the worker finishes a slow payment.
+The longer waits below exercise the exchange deadline under test overrides.
 """
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 
 from wallet.models import Transaction
@@ -64,6 +55,20 @@ class ConfirmWaitTests(SimpleTestCase):
             clock.sleep.side_effect = advance
             result = router._await_settlement(17, object(), "transfer")
         return result, now
+
+    @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=settings.FLOW_SETTLE_LIMIT_SECONDS)
+    def test_slow_transfers_release_the_form_before_settlement(self):
+        for delay in (4.901, 4.918, 6.231, None):
+            with self.subTest(delay=delay):
+                result, stopped = self.confirm(delay)
+                self.assertIsNone(result)
+                self.assertLessEqual(stopped, PIN_CHECK + 0.25)
+
+    @override_settings(WHATSAPP_FLOW_SETTLE_WAIT=settings.FLOW_SETTLE_LIMIT_SECONDS)
+    def test_fast_confirmation_still_shows_success(self):
+        result, stopped = self.confirm(PIN_CHECK + 0.05)
+        self.assertEqual(result.status, router.OUTCOME_SUCCESS)
+        self.assertLessEqual(stopped, PIN_CHECK + 0.25)
 
     def test_transfers_confirmed_just_after_six_seconds_show_success(self):
         for name, settles_at in (("pa 583", 7.21), ("pa 586", 7.01)):

@@ -95,34 +95,17 @@ public key.
   every PIN-screen send now goes through `router.pin_screen_send_data()` rather
   than a hand-written dict — that drift has already broken signup once.
 
-- `SUCCESS` — terminal screen showing the outcome as a `status` heading
-  (`✅ Successful` / `⏳ Pending` / `❌ Not completed` / `Done`) over the
-  `message` detail. The heading is the point: the screen used to render only the
-  sentence, so a settled transfer, a queued one and a refused one all looked
-  alike at a glance. `whatsapp/router.py`'s `Outcome` carries the tag from
-  whichever executor produced the line.
+- `RESULT` shows the payment outcome above its details. A queued payment and
+  its in-progress rechecks show **⏳ Processing your payment…**. The internal
+  status stays pending. Payments under review retain the separate pending
+  heading and review instructions. Confirmed outcomes show **✅ Successful**
+  or **❌ Not completed**.
 
-  The endpoint waits up to **`WHATSAPP_FLOW_SETTLE_WAIT`** seconds (default 8,
-  hard-capped at 8, `0` disables; never past half a second before the
-  exchange's 8.5 s deadline, inside Meta's 10 s) for the ledger row to become terminal before
-  answering, so a rail that settles quickly closes the Flow on `✅ Successful`
-  and a refusal closes on `❌ Not completed` — the outcome the customer should
-  see *before* the screen closes, not only in a chat message they may scroll
-  past. Without that wait `✅` was unreachable in production: every money Flow
-  answered the instant the job was queued and therefore always said `⏳ Pending`.
-
-  The wait is deliberately small and deliberately optional. Meta gives a
-  data-exchange roughly 10 seconds and shows *"Couldn't load content. Try again
-  later."* past that — the failure that moving execution off the request thread
-  was introduced to fix — and the wait also occupies one of the web dyno's eight
-  gunicorn threads, which serve `/healthz` from the same pool. It changes nothing
-  about the payment: it is queued and executing either way, and the worker sends
-  the receipt regardless.
-
-  **`⏳ Pending` remains the honest answer whenever the rail is still working.** A
-  screen that said "successful" for a payment nobody has confirmed would be
-  asserting something not established — on a banking channel, the worst available
-  lie. The settled result always arrives in the chat as the receipt.
+  Confirm and Done each wait up to 250 ms for the ledger after authorisation.
+  `WHATSAPP_FLOW_SETTLE_WAIT` can shorten this interval or disable it with
+  zero. A legacy value above 0.25 seconds is capped. If the result is still
+  pending, the customer can close the form and receive it in chat. The worker
+  keeps its own payout wait and processes the same queued payment.
 
 All four KYC steps therefore behave the same way: phone is the only one whose
 code still arrives in the thread, because the SMS itself is the proof of SIM

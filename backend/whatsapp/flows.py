@@ -468,10 +468,14 @@ def _remember_shown_status(token: str, status: str) -> None:
         pass
 
 
+#: Queue acknowledgement. The ledger stays pending until the worker settles it.
+PAYMENT_PROCESSING = ("Do not pay again. Tap Done to check the status, or close this form. "
+                      "We’ll send the result in this chat.")
+
 #: The outcome page while the bank has not answered yet. The Done re-check below
 #: keys on this exact text: it is the one Pending that is worth waiting on.
-STILL_PROCESSING = ("Still processing. Tap Done to check again, or close this form; "
-                    "we will confirm in the chat.")
+STILL_PROCESSING = ("Still processing. Do not pay again. You can close this form. "
+                    "We'll send the result in chat.")
 
 #: How often Done re-reads the ledger while it waits.
 _DONE_POLL = 0.25
@@ -516,25 +520,18 @@ def _still_processing(screen) -> bool:
             and (screen.get("data") or {}).get("message") == STILL_PROCESSING)
 
 
-def _done_recheck(token: str):
-    """Done on a Pending page: wait briefly for the bank before answering.
-
-    Wema often confirms a few seconds after the confirm exchange has already
-    given up: a live transfer showed Pending at 09:45:15, and its success
-    callback arrived at 09:45:21. Every Done tapped in between answered in
-    under 10 ms with "Still processing", so the customer had to keep tapping
-    until one landed after the callback.
-
-    Holds the exchange up to WHATSAPP_FLOW_SETTLE_WAIT (and never past the
-    exchange's own deadline), re-reading the ledger, and answers as soon as it
-    is final. Only "still processing" waits: a payment under review, or one
-    whose outcome cannot be read, will not change in a few seconds.
-    """
-    configured = getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 0)
-    budget = max(0.0, min(float(configured or 0), 8.0))
+def settlement_wait_budget() -> float:
+    """Keep Confirm and Done within the same wait and exchange deadlines."""
+    configured = float(getattr(settings, "WHATSAPP_FLOW_SETTLE_WAIT", 0) or 0)
     left = flow_time_left()
     if left is not None:
-        budget = min(budget, left - 0.5)
+        configured = min(configured, left - 0.5)
+    return max(0.0, min(configured, 8.0))
+
+
+def _done_recheck(token: str):
+    """Check the ledger again. Under review and unreadable results return immediately."""
+    budget = settlement_wait_budget()
     with settle_wait_slot() as may_wait:
         deadline = time.monotonic() + (budget if may_wait else 0)
         while True:
@@ -851,6 +848,7 @@ def _email_screen(error: str = "", summary: str = "", label: str = "") -> dict:
 _STATUS_HEADINGS = {
     "success": "✅ Successful",
     "pending": "⏳ Pending",
+    "processing": "⏳ Processing your payment…",
     "failed": "❌ Not completed",
     "done": "Done",
 }
@@ -880,6 +878,10 @@ def _result_screen(message: str, status: str = "") -> dict:
     closes as it used to, which is worse than holding open and far better than
     an unrenderable screen.
     """
+    # Only the queue acknowledgement and its live rechecks are in progress.
+    # Keep review, uncertain delivery and other pending outcomes distinct.
+    if status == "pending" and message in (PAYMENT_PROCESSING, STILL_PROCESSING):
+        status = "processing"
     data = {"status": _STATUS_HEADINGS.get(status or "done", _STATUS_HEADINGS["done"]),
             "message": message or "Done"}
     if not result_screen_live():
@@ -1155,11 +1157,8 @@ def handle_flow_request(payload: dict) -> dict:
     unexpected shape resolves to a safe terminal screen so the endpoint always
     returns a well-formed (encryptable) reply."""
     started = time.monotonic()
-    # Meta times the exchange out at 10 s ("timeout_error: It took more than 10
-    # seconds to process the endpoint request"). Waits stop half a second before
-    # this deadline, so the answer leaves by 8 s and the network has the rest.
-    # It was 7.5 s with the wait capped at 6 s: two transfers on 19 Dec answered
-    # "Pending" 6.7-6.9 s in and were confirmed at 7.0 and 7.2 s.
+    # The overall deadline also covers authentication and queueing. Reserve
+    # half a second for the encrypted reply even when those steps run slowly.
     budget = float(getattr(settings, "WHATSAPP_FLOW_RESPONSE_BUDGET", 8.5) or 8.5)
     token = FLOW_DEADLINE.set(started + budget)
     try:
@@ -1250,8 +1249,8 @@ def _handle_flow_request(payload: dict) -> dict:
 
     # "Done" normally ends the outcome page. If the first response was pending,
     # however, the rail may have settled after Meta rendered that page. Re-read
-    # the ledger first, giving a payment still in flight a few seconds to land;
-    # a terminal result is shown once, a still-pending result stays honest, and
+    # the ledger first, using the same brief wait as Confirm.
+    # A terminal result is shown once, a still-pending result stays honest, and
     # the next Done exchange closes the Flow normally.
     if data.get("close") and action == "data_exchange":
         refreshed = _done_recheck(token)
@@ -2734,8 +2733,7 @@ def _submit_pin(token: str, data: dict) -> dict:
     # executor that has not been tagged yet still closes on the neutral heading
     # rather than claiming an outcome nobody established.
     status = getattr(outcome, "status", "")
-    # EVERY settled outcome shows its own page: ✅ Successful, ⏳ Pending or
-    # ❌ Not completed, on RESULT, with the sentence that says what happened.
+    # RESULT shows the heading and explanation for each payment state.
     #
     # Closing the panel outright on success was correct about the mechanism and
     # wrong about the ending. It removed the duplicate page, but it also removed

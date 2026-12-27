@@ -1160,32 +1160,21 @@ WEMA_EXPECTED_DEPOSIT_POLL_SECONDS = max(5.0, float(
 # a dedicated worker is confirmed running and you want the web dynos doing nothing
 # but serving HTTP.
 WHATSAPP_WEB_DRAIN = env_bool("WHATSAPP_WEB_DRAIN", True)
-# How long the Flows endpoint may wait for a just-authorised payment to settle
-# before it answers Meta. The payment is queued either way — this only decides
-# whether the Flow's closing screen can say "Successful" or has to say "Pending",
-# and the chat receipt carries the real outcome regardless.
-#
-# Deliberately bounded. Meta allows the data-exchange roughly 10 seconds and shows
-# the customer "Couldn't load content. Try again later." past that — the failure
-# that moving execution off this thread was introduced to fix — so this must stay
-# below that ceiling. It also holds a gunicorn thread (--threads 8), and the web
-# dyno serves /healthz on the same pool. Set to 0 to answer instantly again.
-#
-# Zero under the test runner: the suite drives the queue itself, so there is
-# never anything to wait FOR, and a default budget would add its full length to
-# every queued-execution test. The tests that exercise the wait set it back.
 # How long a bank transfer the bank answered "processing" waits for its outcome
 # before the customer is told so. The bank usually confirms within a few seconds;
 # reporting at once produced "still processing" followed by "successful" a moment
 # later, and no receipt. 0 reports immediately.
 PAYOUT_SETTLE_WAIT_SECONDS = 0.0 if TESTING else max(0.0, min(
     float(os.environ.get("PAYOUT_SETTLE_WAIT_SECONDS", "10") or 0), 15.0))
-# Eight seconds, not six: live transfers on 19 Dec were confirmed 7.0-7.2 s into
-# the exchange, just after a 6 s wait had given up. The exchange's own deadline
-# (whatsapp.flows.handle_flow_request, 8.5 s) still bounds it, so the answer
-# leaves at most 8 s in, well inside Meta's 10 s.
+# Confirm and Done may briefly check the ledger, but must leave bank delays to
+# the worker. Cap even a legacy 6/8 second environment setting. Keep this
+# separate from the worker's payout wait above, which delivers the chat receipt.
+# Tests normally drive the worker themselves and opt into waits when needed.
+FLOW_SETTLE_LIMIT_SECONDS = 0.25
 WHATSAPP_FLOW_SETTLE_WAIT = 0.0 if TESTING else max(0.0, min(
-    float(os.environ.get("WHATSAPP_FLOW_SETTLE_WAIT", "8") or 0), 8.0))
+    FLOW_SETTLE_LIMIT_SECONDS,
+    float(os.environ.get("WHATSAPP_FLOW_SETTLE_WAIT", FLOW_SETTLE_LIMIT_SECONDS) or 0),
+))
 # Messages, photos and voice notes from one number that the assistant's model reads in
 # 24 hours; past it the chat's own parser answers. Each is a paid call. 0 = no limit.
 WHATSAPP_AI_DAILY_LIMIT = max(0, int(os.environ.get("WHATSAPP_AI_DAILY_LIMIT", "200") or 200))
