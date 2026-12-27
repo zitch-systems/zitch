@@ -49,7 +49,7 @@ SETTING_DEFS = [
     # spent so long answering natural language with "Sorry, I didn't get that" while
     # this console reported it as live.
     ("ai_enabled_global", "false", "Master switch for the WhatsApp AI intent layer. Off ⇒ channel is fully menu-driven."),
-    ("wa_reauth_idle_minutes", "15", "Minutes of silence before WhatsApp re-confirms identity (biometric in the app, or PIN) before revealing balance or account details. 0 disables."),
+    ("wa_reauth_idle_minutes", "1440", "Minutes after a PIN before WhatsApp asks for it again to show a balance or history. Payments always ask. 0 disables."),
     ("fx_margin_bps", "0", "Margin (basis points) added over the provider rate on every conversion quote."),
 ]
 

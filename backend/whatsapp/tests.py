@@ -4080,6 +4080,31 @@ class IdleReauthTests(TestCase):
         out = self._say("2")
         self.assertNotIn("confirm it's you", out.lower())
 
+    def test_the_account_number_never_needs_the_pin(self):
+        """Add money shows it without one, and it is what people pay into."""
+        for text in ("7", "account number", "my details"):
+            with self.subTest(text=text):
+                self.assertNotIn("confirm it's you", self._say(text).lower())
+
+    def test_a_day_long_window_asks_again_only_after_a_day(self):
+        from whatsapp.router import _needs_reauth
+
+        SystemSetting.set("wa_reauth_idle_minutes", "1440")
+        for hours, asked in ((1, False), (23, False), (25, True)):
+            convo, _ = ConversationState.objects.update_or_create(
+                msisdn=MSISDN, defaults={"last_verified": timezone.now() - timedelta(hours=hours)})
+            self.assertIs(_needs_reauth(convo), asked, hours)
+
+    def test_choosing_a_new_pin_counts_as_giving_it(self):
+        from whatsapp import flows
+
+        pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="setpin", state="pin",
+            expires_at=timezone.now() + timedelta(minutes=5), payload={})
+        flows._submit_new_pin(pa, self.user, "284917")
+        flows._submit_new_pin(pa, self.user, "284917")
+        self.assertIn("₦", self._say("balance"))
+
     def test_zero_minutes_disables_the_gate(self):
         SystemSetting.set("wa_reauth_idle_minutes", "0")
         self.assertIn("₦", self._say("balance"))
@@ -4108,7 +4133,7 @@ class IdleReauthTests(TestCase):
     @override_settings(LLM={"API_KEY": "test-key", "MODEL": ""})
     def test_a_model_routed_read_is_gated_like_the_keyword(self):
         """"How much do I have?" reaches the same balance "balance" does."""
-        for name in ("check_balance", "transaction_history", "account_details"):
+        for name in ("check_balance", "transaction_history"):
             with self.subTest(intent=name), self._with_ai({"name": name, "input": {}}):
                 PendingAction.objects.filter(msisdn=MSISDN).delete()
                 out = self._say("how much money is in there")
@@ -4116,6 +4141,12 @@ class IdleReauthTests(TestCase):
                 self.assertNotIn("₦", out)
                 pa = PendingAction.objects.get(msisdn=MSISDN, action_type="unlock")
                 self.assertEqual(pa.payload["resume_intent"]["name"], name)
+
+    @override_settings(LLM={"API_KEY": "test-key", "MODEL": ""})
+    def test_a_model_routed_account_number_needs_no_pin(self):
+        with self._with_ai({"name": "account_details", "input": {}}):
+            self.assertNotIn("confirm it's you", self._say("which account do people pay into").lower())
+        self.assertFalse(PendingAction.objects.filter(action_type="unlock").exists())
 
     @override_settings(LLM={"API_KEY": "test-key", "MODEL": ""})
     def test_unlocking_answers_the_parsed_question_without_asking_the_model_again(self):

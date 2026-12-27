@@ -1167,9 +1167,8 @@ def recon(request, f):
 
 SETTING_DESCRIPTIONS = {
     "ai_enabled_global": "Master switch for the WhatsApp AI intent layer. Off ⇒ channel is fully menu-driven.",
-    "wa_reauth_idle_minutes": ("Minutes of silence before WhatsApp asks a customer to re-confirm "
-                               "(biometric in the app, or PIN) before revealing balance or account "
-                               "details. 0 disables the gate."),
+    "wa_reauth_idle_minutes": ("Minutes after a PIN before WhatsApp asks for it again to show a "
+                               "balance or history. Payments always ask. 0 disables the gate."),
     "fx_margin_bps": "Margin added over the provider rate on every conversion quote.",
     "fx_corridor_usd_enabled": "NGN/USD settlement corridor.",
     "fx_corridor_gbp_enabled": "NGN/GBP settlement corridor.",
@@ -1204,7 +1203,7 @@ def _setting_default(key: str) -> str:
 
     return {
         "ai_enabled_global": "false",
-        "wa_reauth_idle_minutes": str(getattr(dj_settings, "WA_REAUTH_IDLE_MINUTES", 15)),
+        "wa_reauth_idle_minutes": str(getattr(dj_settings, "WA_REAUTH_IDLE_MINUTES", 1440)),
         "fx_margin_bps": "0",
     }.get(key, "")
 

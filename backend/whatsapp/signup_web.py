@@ -1222,6 +1222,12 @@ def _finish(pa, put_pin):
         current.save(update_fields=["state", "payload"])
     log.info("wa_signup_link_finished user=%s", locked.pk)
     try:
+        from .router import _mark_verified
+
+        _mark_verified(pa.msisdn)       # the PIN was just given: not asked for again today
+    except Exception:  # noqa: BLE001 - the account is finished either way
+        log.warning("wa_signup_link_verified_mark_failed user=%s", locked.pk, exc_info=True)
+    try:
         send_signup_welcome(locked, pa.msisdn)
     except Exception:  # noqa: BLE001 - the account is finished either way
         log.warning("wa_signup_link_welcome_failed user=%s", locked.pk, exc_info=True)

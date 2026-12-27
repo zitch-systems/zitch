@@ -3246,7 +3246,7 @@ def _submit_new_pin(pa, user, pin: str) -> dict:
     from accounts.models import transaction_pin_rejection
     from django.contrib.auth.hashers import make_password
 
-    from .router import _clear_actions, reply
+    from .router import _clear_actions, _mark_verified, reply
 
     held = pa.payload.get("new_pin_hash") or ""
     if not held:
@@ -3300,6 +3300,7 @@ def _submit_new_pin(pa, user, pin: str) -> dict:
     user.set_transaction_pin(pin)
     user.save(update_fields=list(user.PIN_UPDATE_FIELDS))
     _clear_actions(pa.msisdn)
+    _mark_verified(pa.msisdn)
     reply(pa.msisdn, "✅ *Your new 6-digit PIN is set.* Use it to authorise payments here "
                      "and in the Zitch app - it's one PIN for both.")
     if replaced:

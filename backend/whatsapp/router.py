@@ -1955,7 +1955,8 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # point money moves, and prompting twice would be friction, not security.
     # An expired setup or payment never proves who now holds the phone. A new
     # sensitive read still needs confirmation, even after its timeout notice.
-    if _needs_reauth(convo) and _is_sensitive_read(low):
+    if _needs_reauth(convo) and _is_sensitive_read(low) and not (
+            user.transaction_pin and _is_account_read(low)):
         if not user.transaction_pin:
             return _no_pin_read(user, msisdn, low)
         return _send_unlock(user, msisdn, text)
@@ -2306,7 +2307,7 @@ _REAUTH_SETTING = "wa_reauth_idle_minutes"
 
 def _reauth_window() -> timedelta:
     """How long a proven identity stays good for. 0 disables the gate."""
-    fallback = getattr(settings, "WA_REAUTH_IDLE_MINUTES", 15)
+    fallback = getattr(settings, "WA_REAUTH_IDLE_MINUTES", 1440)
     try:
         minutes = int(SystemSetting.get(_REAUTH_SETTING, "") or fallback)
     except (TypeError, ValueError):
@@ -2318,6 +2319,11 @@ _NO_PIN_ACCOUNT_READS = {"account", "account details", "my account", "account nu
                          "details", "my details"}
 
 
+def _is_account_read(low: str) -> bool:
+    """The customer's own account number: Add money shows it without a PIN."""
+    return menu_keyword(low.strip()) in _NO_PIN_ACCOUNT_READS
+
+
 def _no_pin_read(user, msisdn: str, low: str) -> None:
     """A protected read from a customer who has no PIN to prove themselves with.
 
@@ -2327,7 +2333,7 @@ def _no_pin_read(user, msisdn: str, low: str) -> None:
     shown here too, with how to set the PIN. Balance, history and the rest still
     wait for a PIN.
     """
-    if menu_keyword(low.strip()) in _NO_PIN_ACCOUNT_READS:
+    if _is_account_read(low):
         wallet = get_or_create_wallet(user)
         if wallet.account_number:
             _send_account_details(msisdn, wallet, intro="🏦 *Your account number*")
@@ -2739,6 +2745,8 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
         elif user.use_signup_pin():
             user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
         _clear_onboarding(msisdn)
+        if user.transaction_pin:
+            _mark_verified(msisdn)      # they have just given it
         from .release4 import send_signup_welcome
         send_signup_welcome(user, msisdn)
         return True
@@ -2750,6 +2758,8 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
     if user.use_signup_pin():
         user.save(update_fields=list(User.PIN_UPDATE_FIELDS))
     _clear_onboarding(msisdn)
+    if user.transaction_pin:
+        _mark_verified(msisdn)
     pw_hash = (ob.payload.get("flow_pw_hash") or "").strip()
     _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin, pw_hash)
     return True
