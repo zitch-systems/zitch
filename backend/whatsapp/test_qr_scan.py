@@ -32,8 +32,27 @@ class ScanEntryTests(TestCase):
     def setUp(self):
         self.user = _linked()
 
-    def test_the_menu_offers_it(self):
-        self.assertIn("Scan a QR code", router.menu_text())
+    def test_the_menu_does_not_list_it(self):
+        from .release2 import menu_items
+
+        self.assertNotIn("QR", router.menu_text())
+        self.assertNotIn("QR", router.MENU_BODY)
+        self.assertFalse([i for i in menu_items() if "QR" in i["title"]])
+
+    def test_typing_scan_still_opens_the_camera(self):
+        with patch.object(router, "_start_qr_scan") as start:
+            router.handle_inbound(MSISDN, "scan qr")
+        start.assert_called_once()
+
+    def test_an_expired_code_asks_for_the_photo_again_not_a_menu_number(self):
+        pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="qr",
+            state=router.QR_AMOUNT_STATE, payload={},
+            expires_at=router._flow_deadline("idle"))
+        with patch.object(router, "reply") as rep:
+            router._advance_qr(pa, self.user, MSISDN, "2500")
+        self.assertIn("photo", rep.call_args.args[1])
+        self.assertNotIn("*10*", rep.call_args.args[1])
 
     def test_starting_a_scan_opens_the_camera_rather_than_asking_for_a_photo(self):
         # WhatsApp cannot launch a camera from a message, but it opens URLs — and a

@@ -705,7 +705,7 @@ class MenuFormTests(_MoneyBase):
         self.assertEqual([i["id"] for i in items][:len(MENU_CORE)],
                          [str(n) for n in range(1, len(MENU_CORE) + 1)])
         self.assertEqual(items[0]["title"], "💰 Check balance")
-        self.assertEqual(items[10]["title"], "⭐ My saved people")
+        self.assertEqual(items[9]["title"], "⭐ My saved people")
 
     def test_a_form_less_item_closes_the_flow_and_answers_in_the_chat(self):
         token = self.menu_token()

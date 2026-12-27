@@ -4788,11 +4788,11 @@ class GatedReadAliasCoverageTests(TestCase):
         # Aliases the dispatcher routes to _do_account_details / balance /
         # statement. Each leaks name, phone, email, tier, account number or
         # transaction history, so each has to trip the challenge. Menu numbers
-        # (1 balance, 7 account details, 9 history, 11 saved people) are
+        # (1 balance, 7 account details, 9 history, 10 saved people) are
         # translated through the menu list, so they are checked the same way.
         for alias in ("details", "my details", "account details", "my account",
                       "account number", "7", "balance", "bal", "1",
-                      "statement", "history", "transactions", "9", "11"):
+                      "statement", "history", "transactions", "9", "10"):
             self.assertTrue(_is_sensitive_read(alias), f"{alias!r} is an ungated leak")
 
 
@@ -5970,14 +5970,14 @@ class SavedPeopleTests(TestCase):
     def test_the_address_book_lists_saved_people_only(self):
         self.make_row(saved=True, nickname="Mum")
         self.make_row(account_number="0999999999", bank_name="Zenith", name="A RECENT")
-        self.inbound("11", "l1")
+        self.inbound("10", "l1")
         shown = self.last_reply()
         self.assertIn("Mum", shown)
         self.assertNotIn("0999999999", shown)
 
     def test_removing_someone_takes_the_row_with_it(self):
         row = self.make_row(saved=True, nickname="Mum")
-        self.inbound("11", "m1")
+        self.inbound("10", "m1")
         self.inbound("1", "m2")
         self.inbound("2", "m3")
         self.assertFalse(Beneficiary.objects.filter(pk=row.pk).exists())

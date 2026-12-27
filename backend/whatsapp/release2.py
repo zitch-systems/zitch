@@ -449,7 +449,6 @@ MENU_DESCRIPTIONS = {
     "account details": "Name, account number and email",
     "verify": "Upgrade your tier",
     "history": "Your recent payments",
-    "scan": "Pay with a QR code",
     "saved people": "People you send to often",
     "reset pin": "Forgot your PIN? Choose a new one",
     "convert": "Between your wallets",
@@ -475,8 +474,6 @@ def menu_items() -> list:
     for number, key, emoji, label in _menu_items():
         if not live and key == "send money":
             label = "Transfers unavailable"
-        if not live and key == "scan":
-            label = "QR payments unavailable"
         item = {"id": number, "title": f"{emoji} {label}"[:30]}
         if described:
             item["description"] = ("Unavailable right now" if label.endswith("unavailable")

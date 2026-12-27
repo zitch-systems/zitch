@@ -47,7 +47,6 @@ class PartnershipCustomerChatTests(TestCase):
                     BANK_ACCOUNT_PROVIDER="partnership", WEMA_PARTNERSHIP_MODE=lifecycle):
                 menu = router.menu_text()
                 self.assertEqual("*2.*  💸  Send money" in menu, enabled)
-                self.assertEqual("*10.*  📷  Scan a QR code" in menu, enabled)
                 self.assertEqual("send 5k to Ada" in menu, enabled)
                 self.assertIn("*3.*  📱  Airtime / Data", menu)
                 self.assertIn("*4.*  💡  Pay a bill", menu)

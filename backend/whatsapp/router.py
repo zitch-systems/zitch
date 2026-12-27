@@ -201,9 +201,11 @@ def _limit_reply(msisdn: str, user, msg: str) -> None:
 #: The main menu, in order. Numbers are assigned at render time from the items
 #: actually on offer (see _menu_items), so the list never has gaps: a product
 #: that is switched off disappears instead of leaving a hole or an "Existing ..."
-#: placeholder. Core items keep fixed numbers 1-12 (chat replies quote them, e.g.
+#: placeholder. Core items keep fixed numbers 1-11 (chat replies quote them, e.g.
 #: "reply *8*"); optional products follow, only while available. Exam PIN sits
-#: right after Pay a bill, with the other purchases.
+#: right after Pay a bill, with the other purchases. QR scanning is not listed:
+#: a photo of a code sent to the chat is read at any time, and typing "scan"
+#: still opens the camera page.
 MENU_CORE = (
     ("balance", "💰", "Check balance"),
     ("send money", "💸", "Send money"),
@@ -214,7 +216,6 @@ MENU_CORE = (
     ("account details", "🧾", "My account details"),
     ("verify", "✅", "Verify my identity"),
     ("history", "📜", "Transaction history"),
-    ("scan", "📷", "Scan a QR code"),
     ("saved people", "⭐", "My saved people"),
     ("reset pin", "🔐", "Reset PIN"),
 )
@@ -247,7 +248,7 @@ def _menu_items() -> list:
 def menu_keyword(low: str) -> str:
     """Translate a menu NUMBER into the keyword its branch already handles.
 
-    Optional products keep their number (13-15) even while hidden, so a
+    Optional products keep their number (12-14) even while hidden, so a
     customer who types one is told it is unavailable rather than routed into
     something else. Anything that is not a menu number comes back unchanged.
     """
@@ -267,8 +268,6 @@ def _menu_lines(*, transfers_live: bool = True) -> str:
     for number, key, emoji, label in _menu_items():
         if not transfers_live and key == "send money":
             label = "Transfers unavailable"
-        if not transfers_live and key == "scan":
-            label = "QR payments unavailable"
         lines.append(f"*{number}.*  {emoji}  {label}")
     return "\n".join(lines)
 
@@ -6404,7 +6403,7 @@ def _advance_qr(pa: PendingAction, user, msisdn: str, text: str) -> None:
     account = str(pa.payload.get("account") or "")
     _clear_actions(msisdn)
     if not account:
-        return reply(msisdn, "That code expired. Reply *10* to scan again.")
+        return reply(msisdn, "That code expired. Send the photo of the code again.")
     if not _begin_bank_transfer(user, msisdn, amount, account, ""):
         reply(msisdn, "I couldn't work out which bank that account belongs to. "
                       "Reply *2* to send money and pick the bank yourself.")

@@ -63,7 +63,7 @@
     ['💰', 'Check balance', 'Your Zitch balance'], ['💸', 'Send money', 'Opens the send form'], ['📱', 'Airtime / Data', 'Opens the airtime and data form'],
     ['💡', 'Pay a bill', 'Electricity and cable TV'], ['🎓', 'Exam PIN', 'WAEC, NECO, JAMB'], ['🏦', 'Add money', 'Your account number'],
     ['🧾', 'My account details', 'Name, account number and email'], ['✅', 'Verify my identity', 'Upgrade your tier'], ['📜', 'Transaction history', 'Your recent payments'],
-    ['📷', 'Scan a QR code', 'Pay with a QR code'], ['⭐', 'My saved people', 'People you send to often'],
+    ['⭐', 'My saved people', 'People you send to often'],
     ['🔐', 'Reset PIN', 'Forgot your PIN? Choose a new one']
   ];
   const HELP = '🌐 More information: https://zitch.ng\n💬 Chat with our customer support 24/7: https://wa.me/2349062831750';
@@ -840,12 +840,12 @@
         doc: `Zitch-Statement-${iso(day(30))}_${iso(day(0))}.pdf`,
         text: `🧾 *Your last ${Math.min(8, account.past.length)} transactions*\n\n${account.past.slice(0, 8).map(l => `✅ ${l.out ? '－' : '＋'}${money(l.amount)}  ·  ${l.what}\n     _${short(day(l.back))}, ${l.at}_`).join('\n')}\n\nBalance: ${money(account.balance)}`
       }, 1100);
-      case '10': return reply(f, {
+      case 'scan': return reply(f, {
         text: '📷 *Scan a payment code*\n\nTap below to open your camera and point it at any bank\'s QR code. I\'ll read the account and amount off it.\n\n*Or just take a photo of the code here in the chat* and send it - I\'ll read that too.\n\n_The link works for 15 minutes._',
         foot: 'Zitch secure scanner', buttons: [{ label: 'Open camera', icon: 'i-open', tap: only('In a real chat, this opens your phone’s camera.') }]
       });
-      case '11': asked = { of: 'people', said: '' }; return reply(f, `⭐ *My saved people*\n\n${Object.values(PEOPLE).map((p, i) => `${i + 1}. *${p.name}* - ${p.bank} ${p.acct}`).join('\n')}\n\nReply with a number to rename or remove someone, or just say "send 5k to ada obi".`);
-      case '12': return reply(f, {
+      case '10': asked = { of: 'people', said: '' }; return reply(f, `⭐ *My saved people*\n\n${Object.values(PEOPLE).map((p, i) => `${i + 1}. *${p.name}* - ${p.bank} ${p.acct}`).join('\n')}\n\nReply with a number to rename or remove someone, or just say "send 5k to ada obi".`);
+      case '11': return reply(f, {
         head: 'Reset your PIN', text: 'Confirm it\'s you, then choose your new PIN - all on the secure screen.',
         buttons: [{ label: 'Reset PIN', tap: only('In a real chat, this opens a secure screen for your new PIN.') }]
       });
@@ -916,17 +916,17 @@
     const n = amountIn(low), to = phoneIn(low), num = to || MY_PHONE, net = netOf(num), account = /\b\d{10}\b/.test(low);
     const isAir = /air ?ti?me|recharge/.test(low), isLight = /electric|\blight\b|nepa|meter|prepaid|postpaid/.test(low), isTv = /cable|ds ?tv|go ?tv|startimes|\btv\b/.test(low);
 
-    if (/^([1-9]|1[0-2])$/.test(low)) return show(low);
+    if (/^([1-9]|1[01])$/.test(low)) return show(low);
     if (/^bal$|balance|how much do i have/.test(low)) return show(1);
     if (/history|transactions?|statement/.test(low)) return show(9);
     if (/^(add money|add cash|fund|top ?up|deposit)\b/.test(low) && !isAir) return show(6);
-    if (/saved people|beneficiar|my people/.test(low)) return show(11);
+    if (/saved people|beneficiar|my people/.test(low)) return show(10);
     if (/^account( number)?$/.test(low)) return show(6);
     if (/^(my )?account (details|number)$|^my account$|\b(show|what'?s|what is|see|get) my account\b/.test(low)) return show(7);
     if (/verif|\btier\b|\bkyc\b|\blimits?\b|\bupgrade\b/.test(low)) return show(8);
     if (/\bpin\b/.test(low) && !/\b(exam|waec|neco|jamb|card|atm|don'?t (reset|change))\b/.test(low)
-      && (low === 'pin' || /\b(set|change|reset|rest|forgot|forget|forgotten|new|lost|locked|blocked|remember)\b/.test(low))) return show(12);
-    if (/\bscan\b|\bqr\b/.test(low)) return show(10);
+      && (low === 'pin' || /\b(set|change|reset|rest|forgot|forget|forgotten|new|lost|locked|blocked|remember)\b/.test(low))) return show(11);
+    if (/\bscan\b|\bqr\b/.test(low)) return show('scan');
     if (/\b(exams?|waec|neco|jamb)\b/.test(low)) return show(5);
     if (low === 'data') return show(3, 'data');
     if (/\bdata\b/.test(low)) return () => offerPlans(f, num, net, shortList(plansOf(net), 8), 'Which plan? For more, type a size, for example *3GB*.');

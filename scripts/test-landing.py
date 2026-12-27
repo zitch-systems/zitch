@@ -670,7 +670,7 @@ def chat(browser):
         "history": ("Your last 7 transactions", "Zitch-Statement-", "Transfer to ADA OBI", f"Balance: {naira(money)}"),
         "account details": ("My account details",),
         "help": ("Zitch help & information", "customer support 24/7: https://wa.me/2349062831750"),
-        "Hi": ("what would you like to do?", "11.", "My saved people", "12.", "Reset PIN"),
+        "Hi": ("what would you like to do?", "10.", "My saved people", "11.", "Reset PIN"),
     }
     for text, wanted in rows.items():
         c.say(text, *wanted)
@@ -807,7 +807,7 @@ def chat(browser):
     # The menu, typed and tapped.
     for item, wanted in {"1": "Your Zitch balance is", "2": "Send money", "3": "Airtime / Data", "4": "Pay a bill", "5": "Exam PINs are not available right now.",
                          "7": "My account details", "8": "up to ₦30,000.00 a day", "9": "Balance: ",
-                         "10": "Scan a payment code", "11": "My saved people", "12": "Reset your PIN", "I forgot my pin": "Reset your PIN"}.items():
+                         "scan": "Scan a payment code", "10": "My saved people", "11": "Reset your PIN", "I forgot my pin": "Reset your PIN"}.items():
         c.say("menu", "what would you like to do?")  # with a card open, a number is an answer to that card
         c.say(item, wanted)
     c.say("menu", "what would you like to do?")
@@ -935,7 +935,7 @@ def talk(browser):
     c.say("send money", "secure form")
     c.say("balance", "Your Zitch balance is ₦335,797.87.")
     assert "Okay - leaving that transfer." in before(), before()
-    c.say("11", "My saved people")
+    c.say("10", "My saved people")
     c.say("2", "In a real chat, this renames or removes someone.")
     c.say("menu", "what would you like to do?")
     c.say("data", "Airtime / Data")

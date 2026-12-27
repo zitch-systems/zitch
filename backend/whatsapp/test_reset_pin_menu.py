@@ -54,19 +54,19 @@ class ResetPinTests(TestCase):
         return PendingAction.objects.filter(msisdn=MSISDN, action_type="setpin").exists()
 
     def test_the_menu_lists_it_without_moving_the_other_numbers(self):
-        self.assertIn("*12.*  🔐  Reset PIN", router.menu_text())
+        self.assertIn("*11.*  🔐  Reset PIN", router.menu_text())
         self.assertEqual(router.menu_keyword("8"), "verify")
-        self.assertEqual(router.menu_keyword("11"), "saved people")
-        self.assertEqual(router.menu_keyword("12"), "reset pin")
+        self.assertEqual(router.menu_keyword("10"), "saved people")
+        self.assertEqual(router.menu_keyword("11"), "reset pin")
 
     def test_the_menu_form_lists_it(self):
         with patch("whatsapp.flows.design_v5_live", return_value=True):
-            item = next(i for i in release2.menu_items() if i["id"] == "12")
+            item = next(i for i in release2.menu_items() if i["id"] == "11")
         self.assertEqual(item["title"], "🔐 Reset PIN")
         self.assertTrue(item["description"])
 
     def test_the_menu_number_opens_the_secure_screen(self):
-        self._say("12").assert_called_once()
+        self._say("11").assert_called_once()
         self.assertTrue(self._reset_open())
 
     def test_a_sentence_opens_the_secure_screen(self):
@@ -98,7 +98,7 @@ class ResetPinTests(TestCase):
     def test_an_unverified_account_is_still_sent_to_verification(self):
         self.user.bvn_verified = self.user.nin_verified = False
         self.user.save(update_fields=["bvn_verified", "nin_verified"])
-        self._say("12").assert_not_called()
+        self._say("11").assert_not_called()
         self.assertIn("BVN or NIN", self._texts())
         self.assertFalse(self._reset_open())
 
