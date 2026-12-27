@@ -361,7 +361,11 @@ NUDGE_TEXT = {
     "account": "Verify your identity to get your account number. Tap Continue to finish.",
     "send": "Verify your identity to send money. Tap Continue to finish.",
     "read": "Verify your identity to see your balance and history. Tap Continue to finish.",
+    "trouble": "Sorry about that. Tap Continue to open the page again and finish signing up.",
+    "unclear": "Sorry, I didn't get that. Tap Continue to finish signing up.",
 }
+#: Under the assistant's own sentence, in place of the menu.
+NUDGE_AFTER = "{}\n\nTap Continue to finish signing up."
 NUDGE_CODE = ("⚠️ Please delete that message (press and hold, then *Delete for everyone*). "
               "We never ask for your PIN in this chat.\n\n")
 NUDGE_CODE_PIN = "Your PIN starts working once you verify your identity. Tap Continue to finish."
@@ -405,16 +409,19 @@ def send_button(user, msisdn, body: str, *, text_fallback=True) -> dict:
                         **({} if text_fallback else {"allow_text_fallback": False}))
 
 
-def nudge(user, msisdn, reason: str) -> bool:
+def nudge(user, msisdn, reason: str, said: str = "") -> bool:
     """Answer an unfinished sign-up with the "Continue" button. False when it is
     not one, or the button could not be sent: the caller gives its usual answer.
+    `said` is a sentence to send over the button instead of a NUDGE_TEXT.
 
     A page the customer may have open is sent again as it is: a new link would
     close it under them. Never raises."""
     if not _must_finish(user):
         return False
     try:
-        if reason == "code":
+        if said:
+            body = NUDGE_AFTER.format(said)
+        elif reason == "code":
             body = NUDGE_CODE + (NUDGE_CODE_PIN if user.signup_pin else NUDGE_CODE_NO_PIN)
         else:
             body = NUDGE_TEXT[reason]

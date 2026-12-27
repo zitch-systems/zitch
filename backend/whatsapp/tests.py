@@ -5660,8 +5660,8 @@ class ProductDenialTests(TestCase):
         """The boundary the model may draw is about ITSELF, never about Zitch."""
         from whatsapp.ai import safe_reason
 
-        kept = safe_reason("I can't check your loan balance here — please use the Zitch app.")
-        self.assertIn("Zitch app", kept)
+        kept = safe_reason("I can't check your loan balance here — reply menu for options.")
+        self.assertIn("can't check your loan balance here", kept)
 
     def test_loan_balance_is_answered_from_the_ledger(self):
         from datetime import timedelta as td

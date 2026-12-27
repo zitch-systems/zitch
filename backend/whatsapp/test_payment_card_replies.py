@@ -134,7 +134,7 @@ class ScreenshotIsTheRequestTests(SimpleTestCase):
     def test_no_account_leaves_the_description(self):
         said, _instead, _scanned = self._interpret(
             "PAYMENT: none\nA photo of a cat on a sofa.")
-        self.assertEqual(said, "A photo of a cat on a sofa.")
+        self.assertEqual(said, media.PLAIN_PICTURE.format("A photo of a cat on a sofa."))
 
     def test_an_older_reply_without_the_line_is_unchanged(self):
         said, _instead, _scanned = self._interpret("A slip: GTBank 0123456789")

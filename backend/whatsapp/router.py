@@ -36,6 +36,7 @@ from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
 from common.ratelimit import count_in_window, opaque_cache_identifier
+from common.text import plain_letters
 from transfers.bank_aliases import aliases_for, slug_for_alias
 from transfers.models import Bank
 from transfers.views import _names_match, clean_nickname
@@ -1822,7 +1823,8 @@ def _handle_simulation_command(user, msisdn: str, low: str) -> None:
 # entry point (called by the webhook, after dedupe)
 # --------------------------------------------------------------------------- #
 def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
-    text = (text or "").strip()[:MAX_TYPED]      # a voice note's transcript comes straight here
+    # A voice note's transcript and a picture's words come straight here.
+    text = plain_letters((text or "").strip()[:MAX_TYPED])
     link = active_link_for(msisdn)
     if link is None:
         return _handle_unlinked(msisdn, text)
@@ -2093,6 +2095,25 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
 _MAX_FOLLOW_UPS = 3
 
 
+#: How far back, and how many, of the customer's messages the model is shown.
+_BACKGROUND_FOR = timedelta(minutes=15)
+_BACKGROUND_MESSAGES = 2
+
+
+def _model_background(user, msisdn: str, earlier=None) -> str:
+    """ai.background_text for this chat. Only messages the model has already read are
+    repeated to it, from the masked log; none when it is given the earlier message."""
+    from . import signup_web
+
+    said = [] if earlier else list(
+        WaMessageLog.objects.filter(
+            msisdn=msisdn, direction=WaMessageLog.IN,
+            created__gte=timezone.now() - _BACKGROUND_FOR)
+        .exclude(intent_json={}).order_by("-created")
+        .values_list("text", flat=True)[:_BACKGROUND_MESSAGES])[::-1]
+    return ai.background_text(signup_web._must_finish(user), said)
+
+
 def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None) -> None:
     """A message that is no keyword: a paste, a sentence for the model, or the
     customer's reply to a question the model asked (`earlier`, see _ask_back).
@@ -2104,6 +2125,12 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     """
     whole = f"{earlier['text']} {text}" if earlier else text
     low = text.lower()
+    from . import media, signup_web
+
+    # A picture of no payment from someone still signing up: almost always the page
+    # they are stuck on (27 Dec 2026). The button is the answer, whatever it shows.
+    if media.is_plain_picture(text) and signup_web.nudge(user, msisdn, "trouble"):
+        return None
     # "How much have I spent this month?", "what is my limit?": read first, because
     # "highest transfer to Ada" would otherwise look like a transfer to Ada.
     money = money_question_intent(user, msisdn, text)
@@ -2153,7 +2180,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # paths above always win, so core flows never depend on the AI being up.
     if ai_active(link, convo) and model_allowed(msisdn):
         typing_while_waiting()
-        intent = ai.extract_intent(text, context=earlier)
+        intent = ai.extract_intent(text, context=earlier,
+                                   background=_model_background(user, msisdn, earlier))
         if intent:
             _record_intent(msisdn, intent)
             if intent.get("name") != "clarify" and dispatch_intent(user, msisdn, intent, whole):
@@ -2167,6 +2195,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
             # re-checked rather than trusted twice. An empty result means the
             # text was refused, and the menu below is the answer.
             reason = ai.safe_reason((intent.get("input") or {}).get("reason") or "")
+            if reason and "?" not in reason and signup_web.nudge(user, msisdn, "said", reason):
+                return None
             if reason:
                 return _ask_back(user, msisdn, whole, reason,
                                  rounds=int((earlier or {}).get("rounds") or 0))
@@ -2196,6 +2226,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # still a transfer, so ask for what it lacks: the amount, or which bank.
     if _start_transfer_from_paste(user, msisdn, whole, last_resort=True):
         return
+    if signup_web.nudge(user, msisdn, "unclear"):
+        return None
     return reply(msisdn, "Sorry, I didn't get that.\n\n" + menu_text())
 
 
@@ -6583,7 +6615,8 @@ _ACK_WORDS = frozenset((
 def _is_acknowledgement(text: str) -> bool:
     """A bare "ok" / "yes" / "done, thanks" (or an emoji alone): every word an
     acknowledgement, nothing that names something to do."""
-    words = re.sub(r"[^a-z]+", " ", (text or "").lower()).split()
+    # Any script's letters are words: dropping them made a whole message look empty.
+    words = re.findall(r"[^\W\d_]+", (text or "").lower())
     return len(words) <= 4 and all(word in _ACK_WORDS for word in words)
 
 

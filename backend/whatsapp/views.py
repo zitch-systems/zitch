@@ -21,7 +21,7 @@ from django.views.decorators.csrf import csrf_exempt
 from common.http import api, evaluate_transaction_pin, fail, ok, require_user, text_field
 from common.phones import whatsapp_number
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
-from common.text import mask_emails, storable
+from common.text import mask_emails, plain_letters, storable
 
 from . import media, usernames
 from .ai import _SHORT_CODE, BARE_CODE
@@ -561,7 +561,9 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     # Cut before anything reads it (see MAX_TYPED). A NUL or half an emoji is legal in
     # Meta's JSON and cannot be stored: a message holding one could never be queued,
     # and every redelivery failed the same way.
-    body, media_caption = storable(body[:MAX_TYPED]), storable(media_caption)
+    # Fancy-font letters are made ordinary here, so the log and its masking read them too.
+    body = plain_letters(storable(body[:MAX_TYPED]))
+    media_caption = plain_letters(storable(media_caption))
     # Mask a PIN before it ever touches the log/monitor — by flow state AND by
     # shape, so a PIN typed out-of-band is never stored in clear.
     looks_like_pin = bool(is_text and _PIN_RE.fullmatch(body or ""))

@@ -3271,6 +3271,14 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
         # the chat - same path the "reset pin" keyword takes.
         _start_pin_reset(user, msisdn)
         return True
+    if name == "continue_signup":
+        from . import signup_web
+
+        if user.transaction_pin:
+            reply(msisdn, "✅ Your Zitch account is already set up. Reply \"menu\" to see what you can do.")
+        elif not signup_web.nudge(user, msisdn, "trouble"):
+            _start_kyc(user, msisdn)
+        return True
     if name == "contact_support":
         _do_support(msisdn)
         return True
