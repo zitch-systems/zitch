@@ -1,5 +1,8 @@
 """The bank refuses a customer's NIN and face check (Tier 2), or never answers.
 
+28 Dec 2026: no answer is not a refusal. The customer is told once that the
+verification is ongoing, with nothing to tap and nothing to send again.
+
 26 Dec 2026: sign-up sent the NIN and face check to the bank and, when the bank
 refused them, only marked the account. The customer was never told. Now they get
 one chat message with a button that opens a fresh page for the NIN and the face
@@ -25,6 +28,8 @@ BVN, NIN = "22222222222", "12345678901"
 PHONE, MSISDN, NUBAN = "08030000771", "2348030000771", "0123456789"
 TIER_1 = {"success": True, "tier": "Tier 1", "name": "ADA EZE"}
 TIER_2 = {"success": True, "tier": "Tier 2", "name": "ADA EZE"}
+ONGOING = ("⏳ *Tier 2 verification is ongoing.*\n\n"
+           "There's nothing you need to do. Your account works as normal.")
 
 
 @contextmanager
@@ -219,11 +224,50 @@ class SweepTests(_Base):
         self.pending(25, marker=False)
         self.sweep(TIER_1)
         self.sweep(TIER_1)
-        self.cta.assert_called_once()
-        self.assertIn("couldn't confirm your NIN and face check", self.cta.call_args.args[1])
+        self.reply.assert_called_once_with(MSISDN, ONGOING)
         self.pending(26, marker=False)             # sent again, and again no answer
         self.sweep(TIER_1)
-        self.cta.assert_called_once()
+        self.reply.assert_called_once()
+        # Nothing to do, so no button and no link to do it with.
+        self.cta.assert_not_called()
+        self.link.assert_not_called()
+
+    def test_after_the_chat_window_closed_it_says_the_same_in_one_line(self):
+        WaMessageLog.objects.all().delete()
+        self.pending(25, marker=False)
+        self.sweep(TIER_1)
+        self.reply.assert_not_called()
+        _number, name, (summary, reference) = self.template.call_args.args
+        self.assertEqual((name, reference), ("txn_alert", "Tier 2"))
+        self.assertEqual(summary, "Tier 2 verification is ongoing. There's nothing you need to do. "
+                                  "Your account works as normal.")
+
+    def test_a_notice_queued_before_the_change_goes_out_with_the_new_words(self):
+        from wallet.notices import queue_notice
+
+        self.pending(30, marker=False)
+        queue_notice(self.user, CustomerNotice.TIER2_REFUSED, "no_answer", context={"reason": "no_answer"})
+        self.assertTrue(self.due(self.delivery()))
+        self.reply.assert_called_once_with(MSISDN, ONGOING)
+
+    def test_an_open_page_does_not_hold_it_back(self):
+        """It has no link, so it closes no page."""
+        from whatsapp.verification_web import ACTION_TYPE, PIN
+
+        PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type=ACTION_TYPE, state=PIN,
+            payload={"tier": 2}, expires_at=timezone.now() + timedelta(minutes=10))
+        self.pending(25, marker=False)
+        self.sweep(TIER_1)
+        self.reply.assert_called_once()
+
+    def test_a_number_that_said_stop_is_not_messaged(self):
+        WaMessageLog.objects.create(msisdn=MSISDN, direction=WaMessageLog.IN, text="Stop")
+        self.pending(25, marker=False)
+        self.sweep(TIER_1)
+        self.reply.assert_not_called()
+        self.template.assert_not_called()
+        self.assertEqual(self.delivery().state, Delivery.SKIPPED)
 
     def test_a_late_yes_is_recorded_instead_of_asking_again(self):
         self.pending(30, marker=False)
@@ -235,18 +279,19 @@ class SweepTests(_Base):
     def test_a_yes_days_after_no_answer_is_still_found(self):
         self.pending(25, marker=False)
         self.sweep(TIER_1)
-        self.cta.assert_called_once()
+        self.reply.assert_called_once()
         cache.clear()                               # an hour later
         self.pending(70, marker=False)
         self.sweep(TIER_2)
         self.user.refresh_from_db()
         self.assertTrue(self.user.face_verified)
-        self.cta.assert_called_once()
+        self.reply.assert_called_once()
 
     def test_an_unreachable_bank_is_not_no_answer(self):
         self.pending(25, marker=False)
         self.sweep({"success": False})
         self.cta.assert_not_called()
+        self.reply.assert_not_called()
         # The worker sweeps every few seconds; the bank is not asked that often.
         self.sweep({"success": False}).assert_not_called()
 
@@ -259,6 +304,7 @@ class SweepTests(_Base):
         self.pending(25, marker=False)
         self.sweep(TIER_1).assert_not_called()
         self.cta.assert_not_called()
+        self.reply.assert_not_called()
 
 
 class LateAnswerTests(_Base):
@@ -355,7 +401,7 @@ class FacePageTests(_Base):
         return ([c.args[1] for c in (*self.reply.call_args_list, *self.cta.call_args_list)]
                 + [c.args[2][0] for c in self.template.call_args_list])
 
-    def test_a_day_without_an_answer_is_told_once(self):
+    def test_a_day_without_an_answer_is_told_once_as_ongoing(self):
         self.page()
         self.send(self.TAKEN, at_signup=False)
         for hours in (0.1, 6, 12, 23.9):
@@ -364,7 +410,8 @@ class FacePageTests(_Base):
         for hours in (24.5, 26, 30, 47, 60):
             self.worker(hours)
         self.assertEqual(len(self.told()), 1)
-        self.assertNotIn("wasn't confirmed", self.told()[0])
+        self.assertIn("Tier 2 verification is ongoing", self.told()[0])
+        self.cta.assert_not_called()
 
     def test_reading_the_bank_never_makes_the_wait_longer(self):
         self.page()
@@ -419,7 +466,7 @@ class FacePageTests(_Base):
         self.assertEqual(self.told(), [])
         self.worker(24.5)
         self.assertEqual(len(self.told()), 1)
-        self.assertNotIn("wasn't confirmed", self.told()[0])
+        self.assertIn("ongoing", self.told()[0])
 
     def test_a_check_sent_before_this_change_is_told_too(self):
         """The bank took it, and nothing was marked on the account."""
@@ -463,7 +510,7 @@ class FacePageTests(_Base):
         self.send(self.TAKEN, at_signup=False)
         self.worker(24.5)
         self.assertEqual(len(self.told()), 2)
-        self.assertNotIn("wasn't confirmed", self.told()[1])
+        self.assertIn("ongoing", self.told()[1])
 
     def test_a_refusal_the_worker_was_late_for_is_not_called_ongoing(self):
         self.page()
