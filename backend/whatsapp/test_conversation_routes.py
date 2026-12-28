@@ -276,7 +276,11 @@ SEES = {
     "finish sign-up": "Not yet. Tap Continue to finish signing up.\n[Continue]",
     "account at the end": "Verify your identity to get your account number.",
     # languages
-    "english only": "I can only reply in English for now.",
+    "hausa": "To, za mu ci gaba da Hausa.",
+    "yoruba": "Ó dáa, a ó máa lo Yorùbá.",
+    "igbo": "Ọ dị mma, anyị ga-eji Igbo.",
+    "pidgin": "Okay, we go dey use Pidgin.",
+    "which language": "Which language would you like? Reply *Pidgin*, *Hausa*, *Yoruba* or *Igbo*.",
     "english": "Okay, we'll use English.",
     # small questions
     "never type it": "You're right to be careful. Never type your BVN in this chat.",
@@ -402,10 +406,12 @@ CASES = [
                      "can i use my sister's account", "can i transfer without verification",
                      "i can't use my account")),
     # languages
-    ("T1", "english only", ("I speak Hausa", "ina jin hausa", "hausa", "speak yoruba",
-                            "mo gbo yoruba", "asụsụ igbo", "igbo", "abeg yarn pidgin",
-                            "i no sabi english")),
-    *((state, "english only", ("I speak Hausa.",))
+    ("T1", "hausa", ("I speak Hausa", "ina jin hausa", "hausa")),
+    ("T1", "yoruba", ("speak yoruba", "mo gbo yoruba")),
+    ("T1", "igbo", ("asụsụ igbo", "igbo")),
+    ("T1", "pidgin", ("abeg yarn pidgin",)),
+    ("T1", "which language", ("i no sabi english",)),
+    *((state, "hausa", ("I speak Hausa.",))
       for state in ("U", "U_SIGNIN", "U_FORM", "S", "P", "T2P", "C", "F", "V", "W", "RP", "Q")),
     ("HA", "english", ("English",)),
     ("W", "amount again", ("hausa",)),

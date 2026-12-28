@@ -98,7 +98,7 @@ class RouteTests(_Chat):
     def test_set_language(self):
         self.ready()
         out = self.say(self.ASK, name="set_language", language="hausa")
-        self.assertTrue(out.startswith(guidance.ENGLISH_ONLY + guidance.CHOOSE_BELOW))
+        self.assertTrue(out.startswith(guidance.TEXTS["ha"]["switched"]))
         self.assertEqual(ConversationState.objects.get(msisdn=MSISDN).language, "ha")
 
     def test_a_language_it_was_not_offered_changes_nothing(self):

@@ -1,7 +1,8 @@
-""""I speak Hausa" is remembered and answered honestly (28 Dec 2026).
+""""I speak Hausa" is remembered, and the guiding lines follow (28 Dec 2026).
 
-No translated line reaches a customer until its language is named in
-``wa_guidance_languages``, and what a customer agrees to stays in English even then.
+The owner approved all four languages, so they are on unless ``wa_guidance_languages`` says
+otherwise. One that is off is answered honestly in English, and what a customer agrees to
+stays in English either way.
 """
 from datetime import timedelta
 from unittest.mock import patch
@@ -27,7 +28,7 @@ def chosen(msisdn):
     return ConversationState.objects.get(msisdn=msisdn).language
 
 
-class DraftTests(SimpleTestCase):
+class WordingTests(SimpleTestCase):
 
     def test_every_language_has_every_line(self):
         self.assertEqual(set(guidance.TEXTS), {"pcm", "ha", "yo", "ig"})
@@ -38,7 +39,27 @@ class DraftTests(SimpleTestCase):
                 self.assertFalse([v for v in lines.values() if "₦" in v or "PIN" in v])
 
 
-class ConnectedTests(ShortMessageCase):
+class OffMixin:
+    """Every language off: the honest English answers."""
+
+    def setUp(self):
+        super().setUp()
+        SystemSetting.set(guidance.SETTING, "off")
+
+
+class AsReleasedTests(ShortMessageCase):
+
+    def test_all_four_are_on_until_the_setting_says_otherwise(self):
+        for text, code in (("I speak Hausa", "ha"), ("yoruba please", "yo"), ("Igbo", "ig"),
+                           ("abeg use pidgin", "pcm")):
+            with self.subTest(text=text):
+                self.assertTrue(self.say(text).startswith(guidance.TEXTS[code]["switched"]))
+                self.assertIn(guidance.TEXTS[code]["menu"], self.say("menu"))
+        self.assertTrue(self.say("english please").startswith("Okay, we'll use English."))
+        self.assertIn("what would you like to do?", self.say("menu"))
+
+
+class ConnectedTests(OffMixin, ShortMessageCase):
 
     def test_the_choice_is_kept_and_the_answer_is_honest(self):
         for text, code in (("I speak Hausa", "ha"), ("yoruba please", "yo"), ("Igbo", "ig"),
@@ -94,7 +115,7 @@ class ConnectedTests(ShortMessageCase):
         self.assertIn("what would you like to do?", self.say("menu"))
 
 
-class NotConnectedTests(SignInEntryBase):
+class NotConnectedTests(OffMixin, SignInEntryBase):
 
     def test_the_two_choices_come_with_the_honest_line(self):
         self.say("I speak Hausa")
@@ -130,7 +151,7 @@ class NotConnectedTests(SignInEntryBase):
         self.assertEqual(WaOnboarding.objects.get().step, step)
 
 
-class SigningUpTests(_LinkBase):
+class SigningUpTests(OffMixin, _LinkBase):
 
     def test_registering_goes_on_from_the_same_page(self):
         router.handle_inbound(SIGNING_UP, "I speak Hausa.")

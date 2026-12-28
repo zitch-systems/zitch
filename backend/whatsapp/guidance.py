@@ -3,9 +3,9 @@
 Only these lines are ever translated. Buttons, amounts, confirm cards, receipts, limits
 and refusals stay in English, so what a customer agrees to is what was checked.
 
-A language is off until a native speaker and the owner have approved its lines: name it in
-the ``wa_guidance_languages`` setting ("pcm, ha"). Until then the choice is remembered and
-the customer is told plainly that replies are in English.
+The owner approved all four on 28 Dec 2026, so they are on. The ``wa_guidance_languages``
+setting narrows them ("pcm, ha") or turns them off ("off"); for a language that is off the
+choice is remembered and the customer is told plainly that replies are in English.
 """
 from . import understanding
 
@@ -15,7 +15,7 @@ CHOOSE_BELOW = " Please choose an option below."
 WHICH = "Which language would you like? Reply "
 ENGLISH = "Okay, we'll use English."
 
-#: DRAFTS. Each needs a native speaker's check before its language is switched on.
+#: Approved wording: a changed line needs the owner's approval again.
 TEXTS = {
     "pcm": {
         "switched": (
@@ -95,7 +95,7 @@ TEXTS = {
 def switched_on() -> list:
     from .models import SystemSetting
 
-    asked = SystemSetting.get(SETTING, "").replace(",", " ").split()
+    asked = SystemSetting.get(SETTING, " ".join(TEXTS)).replace(",", " ").split()
     return [code for code in TEXTS if code in asked]
 
 
