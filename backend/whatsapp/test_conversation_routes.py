@@ -27,14 +27,14 @@ from wallet.services import get_or_create_wallet
 from . import router, signup_web
 from .flows import FLOW_FORM_STATE, FLOW_PIN_STATE, FLOW_SIGNUP_STATE, FLOW_VTU_STATE
 from .models import ConversationState, PendingAction, SystemSetting, WaOnboarding, WhatsAppLink
-from .test_chat_followups import ACCOUNT, BANKS, NAME_ENQUIRY
+from .test_chat_followups import BANKS
 from .test_flows import MSISDN, _make_user
 from .test_release4 import SIGNUP_ON
 from .tests import give_account
 
-NUMBER = "0100000123"
+NUMBER, ACCOUNT = "0100000123", "0123450099"
 CARD = {"amount": "5000", "account": ACCOUNT, "bank_code": "044", "bank_name": "Access Bank",
-        "name": "CENTRAC ENTERPRISE", "pin_attempts": 0}
+        "name": "BOLA ADE", "pin_attempts": 0}
 #: Beside these, a payment or a purchase is open and must not be lost.
 KEEPS = {"C", "F", "V", "W", "WA", "WB", "RP", "X"}
 
@@ -99,7 +99,8 @@ class ConversationCase(TestCase):
         self.enterContext(patch("requests.sessions.Session.request",
                                 side_effect=AssertionError("Unexpected network call")))
         self.enterContext(patch("utility.providers.send_sms", return_value={"success": True}))
-        self.enterContext(patch.object(router, "payout_resolve_account", return_value=NAME_ENQUIRY))
+        self.enterContext(patch.object(router, "payout_resolve_account", return_value={
+            "success": True, "name": "BOLA ADE", "mock": True}))
         self.enterContext(patch("wallet.views.tier2_face_available", return_value=True))
         self.enterContext(patch.object(wallet_views.wema_provider, "get_kyc_status", return_value={
             "success": True, "tier": "Tier 1", "name": "ADA EZE"}))
@@ -123,7 +124,7 @@ class ConversationCase(TestCase):
             user=self.user, msisdn=MSISDN, action_type=action, state=state, payload=dict(payload),
             expires_at=timezone.now() + timedelta(minutes=minutes))
 
-    def paid(self, name, account="0142867395"):
+    def paid(self, name, account="0100000456"):
         from transfers.models import Beneficiary
 
         return Beneficiary.objects.create(user=self.user, name=name, account_number=account,
@@ -131,7 +132,7 @@ class ConversationCase(TestCase):
 
     def sent_money(self, minutes=1, status=Transaction.SUCCESS):
         Transaction.objects.create(
-            user=self.user, service="Transfer to CENTRAC ENTERPRISE", amount=Decimal("5000"),
+            user=self.user, service="Transfer to BOLA ADE", amount=Decimal("5000"),
             direction=Transaction.OUT, transaction_status=status, reference="TRF-1",
             meta={"account": ACCOUNT, "bank": "Access Bank"})
         convo = ConversationState.for_msisdn(MSISDN)
@@ -208,7 +209,7 @@ class ConversationCase(TestCase):
                 "WB": lambda: ("transfer", "bank", {"amount": "500", "account": ACCOUNT}),
                 "RP": lambda: ("transfer", router.RECIPIENT_STATE, {
                     "amount": "500", "ids": [self.paid("MENA OBI"), self.paid(
-                        "YORUBA FASHION", "0142867396")]}),
+                        "YORUBA FASHION", "0100000457")]}),
                 "N": lambda: ("beneficiary", router.BENEFICIARY_NAME_STATE,
                               {"id": self.paid("ADA OBI")}),
                 "Q": lambda: ("clarify", "answer", {"text": "abeg help", "rounds": 1,
@@ -260,13 +261,13 @@ SEES = {
     "no open link": "There is no open link right now.",
     "face page": "[Verify face]",
     "address page": "[Enter address]",
-    "same card": "Send ₦5,000.00 to\nCENTRAC ENTERPRISE",
+    "same card": "Send ₦5,000.00 to\nBOLA ADE",
     # what is pending
     "checks": "🪪 *Your verification*",
     "creating": "⏳ *Your account number is still being created.*",
     "tier 2 ongoing": "⏳ *Tier 2 verification is ongoing.*",
     "tier 3 pending": "⏳ *Tier 3 is pending.*",
-    "transfer pending": "transfer to CENTRAC ENTERPRISE is still processing.",
+    "transfer pending": "transfer to BOLA ADE is still processing.",
     "going through": "Your payment is going through",
     # whether the account can be used
     "ready": "✅ *Yes, your account is ready.*",
@@ -291,9 +292,9 @@ SEES = {
     "amount again": "Please enter a valid amount",
     "bank again": "I couldn't find that bank.",
     "which one": "Tap an account above",
-    "new card 3k": "Send ₦3,000.00 to\nCENTRAC ENTERPRISE\nAccess Bank 1668720613",
-    "new card 2k": "Send ₦2,000.00 to\nCENTRAC ENTERPRISE\nAccess Bank 1668720613",
-    "card for Mena": "Send ₦2,000.00 to\nCENTRAC ENTERPRISE\nGTBank 0142867395",
+    "new card 3k": "Send ₦3,000.00 to\nBOLA ADE\nAccess Bank 0123450099",
+    "new card 2k": "Send ₦2,000.00 to\nBOLA ADE\nAccess Bank 0123450099",
+    "card for Mena": "Send ₦2,000.00 to\nBOLA ADE\nGTBank 0100000456",
     "chosen": "Send ₦500.00 to",
 }
 #: The routes that may close what is open: asked for in words, or a new card.
@@ -326,7 +327,7 @@ CASES = [
     ("HUMAN", "", ("my aza", "Link has expired", "I speak Hausa", "Can I use the bank now?")),
     # not the customer's own account
     ("T1", "find person", ("what is Ada's aza",)),
-    ("T1", "amount asked", ("0123456789 gtb", "Send to 1668720613 at Access Bank.")),
+    ("T1", "amount asked", ("0123456789 gtb", "Send to 0123450099 at Access Bank.")),
     ("T1", "model", ("send 5k to my aza", "Ada aza is 0123456789", "send 2k to Bola aza",
                      "fund my aza", "how much dey my aza")),
     # a link that ran out, or will not open
@@ -453,7 +454,7 @@ EVALUATION = {
     "E09": ("S", "I speak Hausa."),
     "E10": ("T1", "My aza abeg?"),
     "E11": ("INS", "Meni"),
-    "E12": ("T1", "Send to 1668720613 at Access Bank."),
+    "E12": ("T1", "Send to 0123450099 at Access Bank."),
     "E13": ("INS", "Try 3,000 instead."),
     "E14": ("T1", "Which plans can I buy then?"),
     "E15": ("S", "Any referral bonus?"),
