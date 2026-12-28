@@ -240,6 +240,11 @@ SEES = {
     "limits": "📋 You're on *Tier 1*.",
     "how long checks take": "⏳ Your bank does these checks:",
     "plans": "Data bundles",
+    "secure now": ("Contact our support team now so they can secure your account.\n\n"
+                   "💬 *Zitch help & information*"),
+    "pin trouble": "[Reset PIN]",
+    "thanks": '👍 Reply "menu" whenever you need anything.',
+    "upgrade": "Upgrade to Tier 2",
     "find person": "🔍 I couldn't find anyone called *Ada*",
     "amount asked": "How much would you like to send to",
     "send form": "[Send money]",
@@ -442,6 +447,22 @@ CASES = [
     ("T1", "email", ("How do I confirm my email?",)),
     ("T1", "referral", ("Any referral bonus?",)),
     ("T1", "plans", ("Which plans can I buy then?",)),
+    # short requests with one fixed answer
+    ("T1", "support", ("talk to a person", "agent please", "Customer care number",
+                       "I want to complain", "abeg I wan talk to a human")),
+    ("T1", "secure now", ("my phone was stolen", "Someone hacked my account", "block my account",
+                          "fraud", "abeg block my account")),
+    ("T1", "pin trouble", ("my pin no dey work",)),
+    ("T1", "thanks", ("Thank you so much", "thanks o", "God bless you", "nagode", "daalụ")),
+    ("T1", "upgrade", ("verify my identity", "upgrade to tier 2", "I want to upgrade")),
+    ("U", "sign-up form", ("abeg I wan open account",)),
+    # not one of them
+    ("T1", "model", ("send 5k to the agent", "block Ada's account", "thank you Ada",
+                     "my phone was stolen send 5k to Bola", "upgrade my phone",
+                     "verify 0123456789")),
+    ("T1", "model", ("I was debited but the page showed error", "the site debit me and e dey show error",
+                     "I closed the page, did the 5k go?", "please send my WAEC pin to this chat",
+                     "you sent me the wrong pin here")),
 ]
 #: Heard in a voice note: a word misheard must never cost somebody their payment.
 HEARD = ("Meni.", "Manny", "Men you", "Mennu", "Kancel", "Council", "Bye", "Okay.", "Yes", "Hello",

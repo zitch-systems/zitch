@@ -87,10 +87,12 @@ class MediaConsentTests(TestCase):
         route.assert_called_once_with(MSISDN, "")
 
     def test_unlinked_sender_downloads_nothing(self):
-        download, describe, transcribe, reply, _route = self.run_media("image", msisdn="2348099990000")
+        download, describe, transcribe, reply, route = self.run_media("image", msisdn="2348099990000")
         download.assert_not_called()
         self.assert_no_model(describe, transcribe)
-        self.assertEqual(reply.call_args.args[1], media.UNLINKED)
+        # Their first message here: the welcome, not the "link your account" line.
+        reply.assert_not_called()
+        route.assert_called_once_with("2348099990000", "")
 
 
 @override_settings(RATELIMIT_ENABLE=True, WHATSAPP_AI_DAILY_LIMIT=3, WHATSAPP_PROCESS_INLINE=False)

@@ -14,6 +14,7 @@ ENGLISH_ONLY = "I can only reply in English for now."
 CHOOSE_BELOW = " Please choose an option below."
 WHICH = "Which language would you like? Reply "
 ENGLISH = "Okay, we'll use English."
+SWITCH_BACK = "Reply *English* to switch back."
 
 #: Approved wording: a changed line needs the owner's approval again.
 TEXTS = {
@@ -116,7 +117,7 @@ def answer(msisdn: str, text: str, *, naming_someone: bool = False) -> str:
     it asks for none. While a step is open (`naming_someone`) a language's name alone
     may be a person or a shop ("Yoruba Fashion"), and is left to that step."""
     code = understanding.language_request(text)
-    if not code or (naming_someone and understanding.language_named_alone(text)):
+    if not code or (naming_someone and code != "en" and understanding.language_named_alone(text)):
         return ""
     on = switched_on()
     if code == "ask":
@@ -137,4 +138,4 @@ def choose(msisdn: str, code: str) -> str:
         convo.save(update_fields=["language", "updated"])
     if code == "en":
         return ENGLISH
-    return TEXTS[code]["switched"] if code in switched_on() else ENGLISH_ONLY
+    return f"{TEXTS[code]['switched']}\n{SWITCH_BACK}" if code in switched_on() else ENGLISH_ONLY

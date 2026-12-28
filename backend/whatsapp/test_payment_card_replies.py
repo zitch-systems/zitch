@@ -481,3 +481,34 @@ class PickingFromThePictureTests(TestCase):
         self._chat(self.listed)
         answered, _ = self._chat("7258846202")
         self.assertIn("How much would you like to send to NOMBANK MFB 7258846202?", answered)
+
+
+class NotUnderstoodUnderACardTests(TestCase):
+    """"I don't understand" under a card is not a cancel."""
+
+    def setUp(self):
+        self.user = _make_user()
+
+    def test_the_card_is_kept_and_the_waiting_line_sent(self):
+        for action, state in (("transfer", FLOW_PIN_STATE), ("unlock", FLOW_PIN_STATE),
+                              ("setpin", FLOW_PIN_STATE), ("transfer", "pin")):
+            for text in ("I don't understand", "I don't get it", "don't understand this",
+                         "abeg i no understand", "Sorry, I didn't get that"):
+                with self.subTest(action=action, state=state, text=text):
+                    PendingAction.objects.all().delete()
+                    pa = PendingAction.objects.create(
+                        user=self.user, msisdn=MSISDN, action_type=action, state=state,
+                        payload={"pin_attempts": 0, "app_approval_only": state == "pin"},
+                        expires_at=timezone.now() + timedelta(minutes=5))
+                    with patch.object(router, "reply") as reply:
+                        router.handle_inbound(MSISDN, text)
+                    self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())
+                    said = reply.call_args.args[1]
+                    self.assertNotIn("cancel that", said.lower())
+                    self.assertNotIn("cancelled", said.lower())
+
+    def test_a_cancel_is_still_a_cancel(self):
+        for text in ("cancel", "I don't understand, cancel it", "no", "don't send it",
+                     "i don't want it"):
+            with self.subTest(text=text):
+                self.assertEqual(router._pending_reply_kind(text), "cancel")

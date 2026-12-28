@@ -201,5 +201,9 @@ class ReactionTests(TestCase):
             msisdn="2348000000077", direction=WaMessageLog.IN).exists())
 
     def test_a_sticker_is_still_told_what_can_be_read(self):
+        # A first message from an unknown number gets the welcome; the next, the line.
         self.post({"id": "s1", "type": "sticker", "sticker": {"id": "st"}})
-        self.assertEqual(self.replies(), [media.CANNOT_READ["other"]])
+        [welcome] = self.replies()
+        self.assertIn("Welcome to *Zitch*", welcome)
+        self.post({"id": "s2", "type": "sticker", "sticker": {"id": "st"}})
+        self.assertCountEqual(self.replies(), [welcome, media.CANNOT_READ["other"]])

@@ -11,6 +11,8 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 from django.utils import timezone
 
+from accounts.models import User
+
 from . import guidance, router
 from .flows import FLOW_FORM_STATE, FLOW_SIGNUP_STATE
 from .models import ConversationState, PendingAction, SystemSetting, WaOnboarding
@@ -115,6 +117,74 @@ class ConnectedTests(OffMixin, ShortMessageCase):
         self.assertIn("what would you like to do?", self.say("menu"))
 
 
+SWITCH_BACK = "Reply *English* to switch back."
+ENGLISH_AGAIN = ("English", "english please", "ENGLISH PLS", "return to english", "stop hausa",
+                 "no hausa")
+
+
+class SwitchBackTests(ShortMessageCase):
+
+    def test_switching_a_language_on_says_how_to_switch_back(self):
+        for code, text in (("ha", "I speak Hausa"), ("yo", "speak yoruba"), ("ig", "igbo"),
+                           ("pcm", "abeg yarn pidgin")):
+            with self.subTest(code=code):
+                out = self.say(text)
+                self.assertTrue(out.startswith(f"{guidance.TEXTS[code]['switched']}\n{SWITCH_BACK}"))
+
+    def test_english_in_every_state_keeps_what_is_open(self):
+        for step in ((), ("transfer", "pin", {"app_approval_only": True}),
+                     ("transfer", router.FLOW_PIN_STATE, {"amount": "5000", "pin_attempts": 0}),
+                     ("unlock", router.FLOW_PIN_STATE, {"resume": "balance", "pin_attempts": 0}),
+                     ("setpin", router.FLOW_PIN_STATE, {"pin_attempts": 0}),
+                     ("transfer", FLOW_FORM_STATE, {"pin_attempts": 0}),
+                     ("transfer", "amount", {"account": "9727326728"}),
+                     ("transfer", router.EXECUTING_STATE, {"amount": "5000"}),
+                     ("beneficiary", router.BENEFICIARY_NAME_STATE, {"id": 1}),
+                     ("clarify", "answer", {"text": "send 2k", "question": "Who to?", "rounds": 1})):
+            for text in ENGLISH_AGAIN:
+                with self.subTest(step=step[:2], text=text):
+                    PendingAction.objects.all().delete()
+                    pa = self.open(*step) if step else None
+                    guidance.choose(MSISDN, "ha")
+                    self.assertTrue(self.say(text).startswith(guidance.ENGLISH), text)
+                    self.assertEqual(chosen(MSISDN), "en")
+                    if pa:
+                        self.assertEqual(PendingAction.objects.get(pk=pa.pk).payload, pa.payload)
+
+    def test_the_translated_not_understood_line_has_no_english_heading(self):
+        self.say("I speak Hausa")
+        out = self.say("qwerty zxcv plm")
+        self.assertEqual(out, f"{guidance.TEXTS['ha']['not_understood']}\n\n"
+                              f"{router.menu_text(header=False)}")
+
+
+class SwitchBackWhileSigningUpTests(_LinkBase):
+
+    def test_english_is_heard_before_the_sign_up_reminder(self):
+        User.objects.filter(pk=self.user.pk).update(transaction_pin="", bvn_verified=False)
+        for text in ENGLISH_AGAIN:
+            with self.subTest(text=text):
+                cache.clear()
+                guidance.choose(SIGNING_UP, "ha")
+                router.handle_inbound(SIGNING_UP, text)
+                self.assertEqual(chosen(SIGNING_UP), "en")
+
+
+class SwitchBackWhileSigningInTests(SignInEntryBase):
+
+    def test_english_does_not_end_a_sign_in(self):
+        self.account()
+        self.say("i have an account")
+        ob = WaOnboarding.objects.get()
+        for text in ENGLISH_AGAIN:
+            with self.subTest(text=text):
+                guidance.choose(NEW_NUMBER, "ha")
+                self.say(text)
+                self.assertIn(guidance.ENGLISH, str((self.texts, self.cards)))
+                self.assertEqual(chosen(NEW_NUMBER), "en")
+                self.assertEqual(WaOnboarding.objects.get().step, ob.step)
+
+
 class NotConnectedTests(OffMixin, SignInEntryBase):
 
     def test_the_two_choices_come_with_the_honest_line(self):
@@ -127,7 +197,9 @@ class NotConnectedTests(OffMixin, SignInEntryBase):
     def test_an_approved_language_welcomes_in_it(self):
         SystemSetting.set(guidance.SETTING, "ha")
         self.say("I speak Hausa")
-        self.assertEqual(self.buttons[0][0], guidance.TEXTS["ha"]["switched"])
+        self.assertTrue(self.buttons[0][0].startswith(guidance.TEXTS["ha"]["switched"]))
+        self.say("Link has expired")
+        self.assertEqual(self.buttons[0][0], guidance.TEXTS["ha"]["welcome"])
         self.say("hello")
         self.assertTrue(self.buttons[0][0].startswith(guidance.TEXTS["ha"]["welcome"]))
 

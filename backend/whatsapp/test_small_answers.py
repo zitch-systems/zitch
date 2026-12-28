@@ -5,7 +5,9 @@ from unittest.mock import patch
 
 from django.utils import timezone
 
-from . import ai, router, signup_web
+from django.test import SimpleTestCase
+
+from . import ai, router, signup_web, understanding
 from .flows import FLOW_ID_STATE, FLOW_SIGNUP_STATE
 from .models import PendingAction, WaOnboarding
 from .pin_words import PIN_IN_CHAT
@@ -146,3 +148,20 @@ class LastQuestionTests(ShortMessageCase):
     def test_with_no_support_contact_it_names_none(self):
         out, menu = self.reply_to(3, support=False)
         self.assertEqual(out, f"Sorry, I still don't understand. Choose from the menu below.\n\n{menu}")
+
+
+class FixedRequestTests(SimpleTestCase):
+
+    def test_only_a_short_whole_message_is_one(self):
+        wanted = {"urgent": ("they stole my phone", "my account has been hacked", "report a fraud"),
+                  "support": ("I need an agent", "customer service", "let me speak with customer care"),
+                  "thanks": ("thanks very much o",), "verify": ("I wan verify my account",)}
+        for kind, messages in wanted.items():
+            for text in messages:
+                with self.subTest(text=text):
+                    self.assertEqual(understanding.fixed_request(text), kind)
+        for text in ("agent 47 send 5k", "is this fraud", "how do I block a card", "upgrade",
+                     "verify", "thanks, now send 2k", "I don't want to complain",
+                     "talk to Ada", "0123456789", "my account"):
+            with self.subTest(text=text):
+                self.assertEqual(understanding.fixed_request(text), "")

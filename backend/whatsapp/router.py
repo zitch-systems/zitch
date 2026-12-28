@@ -307,6 +307,8 @@ PARTNER_NOTICE = ("🛡️ _Zitch is in partnership with a CBN-licensed bank to 
                   "services, with deposits insured by the NDIC. All data is collected in line with "
                   "NDPC guidelines._\nhttps://zitch.ng/partnership")
 WELCOME = "👋 Welcome to *Zitch* - banking right here on WhatsApp."
+#: Said to thanks and the like.
+ANYTIME = "👍 Reply \"menu\" whenever you need anything."
 #: The first reply to a new number (``_send_welcome``).
 WELCOME_INTRO = WELCOME + "\n\nSend money, buy airtime and data, and pay bills in this chat."
 WELCOME_WATCH = " Watch the video to see how it works."
@@ -2004,7 +2006,8 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         if signup_web.chat_wants_link(user, msisdn, low) and _current_action(msisdn) is None:
             return signup_web.resend(user, msisdn)
         # A row id from an old list ("2") is not a menu number.
-        reason = "" if list_reply else signup_web.nudge_reason(user, low)
+        reason = ("" if list_reply or understanding.language_request(text) == "en"
+                  else signup_web.nudge_reason(user, low))
         if (reason and _current_action(msisdn) is None
                 and signup_web.nudge(user, msisdn, reason)):
             return None
@@ -2102,7 +2105,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # "ok", "thanks", a thumbs-up, "hello there": a courtesy, not a request.
     # Answered as one, not with "Sorry, I didn't get that" and the whole menu.
     if not re.search(r"\d", low) and _is_acknowledgement(low):
-        return reply(msisdn, "👍 Reply \"menu\" whenever you need anything.")
+        return reply(msisdn, ANYTIME)
     if understanding.link_trouble(text) and timed_out:
         return None             # the notice about what ran out is the answer
     if answers.with_nothing_open(user, msisdn, text, convo):
@@ -2371,8 +2374,10 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
         return
     if signup_web.nudge(user, msisdn, "unclear"):
         return None
-    sorry = guidance.say(msisdn, "not_understood", "Sorry, I didn't get that.")
-    return reply(msisdn, f"{sorry}\n\n{menu_text()}")
+    english = "Sorry, I didn't get that."
+    sorry = guidance.say(msisdn, "not_understood", english)
+    # A translated line is not followed by the menu's English heading.
+    return reply(msisdn, f"{sorry}\n\n{menu_text(header=sorry == english)}")
 
 
 def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int = 0) -> None:
@@ -2393,7 +2398,8 @@ def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int =
     if "?" in reason:           # asked enough: the menu under this has the contact
         reason = ("Sorry, I still don't understand. Choose from the menu below"
                   + (", or message our support team." if _support_block() else "."))
-        return reply(msisdn, f"{guidance.say(msisdn, 'handover', reason)}\n\n{menu_text()}")
+        said = guidance.say(msisdn, "handover", reason)
+        return reply(msisdn, f"{said}\n\n{menu_text(header=said == reason)}")
     return reply(msisdn, f"🤔 {reason}\n\n" + menu_text())
 
 
@@ -2687,7 +2693,8 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
         block = _more_info_block()
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
     if understanding.link_trouble(text) == "sure":
-        return _signup_choice(msisdn, guidance.say(msisdn, "link", LINK_CLOSED))
+        # The welcome line: the "link" line speaks of a button that is not here.
+        return _signup_choice(msisdn, guidance.say(msisdn, "welcome", LINK_CLOSED))
     if answers.not_connected(msisdn, text):
         return None
     return _send_welcome(msisdn)
@@ -2699,39 +2706,50 @@ _SIGNUP_CHOICE = [("create account", "Create account"), ("i have an account", "I
 
 
 def _signup_choice(msisdn: str, said: str) -> None:
-    """One line over the welcome's two buttons, without the welcome or its video."""
-    reply_buttons(msisdn, said, _SIGNUP_CHOICE,
-                  fallback=f"{said}\n\nReply *1* to create a new account, or *2* if you already "
-                           "have one.")
+    """One line over the welcome's two buttons, without the welcome. A number's first
+    reply still carries the video, so it does not follow as a second message."""
+    if not _send_with_video(msisdn, said):
+        reply_buttons(msisdn, said, _SIGNUP_CHOICE,
+                      fallback=f"{said}\n\nReply *1* to create a new account, or *2* if you "
+                               "already have one.")
+
+
+def _send_with_video(msisdn: str, body: str) -> bool:
+    """Send `body` and the two buttons under the how-to video. False when this number
+    has had it or it is not ready: nothing was sent then."""
+    from wallet.notices import how_to_media_id
+
+    from . import how_to_video
+    from .providers import wa_live
+
+    if not (wa_live() and SystemSetting.get_bool(how_to_video.SWITCH, True)):
+        return False
+    media_id = how_to_media_id(upload=False)
+    row = how_to_video.claim_for_first_reply(msisdn) if media_id else None
+    if row is None:
+        return False
+    started = time.monotonic()
+    result = send_buttons(msisdn, body, _SIGNUP_CHOICE, video_id=media_id)
+    log.info("wa_first_reply video=1 sent=%d ms=%d", bool(result.get("success")),
+             (time.monotonic() - started) * 1000)
+    how_to_video.first_reply_result(row, result)
+    if result.get("success"):
+        _log_out(msisdn, "\n".join(
+            [f"[video] {body}"] + [f"[button: {title}]" for _, title in _SIGNUP_CHOICE]), result)
+    return bool(result.get("success"))
 
 
 def _send_welcome(msisdn: str, *, video: bool = True) -> None:
     """The welcome and its two buttons: no "reply 1 or 2" (both ids are words
     ``_handle_unlinked`` accepts, and typing 1 or 2 still works). The how-to
     video rides on the same message when its upload is ready."""
-    from wallet.notices import how_to_media_id
-
-    from . import how_to_video
-    from .providers import wa_live
-
     block = _more_info_block()
     tail = f"\n\n{block}" if block else ""
-    buttons = _SIGNUP_CHOICE
     intro = guidance.say(msisdn, "welcome", WELCOME_INTRO)
-    if video and wa_live() and SystemSetting.get_bool(how_to_video.SWITCH, True):
-        media_id = how_to_media_id(upload=False)
-        row = how_to_video.claim_for_first_reply(msisdn) if media_id else None
-        if row is not None:
-            body = intro + (WELCOME_WATCH if intro == WELCOME_INTRO else "") + tail
-            started = time.monotonic()
-            result = send_buttons(msisdn, body, buttons, video_id=media_id)
-            log.info("wa_first_reply video=1 sent=%d ms=%d", bool(result.get("success")),
-                     (time.monotonic() - started) * 1000)
-            how_to_video.first_reply_result(row, result)
-            if result.get("success"):
-                return _log_out(msisdn, "\n".join(
-                    [f"[video] {body}"] + [f"[button: {title}]" for _, title in buttons]), result)
-    reply_buttons(msisdn, intro + tail, buttons,
+    watch = WELCOME_WATCH if intro == WELCOME_INTRO else ""
+    if video and _send_with_video(msisdn, intro + watch + tail):
+        return
+    reply_buttons(msisdn, intro + tail, _SIGNUP_CHOICE,
                   fallback=(f"{intro}\n\nReply *1* to create a new account, or *2* if "
                             f"you already have one.{tail}"))
 
@@ -3965,13 +3983,18 @@ def _do_savings_balance(user, msisdn: str) -> None:
     return savings_loans.show_savings(user, msisdn)
 
 
-def _do_support(msisdn: str) -> None:
+def _do_support(msisdn: str, lead: str = "", buttons: list | None = None) -> None:
     """Website / app / customer-care links, on demand as well as under the menu."""
     block = _more_info_block()
     if not block:
-        return reply(msisdn, "💬 *Need help?* Reply \"menu\" for options - or type your question and we'll help right here.")
-    return reply(msisdn, "💬 *Zitch help & information*\n\n" + block +
-                 "\n\nOr just type your question here - reply \"menu\" for options.")
+        said = "💬 *Need help?* Reply \"menu\" for options - or type your question and we'll help right here."
+    else:
+        said = ("💬 *Zitch help & information*\n\n" + block +
+                "\n\nOr just type your question here - reply \"menu\" for options.")
+    said = f"{lead}\n\n{said}" if lead else said
+    if buttons:
+        return reply_buttons(msisdn, said, buttons)
+    return reply(msisdn, said)
 
 
 # --------------------------------------------------------------------------- #
@@ -7307,6 +7330,12 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         # answered here and nowhere else.
         return reply(msisdn, "⏳ Your payment is going through - I'll send the receipt "
                              "here as soon as it lands.")
+    if ((pa.state == FLOW_PIN_STATE or pa.payload.get("app_approval_only"))
+            and understanding.not_following(text)):
+        # Lost, not saying no: "don't" in it would cancel the payment.
+        if pa.payload.get("app_approval_only"):
+            return reply(msisdn, _confirm_prompt(pa))
+        return answers._card_waiting(pa, msisdn)
     if pa.state == FLOW_FORM_STATE:
         # The transfer form is open. Same escape hatch as the PIN screen below:
         # an unsubmitted form has moved no money, so a clear new instruction
