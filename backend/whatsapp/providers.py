@@ -259,14 +259,18 @@ def ask_for_number(user_id: str, body: str) -> dict:
             "action": {"name": "request_contact_info"}}}, "[ask for number]", address="recipient")
 
 
-def send_buttons(msisdn: str, body: str, buttons: list, tag: str = "") -> dict:
+def send_buttons(msisdn: str, body: str, buttons: list, tag: str = "",
+                 video_id: str = "") -> dict:
     """Interactive reply-buttons message (max 3). ``buttons`` = [(id, title), ...] â€”
     tapping one delivers the id back to the webhook, so ids should be the exact
-    text the router already understands (e.g. "airtime")."""
+    text the router already understands (e.g. "airtime"). ``video_id`` puts an
+    uploaded video above the text."""
     payload = {"type": "interactive", "interactive": {
         "type": "button", "body": {"text": body[:1024]},
         "action": {"buttons": [{"type": "reply", "reply": {"id": str(bid)[:200] + tag, "title": str(title)[:20]}}
                                for bid, title in buttons[:3]]}}}
+    if video_id:
+        payload["interactive"]["header"] = {"type": "video", "video": {"id": video_id}}
     return _send_payload(msisdn, payload, f"[buttons] {body} {[b[0] for b in buttons]}")
 
 

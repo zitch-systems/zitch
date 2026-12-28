@@ -388,13 +388,23 @@ def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict
     # block caches tools + system (they render in that order), so a repeat call
     # within the cache lifetime pays about a tenth of the input price for them.
     # A prefix below the model's minimum simply is not cached - no error.
-    resp = client.messages.create(
-        model=cfg["model"], max_tokens=opts["max_tokens"],
-        system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        tools=tools, tool_choice=tool_choice,
-        messages=[{"role": "user", "content": user_text}],
-        **opts["extra"],
-    )
+    # The lifetime is an hour: at five minutes half of the calls started cold.
+    def ask(cache_control):
+        return client.messages.create(
+            model=cfg["model"], max_tokens=opts["max_tokens"],
+            system=[{"type": "text", "text": system, "cache_control": cache_control}],
+            tools=tools, tool_choice=tool_choice,
+            messages=[{"role": "user", "content": user_text}],
+            **opts["extra"],
+        )
+
+    try:
+        resp = ask({"type": "ephemeral", "ttl": "1h"})
+    except Exception as exc:  # noqa: BLE001 - only a refusal of the lifetime is retried
+        if getattr(exc, "status_code", None) != 400 or "ttl" not in str(exc).lower():
+            raise
+        log.warning("llm_cache_ttl_refused model=%s", cfg["model"])
+        resp = ask({"type": "ephemeral"})
     _log_usage(cfg, resp)
     for block in resp.content:
         if getattr(block, "type", None) == "tool_use":

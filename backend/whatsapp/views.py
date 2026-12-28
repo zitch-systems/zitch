@@ -411,6 +411,15 @@ def _apply_status(st: dict) -> None:
                 return
         except Exception:  # noqa: BLE001
             logging.getLogger("whatsapp").exception("txn_alert_status_failure_unhandled")
+        try:
+            from .how_to_video import first_reply_failed
+
+            data = first.get("error_data")
+            first_reply_failed(mid, first.get("code"), " ".join(str(x) for x in (
+                first.get("title"), first.get("message"),
+                data.get("details") if isinstance(data, dict) else None) if x))
+        except Exception:  # noqa: BLE001
+            logging.getLogger("whatsapp").exception("first_reply_status_failure_unhandled")
 
     broadcast_id = None
     with db_transaction.atomic():

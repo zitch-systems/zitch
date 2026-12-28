@@ -306,6 +306,9 @@ PARTNER_NOTICE = ("🛡️ _Zitch is in partnership with a CBN-licensed bank to 
                   "services, with deposits insured by the NDIC. All data is collected in line with "
                   "NDPC guidelines._\nhttps://zitch.ng/partnership")
 WELCOME = "👋 Welcome to *Zitch* - banking right here on WhatsApp."
+#: The first reply to a new number (``_send_welcome``).
+WELCOME_INTRO = WELCOME + "\n\nSend money, buy airtime and data, and pay bills in this chat."
+WELCOME_WATCH = " Watch the video to see how it works."
 UNLINKED = (
     "👋 Welcome to *Zitch* - banking right here on WhatsApp.\n\n"
     "Reply *1* to create a new account, or *2* if you already have one."
@@ -2555,16 +2558,48 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
             or CREATE_INTENT.search(low):
         return _start_onboarding(msisdn)
 
-    # 4. Default welcome (with the create/link choices).
-    block = _more_info_block()
+    # 4. Default welcome (with the create/link choices). A chat handed to
+    # support stays silent, and "stop" is answered without it.
+    if ConversationState.for_msisdn(msisdn).status == ConversationState.HUMAN:
+        return None
+    from .how_to_video import STOP
+
+    if re.match(STOP, raw, re.IGNORECASE):
+        return reply(msisdn, "Okay. We won't message you unless you write to us.")
     if not _chat_signup_allowed():
+        block = _more_info_block()
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
-    # The approved welcome: two buttons, no "reply 1 or 2". Both ids are words
-    # this branch already accepts; typing 1 or 2 still works.
-    return reply_buttons(msisdn, WELCOME + (f"\n\n{block}" if block else ""),
-                         [("create account", "Create account"),
-                          ("i have an account", "I have an account")],
-                         fallback=UNLINKED + (f"\n\n{block}" if block else ""))
+    return _send_welcome(msisdn)
+
+
+def _send_welcome(msisdn: str, *, video: bool = True) -> None:
+    """The welcome and its two buttons: no "reply 1 or 2" (both ids are words
+    ``_handle_unlinked`` accepts, and typing 1 or 2 still works). The how-to
+    video rides on the same message when its upload is ready."""
+    from wallet.notices import how_to_media_id
+
+    from . import how_to_video
+    from .providers import wa_live
+
+    block = _more_info_block()
+    tail = f"\n\n{block}" if block else ""
+    buttons = [("create account", "Create account"), ("i have an account", "I have an account")]
+    if video and wa_live() and SystemSetting.get_bool(how_to_video.SWITCH, True):
+        media_id = how_to_media_id(upload=False)
+        row = how_to_video.claim_for_first_reply(msisdn) if media_id else None
+        if row is not None:
+            body = WELCOME_INTRO + WELCOME_WATCH + tail
+            started = time.monotonic()
+            result = send_buttons(msisdn, body, buttons, video_id=media_id)
+            log.info("wa_first_reply video=1 sent=%d ms=%d", bool(result.get("success")),
+                     (time.monotonic() - started) * 1000)
+            how_to_video.first_reply_result(row, result)
+            if result.get("success"):
+                return _log_out(msisdn, "\n".join(
+                    [f"[video] {body}"] + [f"[button: {title}]" for _, title in buttons]), result)
+    reply_buttons(msisdn, WELCOME_INTRO + tail, buttons,
+                  fallback=(f"{WELCOME_INTRO}\n\nReply *1* to create a new account, or *2* if "
+                            f"you already have one.{tail}"))
 
 
 # --------------------------------------------------------------------------- #

@@ -83,9 +83,34 @@ class PromptCachingTests(SimpleTestCase):
             _, kw = self._run(model)
             self.assertEqual(len(kw["system"]), 1)
             self.assertEqual(kw["system"][0]["type"], "text")
-            self.assertEqual(kw["system"][0]["cache_control"], {"type": "ephemeral"})
+            self.assertEqual(kw["system"][0]["cache_control"],
+                             {"type": "ephemeral", "ttl": "1h"})
             # The customer's message stays outside the cached prefix.
             self.assertEqual(kw["messages"], [{"role": "user", "content": "hi"}])
+
+    def _refusing(self, message, status=400):
+        refusal = type("BadRequestError", (Exception,), {"status_code": status})(message)
+        resp = _Block(content=[_Block(type="tool_use", name="check_balance", input={})], usage=None)
+        create = mock.Mock(side_effect=[refusal, resp])
+        client = mock.Mock()
+        client.messages.create = create
+        fake = types.SimpleNamespace(Anthropic=mock.Mock(return_value=client))
+        llm._clients.clear()
+        with mock.patch.dict(sys.modules, {"anthropic": fake}):
+            out = llm.call_tools("SYS", "hi", [{"name": "check_balance"}], _cfg("claude-haiku-5-5"))
+        return out, create.call_args_list
+
+    def test_a_refused_cache_time_is_asked_again_without_it(self):
+        out, calls = self._refusing("system.0.cache_control.ephemeral.ttl: not permitted")
+        self.assertEqual(out["name"], "check_balance")
+        self.assertEqual([c.kwargs["system"][0]["cache_control"] for c in calls],
+                         [{"type": "ephemeral", "ttl": "1h"}, {"type": "ephemeral"}])
+
+    def test_any_other_refusal_is_not_asked_again(self):
+        for message, status in (("max_tokens is too small", 400), ("ttl", 529)):
+            out, calls = self._refusing(message, status)
+            self.assertIsNone(out)
+            self.assertEqual(len(calls), 1)
 
     def test_haiku_5_5_disables_thinking_and_forces_the_tool(self):
         out, kw = self._run("claude-haiku-5-5")
