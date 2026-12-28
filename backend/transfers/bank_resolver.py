@@ -2,7 +2,7 @@
 
 The question used to be answered with substring tests over the whole message: is
 the message inside a bank's name, or a bank's name inside the message? Neither is
-how people write. "Transfer to access 1668720613 centrac enterprise 1800" holds no
+how people write. "Transfer to access 2000000121 brightway enterprise 1800" holds no
 bank's full name and no alias of one, so it matched no bank at all, fell back to
 every bank the account number's check digit allows, and offered AAA Finance, ABU
 Microfinance Bank and Access Bank, in alphabetical order, as the first of six

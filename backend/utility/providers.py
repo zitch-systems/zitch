@@ -7,6 +7,8 @@ import logging
 import math
 import re
 import secrets
+import time
+import time
 
 import requests
 from django.conf import settings
@@ -1827,10 +1829,16 @@ def payout_resolve_account(account_number: str, bank_code: str, *,
 
     Returns {success, name, ...}. partner bank resolves by (account_number, bank_code); no
     securityInfo is needed for enquiry."""
+    from whatsapp.providers import spent
+
     from . import wema
-    if timeout is None:
-        return wema.resolve_account(account_number, bank_code)
-    return wema.resolve_account(account_number, bank_code, timeout=timeout)
+    started = time.monotonic()
+    try:
+        if timeout is None:
+            return wema.resolve_account(account_number, bank_code)
+        return wema.resolve_account(account_number, bank_code, timeout=timeout)
+    finally:
+        spent("bank_ms", started)
 
 
 def payout_send(amount_naira, reference: str, narration: str, bank_code: str,
@@ -1855,12 +1863,18 @@ def payout_send(amount_naira, reference: str, narration: str, bank_code: str,
     if wema.wema_live() and not src:
         return {"success": False,
                 "message": "Payouts are temporarily unavailable — please try again shortly."}
-    return wema.transfer(
-        amount_naira, reference, narration,
-        source_account=src, destination_account=account_number,
-        destination_bank_code=bank_code, destination_bank_name=bank_name,
-        destination_name=account_name,
-    )
+    from whatsapp.providers import spent
+
+    started = time.monotonic()
+    try:
+        return wema.transfer(
+            amount_naira, reference, narration,
+            source_account=src, destination_account=account_number,
+            destination_bank_code=bank_code, destination_bank_name=bank_name,
+            destination_name=account_name,
+        )
+    finally:
+        spent("bank_ms", started)
 
 
 # --- Virtual card dispatch ---

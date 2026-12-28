@@ -186,11 +186,13 @@ class IdentityPageTests(_LinkBase):
         signup_web.hand_over(self.user, MSISDN)
         signup_web.follow_up_after_form(MSISDN)
         sent = [str(c) for c in (*self.cta.call_args_list, *self.reply.call_args_list)]
-        self.assertEqual(len(sent), 3)
+        self.assertEqual(len(sent), 2)
         for text in sent:
             self.assertNotIn("create your PIN", text)
             self.assertNotIn("password", text)
-        self.assertIn("✓ PIN created", str(self.reply.call_args))
+        self.assertIn("✓ PIN created", str(self.cta.call_args_list[0]))
+        self.assertEqual(self.cta.call_args[0][1],
+                         "Tap Continue to finish setting up your account.")
 
     def test_after_the_bvn_every_way_of_finishing_sends_the_link_again(self):
         self.verified()
@@ -247,7 +249,7 @@ class IdentityPageTests(_LinkBase):
         self.cta.assert_called_once()
         body = self.cta.call_args.args[1]
         self.assertEqual(said, "")
-        self.assertIn("delete that message", body)
+        self.assertIn("Delete that message", body)
         self.assertIn("starts working", body)
         self.assertNotIn(GOOD_PIN, body)
 
@@ -279,7 +281,7 @@ class IdentityPageTests(_LinkBase):
     def test_a_button_that_cannot_be_sent_falls_back_to_the_words(self):
         self.cta.return_value = {"success": False}
         self.assertIn("reply *8*", self.say("2"))
-        self.assertIn("delete that message", self.say(GOOD_PIN))
+        self.assertIn("Delete that message", self.say(GOOD_PIN))
 
     def test_a_row_tapped_on_an_expired_list_is_not_a_menu_number(self):
         self.cta.reset_mock()

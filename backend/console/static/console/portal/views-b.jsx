@@ -6,15 +6,21 @@ const { useState } = React;
 const DB = window.ZADM;
 
 // ================= WHATSAPP INBOX =================
-function WaInbox({ toast }) {
+const REASON_TONE = { staff: 'pending', error: 'failed', unclear: 'failed', no_reply: 'failed', signup: 'none' };
+const ATTENTION = { unresolved: 'Unresolved', staff: 'Waiting for staff', unclear: "Didn't understand", error: 'Error', no_reply: 'No reply', signup: 'Sign-up not finished' };
+
+function WaInbox({ toast, initial }) {
   const { can } = useRole();
   const [convos, setConvos] = useState(DB.CONVOS);
-  const [selIdx, setSelIdx] = useState(0);
+  const [attention, setAttention] = useState('');
+  const [selected, setSelected] = useState(initial || null);
   const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
-  const c = convos[selIdx];
+  const [opened, setOpened] = useState({});   // chats showing their older messages
+  const listed = convos.filter((x) => !attention || (x.reason && (x.reason.code === attention || (attention === 'unresolved' && x.reason.code !== 'signup'))));
+  const c = convos.find((x) => x.msisdn === selected) || listed[0];
 
-  if (!c) {
+  if (!convos.length) {
     return (
       <div>
         <PageHead title="WhatsApp" sub="Conversation monitor — while a chat is with a human, the bot stays silent." />
@@ -23,8 +29,8 @@ function WaInbox({ toast }) {
     );
   }
 
-  const patch = (idx, p) => {
-    const next = convos.map((x, i) => (i === idx ? { ...x, ...p } : x));
+  const patch = (msisdn, p) => {
+    const next = convos.map((x) => (x.msisdn === msisdn ? { ...x, ...p } : x));
     setConvos(next); DB.CONVOS = next;
   };
 
@@ -32,17 +38,17 @@ function WaInbox({ toast }) {
     setBusy(true);
     const r = await doAct(toast, '/wa/handover', { msisdn: c.msisdn, mode: 'human' });
     setBusy(false);
-    if (r) { patch(selIdx, { status: 'human', aiEnabled: false, agent: 'You' }); toast('Bot paused — conversation handed to you (no audit entry — demo)'); }
+    if (r) { patch(c.msisdn, { status: 'human', aiEnabled: false, agent: 'You' }); toast('Bot paused — conversation handed to you (no audit entry — demo)'); }
   };
   const returnBot = async () => {
     setBusy(true);
     const r = await doAct(toast, '/wa/handover', { msisdn: c.msisdn, mode: 'bot' });
     setBusy(false);
-    if (r) { patch(selIdx, { status: 'bot', aiEnabled: true, agent: null }); toast('Returned to bot (no audit entry — demo)'); }
+    if (r) { patch(c.msisdn, { status: 'bot', aiEnabled: true, agent: null }); toast('Returned to bot (no audit entry — demo)'); }
   };
   const toggleAi = async (v) => {
     const r = await doAct(toast, '/wa/conv_ai', { msisdn: c.msisdn, enabled: v });
-    if (r) { patch(selIdx, { aiEnabled: v }); toast('Conversation AI ' + (v ? 'enabled' : 'disabled') + ' (no audit entry — demo)'); }
+    if (r) { patch(c.msisdn, { aiEnabled: v }); toast('Conversation AI ' + (v ? 'enabled' : 'disabled') + ' (no audit entry — demo)'); }
   };
   const sendReply = async () => {
     if (!reply.trim() || busy) return;
@@ -51,22 +57,51 @@ function WaInbox({ toast }) {
     const r = await doAct(toast, '/wa/reply', { msisdn: c.msisdn, text });
     setBusy(false);
     if (r) {
-      patch(selIdx, { msgs: [...c.msgs, { dir: 'out', text: '[Agent · You] ' + text, t: new Date(), agent: true }] });
+      patch(c.msisdn, { msgs: [...c.msgs, { dir: 'out', text: '[Agent · You] ' + text, t: new Date(), agent: true }] });
       setReply(''); toast('Agent reply sent (no audit entry — demo)');
     }
   };
 
+  const filterBy = async (value) => {
+    if (reply.trim() && !window.confirm('Discard your draft to ' + (c.user === '(unlinked)' ? c.msisdn : c.user) + '?')) return;
+    setReply(''); setSelected(null); setAttention(value);
+  };
+  const resolve = async (resolved) => {
+    const r = await doAct(toast, '/wa/resolve', { msisdn: c.msisdn, resolved });
+    if (r) {
+      patch(c.msisdn, resolved ? { resolved, reason: null } : { resolved });
+      setSelected(c.msisdn);
+      toast(resolved ? 'Marked as resolved (no audit entry — demo)' : 'Reopened (no audit entry — demo)');
+    }
+  };
+  const older = (c && c.older) || [];
+  const msgs = c ? (opened[c.msisdn] ? [...older, ...c.msgs] : c.msgs) : [];
+  const lastIn = c && [...c.msgs].reverse().find((m) => m.dir === 'in');
+  const closed = !!c && (!lastIn || Date.now() - new Date(lastIn.t) > 86400000);
+  const tag = (text) => <span className="flag-tag"><Icon name="alert" size={11} /> {text}</span>;
+
   return (
     <div>
       <PageHead title="WhatsApp" sub="Conversation monitor — while a chat is with a human, the bot stays silent." />
-      <div className="wa-layout">
+      <div className="list-filters" style={{ marginBottom: 14 }}>
+        <div className="filter-grid" style={{ marginTop: 0 }}>
+          <label>Needs attention
+            <select value={attention} onChange={(e) => filterBy(e.target.value)}>
+              <option value="">All</option>
+              {Object.entries(ATTENTION).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
+      {c ? <div className="wa-layout">
         <div className="card convo-list">
-          {convos.map((cv, i) => (
-            <button key={cv.msisdn} className={'convo' + (i === selIdx ? ' on' : '')} onClick={() => setSelIdx(i)}>
+          {listed.map((cv) => (
+            <button key={cv.msisdn} className={'convo' + (cv.msisdn === c.msisdn ? ' on' : '')} onClick={() => { setSelected(cv.msisdn); setReply(''); }}>
               <span className="avatar">{cv.user === '(unlinked)' ? '?' : cv.user.split(' ').map((w) => w[0]).join('')}</span>
               <span className="convo-mid">
                 <b>{cv.user}</b>
                 <span className="dim sm">{cv.msisdn}</span>
+                {cv.reason && <span className="convo-reason"><Badge v={REASON_TONE[cv.reason.code]}>{cv.reason.label}</Badge></span>}
               </span>
               <span className="convo-end">
                 <Badge v={cv.status} />
@@ -77,9 +112,13 @@ function WaInbox({ toast }) {
         </div>
         <div className="card chat-pane">
           <div className="chat-pane-head">
-            <div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <b>{c.user}</b> <span className="dim">{c.msisdn}</span>
-              {c.agent && <span className="dim sm"> · with {c.agent}</span>}
+              {c.agent && <span className="dim sm">· with {c.agent}</span>}
+              {c.reason && <Badge v={REASON_TONE[c.reason.code]}>{c.reason.label}</Badge>}
+              {c.stopped && <Badge v="failed">Asked to stop</Badge>}
+              {c.resolved && <Badge v="success">Resolved</Badge>}
+              {c.resolved && c.status === 'human' && <Badge v="pending">Still with staff</Badge>}
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <span className="sm dim">AI</span>
@@ -88,14 +127,23 @@ function WaInbox({ toast }) {
               {c.status === 'human'
                 ? <button className="btn ghost sm-btn" disabled={!can.wa || busy} onClick={returnBot}><Icon name="bot" size={14} /> Return to bot</button>
                 : <button className="btn primary sm-btn" disabled={!can.wa || busy} onClick={handover}><Icon name="user" size={14} /> Take over</button>}
+              {c.resolved
+                ? <button className="btn ghost sm-btn" disabled={!can.wa} onClick={() => resolve(false)}><Icon name="refresh" size={14} /> Reopen</button>
+                : <button className="btn ghost sm-btn" disabled={!can.wa} onClick={() => resolve(true)}><Icon name="check" size={14} /> Mark as resolved</button>}
             </div>
           </div>
+          <div className="chat-find">
+            <span className="dim sm">Showing {msgs.length} of {older.length + c.msgs.length} messages · WAT</span>
+          </div>
           <div className="chat-scroll">
-            {c.msgs.map((m, i) => (
+            {older.length > 0 && !opened[c.msisdn] && <button type="button" className="btn ghost sm-btn older"
+              onClick={() => setOpened({ ...opened, [c.msisdn]: true })}>Load older messages</button>}
+            {msgs.map((m, i) => (
               <div key={i} className={'bubble-row' + (m.dir === 'in' ? '' : ' out')}>
                 <div className={'bubble' + (m.dir === 'in' ? ' in' : m.agent ? ' agent' : ' bot')}>
-                  {m.text}
-                  {m.flagged && <span className="flag-tag"><Icon name="alert" size={11} /> flagged</span>}
+                  {m.media ? <i>{m.media}</i> : m.text}
+                  {m.failed && tag('not delivered')}
+                  {m.flagged && tag(m.dir === 'in' ? "didn't understand" : 'error')}
                   {m.intent && (
                     <div className="intent num">⚙ {JSON.stringify(m.intent)}</div>
                   )}
@@ -103,12 +151,14 @@ function WaInbox({ toast }) {
               </div>
             ))}
           </div>
+          {c.status === 'human' && closed && <div className="note warn" style={{ margin: '10px 16px 0' }}>
+            <Icon name="alert" size={14} /> WhatsApp only lets us reply within 24 hours of the customer's last message.</div>}
           <div className="chat-input">
             {c.status === 'human' ? (
               <React.Fragment>
-                <input value={reply} disabled={!can.wa || busy} onChange={(e) => setReply(e.target.value)}
+                <input value={reply} disabled={!can.wa || busy || closed} onChange={(e) => setReply(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && sendReply()} placeholder="Reply as agent…" />
-                <button className="btn primary sm-btn" disabled={!can.wa || busy} onClick={sendReply}><Icon name="send" size={14} /> {busy ? 'Sending…' : 'Send'}</button>
+                <button className="btn primary sm-btn" disabled={!can.wa || busy || closed} onClick={sendReply}><Icon name="send" size={14} /> {busy ? 'Sending…' : 'Send'}</button>
               </React.Fragment>
             ) : (
               <div className="dim sm" style={{ padding: '4px 2px' }}><Icon name="bot" size={13} /> Bot is handling this conversation. Take over to reply as an agent.</div>
@@ -116,6 +166,66 @@ function WaInbox({ toast }) {
           </div>
           {!can.wa && <p className="rbac-note" style={{ padding: '0 16px 12px' }}><Icon name="lock" size={13} /> Support or super admin only.</p>}
         </div>
+      </div> : <Card><Empty text="No conversations match these filters." /></Card>}
+    </div>
+  );
+}
+
+// ================= AI PERFORMANCE =================
+const dayName = (day) => day.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+function AiPerformance() {
+  const d = DB.AI_PERF;
+  const k = d.kpis;
+  const most = Math.max(...d.days.map((x) => x.handled));
+  const total = d.routes.reduce((n, r) => n + r[1], 0);
+  return (
+    <div>
+      <PageHead title="AI performance" sub="How the assistant answered customers in the last 7 days." />
+      <div className="kpi-grid">
+        <Kpi icon="chat" label="Messages handled" value={k.handled.toLocaleString()} />
+        <Kpi icon="check" label="Understood" value={k.understood.toLocaleString()} note="Not counting no reply or AI unavailable" />
+        <Kpi icon="alert" label="Didn't understand" value={k.unclear} note={k.unclear_pct + '% of messages · ' + k.repeat_customers + (k.repeat_customers === 1 ? ' customer' : ' customers') + ' more than once'} />
+        <Kpi icon="refresh" label="Typical reply time" value={k.reply_median_s + ' s'} />
+        <Kpi icon="pause" label="Slowest 5% take over" value={k.reply_p95_s + ' s'} />
+        <Kpi icon="user" label="Handed to staff" value={k.handovers} />
+        <Kpi icon="bot" label="AI unavailable" value={k.ai_unavailable} />
+      </div>
+      <div className="grid-2-1">
+        <Card title="Messages per day" sub="The red part was not understood. A wrong answer still counts as understood.">
+          <div className="bars">
+            {d.days.map((x, i) => (
+              <div className="bar-col" key={i} title={dayName(x.day) + ': ' + x.handled + ' handled, ' + x.unclear + " didn't understand"}>
+                <div className="bar" style={{ height: (100 * x.handled / most) + '%', overflow: 'hidden' }}>
+                  <div style={{ height: (100 * x.unclear / x.handled) + '%', background: '#E5766C' }}></div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="bars-x"><span>{dayName(d.from)}</span><span>Most in a day: {most}</span><span>{dayName(d.to)}</span></div>
+          <p className="dim sm" style={{ margin: '12px 0 0' }}>Reply time runs from when we receive a message to when we finish answering it.</p>
+        </Card>
+        <Card title="How messages were answered">
+          <div className="prov-list">
+            {d.routes.map(([label, count]) => (
+              <div className="prov-row" key={label}><span>{label}</span><span className="num"><b>{Math.round(100 * count / total)}%</b> <span className="dim sm">{count}</span></span></div>
+            ))}
+          </div>
+        </Card>
+      </div>
+      <div className="grid-2-1 even">
+        <Card title="Top requests" sub="Requests are recorded for typed messages only, not for menu taps." pad={false}>
+          <table className="tbl slim">
+            <thead><tr><th>Request</th><th className="r">Times</th></tr></thead>
+            <tbody>{d.requests.map(([label, count]) => <tr key={label}><td>{label}</td><td className="r num">{count}</td></tr>)}</tbody>
+          </table>
+        </Card>
+        <Card title="Not understood" sub="Only phrases sent by two or more customers are shown." pad={false}>
+          <table className="tbl slim">
+            <thead><tr><th>Message</th><th className="r">Times</th><th className="r">Customers</th></tr></thead>
+            <tbody>{d.phrases.map((p) => <tr key={p.text}><td>{p.text}</td><td className="r num">{p.times}</td><td className="r num">{p.customers}</td></tr>)}</tbody>
+          </table>
+        </Card>
       </div>
     </div>
   );
@@ -393,4 +503,4 @@ function Settings({ toast }) {
   );
 }
 
-Object.assign(window, { WaInbox, Broadcasts, AiControls, Audit, Settings });
+Object.assign(window, { WaInbox, AiPerformance, Broadcasts, AiControls, Audit, Settings });

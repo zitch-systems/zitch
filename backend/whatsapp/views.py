@@ -30,7 +30,8 @@ from .linking import LINK_CODE_TTL
 from .models import Broadcast, BroadcastRecipient, ConversationState, WhatsAppLink
 from .ops import record_audit, validate_broadcast_spec
 from .providers import verify_signature, wa_enabled, wa_live, wa_mode
-from .router import LIST_TAG, MAX_TYPED, is_awaiting_bvn, is_awaiting_pin, reply
+from .router import (LIST_TAG, MAX_TYPED, is_awaiting_amount, is_awaiting_bvn, is_awaiting_pin,
+                     reply)
 
 WHATSAPP_WEBHOOK_BODY_MAX = 1024 * 1024
 WHATSAPP_FLOW_BODY_MAX = 1024 * 1024
@@ -411,6 +412,15 @@ def _apply_status(st: dict) -> None:
                 return
         except Exception:  # noqa: BLE001
             logging.getLogger("whatsapp").exception("txn_alert_status_failure_unhandled")
+        try:
+            from .how_to_video import first_reply_failed
+
+            data = first.get("error_data")
+            first_reply_failed(mid, first.get("code"), " ".join(str(x) for x in (
+                first.get("title"), first.get("message"),
+                data.get("details") if isinstance(data, dict) else None) if x))
+        except Exception:  # noqa: BLE001
+            logging.getLogger("whatsapp").exception("first_reply_status_failure_unhandled")
 
     broadcast_id = None
     with db_transaction.atomic():
@@ -447,23 +457,29 @@ def _apply_status(st: dict) -> None:
 _PIN_RE = BARE_CODE
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
-_LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
 _LOG_SHORT_CODE_RE = _SHORT_CODE
+_LOG_CODE = "[code redacted]"
 
 
-def _redact_chat_log(text: str) -> str:
+def _redact_chat_log(text: str, *, waiting: bool = False) -> str:
     """Minimise long-lived support-log PII while preserving conversation shape.
 
     Card numbers are collapsed first, however they are spaced — "4242 4242 4242
     4242" is four short groups, so neither the 7+-digit rule nor the bare-PIN
     mask would touch it, and a card in a support log is a card in every export
-    of that log. Then, in a message that talks about a pin/otp/cvv, the short
-    digit groups beside those words are masked too: "my pin is 1234" was stored
-    verbatim before, and the whole-message [PIN] mask only covers bare digits."""
+    of that log. Then, in a message that talks about a pin/otp/cvv, the digits said
+    beside those words are masked too, and the amount beside them is kept.
+
+    `waiting`: a sign-up, sign-in or payment page is open for a PIN or code, so
+    any short number may be it. The words are kept: support has to be able to read
+    what the customer asked for. When four digits or number words are still left after
+    that, the message may be the PIN itself, and none of it is kept."""
     from .ai import _CARD_SHAPE, _luhn_ok
+    from .pin_words import (SECRET_LENGTH, carries_code, mask_secrets, mask_while_waiting,
+                            numbers_left, split_number_and_code)
 
     safe = str(text or "")
-    if _PIN_RE.fullmatch(safe):
+    if _PIN_RE.fullmatch(safe) or (waiting and carries_code(safe, form_open=True) == "bare"):
         return "[PIN]"
     # LINK is a short-lived banking-channel capability, even without a "PIN"
     # keyword. Keep it only in the encrypted work payload, never support logs.
@@ -477,15 +493,34 @@ def _redact_chat_log(text: str) -> str:
         return m.group(0)
 
     safe = _CARD_SHAPE.sub(_card, safe)
+    safe, unplaced = mask_secrets(safe, _LOG_CODE, form_open=waiting)
     safe = mask_emails(safe, lambda *_: "[email redacted]")
+    if waiting:
+        safe = split_number_and_code(safe, _LOG_CODE)
+
     def _ident(m):
         digits = re.sub(r"\D", "", m.group(0))
+        if waiting and not re.fullmatch(r"0\d{10}|\d{10}", digits):
+            return _LOG_CODE        # a PIN with a digit too many, or beside something else
         return f"[identifier …{digits[-4:]}]"
 
     safe = _LOG_IDENTIFIER_RE.sub(_ident, safe)
-    if _LOG_SECRET_CONTEXT_RE.search(safe):
-        safe = _LOG_SHORT_CODE_RE.sub("[code redacted]", safe)
-    return safe
+    if unplaced:
+        safe = _LOG_SHORT_CODE_RE.sub(_LOG_CODE, safe)
+    if not waiting:
+        return safe
+    safe = mask_while_waiting(safe, _LOG_CODE)
+    return "[PIN]" if numbers_left(safe) >= SECRET_LENGTH else safe
+
+
+def _logged_words(msisdn: str, said: str) -> str:
+    """What the support log keeps of a typed message. Six digits on their own are
+    hidden, unless the open question or form may have asked for an amount."""
+    from .pin_words import hide_lone_code
+
+    safe = _redact_chat_log(said, waiting=is_awaiting_pin(msisdn))
+    hidden = hide_lone_code(safe, _LOG_CODE)
+    return safe if hidden == safe or is_awaiting_amount(msisdn) else hidden
 
 
 def _inbound_throttled(msisdn: str) -> bool:
@@ -569,17 +604,19 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     looks_like_pin = bool(is_text and _PIN_RE.fullmatch(body or ""))
     if is_flow_reply:
         logged = "[flow completed]"
-    elif is_awaiting_pin(frm) or looks_like_pin:
+    elif looks_like_pin:
         logged = "[PIN]"
-    elif is_awaiting_bvn(frm):
+    elif is_awaiting_bvn(frm, body or media_caption):
         logged = "[BVN]"  # keep the BVN out of the message log, like the PIN
     elif media_id:
         # The transcript is NOT logged from here: it does not exist yet, and when
         # it does it goes through the same redaction every inbound body does.
         # What is recorded is that a voice note or a photo arrived.
-        logged = f"[{msg_type}]" + (f" {_redact_chat_log(media_caption)}" if media_caption else "")
+        logged = f"[{msg_type}]" + (
+            f" {_logged_words(frm, media_caption)}" if media_caption else "")
     else:
-        logged = _redact_chat_log(body) if body else f"[{msg_type or 'non-text'}]"
+        logged = (_logged_words(frm, body) if body
+                  else f"[{msg_type or 'non-text'}]")
 
     from .jobs import discard_inbound, enqueue_inbound, process_inbound_message
 
@@ -606,6 +643,7 @@ def _process(msg: dict) -> tuple[int, bool] | None:
             message_id=mid, msisdn=frm, logged_text=logged,
             payload={"is_text": is_text, "body": body, "flow_reply": is_flow_reply,
                      "list_reply": is_list_reply, "list_tag": list_tag,
+                     "tapped": msg_type in ("interactive", "button"),
                      # An emoji reaction to one of our messages (a thumbs-up on
                      # a receipt) is not a request: answering it with "I can only
                      # read text" is noise. Recorded, never answered.

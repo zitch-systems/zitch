@@ -381,9 +381,13 @@ class VerifyPasswordTests(FlowContractMixin, TestCase):
     def test_a_code_typed_in_the_chat_is_pointed_back_at_the_form(self):
         from .router import handle_inbound
 
-        with patch("whatsapp.router.reply") as reply:
+        with patch("whatsapp.router.send_flow", return_value={"success": True}) as card, \
+                patch("whatsapp.router.reply") as reply:
             handle_inbound(NEW_MSISDN, self.code)
-        self.assertIn("Delete for everyone", reply.call_args[0][1])
+        reply.assert_not_called()
+        self.assertIn("Please don't type your PIN or code here. Delete that message.",
+                      card.call_args.kwargs["body"])
+        self.assertEqual(card.call_args.kwargs["cta"], "Continue sign-up")
         self.assertTrue(WaOnboarding.objects.filter(step=flows.FLOW_VERIFY_PW_STATE).exists())
 
 

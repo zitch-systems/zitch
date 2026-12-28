@@ -825,7 +825,7 @@ def chat(browser):
     c.say("5k airtime", "This would pass your bank account's daily limit of ₦30,000 — ₦2,700 left today.")
     c.say("send 60k to Ada", "This exceeds your Tier 1 limit of ₦30,000.")
     c.say("send 20 to Ada", "Minimum transfer is ₦50.")
-    c.say("482615", "That looks like a PIN or code")
+    c.say("482615", "Please don't type your PIN here. Delete that message.")
     c.say("send 2k to Zainab", "This page knows four people: Ada, Chinedu, Kemi and Tunde.")
     c.say("what is love", "Sorry, I didn't get that.")
     c.say("cancel", "Okay, cancelled.")
@@ -877,8 +877,9 @@ def talk(browser):
     waits = ("🔐 Your payment is still waiting. Tap Use PIN on the secure screen I sent to enter your PIN - it stays private and never appears in this chat.",
              'Reply "cancel" to drop it, or send different account details to pay someone else.')
     c.say("send 5k to Ada", "Use PIN")
-    for text in ("yes", "👍", "ok thanks", "482615"):
+    for text in ("yes", "👍", "ok thanks"):
         c.say(text, *waits)
+    c.say("482615", "Confirm payment", "Please don't type your PIN here. Delete that message.", "₦5,000.00", "ADA OBI", "Use PIN")
     c.say("go ahead", "Confirm payment", "₦5,000.00", "ADA OBI")
     c.say("no", "Okay - I've cancelled that payment. Nothing was sent.")
     c.button("Use PIN")
@@ -903,7 +904,7 @@ def talk(browser):
     for text in ("good morning", "Hello!", "hey there", "start"):
         c.say(text, "what would you like to do?")
     for text in ("482615", "48 26 15", "*4826*"):
-        c.say(text, "That looks like a PIN or code")
+        c.say(text, "Please don't type your PIN here. Delete that message.")
     c.say("stop", "Done - you're unsubscribed from Zitch promotions.")
     c.say("5", "Exam PINs are not available right now. Your wallet has not been debited.")
     c.say("example", "Sorry, I didn't get that.")

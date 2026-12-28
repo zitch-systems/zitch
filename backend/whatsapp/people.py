@@ -190,7 +190,7 @@ def _one_per_account(rows: list, banks: _Banks) -> list:
 _OWN = re.compile(r"^(?:my\s*self|me|mine|my(?:\s+own)?)\b\s*", re.I)
 #: Words that only join a person to a bank: "adetayo's opay", "ada on opay".
 _JOIN = re.compile(r"(?:['\u2019]s?\b)|\b(?:on|at|in|with|via)\b", re.I)
-_NOISE = re.compile(r"\b(?:account|acct|acc|wallet|number|no)\b", re.I)
+_NOISE = re.compile(r"\b(?:account|acct|acc|aza|wallet|number|no)\b", re.I)
 
 
 #: Words around the answer to "which one?": "the opay one", "use opay please".

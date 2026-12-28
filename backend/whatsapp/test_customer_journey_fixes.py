@@ -18,6 +18,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -47,6 +48,7 @@ class PinResetCardReplyTests(TestCase):
     get SMS" read as a new request ("leaving that payment unconfirmed")."""
 
     def setUp(self):
+        cache.clear()
         self.user = _make_user()
         self.cards = []
         self.texts = []
@@ -74,13 +76,16 @@ class PinResetCardReplyTests(TestCase):
         return _said(before)
 
     def test_a_code_typed_in_the_chat_is_pointed_back_to_the_reset_card(self):
-        out = self.say("123456")
-        self.assertNotIn("payment", out.lower())
-        self.assertNotIn("Use PIN", out)
-        self.assertIn("SMS code on the secure screen", out)
-        self.assertIn("*Reset PIN*", out)                    # the card's real button
-        self.assertIn("*resend*", out)
+        from whatsapp.flows import CODE_SCREEN
+
+        self.assertEqual(self.say("123456"), "")
+        again = self.cards[-1]
+        self.assertNotIn("payment", again["body"].lower())
+        self.assertIn("Please don't type your PIN or code here", again["body"])
+        self.assertEqual((again["screen"], again["cta"]), (CODE_SCREEN, "Reset PIN"))
+        self.assertEqual(len(self.texts), 1)                 # the code they hold still works
         self.assertTrue(PendingAction.objects.filter(pk=self.pa.pk).exists())
+        self.assertIn("*Reset PIN*", self.say("123456"))     # the card's real button
 
     def test_continue_resends_the_reset_card_at_the_code_page(self):
         from whatsapp.flows import CODE_SCREEN
@@ -124,10 +129,14 @@ class PinResetCardReplyTests(TestCase):
     def test_after_the_code_the_reminder_is_about_choosing_the_pin(self):
         self.pa.payload.pop("pin_reset_otp_hash")
         self.pa.save(update_fields=["payload"])
+        cache.add(router._card_due_key(MSISDN), True, 30)    # a card went out just now
         out = self.say("246810")                             # a new PIN typed in chat
-        self.assertIn("PIN reset is still open", out)
+        self.assertIn("Please don't type your PIN here", out)
         self.assertIn("*Reset PIN*", out)
         self.assertNotIn("payment", out.lower())
+        cache.clear()
+        self.say("246810")
+        self.assertEqual(self.cards[-1]["cta"], "Set PIN")   # the page that chooses it
 
 
 @override_settings(TESTING=False, DEBUG=False, RATELIMIT_ENABLE=True)
@@ -232,7 +241,7 @@ class NameCheckOutageTests(ChatTestCase):
         again = self.say("continue")
         self.assertIn("Confirm transfer", again)
         self.assertIn("₦1,800.00", again)
-        self.assertIn("CENTRAC ENTERPRISE", again)
+        self.assertIn("BRIGHTWAY ENTERPRISE", again)
         self.assertEqual(self.enquiry.call_args.args, (ACCOUNT, "044"))
 
     def test_a_new_request_at_the_retry_step_starts_that_instead(self):
@@ -392,12 +401,14 @@ class SmallCopyTests(TestCase):
     def test_the_sign_in_nudge_does_not_say_email_code(self):
         from whatsapp.login_flow import STATES
 
-        ob = WaOnboarding.objects.create(msisdn=MSISDN, step=STATES[0], payload={},
+        cache.clear()
+        ob = WaOnboarding.objects.create(msisdn=MSISDN, step=STATES[0],
+                                         payload={"nonce": "n", "credentials": "c" * 64},
                                          expires_at=timezone.now() + timedelta(minutes=10))
         before = len(_out())
         router._advance_onboarding(ob, MSISDN, "hello")
         out = _said(before)
-        self.assertIn("sign-in code", out)
+        self.assertIn("enter your code and PIN", out)
         self.assertNotIn("email code", out)
 
     def _expire(self, user, action_type, state):

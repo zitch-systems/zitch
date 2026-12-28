@@ -55,7 +55,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 
-from common.http import mask_pii
+from common.http import id_type, mask_pii
 from common.ratelimit import rightmost_public_ip
 from common.text import storable
 from utility import wema as wema_provider
@@ -1335,7 +1335,7 @@ def wema_face_callback(request, state=""):
                     # and the customer's link works again once the bank answers.
                     request.wema_action = "deferred:provider_unreachable"
                     log.warning("wema_face_browser_correlation_unconfirmed user=%s kind=%s",
-                                user.id, kind)
+                                user.id, id_type(kind))
                     user_id, session_id = user.id, session.pk
                     db_transaction.on_commit(lambda: _tell_whatsapp_face_retry(
                         user_id, kind, correlation=correlation, session_id=session_id))
@@ -1344,7 +1344,7 @@ def wema_face_callback(request, state=""):
                 session.save(update_fields=["status", "updated"])
                 request.wema_action = "denied:provider_correlation_validation"
                 log.warning("wema_face_browser_correlation_rejected user=%s kind=%s",
-                            user.id, kind)
+                            user.id, id_type(kind))
                 # The bank already holds an account for an identity this customer
                 # proved BEFORE this callback. Nothing here is granted on the
                 # browser claim; the read-back needs that earlier proof and a
@@ -1433,7 +1433,7 @@ def wema_face_callback(request, state=""):
         if account_failed:
             log.warning(
                 "wema_face_account_start_failed user=%s kind=%s message_fingerprint=%s",
-                user.id, kind,
+                user.id, id_type(kind),
                 _fingerprint(str(account.get("message") or "")),
             )
             alert("Wema face identity passed but account creation did not start",

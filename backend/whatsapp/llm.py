@@ -18,6 +18,7 @@ import base64
 import hashlib
 import logging
 import threading
+import time
 
 from django.conf import settings
 
@@ -291,14 +292,20 @@ def call_tools(system: str, user_text: str, tools: list, cfg: dict | None = None
     cfg = cfg or active_config()
     if not cfg["api_key"]:
         return None
+    from .providers import spent
+
+    started = time.monotonic()
     try:
         if cfg["wire"] == "anthropic":
             return _call_anthropic(system, user_text, tools, cfg)
         return _call_openai(system, user_text, tools, cfg)
     except Exception as exc:  # noqa: BLE001
         # Log the type and provider, never the key or the customer's message.
-        log.warning("llm_intent_failed provider=%s error_type=%s", cfg["provider"], type(exc).__name__)
+        log.warning("llm_intent_failed provider=%s error_type=%s ms=%d", cfg["provider"],
+                    type(exc).__name__, (time.monotonic() - started) * 1000)
         return None
+    finally:
+        spent("model_ms", started)
 
 
 # Newer Claude models changed two request rules the intent call depends on:
@@ -327,7 +334,7 @@ def _anthropic_options(model: str, *, max_tokens: int) -> dict:
     return {"forced_tool": True, "max_tokens": max_tokens, "extra": {}}
 
 
-def _log_usage(cfg: dict, resp) -> None:
+def _log_usage(cfg: dict, resp, ms: int = 0) -> None:
     """Token counts per call, so the cost and the cache hit rate can be read from
     the logs. Numbers only - never the key or the customer's message."""
     u = getattr(resp, "usage", None)
@@ -336,9 +343,9 @@ def _log_usage(cfg: dict, resp) -> None:
     def n(name):
         v = getattr(u, name, 0)
         return v if isinstance(v, int) else 0
-    log.info("llm_usage model=%s input=%d cache_read=%d cache_write=%d output=%d",
+    log.info("llm_usage model=%s input=%d cache_read=%d cache_write=%d output=%d ms=%d",
              cfg.get("model", ""), n("input_tokens"), n("cache_read_input_tokens"),
-             n("cache_creation_input_tokens"), n("output_tokens"))
+             n("cache_creation_input_tokens"), n("output_tokens"), ms)
 
 
 _clients: dict = {}
@@ -388,14 +395,25 @@ def _call_anthropic(system: str, user_text: str, tools: list, cfg: dict) -> dict
     # block caches tools + system (they render in that order), so a repeat call
     # within the cache lifetime pays about a tenth of the input price for them.
     # A prefix below the model's minimum simply is not cached - no error.
-    resp = client.messages.create(
-        model=cfg["model"], max_tokens=opts["max_tokens"],
-        system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        tools=tools, tool_choice=tool_choice,
-        messages=[{"role": "user", "content": user_text}],
-        **opts["extra"],
-    )
-    _log_usage(cfg, resp)
+    # The lifetime is an hour: at five minutes half of the calls started cold.
+    def ask(cache_control):
+        return client.messages.create(
+            model=cfg["model"], max_tokens=opts["max_tokens"],
+            system=[{"type": "text", "text": system, "cache_control": cache_control}],
+            tools=tools, tool_choice=tool_choice,
+            messages=[{"role": "user", "content": user_text}],
+            **opts["extra"],
+        )
+
+    started = time.monotonic()
+    try:
+        resp = ask({"type": "ephemeral", "ttl": "1h"})
+    except Exception as exc:  # noqa: BLE001 - only a refusal of the lifetime is retried
+        if getattr(exc, "status_code", None) != 400 or "ttl" not in str(exc).lower():
+            raise
+        log.warning("llm_cache_ttl_refused model=%s", cfg["model"])
+        resp = ask({"type": "ephemeral"})
+    _log_usage(cfg, resp, int((time.monotonic() - started) * 1000))
     for block in resp.content:
         if getattr(block, "type", None) == "tool_use":
             return {"name": block.name, "input": dict(block.input or {})}

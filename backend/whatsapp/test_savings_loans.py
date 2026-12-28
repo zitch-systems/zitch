@@ -123,7 +123,8 @@ class SavingsLoanFlowTests(FlowContractMixin, TestCase):
     def test_chat_pin_never_authorises_a_product(self):
         self.savings()
         self.say("123456")
-        self.assertIn("secure screen", self.message())
+        self.assertIn("Please don't type your PIN here", self.send_flow.call_args.kwargs["body"])
+        self.assertEqual(self.send_flow.call_args.kwargs["cta"], "Use PIN")
         self.assertFalse(FixedSave.objects.exists())
         self.assertEqual(self.balance(), Decimal("50000"))
 

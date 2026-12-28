@@ -23,6 +23,10 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.utils import timezone
 
+from common.http import in_chat
+
+from .providers import measuring
+
 log = logging.getLogger("whatsapp")
 
 PIN_SCREEN = "PIN_SCREEN"
@@ -1152,6 +1156,7 @@ def flow_time_left() -> float | None:
     return None if deadline is None else deadline - time.monotonic()
 
 
+@in_chat()
 def handle_flow_request(payload: dict) -> dict:
     """Route a decrypted Flows request to its response. Never raises - any
     unexpected shape resolves to a safe terminal screen so the endpoint always
@@ -1162,7 +1167,8 @@ def handle_flow_request(payload: dict) -> dict:
     budget = float(getattr(settings, "WHATSAPP_FLOW_RESPONSE_BUDGET", 8.5) or 8.5)
     token = FLOW_DEADLINE.set(started + budget)
     try:
-        response = _handle_flow_request(payload)
+        with measuring() as waits:
+            response = _handle_flow_request(payload)
     finally:
         FLOW_DEADLINE.reset(token)
     # SUCCESS is a reserved completion envelope. Older published flows without
@@ -1184,9 +1190,10 @@ def handle_flow_request(payload: dict) -> dict:
     # customer sees the same "Couldn't load content" as a malformed response -
     # which matters because the one slow exchange is the one that executes the
     # payment. Without a duration, a timeout and a bad payload are the same log line.
-    log.info("wa_flow_response screen=%s keys=%d ms=%d",
+    log.info("wa_flow_response screen=%s keys=%d ms=%d sends=%d send_ms=%d bank_ms=%d",
              _screen_label(response.get("screen")), len(response.get("data") or {}),
-             int((time.monotonic() - started) * 1000))
+             int((time.monotonic() - started) * 1000), waits.get("sends", 0),
+             waits.get("send_ms", 0), waits.get("bank_ms", 0))
     return response
 
 
@@ -2958,8 +2965,8 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
         # satisfy is worse than a clear "set one first".
         _clear_actions(pa.msisdn)
         return _success_screen(
-            "You haven't set a transaction PIN yet - it's what authorises payments here "
-            "and in the Zitch app. Close this and reply \"set pin\" in the chat, then try "
+            "You haven't set a transaction PIN yet - it's what authorises your "
+            "payments. Close this and reply \"set pin\" in the chat, then try "
             "again.", status="failed")
 
     pa.payload.update({"phone": phone, "amount": str(amount), "meta": meta,
@@ -3160,8 +3167,8 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
     if not user.transaction_pin:
         _clear_actions(pa.msisdn)
         return _success_screen(
-            "You haven't set a transaction PIN yet - it's what authorises payments here "
-            "and in the Zitch app. Close this and reply \"set pin\" in the chat, then try "
+            "You haven't set a transaction PIN yet - it's what authorises your "
+            "payments. Close this and reply \"set pin\" in the chat, then try "
             "the transfer again.")
 
     pa.payload.update({"amount": str(amount), "account": account,
@@ -3299,8 +3306,8 @@ def _submit_new_pin(pa, user, pin: str) -> dict:
     user.save(update_fields=list(user.PIN_UPDATE_FIELDS))
     _clear_actions(pa.msisdn)
     _mark_verified(pa.msisdn)
-    reply(pa.msisdn, "✅ *Your new 6-digit PIN is set.* Use it to authorise payments here "
-                     "and in the Zitch app - it's one PIN for both.")
+    reply(pa.msisdn, "✅ *Your new 6-digit PIN is set.* Use it to authorise your "
+                     "payments.")
     if replaced:
         _email_pin_changed_notice(user)
     return _success_screen("PIN set ✅ — see the chat.")

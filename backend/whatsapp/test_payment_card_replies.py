@@ -15,6 +15,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase, SimpleTestCase
 from django.utils import timezone
 
@@ -93,10 +94,68 @@ class OpenCardReplyTests(TestCase):
         self.assertGreaterEqual(again.call_count, 2)       # re-routed as the new payment
 
     def test_a_stray_code_keeps_the_card(self):
+        # The card itself comes back, with one short warning (28 Dec 2026).
+        cache.clear()
         pa = self._armed()
         router.handle_inbound(MSISDN, "123456")
         self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())
-        self.assertIn("still waiting", _out()[-1])
+        self.assertIn("Please don't type your PIN here", _out()[-1])
+        self.assertIn("[button: Use PIN]", _out()[-1])
+
+
+class PassedPinIsNeverPutBackTests(TestCase):
+    """The PIN can pass on another card, or in another worker, while a message is
+    being read. Re-sending the card from the copy that message holds put the
+    payment back to waiting for a PIN; "cancel" then deleted it and said nothing
+    was sent, for money already on its way."""
+
+    def setUp(self):
+        self.user = _make_user()
+        self.pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="transfer", state=FLOW_PIN_STATE,
+            payload={"amount": "2800", "account": "9727326728", "bank_code": "100039",
+                     "bank_name": "Paystack-Titan", "name": "PAYSTACK CHECKOUT",
+                     "pin_attempts": 0},
+            expires_at=timezone.now() + timedelta(minutes=5))
+        # self.pa is now the stale copy: the row itself has moved on.
+        PendingAction.objects.filter(pk=self.pa.pk).update(state=router.EXECUTING_STATE)
+
+    def _state(self):
+        return PendingAction.objects.values_list("state", flat=True).get(pk=self.pa.pk)
+
+    def test_asking_again_sends_no_card_and_leaves_the_payment_running(self):
+        with patch("whatsapp.router.send_flow", return_value={"success": True}) as card:
+            router._advance(self.pa, self.user, MSISDN, "go ahead")
+        card.assert_not_called()
+        self.assertEqual(self._state(), router.EXECUTING_STATE)
+        self.assertEqual(_out(), [router.PAYMENT_GOING_THROUGH])
+        router.handle_inbound(MSISDN, "cancel")
+        self.assertEqual(self._state(), router.EXECUTING_STATE)
+        self.assertIn("cannot be cancelled", _out()[-1])
+
+    def test_no_sender_can_write_over_it(self):
+        self.assertFalse(router._touch(self.pa, state=FLOW_PIN_STATE, payload={"amount": "1"}))
+        self.pa.refresh_from_db()
+        self.assertEqual((self.pa.state, self.pa.payload["amount"]),
+                         (router.EXECUTING_STATE, "2800"))
+        self.pa.state = FLOW_PIN_STATE
+        with patch("whatsapp.router.send_flow", return_value={"success": True}) as card:
+            self.assertFalse(router._send_pin_flow(self.pa, self.user))
+        card.assert_not_called()
+        self.assertEqual(self._state(), router.EXECUTING_STATE)
+
+    def test_it_is_never_called_unaffordable_once_its_own_money_has_left(self):
+        with patch("whatsapp.router._fresh_wallet_balance", return_value=Decimal("0")):
+            router._advance(self.pa, self.user, MSISDN, "go ahead")
+            self.assertFalse(router._has_live_funds(self.pa, self.user))
+        self.assertEqual(_out(), [router.PAYMENT_GOING_THROUGH])
+
+    def test_a_cancel_or_a_new_request_never_says_it_was_dropped(self):
+        for said in ("wrong account, don't send", "send 3k to 0123456789 opay"):
+            with self.subTest(said=said):
+                router._advance(self.pa, self.user, MSISDN, said)
+                self.assertEqual(_out()[-1], router.PAYMENT_GOING_THROUGH)
+                self.assertEqual(self._state(), router.EXECUTING_STATE)
 
 
 class ScreenshotIsTheRequestTests(SimpleTestCase):
@@ -422,3 +481,34 @@ class PickingFromThePictureTests(TestCase):
         self._chat(self.listed)
         answered, _ = self._chat("7258846202")
         self.assertIn("How much would you like to send to NOMBANK MFB 7258846202?", answered)
+
+
+class NotUnderstoodUnderACardTests(TestCase):
+    """"I don't understand" under a card is not a cancel."""
+
+    def setUp(self):
+        self.user = _make_user()
+
+    def test_the_card_is_kept_and_the_waiting_line_sent(self):
+        for action, state in (("transfer", FLOW_PIN_STATE), ("unlock", FLOW_PIN_STATE),
+                              ("setpin", FLOW_PIN_STATE), ("transfer", "pin")):
+            for text in ("I don't understand", "I don't get it", "don't understand this",
+                         "abeg i no understand", "Sorry, I didn't get that"):
+                with self.subTest(action=action, state=state, text=text):
+                    PendingAction.objects.all().delete()
+                    pa = PendingAction.objects.create(
+                        user=self.user, msisdn=MSISDN, action_type=action, state=state,
+                        payload={"pin_attempts": 0, "app_approval_only": state == "pin"},
+                        expires_at=timezone.now() + timedelta(minutes=5))
+                    with patch.object(router, "reply") as reply:
+                        router.handle_inbound(MSISDN, text)
+                    self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())
+                    said = reply.call_args.args[1]
+                    self.assertNotIn("cancel that", said.lower())
+                    self.assertNotIn("cancelled", said.lower())
+
+    def test_a_cancel_is_still_a_cancel(self):
+        for text in ("cancel", "I don't understand, cancel it", "no", "don't send it",
+                     "i don't want it"):
+            with self.subTest(text=text):
+                self.assertEqual(router._pending_reply_kind(text), "cancel")

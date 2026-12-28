@@ -26,6 +26,7 @@ const ICON_PATHS = {
   card: 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20',
   refresh: 'M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15',
   menu: 'M3 6h18M3 12h18M3 18h18',
+  chart: 'M4 20V11M10 20V4M16 20v-7M22 20H2',
 };
 
 function Icon({ name, size = 18, sw = 1.8, style }) {
@@ -199,8 +200,8 @@ function ConfirmHost() {
 
 // A scoped ledger is local to its drawer. Filter edits and resets never touch
 // user_id. Do not put customer names, searches or message content in the URL.
-function usePortalList(path, revision, userId, section) {
-  const [query, setQuery] = useState({ fields: {}, page: 1, size: 25 });
+function usePortalList(path, revision, userId, section, initial) {
+  const [query, setQuery] = useState(() => ({ fields: initial || {}, page: 1, size: 25 }));
   const [result, setResult] = useState(null);
   const [version, bump] = useState(0);
   const { fields, page, size, debounce } = query;
@@ -214,10 +215,12 @@ function usePortalList(path, revision, userId, section) {
   useEffect(() => {
     let disposed = false;
     let timer;
+    // Judging every chat costs the database more, so that filter refreshes less often.
+    const wait = fields.attention ? 60000 : 20000;
     const request = async () => {
       if (disposed) return;
       if (document.hidden && path === 'inbox' && polling) {
-        timer = setTimeout(request, 20000);
+        timer = setTimeout(request, wait);
         return;
       }
       try {
@@ -235,7 +238,7 @@ function usePortalList(path, revision, userId, section) {
       }
       if (path === 'inbox') {
         polling = true;
-        timer = setTimeout(request, 20000);
+        timer = setTimeout(request, wait);
       }
     };
     let polling = false;

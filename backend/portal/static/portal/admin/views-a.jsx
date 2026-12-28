@@ -452,9 +452,9 @@ function Transactions({ toast, refresh, revision }) {
 }
 
 // ================= USERS & KYC =================
-function Users({ toast, revision }) {
+function Users({ toast, revision, initial }) {
   const { can } = useRole();
-  const list = usePortalList('users', revision);
+  const list = usePortalList('users', revision, undefined, undefined, initial);
   const { rows } = list;
   const [sel, setSel] = useState(null);
   const [history, setHistory] = useState(false);

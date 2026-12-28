@@ -96,7 +96,7 @@ class ParsesWhatCustomersActuallyTypeTests(SimpleTestCase):
     def test_a_long_run_of_digits_or_spaces_is_read_quickly(self):
         """The first held the whole service for a second. The last, a list of accounts read
         off a picture, took 52 seconds at 600 tabs and 16 times that at twice as many."""
-        for text in ("0" * 4095 + "_", "0" * 4095 + "x", "5" + " " * 4094 + "!", "0,," * 1365, "a." * 2048,
+        for text in ("0" * 4095 + "_", "0" * 4095 + "x", "5" + " " * 4094 + "!", "0,," * 1365, "0 " * 2048, "a." * 2048,
                      "[accounts in the picture: 0123456789" + "\t" * 4000 + "(]"):
             for read in (router.lookup_hints, router.parse_amount, router.listed_accounts, _redact_chat_log,
                          lambda text: router._pick_described(text, [SimpleNamespace(name="1GB", validity="30 days", price=500)])):

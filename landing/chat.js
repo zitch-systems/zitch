@@ -853,7 +853,9 @@
     }
   }
 
-  const CODE = '⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\nWe never ask for your PIN in this chat - please delete that message (press and hold -> Delete -> *Delete for everyone*).\n\n💡 Tip: turn on *disappearing messages* for this chat (tap our name -> Disappearing messages -> 24 hours) so anything sent here expires on its own.\n\nReply "menu" for options.';
+  const TYPED = '⚠️ Please don\'t type your PIN here. Delete that message.';
+  const CODE = `${TYPED}\n\nReply *menu* to see what you can do.`;
+  const LONE_CODE = /^[^\d₦$£]*\d(\s?\d){3,5}[^\d₦$£]*$/;
   const WAITS = '🔐 Your payment is still waiting. Tap *Use PIN* on the secure screen I sent to enter your PIN - it stays private and never appears in this chat.\n\nReply "cancel" to drop it, or send different account details to pay someone else.';
   // Four words at most, all of them only yes or thanks. An emoji alone counts too.
   const YES = new Set('ok okay okey oki okk k kk yes yeah yea yep yup ya sure done alright all right fine thanks thank you thx cool great noted got it good nice seen sharp'.split(' '));
@@ -873,6 +875,8 @@
         if (/\b(cancel|abort|don'?t|never ?mind|wrong|mistake|error|incorrect|no+|nope)\b/.test(low)) { drop(); return reply(f, 'Okay - I\'ve cancelled that payment. Nothing was sent.', 600); }
         if (/\b(send|pay|proceed|continue|go ahead|process|complete|finish|approve|confirm|transfer|do it)\b/.test(low) && !/\bto (?!it|them|him|her|that|this)\w/.test(low)) return offer(f, waiting);
       }
+      // A PIN typed here gets a short warning, and the same card again.
+      if (!letters && LONE_CODE.test(low)) return reply(f, { ...card(waiting), text: `${TYPED}\n\n${waiting.text}` });
       if (agrees(low) || !letters) return reply(f, WAITS);
       drop();
       await leave(' payment unconfirmed.');
@@ -905,7 +909,7 @@
     }
     if (agrees(low)) return reply(f, '👍 Reply "menu" whenever you need anything.', 600);
     if (/^(hi+|hello+|hey+|hiya|good (morning|afternoon|evening|day))( (there|zitch|team|guys|sir|ma))?[\s!.,]*$/.test(low)) return reply(f, menuCard());
-    if (!letters && /^\D*\d(\s?\d){3,5}\D*$/.test(low) && !/[₦$£]/.test(low)) return reply(f, CODE);
+    if (!letters && LONE_CODE.test(low)) return reply(f, CODE);
     const next = asks(f, low);
     if (next) return next();
     return /\b(help|support|customer care|human|agent)\b/.test(low) ? reply(f, SUPPORT) : lost(f);

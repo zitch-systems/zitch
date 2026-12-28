@@ -1,5 +1,6 @@
 from wallet.electricity import is_postpaid, prepaid_token  # noqa: E402
 from transfers import bank_resolver  # noqa: E402 - router_tail runs inside router's globals
+from types import SimpleNamespace  # noqa: E402
 from exams import views as exam_rules  # noqa: E402
 from utility import data_bundles  # noqa: E402
 
@@ -27,7 +28,7 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
         acct = pa.payload.get("account") or ""
         if acct:
             # The message that opened this already gave the account and named the
-            # bank ("Transfer to access 1668720613 centrac enterprise"); only the
+            # bank ("Transfer to access 2000000121 brightway enterprise"); only the
             # amount was missing. Carry on from there instead of asking again.
             known = Bank.objects.filter(code=pa.payload.get("bank_slug") or "",
                                         active=True).first()
@@ -477,7 +478,7 @@ def _flow_pin_ok(pa: PendingAction, user, msisdn: str, text: str) -> bool:
         return False
     if pa.payload.get("otp_hash") or not _pin_in_chat_allowed():
         _clear_actions(msisdn)
-        reply(msisdn, "For your security this needs to be confirmed in the Zitch app. "
+        reply(msisdn, "For your security, your PIN can't be used in this chat. "
                       "Nothing was sent - please start again.")
         return False
     ok, code, message = evaluate_transaction_pin(user, text)
@@ -1231,7 +1232,7 @@ _PERSON_ACCOUNT = re.compile(
     r"^(?:(?:can|could)\s+you\s+)?(?:please\s+)?"
     r"(?:get|show|find|give|send\s+me|check|what(?:'s|\s+is)|whats)\s+(?:me\s+)?"
     r"(?P<who>[a-z][a-z' .\-]{1,40}?)(?:'s|s')?\s+"
-    r"(?:account|acct|acc|bank)(?:\s+(?:number|no|details|detail|info))?\s*\??$",
+    r"(?:account|acct|acc|aza|bank)(?:\s+(?:number|no|details|detail|info))?\s*\??$",
     re.I)
 #: "search for queen danjuma", "find Ada", "look up Tunde".
 _PERSON_SEARCH = re.compile(
@@ -1239,7 +1240,7 @@ _PERSON_SEARCH = re.compile(
     r"(?:search|find|look\s*up|lookup)(?:\s+for)?\s+(?P<who>[a-z][a-z' .\-]{1,40}?)"
     r"(?:\s+(?:in|from)\s+my\s+(?:history|transactions|records))?\s*\??$",
     re.I)
-_NOT_A_PERSON = frozenset({"my", "me", "mine", "our", "your", "the", "a", "an", "this", "that",
+_NOT_A_PERSON = frozenset({"my", "mi", "me", "mine", "our", "your", "the", "a", "an", "this", "that",
                            "from", "in", "to", "into", "money", "cash", "funds"})
 
 
@@ -1373,7 +1374,7 @@ def _start_transfer_from_paste(user, msisdn: str, text: str, *, last_resort: boo
     Then, with `last_resort`, after everything else has passed: an account number
     with a bank or "send" is a transfer missing its amount, and an account number
     with an amount is a transfer missing its bank, so ask for what is missing.
-    "Transfer to access 1668720613 centrac enterprise" used to fall through to the
+    "Transfer to access 2000000121 brightway enterprise" used to fall through to the
     model, whose "How much would you like to transfer?" was sent with the whole
     menu under it and remembered nothing - so the "1800" that answered it was read
     as a stray PIN.
@@ -1405,6 +1406,8 @@ def _start_transfer_from_paste(user, msisdn: str, text: str, *, last_resort: boo
 _AMOUNT_FILLER = frozenset((
     "naira", "ngn", "n", "pls", "please", "only", "abeg", "make", "it", "send", "just",
     "sir", "ma", "thanks", "ok", "okay", "is", "the", "amount", "of", "about",
+    "try", "instead", "rather", "use", "let", "lets", "s", "do", "am", "be", "no", "change",
+    "reduce", "to",
 ))
 
 
@@ -1414,7 +1417,7 @@ def _amount_answer(text: str):
     amount = parse_amount(text)
     if amount is not None:
         return amount
-    words = re.sub(r"[^\w₦.,]+", " ", (text or "").lower()).split()
+    words = [w.strip(".,") for w in re.sub(r"[^\w₦.,]+", " ", (text or "").lower()).split()]
     if not words or len(words) > 6:
         return None
     found = [parse_amount(w) for w in words if w not in _AMOUNT_FILLER]
@@ -1423,9 +1426,98 @@ def _amount_answer(text: str):
     return found[0] if len(found) == 1 and not others else None
 
 
+#: What marks an amount under a payment card. A plain number there may be a PIN.
+_NAIRA_MARK = re.compile(r"\d[km]\b|₦|\b(?:naira|ngn)\b|\bn\d|\d,\d{3}\b", re.I)
+_CHANGES_IT = re.compile(r"\b(?:make|change|reduce|try|use|let|lets|do|just|only|instead|rather)\b", re.I)
+_SPELT_AMOUNT = re.compile(r"\b(?:hundred|thousand|million)\b", re.I)
+
+
+def _changed_amount(text: str):
+    """The new amount for the transfer on the open card ("make it 3k", "₦3,000"), or
+    None. "send 3k" with nothing else may be for someone else, and is left alone."""
+    if not _NAIRA_MARK.search(text or ""):
+        return None
+    if re.search(r"\bsend\b", text, re.I) and not _CHANGES_IT.search(text):
+        return None
+    return _amount_answer(text)
+
+
+def _reopen_transfer(pa: PendingAction, user, msisdn: str, amount: Decimal) -> None:
+    """The person on the open card at a new amount, through every check again and to a
+    new card. The old one is removed first, under a lock: if its PIN has passed it is
+    being paid, and a second payment never starts."""
+    p = pa.payload
+    if amount == Decimal(str(p.get("amount") or 0)):
+        return _resend_pin_card(pa, user, msisdn)
+    bank = _bank_on_file(SimpleNamespace(bank_name=p.get("bank_name", ""),
+                                         bank_code=p.get("bank_code", "")))
+    if bank is None or not p.get("account"):
+        return reply(msisdn, _CARD_WAITING)
+    if _blocked_from_spending(user, msisdn):
+        return None
+    with db_transaction.atomic():
+        live = PendingAction.objects.select_for_update().filter(pk=pa.pk).first()
+        if live is not None and live.state == FLOW_PIN_STATE:
+            live.delete()
+    if live is None:
+        return None                 # over, and already explained
+    if live.state != FLOW_PIN_STATE:
+        return reply(msisdn, PAYMENT_GOING_THROUGH)
+    new = _new_flow(user, msisdn, "transfer", "amount",
+                    {"account": p["account"], "bank_slug": bank.code, "pin_attempts": 0,
+                     **({"narration": p["narration"]} if p.get("narration") else {})})
+    return _advance_transfer(new, user, msisdn, str(amount))
+
+
+def _low_balance(user, msisdn: str, balance: Decimal, needs: Decimal, acct: str, bank_query: str,
+                 *, bank=None, bank_is_name: bool = True, name: str = "", note: str = "") -> None:
+    """Too little for this transfer: say so, and keep the person for a lower amount.
+    With too little for any transfer to them there is no amount to ask for."""
+    from wallet.transfer_fees import transfer_fee
+
+    said = (f"Insufficient balance. You have {_money(balance)}, but this payment needs "
+            f"{_money(needs)}. You were not charged.")
+    least = MIN_TRANSFER + (transfer_fee(MIN_TRANSFER, bank.bank_code, bank.name) if bank else 0)
+    if balance < least:
+        return reply(msisdn, f"{said}\n\nReply *6* to add money.")
+    where = bank.name if bank else (bank_query if bank_is_name else "")
+    who = (f"{name.upper()} ({where})" if name and name != UNNAMED_HOLDER and where
+           else f"{where} {acct}".strip())
+    _ask_transfer_amount(user, msisdn, acct, bank_query, bank_is_name=bank_is_name, bank=bank,
+                         question=f"{said}\n\nEnter a lower amount to send to {who}, or reply "
+                                  '"cancel".', note=note)
+
+
+#: "send 2k to the same person": whoever the last transfer in this chat went to.
+_SAME_PERSON = re.compile(
+    r"\b(?:the\s+|that\s+)?same\s+(?:person|account|acct|recipient|guy|man|woman)\b", re.I)
+_AGAIN = re.compile(r"\b(?:another|again|also|transfer|pay|give|i|want|wan)\b", re.I)
+
+
+def _start_transfer_to_same(user, msisdn: str, text: str) -> bool:
+    """A transfer to the person this chat last paid, within the time "it" still means
+    that payment. The confirm card names them."""
+    from wallet.models import Transaction
+
+    if not _SAME_PERSON.search(text) or _NOT_A_TRANSFER.search(text):
+        return False
+    amount = _amount_answer(_AGAIN.sub(" ", _SAME_PERSON.sub(" ", text)))
+    ref = ConversationState.for_msisdn(msisdn).referenced_txn()
+    if amount is None or not ref:
+        return False
+    txn = Transaction.objects.filter(user=user, reference=ref, direction=Transaction.OUT,
+                                     service__startswith="Transfer to ").first()
+    acct, where = ((txn.meta or {}).get(k) or "" for k in ("account", "bank")) if txn else ("", "")
+    if not (acct and where):
+        return False
+    bank = _bank_on_file(SimpleNamespace(bank_name=where, bank_code=""))
+    return _begin_bank_transfer(user, msisdn, amount, acct, where, bank_is_name=True,
+                                resolution=bank and bank_resolver.Resolution(bank=bank))
+
+
 def _ask_transfer_amount(user, msisdn: str, acct: str, bank_query: str,
                          *, bank_is_name: bool = False, question: str | None = None,
-                         bank=None) -> bool:
+                         bank=None, note: str = "") -> bool:
     """Open a transfer that knows its account (and maybe its bank), at the amount.
 
     The bank is resolved again once the amount arrives, from the same words, so
@@ -1438,7 +1530,8 @@ def _ask_transfer_amount(user, msisdn: str, acct: str, bank_query: str,
     _new_flow(user, msisdn, "transfer", "amount",
               {"account": acct, "bank_query": str(bank_query or "")[:300],
                "bank_is_name": bool(bank_is_name),
-               "bank_slug": bank.code if bank else "", "pin_attempts": 0})
+               "bank_slug": bank.code if bank else "", "pin_attempts": 0,
+               **({"narration": note} if note else {})})
     where = f"{res.bank.name} {acct}" if res.bank is not None else acct
     reply(msisdn, question or f"How much would you like to send to {where}? (e.g. 5000 or 5k)")
     return True
@@ -1474,7 +1567,11 @@ def _begin_bank_transfer(user, msisdn: str, amount: Decimal, acct: str, bank_que
         _limit_reply(msisdn, user, limit_msg)
         return True
     if _insufficient(user, amount):
-        reply(msisdn, f"Insufficient balance. You have {_money(_fresh_wallet_balance(user))} available.")
+        from wallet.transfer_fees import transfer_fee
+
+        fee = transfer_fee(amount, res.bank.bank_code, res.bank.name) if res.bank else 0
+        _low_balance(user, msisdn, _fresh_wallet_balance(user), amount + fee, acct, bank_query,
+                     bank=res.bank, bank_is_name=bank_is_name)
         return True
     pa = _new_flow(user, msisdn, "transfer", "bank",
                    {"amount": str(amount), "account": acct, "pin_attempts": 0})
@@ -2746,7 +2843,7 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
     def receipt(txn, result):
         from exams.receipts import purchased_pins
 
-        pin_text = ", ".join(purchased_pins(result)) or "Check Zitch app History or contact support with this reference."
+        pin_text = ", ".join(purchased_pins(result)) or "Contact support with this reference."
         return ("Exam PIN receipt", [
             ("Exam", name), ("Product", pa.payload["description"]),
             ("Quantity", str(quantity)), ("Phone", phone),
@@ -2858,9 +2955,15 @@ def ai_active(link: WhatsAppLink, convo: ConversationState) -> bool:
 def _record_intent(msisdn: str, intent: dict) -> None:
     """Attach the parsed intent to the inbound row (for QA / the monitor)."""
     from .models import WebhookEvent
+    from .providers import note, noted
 
-    row = WaMessageLog.objects.filter(msisdn=msisdn, direction=WaMessageLog.IN).order_by("-created").first()
+    # The message this job is answering: another may have arrived while the model
+    # was reading it. Outside a job, the newest from the number.
+    rows = WaMessageLog.objects.filter(msisdn=msisdn, direction=WaMessageLog.IN)
+    pk = noted().get("row") if noted().get("msisdn") == msisdn else None
+    row = (rows.filter(pk=pk).first() if pk else None) or rows.order_by("-created").first()
     if row is not None:
+        note(intent=True)
         # Store the MASKED input (tokens, not identifiers): intent_json feeds the
         # ops console's intent list, and a re-hydrated copy would put customer
         # account numbers on a screen that only needs to show routing quality.
@@ -3279,6 +3382,15 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
         elif not signup_web.nudge(user, msisdn, "trouble"):
             _start_kyc(user, msisdn)
         return True
+    # Three routes with no money in them: the model picks one, answers.py writes the reply.
+    if name == "account_status":
+        return ((p.get("topic") == "when"
+                 and answers.status(user, msisdn, ConversationState.for_msisdn(msisdn)))
+                or answers.ready(user, msisdn))
+    if name == "resend_link":
+        return answers.fresh_link(user, msisdn, sure=True)
+    if name == "set_language":
+        return answers.language(user, msisdn, str(p.get("language") or ""))
     if name == "contact_support":
         _do_support(msisdn)
         return True
@@ -3717,6 +3829,7 @@ def _poll_settlement(user, key, action_id, action_type, success, deadline):
         time.sleep(min(_SETTLE_POLL, remaining))
 
 
+@in_chat()
 def run_flow_execution(pa: PendingAction, user) -> str:
     # Token resolution and PIN verification happen before this call. Re-read and
     # lock both records briefly so a concurrent cancel, replay, expiry or account

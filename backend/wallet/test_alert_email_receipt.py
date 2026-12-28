@@ -31,12 +31,12 @@ class AlertEmailReceiptLayoutTests(TestCase):
 
     def test_a_transfer_names_the_recipient_as_one_entry_with_a_masked_account(self):
         html = _email_alert_html(self.movement(meta={
-            "recipient_name": "CENTRAC ENTERPRISE", "bank": "Access Bank",
+            "recipient_name": "BRIGHTWAY ENTERPRISE", "bank": "Access Bank",
             "account": "0061230613", "transfer_fee": "10.75", "note": "POS"}))
         self.assertIn("Debit alert", html)
         self.assertIn("Successful", html)
         self.assertIn("Recipient", html)
-        self.assertIn("CENTRAC ENTERPRISE", html)
+        self.assertIn("BRIGHTWAY ENTERPRISE", html)
         self.assertIn("Access Bank · 0061****13", html)
         # An email is read in more places than the chat the transfer was made in.
         self.assertNotIn("0061230613", html)
@@ -49,7 +49,7 @@ class AlertEmailReceiptLayoutTests(TestCase):
         self.assertIn("ZTCH-EMAIL-1", html)
 
     def test_the_ticket_carries_the_receipts_tear_line_and_no_greeting_row(self):
-        html = _email_alert_html(self.movement(meta={"recipient_name": "CENTRAC ENTERPRISE"}))
+        html = _email_alert_html(self.movement(meta={"recipient_name": "BRIGHTWAY ENTERPRISE"}))
         self.assertIn("dashed", html)
         self.assertNotIn("here are the details", html)
 
@@ -78,7 +78,7 @@ class AlertEmailReceiptLayoutTests(TestCase):
         self.assertNotIn("Recipient", html)
 
     def test_a_reversal_says_reversed_not_successful(self):
-        html = _email_alert_html(self.movement(meta={"recipient_name": "CENTRAC ENTERPRISE"}),
+        html = _email_alert_html(self.movement(meta={"recipient_name": "BRIGHTWAY ENTERPRISE"}),
                                  reversal=True)
         self.assertIn("Reversal alert", html)
         self.assertIn("Reversed", html)
@@ -87,8 +87,8 @@ class AlertEmailReceiptLayoutTests(TestCase):
 
     def test_an_unreadable_fee_does_not_cost_the_customer_their_alert(self):
         html = _email_alert_html(self.movement(meta={
-            "recipient_name": "CENTRAC ENTERPRISE", "transfer_fee": "ten naira"}))
-        self.assertIn("CENTRAC ENTERPRISE", html)
+            "recipient_name": "BRIGHTWAY ENTERPRISE", "transfer_fee": "ten naira"}))
+        self.assertIn("BRIGHTWAY ENTERPRISE", html)
         self.assertNotIn("Bank fee", html)
 
     @override_settings(WHATSAPP={"BUSINESS_NUMBER": "2348012345678"})

@@ -60,7 +60,13 @@ class PortalFilterTests(PortalTestCase):
                        {"from": "2026-02-10", "to": "2026-02-01"}):
             with self.subTest(params=params):
                 self.assertEqual(self.post("transactions", params, self.key).status_code, 400)
-        for endpoint in ("users", "transactions", "inbox", "thread", "audit", "kyc-queue", "broadcasts", "products", "recon"):
+        for endpoint, params in (("inbox", {"attention": "bad"}), ("thread", {"msisdn": self.number, "before": "x"}),
+                                 ("ai-performance", {"from": "2026-02-30"}), ("onboarding", {"step": "bad"}),
+                                 ("onboarding", {"state": "bad"})):
+            with self.subTest(endpoint=endpoint, params=params):
+                self.assertEqual(self.post(endpoint, params, self.key).status_code, 400)
+        for endpoint in ("users", "transactions", "inbox", "thread", "audit", "kyc-queue", "broadcasts", "products", "recon",
+                         "conv-resolve", "ai-performance", "onboarding"):
             self.assertEqual(self.post(endpoint, {"user_id": self.a.pk}, self.app_key).status_code, 401)
 
     def test_inclusive_wat_day_and_combined_filters(self):

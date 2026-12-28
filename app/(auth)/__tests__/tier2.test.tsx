@@ -217,3 +217,17 @@ it('says the sign-up check was not confirmed when Verify Tier 2 sends the custom
   expect(text(fresh)).not.toContain('need review');
   act(() => fresh.unmount());
 });
+
+it('says Tier 2 is ongoing, not refused, when the bank has not answered', async () => {
+  mockParams.recheck = '1';
+  mockApiJson.mockImplementation(async (path: string) => path === EP.kyc.status
+    ? { ...tier1, tier2_state: 'not_confirmed', tier2_review: 'pending' } : { success: false });
+  const tree = await render();
+  const out = text(tree);
+  expect(out).toContain('Tier 2 verification is ongoing');
+  expect(out).toContain('There’s nothing you need to do.');
+  expect(out).not.toContain('couldn’t confirm');
+  expect(out).not.toContain('retake');
+  expect(tree.root.findAllByType(TextInput)).toHaveLength(2);   // sending again stays possible
+  act(() => tree.unmount());
+});

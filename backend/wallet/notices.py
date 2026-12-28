@@ -247,17 +247,25 @@ def _tier3_owed(row, notice) -> str:
 
 
 def _tier2_owed(row, notice) -> str:
+    from whatsapp.how_to_video import asked_to_stop
     from whatsapp.models import PendingAction
     from whatsapp.verification_web import ACTION_TYPE, PIN, READY
+
+    from .alerts import _active_msisdn
 
     user = notice.user
     user.refresh_from_db(fields=["face_verified", "tier2_review"])
     # "pending" is still owed only for the check the bank never answered.
-    waiting_for = "pending" if notice.context.get("reason") == TIER2_NO_ANSWER else "rejected"
-    if user.face_verified or user.tier2_review != waiting_for:
+    no_answer = notice.context.get("reason") == TIER2_NO_ANSWER
+    if user.face_verified or user.tier2_review != ("pending" if no_answer else "rejected"):
         return "no_longer_owed"
     if _signing_up(user):
         return "signup_in_progress"
+    if no_answer:
+        # Only news, with no button: not for a number that said stop, and there
+        # is no link in it that would close an open page.
+        msisdn = _active_msisdn(user.pk)
+        return "no_longer_owed" if msisdn and asked_to_stop([msisdn]) else ""
     if PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, payload__tier=2,
                                     state__in=(PIN, READY), expires_at__gt=timezone.now()).exists():
         # Trying again on an open page, which says what went wrong. The button
@@ -355,6 +363,8 @@ def _send_chat(notice, msisdn):
 
         # The "Enter address" button opens a fresh 15-minute page.
         return send_address_page_result(notice.user, msisdn, TIER3_REFUSED_TEXT)
+    if notice.kind == CustomerNotice.TIER2_REFUSED and notice.context.get("reason") == TIER2_NO_ANSWER:
+        return reply(msisdn, TIER2_ONGOING_TEXT)
     if notice.kind == CustomerNotice.TIER2_REFUSED:
         from whatsapp.verification_web import send_face_page_result
 
@@ -372,22 +382,41 @@ def _welcome_video_digest() -> str:
     return hashlib.sha256(WELCOME_VIDEO_PATH.read_bytes()).hexdigest()[:16]
 
 
-def send_how_to_video(msisdn, *, fresh=False):
-    """Send the how-to video, uploading it to Meta only when there is no upload to
-    reuse. ``fresh`` uploads it again: Meta may have dropped the first one."""
-    from whatsapp.providers import send_video_media, upload_media
-    from whatsapp.router import _log_out
-
+def _how_to_media_key() -> str:
     sender = (getattr(settings, "WHATSAPP", {}) or {}).get("PHONE_NUMBER_ID", "")
-    key = f"whatsapp-media:{sender}:{_welcome_video_digest()}"
+    return f"whatsapp-media:{sender}:{_welcome_video_digest()}"
+
+
+def how_to_media_id(*, upload=True, fresh=False) -> str:
+    """Meta's id for the uploaded how-to video, or "". ``upload=False`` never
+    uploads: a customer waiting for a reply is not made to wait for 5.7 MB."""
+    from whatsapp.providers import upload_media
+
+    key = _how_to_media_key()
     media_id = None if fresh else cache.get(key)
-    if not media_id:
+    if not media_id and upload:
         media_id = upload_media(WELCOME_VIDEO_PATH.read_bytes(), "video/mp4",
                                 WELCOME_VIDEO_PATH.name)
         if not media_id:
             log.warning("welcome_video_upload_failed")
-            return {"success": False, "retryable": True, "error_code": "media_upload_failed"}
+            return ""
         cache.set(key, media_id, timeout=int(WELCOME_VIDEO_MEDIA_LIFE.total_seconds()))
+    return media_id or ""
+
+
+def forget_how_to_media() -> None:
+    cache.delete(_how_to_media_key())
+
+
+def send_how_to_video(msisdn, *, fresh=False):
+    """Send the how-to video, uploading it to Meta only when there is no upload to
+    reuse. ``fresh`` uploads it again: Meta may have dropped the first one."""
+    from whatsapp.providers import send_video_media
+    from whatsapp.router import _log_out
+
+    media_id = how_to_media_id(fresh=fresh)
+    if not media_id:
+        return {"success": False, "retryable": True, "error_code": "media_upload_failed"}
     result = send_video_media(msisdn, media_id, caption=WELCOME_VIDEO_CAPTION)
     _log_out(msisdn, f"[video] {WELCOME_VIDEO_CAPTION}", result)
     return result
@@ -463,8 +492,14 @@ TIER2_NIN, TIER2_CHECK, TIER2_NO_ANSWER = "nin", "check", "no_answer"
 _TIER2_HEADLINES = {
     TIER2_NIN: "Your NIN was not accepted.",
     TIER2_CHECK: "Your NIN and face check were not accepted.",
-    TIER2_NO_ANSWER: "We couldn't confirm your NIN and face check.",
 }
+#: The bank has not answered. Not a refusal, so nothing is asked of the customer
+#: (28 Dec 2026: this said "We couldn't confirm your NIN and face check").
+TIER2_ONGOING_TEXT = ("⏳ *Tier 2 verification is ongoing.*\n\n"
+                      "There's nothing you need to do. Your account works as normal.")
+#: The same in one line, for the template.
+TIER2_ONGOING_LINE = ("Tier 2 verification is ongoing. There's nothing you need to do. "
+                      "Your account works as normal.")
 
 
 def _tier2_headline(notice) -> str:
@@ -565,6 +600,8 @@ def _template_text(notice):
         number = (Wallet.objects.filter(user_id=notice.user_id)
                   .values_list("account_number", flat=True).first() or "")
         return TIER3_REFUSED_SUMMARY, _mask_account(number) if number else "Tier 3"
+    if notice.kind == CustomerNotice.TIER2_REFUSED and notice.context.get("reason") == TIER2_NO_ANSWER:
+        return TIER2_ONGOING_LINE, "Tier 2"
     if notice.kind == CustomerNotice.TIER2_REFUSED:
         return (f"{_tier2_headline(notice)} Your account still works as normal. Reply 8 in this "
                 "chat, then tap Upgrade to Tier 2 to enter it again and retake the face check."), "Tier 2"

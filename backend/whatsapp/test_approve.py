@@ -235,7 +235,7 @@ class HandoffSurfaceTests(TestCase):
         pa.payload["app_approval_only"] = True
         prompt = _confirm_prompt(pa)
         self.assertIn("https://api.zitch.test/wa/approve/", prompt)
-        self.assertIn("Open the Zitch app", prompt)
+        self.assertIn("Confirm this payment securely:", prompt)
 
     def test_the_bounce_page_forwards_into_the_app_and_shows_nothing(self):
         """Unauthenticated by design, so it must render no amount, recipient or
@@ -303,7 +303,7 @@ class PinCardTests(TestCase):
         pa = _armed_transfer(self.user, state="pin")
         pa.payload["app_approval_only"] = True
         prompt = _confirm_prompt(pa)
-        self.assertIn("Open the Zitch app", prompt)
+        self.assertIn("Confirm this payment securely:", prompt)
         self.assertIn("/wa/approve/", prompt)
         self.assertNotIn("6-digit code", prompt)
         self.assertNotIn("fingerprint", prompt)

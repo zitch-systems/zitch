@@ -22,6 +22,8 @@ log = logging.getLogger("zitch")
 #: The words a reply or screen uses when we could not do what the customer asked.
 ERROR_WORDING = re.compile(r"something went wrong|try again later", re.I)
 _LIMITS = {"reference": 80, "summary": 300}
+#: An account number, a phone number or a BVN in a reply. The last four are enough.
+_LONG_NUMBER = re.compile(r"\d{5,}(?=\d{4})")
 
 
 def record(kind: str, *, user_id=None, reference: str = "", summary: str = "") -> None:
@@ -33,9 +35,11 @@ def record(kind: str, *, user_id=None, reference: str = "", summary: str = "") -
 
         fields = {"kind": kind, "user_id": user_id,
                   "reference": str(reference or "")[:_LIMITS["reference"]],
-                  "summary": " ".join(str(summary or "").split())[:_LIMITS["summary"]]}
-        log.warning("customer_issue kind=%s user_id=%s reference=%s summary=%s",
-                    kind, user_id, fields["reference"], fields["summary"])
+                  "summary": _LONG_NUMBER.sub("…", " ".join(str(summary or "").split()))[
+                      :_LIMITS["summary"]]}
+        # The summary can name who was paid and how much: it stays in the row.
+        log.warning("customer_issue kind=%s user_id=%s reference=%s",
+                    kind, user_id, fields["reference"])
         # After the surrounding transaction commits (at once when there is none),
         # so a rolled-back change does not report a problem that never happened,
         # and a failed insert cannot break the caller's transaction.

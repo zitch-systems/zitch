@@ -94,9 +94,10 @@ const Tier2 = () => {
   };
 
   const idsDone = bvn.length === 11 && nin.length === 11;
-  // From Verify Tier 2 when the bank did not confirm what sign-up sent (or never answered).
-  const notConfirmed = params.recheck === '1' && !!status && status.tier2_state === 'not_confirmed'
-    && (status.tier2_review === 'rejected' || status.tier2_review === 'pending');
+  // From Verify Tier 2 when the bank refused what sign-up sent, or has not answered yet.
+  const recheck = params.recheck === '1' && !!status && status.tier2_state === 'not_confirmed';
+  const notConfirmed = recheck && status?.tier2_review === 'rejected';
+  const noAnswerYet = recheck && status?.tier2_review === 'pending';
 
   // The bank already confirmed the details sent at sign-up: moving up needs no new
   // check, only this tap (Zitch's own limiter).
@@ -235,6 +236,10 @@ const Tier2 = () => {
                   Your details need review. Your bank couldn’t confirm your NIN or face check. Check your NIN and take the face check again.
                 </Text>
               </View>
+            ) : null}
+            {noAnswerYet ? (
+              <Notice title="Tier 2 verification is ongoing"
+                body="There’s nothing you need to do. If you prefer, you can send your details again below." />
             ) : null}
             <Card style={{ marginTop: 14, gap: 14 }}>
               <StepTitle n={1} title="Your BVN and NIN" done={idsDone} />

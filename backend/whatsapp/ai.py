@@ -163,7 +163,7 @@ SYSTEM_PROMPT = (
     "Extract what you can and leave the rest null rather than asking."
     "\n\n"
     # The bank is the one detail customers shorten most, and the one the model was
-    # never told about: "Transfer to access 1668720613 centrac enterprise" names
+    # never told about: "Transfer to access 2000000121 brightway enterprise" names
     # Access Bank, and "tg" is GTBank to anyone who banks in Nigeria. The backend
     # checks every name against the bank list and the account number, so this
     # guides the reading; it is not trusted with the decision.
@@ -182,8 +182,8 @@ SYSTEM_PROMPT = (
     "- Set bank_name to the bank the message names, as its usual name when you are "
     "sure (\"GTBank\" for \"tg\"), otherwise exactly as written. A bank word right "
     "before or after the account number is the bank; the other words are usually the "
-    "recipient's name. \"Transfer to access num_ref_1 centrac enterprise\" is bank "
-    "Access Bank, recipient Centrac Enterprise.\n"
+    "recipient's name. \"Transfer to access num_ref_1 brightway enterprise\" is bank "
+    "Access Bank, recipient Brightway Enterprise.\n"
     "- Never put the recipient's name in bank_name, and never guess a bank the message "
     "does not name: leave it null and the backend reads it from the account number.\n"
     "- A transfer with an account number but no amount is still a transfer: call "
@@ -194,13 +194,20 @@ SYSTEM_PROMPT = (
     "question you asked them, and their reply. Then the reply answers your question: "
     "read the two messages together and make the one tool call they describe. A bare "
     "number in reply to a question about an amount is that amount, not a PIN.\n"
-    "- Sometimes background comes first: that the customer is still signing up, or what "
-    "they wrote just before. Use it only to understand the message after \"Message now\". "
+    "- Sometimes background comes first: that the customer is still signing up, what is "
+    "pending, what Zitch last wrote about, or what they wrote just before. Use it only to understand the message after \"Message now\". "
     "Never act on the background, and never take a name, bank or amount from it.\n"
     "- \"How much this balance\", \"wetin remain\" and the like = check_balance.\n"
     "- Someone still signing up who cannot open the page, sees an error, is stuck, or asks "
     "what is next: call continue_signup. Never explain what is wrong with a page, a "
     "browser, a phone or a network: you cannot see it.\n"
+    "- Whether the account is ready or can be used, how long something pending will take, or "
+    "whether it went through: account_status. A link that expired or will not open: "
+    "resend_link. Asking for replies in a language: set_language.\n"
+    "- Pidgin you will meet: \"aza\" or \"drop your acct\" = account_details; \"how far\" = a "
+    "greeting, or \"how is it going\" about what is pending; \"e never enter\" = it has not "
+    "arrived; \"e don tey\" = it is taking long; \"e no gree\" = it does not work; \"run am\", "
+    "\"sharp sharp\" = do it now; \"wetin sup\" = a greeting.\n"
     "- A picture that is no payment: do not describe it back. Ask what they would like to do."
     "\n\n"
     "HOW TO WRITE A REASON: one or two short, plain, polite sentences that answer what the "
@@ -569,6 +576,22 @@ TOOLS = [
      "description": ("The customer is still signing up and the page will not open, shows an error, "
                      "or they are stuck or ask how to finish. Sends the sign-up button again."),
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "account_status",
+     "description": ("They ask whether their account is ready or can be used now (ready), or how "
+                     "long something pending will take or how it went (when)."),
+     "input_schema": {"type": "object",
+                      "properties": {"topic": {"type": "string", "enum": ["ready", "when"]}},
+                      "required": ["topic"]}},
+    {"name": "resend_link",
+     "description": "A Zitch link or page expired or will not open. Sends a fresh one.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "set_language",
+     "description": "They ask Zitch to use a language, or say which one they speak.",
+     "input_schema": {"type": "object",
+                      "properties": {"language": {"type": "string",
+                                                  "enum": ["hausa", "yoruba", "igbo", "pidgin",
+                                                           "english"]}},
+                      "required": ["language"]}},
     {"name": "clarify",
      "description": ("The message isn't a supported action or is ambiguous. `reason` is "
                      "shown to the customer verbatim, so write it to them, not about them."),
@@ -602,7 +625,9 @@ _CARD_SHAPE = re.compile(r"(?<!\d)\d{4}(?:[ -]?\d{2,6}){2,4}(?!\d)")
 # Words that mark the digits near them as a secret rather than an amount:
 # "my pin is 1234" vs "send 1234". Amounts and PINs share a shape; the words
 # around them are the discriminator.
-_SECRET_CONTEXT = re.compile(r"(?i)\b(pin|otp|password|passcode|passwd|cvv|cvc|secret)\b")
+# A bank's, a promo's or a dial code is not a secret, so "code" counts only beside
+# exactly six digits (see pin_words).
+_SECRET_CONTEXT = ("pin", "otp", "password", "passcode", "passwd", "cvv", "cvc", "secret")
 # One code, however it is typed or said: "246810", "246 810", "24 68 10", "2-4-6-8", and
 # "2, 4, 6, 8" from a voice note. A comma before more than one digit is an amount: "4,500".
 _CODE_DIGITS = r"\d(?:(?:[ -]|, ?(?=\d(?!\d)))?\d)"
@@ -697,8 +722,9 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
 
     Two different fates, matching two different kinds of number:
 
-    * Secrets — card numbers (Luhn-confirmed, however they are spaced), and any
-      3-6 digit group in a message that talks about a pin/otp/cvv — are REMOVED.
+    * Secrets — card numbers (Luhn-confirmed, however they are spaced), a PIN or
+      code said beside its word, and any 3-6 digit group in a message that talks
+      about a pin/otp/cvv without saying which digits are it — are REMOVED.
       They are never tokenized, because no intent needs them: nothing the model
       could do with a PIN is something we want done.
     * Identifiers — account, meter, smartcard, phone numbers (7+ digits) — are
@@ -730,8 +756,11 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
         mapping[token] = re.sub(r"\D", "", m.group(0))
         return token
 
+    from .pin_words import mask_secrets
+
     safe = _LONG_IDENTIFIER.sub(lambda m: _tokenize_run(m.group(0), _tokenize), safe)
-    if _SECRET_CONTEXT.search(safe):
+    safe, unplaced = mask_secrets(safe, "[code removed]")
+    if unplaced.intersection(_SECRET_CONTEXT):
         # Only now that identifiers are tokenized: whatever 3-6 digit groups
         # remain next to secret-words are PIN/OTP/CVV-shaped, not accounts.
         safe = _SHORT_CODE.sub("[code removed]", safe)
@@ -768,14 +797,23 @@ def conversation_text(text: str, context: dict | None = None) -> str:
             f"Their reply: {text}")
 
 
-def background_text(signing_up: bool, earlier: list) -> str:
+def background_text(signing_up: bool, earlier: list, *, waiting: list = (), topic: str = "",
+                    language: str = "") -> str:
     """What the model is told about the chat before the message: whether the customer is
-    still signing up, and their last few messages with every figure taken out, so an
-    old amount or account cannot be read as part of the new request. "" for neither."""
+    still signing up, what is pending and what Zitch last wrote about (topic words, never
+    the text), the language they asked for, and their last few messages with every figure
+    taken out, so an old amount or account cannot be read as part of the new request.
+    "" for none of them."""
     lines = []
     if signing_up:
         lines.append("The customer has not finished signing up; they finish on a page opened "
                      "with the Continue button.")
+    if waiting:
+        lines.append(f"Still waiting for: {', '.join(waiting)}.")
+    if topic:
+        lines.append(f"Zitch last wrote about: {topic}.")
+    if language:
+        lines.append(f"They asked for: {language}.")
     for said in earlier:
         safe = re.sub(rf"{TOKEN_PREFIX}\d+|\d+", "#", privacy_safe_text(said))
         lines.append(f"Just before, they wrote: {' '.join(safe.split())[:200]}")
@@ -800,6 +838,13 @@ def extract_intent(text: str, context: dict | None = None, background: str = "")
         return None
     from . import llm
 
+    from .pin_words import asks_amount, hide_lone_code
+
+    # Six digits with nothing to say what they are: an amount only when that was asked.
+    if not (context and asks_amount(context.get("question"))):
+        text = hide_lone_code(text, "[code removed]")
+    if context:
+        context = {**context, "text": hide_lone_code(context.get("text"), "[code removed]")}
     masked, mapping = sanitize_for_model(conversation_text(text, context))
     intent = llm.call_tools(SYSTEM_PROMPT, background + masked, TOOLS)
     if not intent:

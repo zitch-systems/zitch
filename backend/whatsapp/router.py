@@ -12,6 +12,7 @@ import logging
 import re
 import secrets
 import time
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from urllib.parse import urlparse
@@ -31,7 +32,7 @@ from accounts import signup_alert
 from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
 from accounts.pin_reset import pin_reset_sms_allowed as _pin_reset_sms_allowed
 from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit_error,
-                         evaluate_transaction_pin, mask_pii, send_limit_error,
+                         evaluate_transaction_pin, id_type, in_chat, mask_pii, send_limit_error,
                          velocity_exceeded)
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
@@ -51,6 +52,7 @@ from utility import wema as wema_provider
 from wallet import views as wallet_views
 from wallet.forex import FxError, all_balances, create_fx_quote, currency_balance, execute_fx
 from wallet.models import Wallet, WemaProvisioningAttempt
+from wallet.notices import TIER2_ONGOING_LINE, TIER2_ONGOING_TEXT
 from wallet.services import (
     DuplicateTransaction,
     DAILY_LIMIT_MESSAGE,
@@ -68,8 +70,9 @@ from wallet.services import (
     run_provider_purchase,
 )
 
-from . import ai
-from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
+from . import ai, answers, guidance, understanding
+from .auth_proof import hash_chat_code
+from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, _identity_otp_screen, pin_contract,
                     FLOW_FORM_STATE, IDENTITY_CHAIN,
                     FLOW_ID_STATE, FLOW_PHONE_CODE_STATE, FLOW_PHONE_STATE, FLOW_PIN_STATE,
                     FLOW_PRIVACY_STATE,
@@ -83,10 +86,13 @@ from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
                     sign_approve_token, sign_flow_token, sign_identity_token,
                     sign_onboarding_token)
 from .models import AuditLog, ConversationState, PendingAction, SystemSetting, WaMessageLog, WaOnboarding, WhatsAppLink
+from .reply_facts import FORM_SENT_LINE, is_error_reply, note_welcome_again
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
-                        send_list, send_template, send_text, typing_while_waiting)
+                        send_list, send_template, send_text, typing_while_waiting, note)
 from . import savings_loans
-from .pin_words import asks_pin_reset
+from .pin_words import (BVN_IN_CHAT, PIN_IN_CHAT, PIN_OR_CODE_IN_CHAT, SECRET_LENGTH, asks_amount,
+                        asks_pin_reset, carries_code, code_alone, numbers_left, said_in_numbers,
+                        without_code)
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
 
 User = get_user_model()
@@ -102,6 +108,9 @@ EXECUTION_TTL = timedelta(minutes=30)
 #: worker. Deliberately not one of _AWAITING_PIN_STATES: nothing more is being
 #: asked of the customer.
 EXECUTING_STATE = "executing"
+PAYMENT_GOING_THROUGH = "Your payment is going through. We'll message you here shortly."
+#: Finished, or closed elsewhere, while a message about it was being read.
+PAYMENT_CLOSED = "That payment is no longer open. Check this chat for its result."
 PIN_FLOW_ATTEMPTS = 2                   # 1 retry then cancel (spec §7)
 #: Retained state name for choosing either identity's ownership proof.
 BVN_METHOD_STATE = "bvn_method"
@@ -302,6 +311,11 @@ PARTNER_NOTICE = ("🛡️ _Zitch is in partnership with a CBN-licensed bank to 
                   "services, with deposits insured by the NDIC. All data is collected in line with "
                   "NDPC guidelines._\nhttps://zitch.ng/partnership")
 WELCOME = "👋 Welcome to *Zitch* - banking right here on WhatsApp."
+#: Said to thanks and the like.
+ANYTIME = "👍 Reply \"menu\" whenever you need anything."
+#: The first reply to a new number (``_send_welcome``).
+WELCOME_INTRO = WELCOME + "\n\nSend money, buy airtime and data, and pay bills in this chat."
+WELCOME_WATCH = " Watch the video to see how it works."
 UNLINKED = (
     "👋 Welcome to *Zitch* - banking right here on WhatsApp.\n\n"
     "Reply *1* to create a new account, or *2* if you already have one."
@@ -369,6 +383,11 @@ def _local_phone(msisdn: str) -> str:
     if d.startswith("234"):
         d = "0" + d[3:]
     return d
+
+
+def _phone_forms(msisdn: str) -> list:
+    """Every way an account may hold the number this WhatsApp chats from."""
+    return [_local_phone(msisdn), msisdn, "+" + msisdn]
 
 # Public biller logo URLs (served by the marketing site on Cloudflare). Meta
 # fetches these when we send an image message. Function-level prompts use emoji
@@ -485,7 +504,9 @@ def _log_out(msisdn: str, text: str, result: dict | None, *, agent: bool = False
     error = "" if ok else str((result or {}).get("error_code") or "send_failed")[:64]
     WaMessageLog.objects.create(msisdn=msisdn, direction=WaMessageLog.OUT,
                                 text=redact_outbound_log(text), processing_error=error,
-                                sent_by_agent=agent)
+                                sent_by_agent=agent, flagged=not agent and is_error_reply(text))
+    if ok:
+        note(sent=True)
 
 
 # Paths whose last segment is a capability: approve a payment (/a, /wa/approve),
@@ -712,7 +733,8 @@ def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "", tag: str 
 
 def send_menu(msisdn: str) -> None:
     """Deliver the numbers and optional Flow button in a single message."""
-    body = menu_text()
+    asks = guidance.say(msisdn, "menu", "")
+    body = f"💚 *Zitch* - {asks}\n\n{menu_text(header=False)}" if asks else menu_text()
     if menu_form_live() and _REPLY_SINK.get() is None:
         from .release2 import send_menu_form
 
@@ -1012,10 +1034,11 @@ def _flow_fields(pa: PendingAction) -> dict:
     return _with_context({"amount": _flow_summary(pa), "recipient": "", "details": ""})
 
 
-def _send_pin_flow(pa: PendingAction, user) -> bool:
+def _send_pin_flow(pa: PendingAction, user, lead: str = "") -> bool:
     """Send the secure PIN Flow for this action and move it to the flow_pin state.
     Returns True if the Flow was dispatched; False to fall back to SMS/PIN. The
-    signed flow_token maps Meta's later data-exchange call back to THIS action."""
+    signed flow_token maps Meta's later data-exchange call back to THIS action.
+    `lead` is a line to put above the card's own words."""
     # Recheck immediately before rendering the card. The balance can change after
     # the action was first armed (for example, another app or WhatsApp payment).
     # Never dispatch a card whose numeric balance is already stale.
@@ -1037,7 +1060,8 @@ def _send_pin_flow(pa: PendingAction, user) -> bool:
     # refuses that navigation on the device, mid-payment.
     pa.payload["flow_screen"] = PIN_SCREEN
     pa.payload["flow_pin_tries"] = 0        # a fresh send is a fresh budget
-    _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)  # persist so the token resolves
+    if not _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload):  # persist so the token resolves
+        return False
     # The card asks for the PIN only. The app link is not offered here: it is the
     # fallback for when this card cannot be sent (_arm_confirm).
     # The available balance rides in the card's small grey footer, under the
@@ -1047,6 +1071,8 @@ def _send_pin_flow(pa: PendingAction, user) -> bool:
         body = "Enter your existing PIN privately to continue using your account here."
         cta = "Verify identity"
         footer = ""
+    if lead:
+        body = f"{lead}\n\n{body}"
     # "unlock" re-verifies the owner after a lull - no money moves, so the
     # card should never claim to be a payment.
     header = "Confirm identity" if pa.action_type == "unlock" else "Confirm payment"
@@ -1115,8 +1141,30 @@ def _send_identity_flow(pa: PendingAction, kind: str, fallback_state: str = "") 
     # otherwise it would sit in a Flow state with no Flow open. Account setup
     # parks both ID types in one "bvn" entry state, so it names its own.
     _touch(pa, state=fallback_state or kind, payload=pa.payload)
-    log.warning("wa_identity_flow_send_failed kind=%s pa=%s detail=%r", kind, pa.id,
+    log.warning("wa_identity_flow_send_failed kind=%s pa=%s detail=%r", id_type(kind), pa.id,
                 res.get("error_detail", ""))
+    return False
+
+
+def _send_identity_code_flow(pa: PendingAction) -> bool:
+    """The page for the code we texted for a BVN or NIN, opened on its own. It is
+    normally the second page of that form, which cannot be reopened half-way."""
+    if not flows_live():
+        return False
+    data = _identity_otp_screen(pa)["data"]
+    before = pa.payload.get("flow_screen")
+    pa.payload["flow_screen"] = CODE_SCREEN
+    _touch(pa, state=FLOW_ID_STATE, payload=pa.payload)
+    res = send_flow(
+        pa.msisdn, sign_identity_token(pa),
+        header="Verify your identity", body="Enter the code privately - it never appears in this chat.",
+        screen=CODE_SCREEN, screen_data=data, cta="Enter securely",
+    )
+    if res.get("success"):
+        return True
+    pa.payload["flow_screen"] = before
+    _touch(pa, state=FLOW_ID_STATE, payload=pa.payload)
+    log.warning("wa_identity_code_flow_send_failed pa=%s detail=%r", pa.id, res.get("error_detail", ""))
     return False
 
 
@@ -1261,8 +1309,16 @@ def _has_live_funds(pa: PendingAction, user, *, notify: bool = True) -> bool:
         return True
     if balance >= amount:
         return True
+    if pa.pk is not None and not _still_open(pa):
+        return False        # its PIN passed: what is missing is this payment's own money
     _clear_actions(pa.msisdn)
-    if notify:
+    p = pa.payload or {}
+    if notify and pa.action_type == "transfer" and p.get("account") and p.get("bank_name"):
+        _low_balance(user, pa.msisdn, balance, amount, p["account"], p["bank_name"],
+                     bank=_bank_on_file(SimpleNamespace(bank_name=p["bank_name"],
+                                                        bank_code=p.get("bank_code", ""))),
+                     name=p.get("name", ""), note=p.get("narration", ""))
+    elif notify:
         reply(pa.msisdn, f"Insufficient balance. You have {_money(balance)}, but this payment needs {_money(amount)}. You were not charged.")
     return False
 
@@ -1296,17 +1352,17 @@ def _arm_confirm(pa: PendingAction, user) -> bool:
     if not user.transaction_pin:
         _clear_actions(pa.msisdn)
         reply(pa.msisdn, "🔐 You haven't set a transaction PIN yet - it's what authorises "
-                         "payments here and in the Zitch app.\n\nReply *reset pin* to set your "
+                         "your payments.\n\nReply *reset pin* to set your "
                          "6-digit PIN now, then try again.")
         return False
     if flows_live() and _send_pin_flow(pa, user):
         return True
-    if pa.pk is not None and not PendingAction.objects.filter(pk=pa.pk).exists():
+    if pa.pk is not None and not _still_open(pa):
         # The card went out but the balance no longer covers the payment:
         # _send_pin_flow already said so ("You were not charged") and removed
         # the action. Saving it again here would revive a payment the customer
         # was just told was dropped, and the fallbacks below would answer
-        # "armed" for a payment that no longer exists.
+        # "armed" for a payment that no longer exists - or is already on its way.
         return False
     if _pin_in_chat_allowed():
         _touch(pa, state="pin", payload=pa.payload)
@@ -1327,7 +1383,7 @@ def _confirm_prompt(pa: PendingAction) -> str:
     if pa.state == "blocked":
         return "Secure confirmation is temporarily unavailable. Please try this payment again shortly or contact Zitch support."
     if pa.payload.get("app_approval_only"):
-        return (f"🔐 Open the Zitch app to confirm securely:\n{_approve_url(pa)}\n\n"
+        return (f"🔐 Confirm this payment securely:\n{_approve_url(pa)}\n\n"
                 'Or reply "cancel".')
     if pa.state == FLOW_PIN_STATE:
         # The secure Flow is already open and carries its own confirm button, so
@@ -1385,23 +1441,42 @@ def active_link_for(msisdn: str) -> WhatsAppLink | None:
 
 
 def is_awaiting_pin(msisdn: str) -> bool:
-    """True if the current flow expects a PIN next - so the webhook masks it.
-    Covers an in-progress money flow AND account onboarding (where the user sets
-    a PIN in chat), so neither PIN is ever written to the message log in clear."""
+    """True if a PIN or one-time code may come next - so the webhook masks any short
+    number. Covers an in-progress money flow AND an open sign-up or sign-in, so
+    neither is ever written to the message log in clear. The sign-up address and
+    BVN pages wait for something else (see is_awaiting_bvn)."""
+    from .flows import FLOW_ADDRESS_STATE, FLOW_BVN_STATE
+
     pa = _current_action(msisdn)
     if pa and pa.state in ("pin", FLOW_PIN_STATE):
         return True
     ob = _current_onboarding(msisdn)
-    return bool(ob and ob.step in ("pin", "pin_confirm", FLOW_PIN_STATE))
+    return bool(ob and (ob.step in ("pin", "pin_confirm") or ob.step.startswith("flow_"))
+                and ob.step not in (FLOW_ADDRESS_STATE, FLOW_BVN_STATE))
 
 
-def is_awaiting_bvn(msisdn: str) -> bool:
+def is_awaiting_amount(msisdn: str) -> bool:
+    """True if six digits typed now may be the amount an open step or form is for, so
+    the log keeps them. The assistant's own question counts when it asked for one."""
+    pa = _current_action(msisdn)
+    if pa is None or pa.action_type != "clarify":
+        return pa is not None
+    return asks_amount((pa.payload or {}).get("question"))
+
+
+def is_awaiting_bvn(msisdn: str, said: str = "0") -> bool:
     """True if the current flow expects a BVN next (the in-chat virtual-account
     onboarding) - so the webhook masks it and the BVN never reaches the message
-    log in clear, the same protection PINs get."""
+    log in clear, the same protection PINs get. At the sign-up form's BVN page a
+    message with no number in it (`said`), in digits or in words, is a question, and
+    support can read it."""
     pa = _current_action(msisdn)
     if pa is None:
-        return False
+        from .flows import FLOW_BVN_STATE
+
+        return (bool(re.search(r"\d", said or ""))
+                or numbers_left(said) >= SECRET_LENGTH) and WaOnboarding.objects.filter(
+            msisdn=msisdn, step=FLOW_BVN_STATE, expires_at__gte=timezone.now()).exists()
     if is_retired_setup(pa):
         return True
     if pa.action_type == "add_account" and pa.state == "bvn":
@@ -1543,9 +1618,9 @@ def _late_setup_answer(user, msisdn: str, text: str) -> bool:
     return True
 
 
-def _announce_timeout(msisdn: str) -> bool:
+def _announce_timeout(msisdn: str, lead: str = "") -> bool:
     """Tell the customer their flow ran out of time, then clear it. Returns
-    whether anything had in fact expired.
+    whether anything had in fact expired. `lead` is a line to put above it.
 
     Worth a message of its own because the two windows are short by design: a
     customer who steps away mid-payment comes back to a thread that says what
@@ -1559,6 +1634,7 @@ def _announce_timeout(msisdn: str) -> bool:
     if stale is None:
         return False
     armed = stale.state in _AWAITING_PIN_STATES
+    lead = f"{lead}\n\n" if lead else ""
     expired.delete()
     # Only news while the customer could still be expecting it. A form opened
     # from the menu and never touched, or one left by a re-link, can expire days
@@ -1573,7 +1649,7 @@ def _announce_timeout(msisdn: str) -> bool:
             "unlock": "Repeat your request to confirm your identity securely.",
             "setpin": "Reply *reset pin* to continue securely.",
         }.get(stale.action_type, "Reply *6* to continue account setup, or choose another menu option.")
-        reply(msisdn, f"⌛ That {purpose} session expired. Your saved account details and completed "
+        reply(msisdn, f"{lead}⌛ That {purpose} session expired. Your saved account details and completed "
                       f"verification are unchanged.\n\n{restart}")
         return True
     mins = int((PIN_TTL if armed else FLOW_TTL).total_seconds() // 60)
@@ -1581,7 +1657,7 @@ def _announce_timeout(msisdn: str) -> bool:
     # Only a flow that could have charged something says nothing was: saying it
     # after editing a saved recipient reads as if money had been at stake.
     charged = " and nothing was charged" if stale.action_type in _MONEY_FLOWS else ""
-    reply(msisdn, f"⌛ {what} - it expired after {mins} minute{'' if mins == 1 else 's'}"
+    reply(msisdn, f"{lead}⌛ {what} - it expired after {mins} minute{'' if mins == 1 else 's'}"
                   f"{charged}.\n\nStart again whenever you're ready.")
     return True
 
@@ -1664,7 +1740,14 @@ def _flow_deadline(state: str, payload: dict | None = None):
     return timezone.now() + (PIN_TTL if state in _AWAITING_PIN_STATES else FLOW_TTL)
 
 
-def _touch(pa: PendingAction, **fields) -> None:
+def _still_open(pa: PendingAction) -> bool:
+    """Whether this action is still there and its PIN has not passed yet."""
+    return PendingAction.objects.filter(pk=pa.pk).exclude(state=EXECUTING_STATE).exists()
+
+
+def _touch(pa: PendingAction, **fields) -> bool:
+    """Save the action. False when there was nothing left to save: it is gone, or
+    its PIN passed and it is no longer the chat's to change."""
     for k, v in fields.items():
         setattr(pa, k, v)
     # Computed from the state the flow is moving TO, so arming the confirm starts
@@ -1674,16 +1757,22 @@ def _touch(pa: PendingAction, **fields) -> None:
     pa.expires_at = _flow_deadline(pa.state, pa.payload)
     if pa.pk is None:
         pa.save()
-        return
+        return True
     # An UPDATE only. A plain save() INSERTs when the UPDATE finds no row, so a
     # flow that another request had just cancelled, or an execution had just
     # finished and deleted, came back to life with its confirm still armed.
     # A queryset update, not save(force_update=True): that marks the enclosing
     # transaction for rollback when the row is gone.
+    # Nor does it write over an authorised payment. This copy may be older than
+    # the PIN: saving it put the payment back to waiting, where "cancel" deleted
+    # it and said nothing was sent.
     values = {f.attname: getattr(pa, f.attname) for f in PendingAction._meta.concrete_fields
               if not f.primary_key and f.name != "created"}
-    if not PendingAction.objects.filter(pk=pa.pk).update(**values):
-        log.info("wa_pending_action_gone pk=%s state=%s", pa.pk, pa.state)
+    if not PendingAction.objects.filter(pk=pa.pk).exclude(
+            state=EXECUTING_STATE).update(**values):
+        log.info("wa_pending_action_gone pk=%s", pa.pk)
+        return False
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -1821,6 +1910,97 @@ def _handle_simulation_command(user, msisdn: str, low: str) -> None:
 # --------------------------------------------------------------------------- #
 # entry point (called by the webhook, after dedupe)
 # --------------------------------------------------------------------------- #
+#: Asking for the customer's own account number, once read (understanding.py).
+_OWN_NUMBER = ("account number", "my account number")
+
+#: The message being read is a voice note's transcript.
+_SPOKEN: contextvars.ContextVar[bool] = contextvars.ContextVar("wa_spoken", default=False)
+
+
+@contextmanager
+def spoken(is_voice: bool = True):
+    """Messages handled inside were heard, not typed (jobs.py)."""
+    token = _SPOKEN.set(is_voice)
+    try:
+        yield
+    finally:
+        _SPOKEN.reset(token)
+
+
+#: A question from the assistant that a name can answer.
+_ASKS_FOR_A_NAME = re.compile(r"\b(?:who|whom|whose|name|bank|person|recipient|call)\b", re.I)
+
+
+def _meant(user, msisdn: str, text: str) -> str:
+    """The command a short message means ("Meni" is "menu", "Mi AZA?" is "my account
+    number"), or "" to read it as it stands.
+
+    With something open, the message may be the answer to it: "Meni" is also a
+    person. So the guess is left alone where a name is being given, where it matches
+    somebody or something on offer, and where the step's own reading comes first
+    (_names_another_intent and _typed_beside_form know an account request too)."""
+    own = understanding.asks_own_account(text)
+    meant = understanding.command(text)
+    if own and meant != "account details":
+        meant = "my account number"
+    if not meant or meant == text.strip().lower():
+        return ""
+    pa = _current_action(msisdn)
+    if pa is None:
+        return meant
+    if pa.state == BENEFICIARY_NAME_STATE:
+        return ""
+    if _SPOKEN.get() and re.sub(r"[^\w ]", "", text).strip().lower() != meant:
+        return ""               # a transcript is one guess already
+    if pa.action_type == "clarify":
+        return "" if _ASKS_FOR_A_NAME.search(str(pa.payload.get("question") or "")) else meant
+    if pa.state == FLOW_PIN_STATE and _pending_reply_kind(text):
+        return ""               # "cancel it" under a card says more than "cancel"
+    if (pa.state in (FLOW_PIN_STATE, EXECUTING_STATE, "pin")
+            or (pa.action_type == "transfer" and pa.state in ("amount", "account"))):
+        return meant
+    any_command = pa.state in (FLOW_FORM_STATE, FLOW_VTU_STATE)
+    if own or not (any_command or meant in ("menu", "help", "cancel")):
+        return ""
+    return "" if _may_be_an_answer(pa, user, text) else meant
+
+
+def _may_be_an_answer(pa: PendingAction, user, text: str) -> bool:
+    """Whether these words are somebody this customer has paid, a bank, or one of the
+    choices the open step offered."""
+    from .people import find_recipients
+
+    offered = " ".join(str(v) for v in (pa.payload or {}).values()).lower()
+    return bool(find_recipients(user, text).rows or _match_banks(text)
+                or text.strip().lower() in re.findall(r"[^\W\d_]+", offered))
+
+
+def _close(pa) -> bool:
+    """Delete this step unless its PIN has passed, in one statement. True only when
+    this call removed it: nothing else may be told "Nothing was sent"."""
+    return bool(PendingAction.objects.filter(pk=pa.pk).exclude(state=EXECUTING_STATE).delete()[0])
+
+
+def _why_not_closed(pa) -> str:
+    """What became of a payment that _close did not remove."""
+    executing = PendingAction.objects.filter(pk=pa.pk, state=EXECUTING_STATE).exists()
+    return PAYMENT_GOING_THROUGH if executing else PAYMENT_CLOSED
+
+
+def _leave_for_guess(msisdn: str, pa) -> None:
+    """Close `pa` for a menu or help that was guessed, and say so. Spelt right, both
+    are as quiet as they have always been."""
+    if pa is None or pa.action_type in ("clarify", "unlock"):
+        return
+    if not _close(pa):
+        if pa.action_type in _MONEY_FLOWS:
+            reply(msisdn, _why_not_closed(pa))
+        return
+    reply(msisdn, "Okay - leaving that transfer. Nothing was sent."
+          if pa.action_type == "transfer" else "Okay - leaving that.")
+
+
+@in_chat()
 def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
     # A voice note's transcript and a picture's words come straight here.
     text = plain_letters((text or "").strip()[:MAX_TYPED])
@@ -1829,6 +2009,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         return _handle_unlinked(msisdn, text)
 
     user = link.user
+    said = text
     if asks_pin_reset(text):
         text = "reset pin"      # however it was worded, one request from here on
     low = text.lower()
@@ -1851,7 +2032,25 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # Human handover: the bot stays silent; the agent replies from the console.
     convo = ConversationState.for_msisdn(msisdn)
     if convo.status == ConversationState.HUMAN:
+        note(route="staff")
         return
+
+    # A PIN typed here: one short warning, then the step that needed it. Whatever
+    # else the message asked for is handled without the PIN in it.
+    only_a_code = False
+    if not list_reply:
+        left = _code_typed(user, msisdn, said)
+        if left is None:
+            return None
+        if left and left != said:
+            return handle_inbound(msisdn, left)
+        only_a_code = bool(said) and not left
+
+    # "Meni", "balence", "Mi AZA?": from here on, the request itself.
+    guess = None if list_reply else _meant(user, msisdn, text)
+    if guess:
+        text = low = guess
+    dropped = _current_action(msisdn) if guess in ("menu", "help") else None
 
     # A sign-up that moved to its link and is not finished: "continue" (or a
     # greeting) sends a fresh link rather than the menu of an account that
@@ -1862,12 +2061,15 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         if signup_web.chat_wants_link(user, msisdn, low) and _current_action(msisdn) is None:
             return signup_web.resend(user, msisdn)
         # A row id from an old list ("2") is not a menu number.
-        reason = "" if list_reply else signup_web.nudge_reason(user, low)
+        reason = ("" if list_reply or understanding.language_request(text) == "en"
+                  else signup_web.nudge_reason(user, low))
         if (reason and _current_action(msisdn) is None
                 and signup_web.nudge(user, msisdn, reason)):
             return None
 
     if low in ("cancel", "quit"):
+        pa = _current_action(msisdn)
+        gone = pa is not None and pa.action_type in _MONEY_FLOWS and not _close(pa)
         _clear_actions(msisdn, include_web=True)
         if PendingAction.objects.filter(msisdn=msisdn, state=EXECUTING_STATE).exclude(action_type="unlock").exists():
             return reply(msisdn, "Your confirmed payment is already processing and cannot be cancelled here. "
@@ -1880,15 +2082,19 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
                       else "has already been submitted and its final result is still unconfirmed")
             return reply(msisdn, f"Your address verification {status} and cannot be cancelled here. "
                          "Check your verification status before starting another request.")
-        return reply(msisdn, 'Okay, cancelled. Reply "menu" for options.')
+        return reply(msisdn, PAYMENT_CLOSED if gone else 'Okay, cancelled. Reply "menu" for options.')
 
     # An in-progress flow consumes the message before any fresh command -
     # except an explicit menu/help reset.
     if low == "help":
         # The approved "help" answer is the help & information text, not the menu.
+        _leave_for_guess(msisdn, dropped)
         _clear_actions(msisdn)
         return _do_support(msisdn)
-    if low in ("menu", "hi", "hello", "start"):
+    # "Hello" heard in a voice note closes nothing: it may be a word misheard.
+    if low == "menu" or (low in ("hi", "hello", "start")
+                         and not (_SPOKEN.get() and _current_action(msisdn))):
+        _leave_for_guess(msisdn, dropped)
         _clear_actions(msisdn)
         return send_menu(msisdn)
 
@@ -1913,18 +2119,28 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         reply(msisdn, "Okay - leaving that.")
         return _start_pin_reset(user, msisdn)
     if pa is not None:
+        # "e no gree open", "when?", "can I use the bank now?": answered beside the
+        # step, before its own reading takes "no" for a cancel.
+        if not list_reply and answers.beside(pa, user, msisdn, text, convo):
+            return None
         return _advance(pa, user, msisdn, text)
-    if not list_reply and _late_setup_answer(user, msisdn, text):
+    if not list_reply and (_late_setup_answer(user, msisdn, text)
+                           or answers.expired_reset(user, msisdn, text)):
         return None
     # Nothing live - but if something just ran out, say so before treating this
     # message as the start of something new. The message itself is still handled
     # below, so "balance" after a timeout still answers with the balance.
-    timed_out = _announce_timeout(msisdn)
-    if timed_out and ai.BARE_CODE.fullmatch(low):
-        # ...except a PIN or code, which was plainly the answer to the flow that
-        # just died. The stray-PIN warning below is true but not the point here,
-        # and it would be the last thing they read.
-        return None
+    timed_out = _announce_timeout(msisdn, lead=PIN_IN_CHAT if only_a_code else "")
+    if only_a_code:
+        # A PIN or code with nothing waiting for one. It is masked in our log, but
+        # it stays in the customer's own thread and only they can remove it. After
+        # a timeout it was plainly the answer to the flow that just died, and that
+        # message carries the warning.
+        from . import signup_web
+
+        if timed_out or signup_web.nudge(user, msisdn, "code"):
+            return None
+        return reply(msisdn, f"{PIN_IN_CHAT}\n\nReply *menu* to see what you can do.")
     if list_reply:
         # A row tapped on a list whose picker is gone. Every list is sent by a
         # live picker, so its row ids ("5", "2") are that picker's - read here
@@ -1936,7 +2152,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # timed out, or "cancel" cleared it) was read as free text and answered
     # "Sorry, I didn't get that". The Tier 2 / Tier 3 buttons carry what they
     # mean, so the tap does the same as it would on a live card.
-    if low in ("tier2", "tier3"):
+    if low in ("tier2", "tier3", TIER2_AGAIN):
         return _upgrade_tap(user, msisdn, low)
     if low in ("name_yes", "name_no"):
         # The name it answered is gone, so it is shown again rather than assumed.
@@ -1946,8 +2162,12 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # "ok", "thanks", a thumbs-up, "hello there": a courtesy, not a request.
     # Answered as one, not with "Sorry, I didn't get that" and the whole menu.
     if not re.search(r"\d", low) and _is_acknowledgement(low):
-        return reply(msisdn, "👍 Reply \"menu\" whenever you need anything.")
-    if _GREETING_RE.fullmatch(low):
+        return reply(msisdn, ANYTIME)
+    if understanding.link_trouble(text) and timed_out:
+        return None             # the notice about what ran out is the answer
+    if answers.with_nothing_open(user, msisdn, text, convo):
+        return None
+    if _GREETING_RE.fullmatch(low) or understanding.is_greeting(text):
         return send_menu(msisdn)
 
     # Idle re-auth. WhatsApp's Chat Lock guards the window and we can neither
@@ -1969,39 +2189,16 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     if _handle_save_button(user, msisdn, low):
         return None
 
-    # A bare 4-6 digit message with nothing expecting one is very often a PIN
-    # typed out of habit. It is already masked in our log, but it is still in
-    # the customer's own thread and only they can remove it - WhatsApp gives a
-    # business no way to delete or expire a message it received.
-    # The same rule the webhook masks as [PIN] - it was \d{4}|\d{6} here, which
-    # let a stray 5-digit code fall past this branch into the AI layer while the
-    # log called it a PIN, and later "246 810" did the same.
-    if ai.BARE_CODE.fullmatch(low):
-        # The disappearing-messages tip is WhatsApp's ONE real expiry lever, and
-        # it is the customer's to pull, not ours: a business cannot enable it by
-        # API, delete a received message, or send view-once text. Everything
-        # else we do (Flows, masking) keeps secrets out of the thread - this
-        # tip is for the ones the customer puts there themselves.
-        from . import signup_web
-
-        if signup_web.nudge(user, msisdn, "code"):
-            return None
-        return reply(msisdn, "⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\n"
-                             "We never ask for your PIN in this chat - please delete that message "
-                             "(press and hold -> Delete -> *Delete for everyone*).\n\n"
-                             "💡 Tip: turn on *disappearing messages* for this chat (tap our name "
-                             "-> Disappearing messages -> 24 hours) so anything sent here expires "
-                             "on its own.\n\n"
-                             "Reply \"menu\" for options.")
-
     # Fresh command (keyword or menu number). Numbers come from the one menu
     # list (menu_keyword), so the menu text and the routing cannot disagree.
     low = menu_keyword(low)
     if low in ("balance", "bal"):
         return _do_balance(user, msisdn)
     if low in ("add money", "fund", "fund wallet", "fund account", "deposit",
-               "account", "account number", "add cash", "top up", "topup"):
+               "account", "add cash", "top up", "topup"):
         return _do_add_money(user, msisdn)
+    if low in _OWN_NUMBER:
+        return _do_add_money(user, msisdn, intro="🏦 *Your account number*")
     if low in ("transfer", "send", "send money"):
         return _start_transfer(user, msisdn)
     if low in ("airtime", "data") and vtu_one_screen_live():
@@ -2100,8 +2297,9 @@ _BACKGROUND_MESSAGES = 2
 
 
 def _model_background(user, msisdn: str, earlier=None) -> str:
-    """ai.background_text for this chat. Only messages the model has already read are
-    repeated to it, from the masked log; none when it is given the earlier message."""
+    """ai.background_text for this chat. Only messages already read as a request are
+    repeated to it, from the masked log; none when it is given the earlier message.
+    Someone signing up is never shown a tier, so the model is not told of one either."""
     from . import signup_web
 
     said = [] if earlier else list(
@@ -2110,7 +2308,12 @@ def _model_background(user, msisdn: str, earlier=None) -> str:
             created__gte=timezone.now() - _BACKGROUND_FOR)
         .exclude(intent_json={}).order_by("-created")
         .values_list("text", flat=True)[:_BACKGROUND_MESSAGES])[::-1]
-    return ai.background_text(signup_web._must_finish(user), said)
+    signing_up = signup_web._must_finish(user)
+    language = ConversationState.for_msisdn(msisdn).language
+    return ai.background_text(
+        signing_up, said, waiting=[] if signing_up else answers.pending(user),
+        topic="" if signing_up else answers.last_topic(msisdn),
+        language=understanding.LANGUAGES.get(language, ""))
 
 
 def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None) -> None:
@@ -2134,6 +2337,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # "highest transfer to Ada" would otherwise look like a transfer to Ada.
     money = money_question_intent(user, msisdn, text)
     if money and dispatch_intent(user, msisdn, money):
+        note(route="rules")
         _record_intent(msisdn, money)
         return
     # A picture that showed several accounts: the one the customer named, or
@@ -2145,7 +2349,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     whole = picked
     # "send 5k to mum" - a saved recipient by the name the customer gave them.
     # A miss falls through on purpose; the guided form below still answers it.
-    if _start_transfer_to_saved(user, msisdn, whole):
+    if _start_transfer_to_same(user, msisdn, whole) \
+            or _start_transfer_to_saved(user, msisdn, whole):
         return
     # Try a one-line paste: "0123456789 GTBank John Doe 5000".
     if _start_transfer_from_paste(user, msisdn, whole):
@@ -2168,11 +2373,13 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # Ikeja electric 1050" (16 Nov 2026).
     bill_intent = bill_text_intent(whole)
     if bill_intent and dispatch_intent(user, msisdn, bill_intent, whole):
+        note(route="rules")
         _record_intent(msisdn, bill_intent)
         return
     vas_intent = vas_text_intent(whole)
     if vas_intent and vas_intent["input"].get("phone") \
             and dispatch_intent(user, msisdn, vas_intent, whole):
+        note(route="rules")
         _record_intent(msisdn, vas_intent)
         return
     # Free-form text: let the AI route it (when active) - but the deterministic
@@ -2181,6 +2388,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
         typing_while_waiting()
         intent = ai.extract_intent(text, context=earlier,
                                    background=_model_background(user, msisdn, earlier))
+        note(route="model" if intent else "model_failed")
         if intent:
             _record_intent(msisdn, intent)
             if intent.get("name") != "clarify" and dispatch_intent(user, msisdn, intent, whole):
@@ -2194,6 +2402,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
             # re-checked rather than trusted twice. An empty result means the
             # text was refused, and the menu below is the answer.
             reason = ai.safe_reason((intent.get("input") or {}).get("reason") or "")
+            if reason and "?" not in reason:
+                note(route="declined")
             if reason and "?" not in reason and signup_web.nudge(user, msisdn, "said", reason):
                 return None
             if reason:
@@ -2219,21 +2429,26 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # vas_text_intent for why the menu was promising this and then refusing it.
     vas_intent = vas_text_intent(whole)
     if vas_intent and dispatch_intent(user, msisdn, vas_intent, whole):
+        note(route="rules")
         _record_intent(msisdn, vas_intent)
         return
     # Nothing else could read it. An account number with a bank or "send" is
     # still a transfer, so ask for what it lacks: the amount, or which bank.
     if _start_transfer_from_paste(user, msisdn, whole, last_resort=True):
         return
+    note(unclear=True)
     if signup_web.nudge(user, msisdn, "unclear"):
         return None
-    return reply(msisdn, "Sorry, I didn't get that.\n\n" + menu_text())
+    english = "Sorry, I didn't get that."
+    sorry = guidance.say(msisdn, "not_understood", english)
+    # A translated line is not followed by the menu's English heading.
+    return reply(msisdn, f"{sorry}\n\n{menu_text(header=sorry == english)}")
 
 
 def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int = 0) -> None:
     """Relay the model's question, and take the next message as its answer.
 
-    Two things went wrong with "How much would you like to transfer to Centrac
+    Two things went wrong with "How much would you like to transfer to Brightway
     Enterprise?". It went out with the whole menu under it, so it read as a menu;
     and nothing remembered it was asked, so the "1800" that answered it arrived
     with nothing to answer and was read as a stray PIN. A question now goes out on
@@ -2245,6 +2460,13 @@ def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int =
         _new_flow(user, msisdn, "clarify", "answer",
                   {"text": asked_about[-500:], "question": reason[:400], "rounds": rounds + 1})
         return reply(msisdn, f"🤔 {reason}\n\nReply \"menu\" for options, or \"cancel\".")
+    if "?" in reason:           # asked enough: the menu under this has the contact
+        note(unclear=True)
+        reason = ("Sorry, I still don't understand. Choose from the menu below"
+                  + (", or message our support team." if _support_block() else "."))
+        said = guidance.say(msisdn, "handover", reason)
+        return reply(msisdn, f"{said}\n\n{menu_text(header=said == reason)}")
+    note(route="declined")
     return reply(msisdn, f"🤔 {reason}\n\n" + menu_text())
 
 
@@ -2253,7 +2475,7 @@ _STANDALONE = frozenset((
     "balance", "bal", "transfer", "send", "send money", "airtime", "data", "electricity",
     "cable", "bill", "bills", "pay bill", "history", "transactions", "statement",
     "savings", "loan", "loans", "verify", "kyc", "support", "account", "account number",
-    "account details", "beneficiaries", "reset pin", "change pin", "pin", "add money",
+    "my account number", "account details", "beneficiaries", "reset pin", "change pin", "pin", "add money",
     "fund", "deposit", "convert", "scan", "qr", "exam", "limits", "upgrade",
 ))
 
@@ -2318,7 +2540,7 @@ def _answer_question(pa, user, msisdn: str, text: str) -> None:
 #: synonyms trigger - the gate is only as strong as its least-covered alias.
 _SENSITIVE_READS = {
     "balance", "bal", "my balance", "check balance",
-    "account", "account details", "my account", "account number",
+    "account", "account details", "my account", "account number", "my account number",
     "details", "my details",
     "statement", "history", "transactions", "my transactions", "recent",
     # The statement-file aliases send the same PDF "statement" does.
@@ -2347,7 +2569,7 @@ def _reauth_window() -> timedelta:
 
 
 _NO_PIN_ACCOUNT_READS = {"account", "account details", "my account", "account number",
-                         "details", "my details"}
+                         "my account number", "details", "my details"}
 
 
 def _is_account_read(low: str) -> bool:
@@ -2480,6 +2702,7 @@ def _clear_onboarding(msisdn: str) -> None:
 
 
 def _handle_unlinked(msisdn: str, text: str) -> None:
+    note(route="signup")
     if text.strip().lower() in (_RETIRED_SETUP_COMMANDS - {"register"}):
         return reply(msisdn, RETIRED_SETUP_MESSAGE)
     # 1. Continue an in-progress WhatsApp signup.
@@ -2487,6 +2710,10 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
     if ob is not None:
         return _advance_onboarding(ob, msisdn, text)
 
+    if carries_code(text):
+        # Nothing here was waiting for one. What else they said still counts.
+        reply(msisdn, PIN_IN_CHAT)
+        text = without_code(text)
     raw = text.strip()
     low = raw.lower()
 
@@ -2519,19 +2746,83 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
         from .login_flow import start_login
         return start_login(msisdn)
     if low in ("1", "create", "create account", "sign up", "signup", "register", "open account", "new", "get started") \
-            or CREATE_INTENT.search(low):
+            or CREATE_INTENT.search(low) or understanding.asks_to_open_account(text):
         return _start_onboarding(msisdn)
 
-    # 4. Default welcome (with the create/link choices).
-    block = _more_info_block()
+    # 4. Default welcome (with the create/link choices). A chat handed to
+    # support stays silent, and "stop" is answered without it.
+    if ConversationState.for_msisdn(msisdn).status == ConversationState.HUMAN:
+        note(route="staff")
+        return None
+    from .how_to_video import asks_to_stop
+
+    if asks_to_stop(raw):
+        return reply(msisdn, "Okay. We won't message you unless you write to us.")
     if not _chat_signup_allowed():
+        block = _more_info_block()
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
-    # The approved welcome: two buttons, no "reply 1 or 2". Both ids are words
-    # this branch already accepts; typing 1 or 2 still works.
-    return reply_buttons(msisdn, WELCOME + (f"\n\n{block}" if block else ""),
-                         [("create account", "Create account"),
-                          ("i have an account", "I have an account")],
-                         fallback=UNLINKED + (f"\n\n{block}" if block else ""))
+    if understanding.link_trouble(text) == "sure":
+        # The welcome line: the "link" line speaks of a button that is not here.
+        return _signup_choice(msisdn, guidance.say(msisdn, "welcome", LINK_CLOSED))
+    if answers.not_connected(msisdn, text):
+        return None
+    if not (_GREETING_RE.fullmatch(low) or low in ("menu", "start")):
+        note_welcome_again(msisdn)
+    return _send_welcome(msisdn)
+
+
+#: "Link has expired" from a number that is not connected, with no form open.
+LINK_CLOSED = "That link is closed. Choose an option below to continue."
+_SIGNUP_CHOICE = [("create account", "Create account"), ("i have an account", "I have an account")]
+
+
+def _signup_choice(msisdn: str, said: str) -> None:
+    """One line over the welcome's two buttons, without the welcome. A number's first
+    reply still carries the video, so it does not follow as a second message."""
+    if not _send_with_video(msisdn, said):
+        reply_buttons(msisdn, said, _SIGNUP_CHOICE,
+                      fallback=f"{said}\n\nReply *1* to create a new account, or *2* if you "
+                               "already have one.")
+
+
+def _send_with_video(msisdn: str, body: str) -> bool:
+    """Send `body` and the two buttons under the how-to video. False when this number
+    has had it or it is not ready: nothing was sent then."""
+    from wallet.notices import how_to_media_id
+
+    from . import how_to_video
+    from .providers import wa_live
+
+    if not (wa_live() and SystemSetting.get_bool(how_to_video.SWITCH, True)):
+        return False
+    media_id = how_to_media_id(upload=False)
+    row = how_to_video.claim_for_first_reply(msisdn) if media_id else None
+    if row is None:
+        return False
+    started = time.monotonic()
+    result = send_buttons(msisdn, body, _SIGNUP_CHOICE, video_id=media_id)
+    log.info("wa_first_reply video=1 sent=%d ms=%d", bool(result.get("success")),
+             (time.monotonic() - started) * 1000)
+    how_to_video.first_reply_result(row, result)
+    if result.get("success"):
+        _log_out(msisdn, "\n".join(
+            [f"[video] {body}"] + [f"[button: {title}]" for _, title in _SIGNUP_CHOICE]), result)
+    return bool(result.get("success"))
+
+
+def _send_welcome(msisdn: str, *, video: bool = True) -> None:
+    """The welcome and its two buttons: no "reply 1 or 2" (both ids are words
+    ``_handle_unlinked`` accepts, and typing 1 or 2 still works). The how-to
+    video rides on the same message when its upload is ready."""
+    block = _more_info_block()
+    tail = f"\n\n{block}" if block else ""
+    intro = guidance.say(msisdn, "welcome", WELCOME_INTRO)
+    watch = WELCOME_WATCH if intro == WELCOME_INTRO else ""
+    if video and _send_with_video(msisdn, intro + watch + tail):
+        return
+    reply_buttons(msisdn, intro + tail, _SIGNUP_CHOICE,
+                  fallback=(f"{intro}\n\nReply *1* to create a new account, or *2* if "
+                            f"you already have one.{tail}"))
 
 
 # --------------------------------------------------------------------------- #
@@ -2543,7 +2834,7 @@ def _start_onboarding(msisdn: str) -> None:
     if not _chat_signup_allowed():
         _clear_onboarding(msisdn)
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE)
-    if User.objects.filter(phone=_local_phone(msisdn)).exists():
+    if User.objects.filter(phone__in=_phone_forms(msisdn)).exists():
         from .login_flow import start_login
         return start_login(msisdn)
     # One private form for names + email, chained into the PIN pair on the same
@@ -2584,7 +2875,7 @@ def _start_onboarding(msisdn: str) -> None:
         if res.get("success"):
             # Name the button the customer actually sees on the card above.
             button = "Review and continue" if gated else "Create account"
-            return reply(msisdn, f"🎉 Tap *{button}* on the secure form above to get started.")
+            return reply(msisdn, f"🎉 Tap *{button}* {FORM_SENT_LINE}.")
         log.warning("wa_signup_flow_send_failed msisdn=%s detail=%r",
                     mask_pii(msisdn), res.get("error_detail", ""))
     # The chat fallback cannot collect an app password safely. In production it
@@ -2684,9 +2975,7 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
                                  "connected yet. Contact Zitch support and we'll verify it's you "
                                  "and help you choose a new PIN. Never send your PIN in this chat."
                          + _support_suffix())
-        # "Sign-in code", not "email code": the code may have gone by SMS.
-        return reply(msisdn, "Enter your sign-in code and PIN only in the secure sign-in form above. "
-                     "Never send them in chat. Reply *cancel* to restart.")
+        return _signin_reply(ob, msisdn, text)
     if not _chat_signup_allowed():
         _clear_onboarding(msisdn)
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE)
@@ -2694,10 +2983,17 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if val.lower() in ("cancel", "quit", "stop"):
         _clear_onboarding(msisdn)
         return reply(msisdn, "No problem - signup cancelled. Reply *1* to start again anytime.")
+    if ob.step.startswith("flow_") and (_code_beside_signup(ob, msisdn, val)
+                                        or answers.not_connected(msisdn, val, ob)):
+        return None
     if ob.step == FLOW_PRIVACY_STATE:
         return reply(msisdn, _signup_nudge(
             ob, "🔒 Tap the secure screen above to read how Zitch uses your details, "
                 "then *I Understand, Continue* - or reply \"cancel\"."))
+    if ob.step == FLOW_SIGNUP_STATE and re.fullmatch(r"0\d{10}|234\d{10}", re.sub(r"[ +-]", "", val)):
+        return _signup_resume_nudge(ob, msisdn, "enter your details")   # the phone number it asks for
+    if ob.step == FLOW_SIGNUP_STATE and understanding.link_trouble(val):
+        return _signup_resume_nudge(ob, msisdn, "enter your details")
     if ob.step == FLOW_SIGNUP_STATE:
         return reply(msisdn, _signup_nudge(
             ob, "📝 Please fill the secure *Create account* form above - "
@@ -2705,14 +3001,9 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if ob.step == FLOW_PHONE_STATE:
         return _signup_resume_nudge(ob, msisdn, "enter your phone number")
     if ob.step in (FLOW_PHONE_CODE_STATE, FLOW_VERIFY_PW_STATE):
-        return _signup_resume_nudge(ob, msisdn, "enter the SMS code",
-                                    typed=bool(re.fullmatch(r"\d{4,8}", val)))
+        return _signup_resume_nudge(ob, msisdn, "enter the SMS code")
     if ob.step == FLOW_PIN_STATE:
-        # The PIN belongs in the secure screen, never here. If they typed one
-        # anyway it is already masked in our log - but it is still sitting in
-        # their own chat, and only they can remove it.
-        return _signup_resume_nudge(ob, msisdn, "set your PIN",
-                                    typed=bool(re.fullmatch(r"\d{4,6}", val)))
+        return _signup_resume_nudge(ob, msisdn, "set your PIN")
     from .flows import (FLOW_ADDRESS_STATE, FLOW_BVN_STATE, FLOW_PASSWORD_STATE,
                         FLOW_SIGNUP_PIN_STATE)
     later = {FLOW_PASSWORD_STATE: "choose your app password",
@@ -2722,8 +3013,7 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if ob.step in later:
         # These steps had no chat branch at all: any message fell through to
         # the welcome menu below and DELETED a signup that was nearly done.
-        return _signup_resume_nudge(ob, msisdn, later[ob.step],
-                                    typed=bool(re.fullmatch(r"\d{4,11}", val)))
+        return _signup_resume_nudge(ob, msisdn, later[ob.step])
     if ob.step == "first_name":
         if len(val) < 2:
             return reply(msisdn, "Please enter your first name.")
@@ -2762,6 +3052,36 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     return reply(msisdn, UNLINKED)
 
 
+def _signin_reply(ob: WaOnboarding, msisdn: str, text: str) -> None:
+    """A message typed while the sign-in form is open: the form again, never a
+    pointer at a card further up the chat."""
+    from .login_flow import CODE_STATE, form_not_opened, send_form, start_login
+
+    low = text.strip().lower()
+    waiting_code = ob.step == CODE_STATE
+    warning = guidance.answer(msisdn, text, naming_someone=True)
+    if _code_at_a_form(text):
+        warning = PIN_OR_CODE_IN_CHAT if waiting_code else PIN_IN_CHAT
+    if warning:
+        if _again_with_warning(msisdn, warning, "Sign in", lambda lead: send_form(ob, lead)):
+            return None
+        return form_not_opened(msisdn, warning)
+    if waiting_code and _NEW_CODE_RE.search(low):
+        return start_login(msisdn)
+    asked = (low in ("2", "proceed", "continue", "sign in", "login", "log in")
+             or LINK_INTENT.search(low) or understanding.link_trouble(text))
+    # "Code", not "email code": it may have gone by SMS.
+    needs = "your code and PIN" if waiting_code else "your PIN"
+    if not asked and not _card_due(msisdn):
+        return reply(msisdn, f"Tap *Sign in* on the card above to enter {needs}. "
+                             "Reply *cancel* to stop.")
+    body = "" if asked else f"Tap *Sign in* below to enter {needs}. Reply *cancel* to stop."
+    if send_form(ob, body=body):
+        return None
+    _card_not_sent(msisdn)
+    return form_not_opened(msisdn)
+
+
 def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
     fn = (ob.payload.get("first_name") or "").strip()
     # Release 4 opens the account part-way through the form, before the BVN step
@@ -2791,8 +3111,7 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
     _clear_onboarding(msisdn)
     if user.transaction_pin:
         _mark_verified(msisdn)
-    pw_hash = (ob.payload.get("flow_pw_hash") or "").strip()
-    _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin, pw_hash)
+    _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin)
     return True
 
 
@@ -2876,7 +3195,7 @@ def _open_onboarded_account(ob: WaOnboarding, msisdn: str, pin: str):
     return user
 
 
-def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin, pw_hash: str) -> None:
+def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin) -> None:
     """The welcome a signup without the in-form BVN step ends on, then straight
     into account setup in the chat."""
     reply(
@@ -2895,12 +3214,6 @@ def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin, pw_hash: str)
         + ("" if has_pin else
            "🔐 Reply *reset pin* to set your *transaction PIN* securely before "
            "you send money.\n\n")
-        # One account, both doors. Nothing else tells them the credential they
-        # just chose is the one that opens the app, and a customer who does not
-        # know that runs "Forgot password" on an account they set up two minutes
-        # ago. The password itself is of course never repeated back.
-        + (f"📱 *The Zitch app is the same account.* Sign in with *{user.email}* "
-           "and the password you just chose.\n\n" if pw_hash and user.email else "")
         # Verification runs now, not "later": account setup below collects the ID
         # and the SMS code, then rolls into whatever is left. Only when the bank
         # integration is off is there nothing to roll into, so only then is the
@@ -2958,8 +3271,11 @@ def _give_back_today(user, key: str) -> None:
 def model_allowed(msisdn: str) -> bool:
     """Count one message for the model to read. Each is a paid call to its provider,
     and the 30 messages a minute a number may send could each be one, all day."""
-    return _once_more_today("wa:model-day:" + opaque_cache_identifier("wa-model", msisdn),
-                            settings.WHATSAPP_AI_DAILY_LIMIT)
+    allowed = _once_more_today("wa:model-day:" + opaque_cache_identifier("wa-model", msisdn),
+                               settings.WHATSAPP_AI_DAILY_LIMIT)
+    if not allowed:
+        note(route="model_limit")
+    return allowed
 
 
 def bank_resend(user, tracking_id: str, *, bvn: bool) -> dict:
@@ -3014,7 +3330,7 @@ def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
                         timeout=FLOW_SEND_TIMEOUT)
         if not sent.get("success"):
             return False
-    ob.payload.update({"phone_code_hash": make_password(code),
+    ob.payload.update({"phone_code_hash": hash_chat_code(code),
                        "phone_code_exp": (timezone.now() + timedelta(minutes=15)).isoformat(),
                        "phone_code_attempts": 0})
     ob.payload.pop("phone_code_locked_until", None)
@@ -3170,8 +3486,8 @@ def _send_account_details(msisdn: str, wallet, intro: str = "🏦 *Add money to 
     if funding.get("account_setup_state") == "partnership_unavailable":
         return reply(msisdn,
                      "Bank transfer funding is temporarily unavailable. Do not send "
-                     "money to a previously issued Zitch account until your active "
-                     "partner-bank account is confirmed in the app.")
+                     "money to a previously issued Zitch account until your "
+                     "new account number is confirmed here.")
     if not funding.get("can_fund") or not funding.get("account_number"):
         return reply(msisdn,
                      "Your partner-bank funding account is not ready yet. "
@@ -3201,7 +3517,7 @@ def _send_account_details(msisdn: str, wallet, intro: str = "🏦 *Add money to 
     expect_deposit(wallet=wallet)
 
 
-def _do_add_money(user, msisdn: str) -> None:
+def _do_add_money(user, msisdn: str, *, intro: str = "") -> None:
     """Show the user's dedicated Zitch account for bank-transfer funding (credited
     automatically by the reconcile_wema poller) - or, if it hasn't been minted
     yet, run the identity + OTP round-trip right here in the chat."""
@@ -3210,7 +3526,7 @@ def _do_add_money(user, msisdn: str) -> None:
     if funding.get("account_setup_state") in {"partnership_review", "legacy_funding_review"}:
         return _send_account_details(msisdn, wallet)
     if wallet.account_number:
-        return _send_account_details(msisdn, wallet)
+        return _send_account_details(msisdn, wallet, **({"intro": intro} if intro else {}))
     return _start_add_account(user, msisdn)
 
 
@@ -3275,7 +3591,7 @@ def _start_pin_reset(user, msisdn: str) -> None:
                                      "PIN can't be reset yet. Reply *reset pin* to try again "
                                      "shortly, or contact Zitch support.")
         payload.update({
-            "pin_reset_otp_hash": make_password(code),
+            "pin_reset_otp_hash": hash_chat_code(code),
             "pin_reset_otp_exp": (timezone.now() + timedelta(minutes=10)).isoformat(),
             "pin_reset_otp_attempts": 0,
             "flow_screen": CODE_SCREEN,
@@ -3294,9 +3610,10 @@ def _start_pin_reset(user, msisdn: str) -> None:
                          "Reply *reset pin* to try again shortly, or contact Zitch support.")
 
 
-def _send_pin_reset_card(pa: PendingAction, user, msisdn: str) -> bool:
+def _send_pin_reset_card(pa: PendingAction, user, msisdn: str, lead: str = "") -> bool:
     """Send this PIN reset's secure card at the step it is on - the SMS code page
     while the code is unproven, otherwise the new-PIN page. True if it went.
+    `lead` is a line to put above the card's own words.
 
     Shared by the first send and by "continue" under an open reset. "continue"
     used to re-send the PAYMENT card ("Confirm payment", opening on the PIN pad),
@@ -3322,6 +3639,8 @@ def _send_pin_reset_card(pa: PendingAction, user, msisdn: str) -> bool:
     pa.payload["flow_screen"] = screen
     pa.payload["card_cta"] = cta        # what the chat names when it points at the card
     _touch(pa, payload=pa.payload)
+    if lead:
+        body = f"{lead}\n\n{body}"
     return bool(send_flow(msisdn, sign_flow_token(pa), header=header, body=body,
                           screen=screen, screen_data=data, cta=cta).get("success"))
 
@@ -3570,6 +3889,8 @@ def _do_history(user, msisdn: str, count=None, *, amount=None, days_ago=None,
             media_id = upload_media(pdf, "application/pdf", filename)
             if media_id:
                 sent = send_document(msisdn, media_id, filename, caption=caption).get("success", False)
+                if sent:
+                    _log_out(msisdn, "[statement sent]", {"success": True})
             if not sent:
                 log.warning("wa_history_pdf_send_failed msisdn=%s", mask_pii(msisdn))
         except Exception:  # noqa: BLE001 - the text summary below must still land
@@ -3738,13 +4059,19 @@ def _do_savings_balance(user, msisdn: str) -> None:
     return savings_loans.show_savings(user, msisdn)
 
 
-def _do_support(msisdn: str) -> None:
+def _do_support(msisdn: str, lead: str = "", buttons: list | None = None) -> None:
     """Website / app / customer-care links, on demand as well as under the menu."""
+    note(support=True)
     block = _more_info_block()
     if not block:
-        return reply(msisdn, "💬 *Need help?* Reply \"menu\" for options - or type your question and we'll help right here.")
-    return reply(msisdn, "💬 *Zitch help & information*\n\n" + block +
-                 "\n\nOr just type your question here - reply \"menu\" for options.")
+        said = "💬 *Need help?* Reply \"menu\" for options - or type your question and we'll help right here."
+    else:
+        said = ("💬 *Zitch help & information*\n\n" + block +
+                "\n\nOr just type your question here - reply \"menu\" for options.")
+    said = f"{lead}\n\n{said}" if lead else said
+    if buttons:
+        return reply_buttons(msisdn, said, buttons)
+    return reply(msisdn, said)
 
 
 # --------------------------------------------------------------------------- #
@@ -3902,6 +4229,7 @@ _TIER_STATES = {
     "done": ("✅", "Verified"),
     "ready": ("✅", "Verified · tap Upgrade to turn it on"),
     "processing": ("⏳", "Processing"),
+    "ongoing": ("⏳", "Verification ongoing"),
     "rejected": ("❌", "Not approved"),
     "not_sent": ("⬜", "Not started"),
 }
@@ -3915,6 +4243,9 @@ def _tier_state(user, tier: int, claim: str) -> str:
         # Confirmed at the bank. Zitch's own limit still applies it only on the
         # customer's tap (17 Nov 2026), so the card says so.
         return "ready"
+    if tier == 2 and (claim == "processing" or user.tier2_review == "pending"):
+        # Also when the bank has not answered in time: that is not a refusal.
+        return "ongoing"
     if claim == "processing":
         return "processing"
     review = user.tier2_review if tier == 2 else user.tier3_review
@@ -3965,8 +4296,9 @@ def _signup_status_lines(ob) -> str:
     ])
 
 
-def send_signup_resume(ob) -> bool:
-    """A fresh card that opens the signup on the page it has reached.
+def send_signup_resume(ob, lead: str = "") -> bool:
+    """A fresh card that opens the signup on the page it has reached. `lead` is a
+    line to put above the card's own words.
 
     Every earlier signup card was sent with flow_action=navigate, so WhatsApp
     renders its FIRST page from the message itself - an old card always reopens
@@ -3978,7 +4310,8 @@ def send_signup_resume(ob) -> bool:
     res = send_flow(
         ob.msisdn, sign_onboarding_token(ob),
         header="Continue sign-up",
-        body="Pick up where you left off - what you have entered so far is saved.",
+        body=(f"{lead}\n\n" if lead else "")
+        + "Pick up where you left off - what you have entered so far is saved.",
         screen=(ob.payload or {}).get("flow_screen") or PRIVACY_NOTICE, screen_data={},
         cta="Continue sign-up", on_open="data_exchange",
     )
@@ -3988,38 +4321,58 @@ def send_signup_resume(ob) -> bool:
     return bool(res.get("success"))
 
 
-def _signup_resume_nudge(ob, msisdn: str, what: str, *, typed: bool = False) -> None:
+_SIGNUP_NOT_REOPENED = ("We couldn't open your sign-up form just now. Send any message in a "
+                        "moment to try again, or reply \"cancel\" to start over.")
+
+
+def _signup_resume_nudge(ob, msisdn: str, what: str) -> None:
     """The reply for a signup past its first page: a fresh card that opens on
     the step reached (see send_signup_resume), never "tap the form above",
-    which pointed customers at a card that can only reopen the first page.
-
-    When a code or PIN was typed into the chat (`typed`), the delete-it-now
-    advice is the whole message: it is time-sensitive, and a progress checklist
-    under it is the wrong trade (see _signup_nudge)."""
-    sent = send_signup_resume(ob)
-    where = ("tap *Continue sign-up* above" if sent
-             else "send any message in a moment to reopen your sign-up form")
-    if typed:
-        return reply(msisdn, "🔒 Please enter that in the secure form - not in the chat. "
-                             "Delete the message you just sent (press and hold -> Delete -> "
-                             f"*Delete for everyone*), then {where}.")
-    if sent:
+    which pointed customers at a card that can only reopen the first page."""
+    if send_signup_resume(ob):
         text = (f"📝 Tap *Continue sign-up* above to {what} - you'll pick up where you "
                 "left off. Reply \"cancel\" to start over.")
     else:
-        text = ("We couldn't open your sign-up form just now. Send any message in a "
-                "moment to try again, or reply \"cancel\" to start over.")
+        text = _SIGNUP_NOT_REOPENED
     return reply(msisdn, _signup_nudge(ob, text))
+
+
+def _code_at_a_form(val: str, *, form_open: bool = True) -> bool:
+    """A PIN or code typed in the chat while a sign-up or sign-in form is open."""
+    return bool(carries_code(val, form_open=form_open)
+                or re.fullmatch(r"\d{4,8}", re.sub(r"[ -]", "", val.strip())))
+
+
+def _code_beside_signup(ob, msisdn: str, val: str) -> bool:
+    """A PIN, code or BVN typed in the chat while the sign-up form is open: the
+    form again on the page they were on, with one short warning on top. True when
+    that answered the message.
+
+    The phone number is one of the things the form asks for, so it is not one."""
+    from .flows import FLOW_ADDRESS_STATE, FLOW_BVN_STATE
+
+    long_number = re.search(r"(?<!\d)\d(?:[ -]?\d){10}(?!\d)", val)
+    eleven = re.sub(r"\D", "", long_number.group(0)) if long_number else ""
+    # Every BVN starts with 22; a phone number starts with 0.
+    if eleven.startswith("22") or (eleven and ob.step == FLOW_BVN_STATE and eleven[0] != "0"):
+        warning = BVN_IN_CHAT
+    elif _code_at_a_form(val, form_open=ob.step != FLOW_ADDRESS_STATE):
+        warning = (PIN_OR_CODE_IN_CHAT if ob.step in (FLOW_PHONE_CODE_STATE, FLOW_VERIFY_PW_STATE)
+                   else PIN_IN_CHAT)
+    else:
+        return False
+    if not _again_with_warning(msisdn, warning, "Continue sign-up",
+                               lambda lead: send_signup_resume(ob, lead)):
+        reply(msisdn, f"{warning}\n\n{_SIGNUP_NOT_REOPENED}")
+    return True
 
 
 def _signup_nudge(ob, message: str) -> str:
     """A nudge back to the secure screen, with the progress card under it.
 
-    Only on the plain "tap the screen" nudges. The branches that fire because a
-    CODE or a PIN was typed into the chat carry delete-it-now advice, and that
-    instruction is time-sensitive in a way a checklist is not - burying it under
-    five lines of progress is the wrong trade on the one message where acting
-    fast actually matters.
+    Only on the plain "tap the screen" nudges, not when a code or a PIN was typed
+    into the chat (_code_beside_signup): "delete that message" is time-sensitive in
+    a way a checklist is not, and must not be buried under five lines of progress.
     """
     return f"{message}\n\n*Where you are:*\n{_signup_status_lines(ob)}"
 
@@ -4208,10 +4561,13 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
     )
     _touch(pa, state=KYC_UPGRADE_STATE, payload=pa.payload)
     if user.tier < 2:
+        from .verification_web import tier2_ongoing
+
         return reply_buttons(
             msisdn,
-            status + "\n\n*Upgrade to Tier 2*\n"
-            "Enter your BVN and NIN and take a quick selfie. Your bank checks them together.",
+            status + "\n\n" + (TIER2_ONGOING_LINE if tier2_ongoing(user) else
+                               "*Upgrade to Tier 2*\nEnter your BVN and NIN and take a quick "
+                               "selfie. Your bank checks them together."),
             [("tier2", "Upgrade to Tier 2"), ("later", "Later")],
         )
     from accounts.views import saved_address_parts, tier3_claim_state
@@ -4234,10 +4590,12 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
 TIER3_PROCESSING_TEXT = "⏳ *Tier 3 is pending.*"
 TIER3_REJECTED_TEXT = ("❌ *Tier 3 was not approved.*\n\n"
                        "Your address could not be verified. Tap *Enter address* to enter it again.")
-TIER3_IN_APP_TEXT = ("Add your home address in the Zitch app: Account limits, then Verify Tier 3.")
-TIER2_PROCESSING_TEXT = ("⏳ *Tier 2 is processing.*\n\n"
-                         "Your NIN and face check are with your bank. You don't need to send them again. "
-                         "Reply *8* to check again.")
+#: Upgrade to Tier 2, more than a day after the check was sent. The button is
+#: shown only here, to a customer who asked. WhatsApp keeps old buttons live, so
+#: each tap goes through ``_tier2_from_chat`` again.
+TIER2_LONGER_TEXT = ("⏳ *Tier 2 verification is ongoing.*\n\n"
+                     "There's nothing you need to do. If you prefer, you can send your details again.")
+TIER2_AGAIN = "tier2 again"
 
 
 def _address_again(user, msisdn: str) -> None:
@@ -4315,20 +4673,25 @@ def _send_tier3_from_chat(user, msisdn: str) -> None:
                  "Your verification so far is saved.")
 
 
-def _tier2_from_chat(user, msisdn: str) -> None:
+def _tier2_from_chat(user, msisdn: str, *, again: bool = False) -> None:
     """Upgrade to Tier 2 in the chat: apply a check the bank already confirmed
-    (sign-up sent it), say Processing for one it is still checking, and only
-    otherwise open the face check link."""
+    (sign-up sent it), say one it has not answered is ongoing, and only
+    otherwise open the face check link. ``again`` is a tap on Send again, which
+    opens it for a check sent more than a day ago."""
     from accounts.views import apply_confirmed_tier, tier2_claim_state
-    from wallet.views import refresh_tier2_face
+    from wallet.views import ask_tier2_again, refresh_tier2_face
+
+    from .verification_web import tier2_ongoing
 
     # The sign-up link already sent Tier 2. Ask the bank for its answer before
     # deciding, so a check it confirmed since the card was shown applies here
     # with "You're now Tier 2" and never opens the face check link again.
+    before = user.tier
     refresh_tier2_face(user)
     user.refresh_from_db()
+    ask_tier2_again(user)
     state = tier2_claim_state(user)
-    if state == "ready":
+    if state == "ready" or (state == "done" and before < 2):
         _clear_actions(msisdn)
         if apply_confirmed_tier(user, 2) >= 2:
             from accounts.models import User
@@ -4338,8 +4701,10 @@ def _tier2_from_chat(user, msisdn: str) -> None:
         return _start_kyc(user, msisdn)
     if state == "processing":
         _clear_actions(msisdn)
-        return reply(msisdn, TIER2_PROCESSING_TEXT)
+        return reply(msisdn, TIER2_ONGOING_TEXT)
     _clear_actions(msisdn)
+    if tier2_ongoing(user) and not again:
+        return reply_buttons(msisdn, TIER2_LONGER_TEXT, [(TIER2_AGAIN, "Send again")])
     return _send_web_verification(user, msisdn, 2)
 
 
@@ -4523,7 +4888,7 @@ def _kyc_send_phone_code(pa: PendingAction, user, msisdn: str) -> None:
     if not sent.get("success"):
         _clear_actions(msisdn)
         return reply(msisdn, "⚠️ We couldn't send the SMS just now. Please try again shortly.")
-    pa.payload["code_hash"] = make_password(code)
+    pa.payload["code_hash"] = hash_chat_code(code)
     pa.payload["code_exp"] = (timezone.now() + timedelta(minutes=10)).isoformat()
     pa.payload["code_attempts"] = 0
     _touch(pa, state="phone", payload=pa.payload)
@@ -4593,7 +4958,7 @@ def _kyc_mail_code(pa: PendingAction, user) -> bool:
                                "the code."))
     if not sent.get('success'):
         return False
-    challenge = {"code_hash": make_password(code),
+    challenge = {"code_hash": hash_chat_code(code),
                  "code_exp": (timezone.now() + timedelta(minutes=10)).isoformat(),
                  "code_attempts": 0, "code_target": target,
                  "code_target_label": _masked_email(user.email)}
@@ -4658,7 +5023,7 @@ def kyc_flow_email_address(pa: PendingAction, email: str) -> tuple[str, str]:
         user = User.objects.select_for_update().get(pk=user.pk)
         current = (user.email or "").strip().lower()
         if current and current != email:
-            return "retry", "To change the email on your account, use your security details in the Zitch app."
+            return "retry", "To change the email on your account, close this and reply \"support\" in the chat."
         if not current:
             user.email = email
             user.email_verified = False
@@ -4793,10 +5158,10 @@ _GREETING_RE = re.compile(
 
 def _upgrade_tap(user, msisdn: str, low: str) -> None:
     """"Upgrade to Tier 2/3" - the same answer as on the live verification card."""
-    if low == "tier2":
+    if low in ("tier2", TIER2_AGAIN):
         if not user.tier1_identity_verified or user.tier >= 2:
             return _start_kyc(user, msisdn)
-        return _tier2_from_chat(user, msisdn)
+        return _tier2_from_chat(user, msisdn, again=low == TIER2_AGAIN)
     if user.tier < 2:
         return reply(msisdn, "Tier 3 starts after Tier 2. Reply *tier2* to review your identity and live face checks.")
     if user.tier >= 3:
@@ -4819,6 +5184,8 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if low in ("later", "cancel", "no"):
             _clear_actions(msisdn)
             return reply(msisdn, "No problem. Reply *8* whenever you want to continue upgrading.")
+        if low == TIER2_AGAIN:
+            return _upgrade_tap(user, msisdn, low)
         if low in ("tier2", "2", "upgrade", "upgrade to tier 2", "tier2_app", "nin_face"):
             if not user.tier1_identity_verified:
                 return _start_kyc(user, msisdn)
@@ -4893,7 +5260,7 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
             user = User.objects.select_for_update().get(pk=user.pk)
             current = (user.email or "").strip().lower()
             if current and current != email:
-                return reply(msisdn, "To change your email, verify your security details in the Zitch app.")
+                return reply(msisdn, "To change your email, reply *support* and our team will help.")
             if not current:
                 user.email = email
                 user.email_verified = False
@@ -4904,7 +5271,7 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if low == "resend":
             return _kyc_send_email_code(pa, user, msisdn)
         if low == "change":
-            return reply(msisdn, "To change your email, verify your security details in the Zitch app.")
+            return reply(msisdn, "To change your email, reply *support* and our team will help.")
         if not re.fullmatch(r"\d{6}", val):
             return reply(msisdn, "Enter the 6-digit code from the email, or reply *resend*.")
         status, message = kyc_flow_email_code(pa, val)
@@ -4989,7 +5356,7 @@ def _kyc_submit_identity(pa: PendingAction, user, msisdn: str, kind: str, digits
         # tester's accidental real BVN/NIN into stored identity data.
         setattr(user, last4_field, f"{user.pk:04d}"[-4:])
         user.save(update_fields=[hash_field, last4_field])
-        log.warning("wa_simulated_identity_verified user=%s kind=%s", user.pk, kind)
+        log.warning("wa_simulated_identity_verified user=%s kind=%s", user.pk, id_type(kind))
         # The BVN keeps its OTP round even in simulation - the walkthrough must
         # rehearse the same pages production uses. The code goes to the
         # customer's own phone (the stand-in for the line on the BVN record,
@@ -5252,7 +5619,7 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
     # bank's page leaves no trace on our side at all. Host only - the URL's query
     # string carries the customer's BVN.
     log.info("wa_face_link_sent user=%s kind=%s session=%s verifier=%s",
-             user.pk, kind, session.state[:8], urlparse(url).hostname or "unset")
+             user.pk, id_type(kind), session.state[:8], urlparse(url).hostname or "unset")
     # A BUTTON, not a pasted link. The URL carries the customer's own BVN in its
     # query string, and WhatsApp would render that as visible tappable text sitting
     # in their history forever - while also looking exactly like the phishing
@@ -5274,7 +5641,7 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
         # Nothing arrived, so nothing moves on: the step stays where it was and
         # the unused session goes, as in _send_identity_face_option. Moving on
         # here left the customer waiting for a link that never came.
-        log.warning("wa_face_link_send_failed user=%s kind=%s", user.pk, kind)
+        log.warning("wa_face_link_send_failed user=%s kind=%s", user.pk, id_type(kind))
         if not session.is_account_recovery:
             session.delete()
         return reply(msisdn, "⚠️ We couldn't send the face check link just now. Send your "
@@ -5341,7 +5708,7 @@ def _kyc_send_identity_otp(pa: PendingAction, user, kind: str, phone: str):
                 or not secrets.compare_digest(getattr(current, f"{kind}_hash", ""), identity_hash)):
             return failed("session_changed", "the identity submission changed during SMS delivery")
         locked.payload.update({
-            "id_otp_hash": make_password(code),
+            "id_otp_hash": hash_chat_code(code),
             "id_otp_exp": (timezone.now() + timedelta(minutes=10)).isoformat(),
             "id_otp_attempts": 0,
             "id_otp_to": masked_phone,
@@ -5552,7 +5919,7 @@ def _page_existing_customer(user, kind: str) -> None:
                   level="error", user_id=user.pk, identity_type=kind, channel="whatsapp")
         except Exception:
             log.exception("wema_existing_customer_alert_failed user=%s", user.pk)
-    log.error("wema_existing_customer_unlinked user=%s kind=%s channel=whatsapp", user.pk, kind)
+    log.error("wema_existing_customer_unlinked user=%s kind=%s channel=whatsapp", user.pk, id_type(kind))
 
 
 _EXISTING_CUSTOMER_REVIEW = "wema.existing_customer_review"
@@ -6038,7 +6405,7 @@ def _send_identity_face_option(pa: PendingAction, user, msisdn: str,
             session.delete()
         return False
     log.info("wa_account_face_option_sent user=%s kind=%s session=%s verifier=%s",
-             user.pk, kind, session.state[:8], urlparse(url).hostname or "unset")
+             user.pk, id_type(kind), session.state[:8], urlparse(url).hostname or "unset")
     return True
 
 
@@ -6327,6 +6694,7 @@ def _qr_summary(intent: dict) -> str:
     return "\n".join(f"{k}: {v}" for k, v in rows)
 
 
+@in_chat()
 def handle_scanned_qr(msisdn: str, intent: dict) -> None:
     """A decoded payment QR -> the next step in the chat.
 
@@ -6518,7 +6886,13 @@ def _names_another_intent(text: str) -> bool:
 
     low = (text or "").strip().lower()
     return (any(word in low for word in _INTENT_WORDS) or bool(_INTENT_WORDS_WHOLE.search(low))
-            or read_question(text) is not None)
+            or _wants_own_number(text) or read_question(text) is not None)
+
+
+def _wants_own_number(text: str) -> bool:
+    """The whole message asks for the customer's own account number. Never part of
+    one: "send it to my account number" is a payment."""
+    return (text or "").strip().lower() in _OWN_NUMBER or understanding.asks_own_account(text)
 
 
 def _reroute_or_reprompt(pa, msisdn: str, text: str, prompt) -> None:
@@ -6740,7 +7114,9 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         return None
     rest = _FORM_OWN_WORDS["vtu" if vtu else "transfer"].sub(" ", low)
     leaving = (
-        low in ("menu", "hi", "hello", "start", "help", "back")
+        low in ("menu", "help", "back", "account details", "my account")
+        or (low in ("hi", "hello", "start") and not _SPOKEN.get())
+        or _wants_own_number(text)
         or _names_another_intent(rest)
         or len(rest.split()) >= 5
     )
@@ -6769,6 +7145,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return reply(msisdn, "Sorry, I couldn't start that. Reply \"airtime\" to try again.")
         pa.payload["typed"] = typed
         _touch(pa, payload=pa.payload)
+        if rest == low and not re.search(r"\d", low):
+            note(unclear=True)
         what = "plan" if kind == "data" else "amount"
         return reply(msisdn, f"📱 Got it. Tell me the {what} and the phone number "
                              f"(or \"me\") - e.g. \"{'data for 08166938327' if kind == 'data' else '500 for me'}\" - "
@@ -6788,6 +7166,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if _start_transfer_from_paste(user, msisdn, reading, last_resort=True):
             PendingAction.objects.filter(pk=form_id).delete()
             return None
+    from .people import names_a_bank
+
     who, purpose = _named_beside_form(joined) if amount is not None else ("", "")
     if who:
         # "send 5k to Ada" is the card's own example, and paid Ada when the card
@@ -6802,7 +7182,11 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
                 return None
         finally:
             _ai_narration.reset(token)
-    pa.payload["typed"] = typed
+    # A name alone can be an answer: only a second empty message running is flagged.
+    idle = not (named or re.search(r"\d", low) or low.startswith("to ") or names_a_bank(low))
+    if idle and pa.payload.get("idle"):
+        note(unclear=True)
+    pa.payload.update(typed=typed, idle=idle)
     _touch(pa, payload=pa.payload)
     if who and named:
         name = "your" + who.lower()[2:] if who.lower().startswith("my ") else who.title()
@@ -6838,6 +7222,21 @@ _UNLOCK_WAITING = ("🔐 Please confirm it's you first. Tap *Verify identity* on
                    "this chat.\n\nReply \"cancel\" to stop.")
 
 
+#: Under an open payment card.
+_CARD_WAITING = ("🔐 Your payment is still waiting. Tap *Use PIN* on the secure screen I sent to "
+                 "enter your PIN - it stays private and never appears in this chat.\n\n"
+                 "Reply \"cancel\" to drop it, or send different account details to pay "
+                 "someone else.")
+
+
+_CHANGE_THE_AMOUNT = ("🔐 Your payment is still waiting. To change the amount, type it like *3k* or "
+                      "*₦3,000*.")
+
+
+_RESET_CARD_NOT_SENT = ("🔐 I couldn't send the secure screen again just now. Use the one "
+                        "I sent earlier, or reply *reset pin* to start again.")
+
+
 def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> None:
     """A message typed while the PIN reset card is open.
 
@@ -6856,8 +7255,7 @@ def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> 
     if intent == "proceed":
         if _send_pin_reset_card(pa, user, msisdn):
             return reply(msisdn, "🔐 I've sent the secure screen again - tap it to carry on.")
-        return reply(msisdn, "🔐 I couldn't send the secure screen again just now. Use the one "
-                             "I sent earlier, or reply *reset pin* to start again.")
+        return reply(msisdn, _RESET_CARD_NOT_SENT)
     if intent == "cancel":
         _clear_actions(msisdn)
         return reply(msisdn, "Okay - I've cancelled the PIN reset. Nothing was changed.")
@@ -6875,6 +7273,140 @@ def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> 
                          "Reply \"cancel\" to stop.")
 
 
+def _card_due(msisdn: str) -> bool:
+    """Whether a card may go out again for a PIN typed in the chat. One each 30
+    seconds: someone typing it over and over is shown the card already there."""
+    try:
+        return bool(cache.add(_card_due_key(msisdn), True, 30))
+    except Exception:  # noqa: BLE001 - a card too many beats no card
+        return True
+
+
+def _card_due_key(msisdn: str) -> str:
+    return "wa:code-card:" + opaque_cache_identifier("wa-code-card", msisdn)
+
+
+def _again_with_warning(msisdn: str, warning: str, button: str, send) -> bool:
+    """Put the warning on top of the card that is waiting, and send that card
+    again with `send(lead)`. False when it could not be sent."""
+    if not _card_due(msisdn):
+        reply(msisdn, f"{warning}\n\nTap *{button}* on the card above.")
+        return True
+    if send(warning):
+        return True
+    _card_not_sent(msisdn)
+    return False
+
+
+def _card_not_sent(msisdn: str) -> None:
+    """The card _card_due allowed did not go, so the next one need not wait."""
+    try:
+        cache.delete(_card_due_key(msisdn))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _resend_pin_card(pa: PendingAction, user, msisdn: str, warning: str = "") -> None:
+    """Send the open payment's card (or the "confirm it's you" one) again, with
+    `warning` on top when a PIN was typed in the chat.
+
+    The row is read again under a lock first. The PIN can pass on another card, or
+    in another worker, while this message is being read, and only a payment still
+    waiting for it is asked for it."""
+    with db_transaction.atomic():
+        live = PendingAction.objects.select_for_update().filter(pk=pa.pk).first()
+    unlock = pa.action_type == "unlock"
+    if live is not None and live.state == FLOW_PIN_STATE:
+        if warning:
+            if _again_with_warning(msisdn, warning, "Verify identity" if unlock else "Use PIN",
+                                   lambda lead: _send_pin_flow(live, user, lead)):
+                return None
+        elif _send_pin_flow(live, user):
+            return None
+    now = PendingAction.objects.filter(pk=pa.pk).first()
+    if now is None:
+        # Over, or funds no longer cover it: already explained.
+        return reply(msisdn, warning) if warning else None
+    if now.state == EXECUTING_STATE:
+        answer = PAYMENT_GOING_THROUGH
+    else:
+        answer = _UNLOCK_WAITING if unlock else _confirm_prompt(now)
+    return reply(msisdn, f"{warning}\n\n{answer}" if warning else answer)
+
+
+#: Steps that ask for a code in the chat itself. "otp is 482915" there is the answer.
+_CODE_IN_CHAT = {"kyc": ("phone", "email", "email_address", "bvn", "nin"),
+                 "add_account": ("otp", "bvn")}
+
+
+def _code_typed(user, msisdn: str, said: str) -> str | None:
+    """A PIN or code typed in the chat. Warns once, briefly, and brings back the
+    step that needed it.
+
+    None when that answered the message. Otherwise what is left to handle: the
+    message without its PIN, the message as it was when it holds none, or "" for a
+    PIN alone with nothing open."""
+    in_words = said_in_numbers(said)
+    if not in_words and not carries_code(said, form_open=True):
+        return said
+    pa = _current_action(msisdn)
+    in_words = in_words and pa is not None and pa.state == FLOW_PIN_STATE
+    app_only = pa is not None and bool(pa.payload.get("app_approval_only"))
+    if pa is not None and (is_retired_setup(pa) or pa.state in (EXECUTING_STATE, FLOW_ID_STATE)
+                           or pa.state in _CODE_IN_CHAT.get(pa.action_type, ())
+                           or (pa.state == "pin" and not app_only)):
+        return code_alone(said) or said
+    waiting = pa is not None and (pa.state == FLOW_PIN_STATE or app_only)
+    kind = "bare" if in_words else carries_code(said, form_open=waiting)
+    if not kind or (kind == "bare" and pa is not None and not waiting):
+        return said             # beside a question or a form, a number is an answer
+    # Said in words, it is looked for a cancel and nothing else: the payment stays.
+    left = (without_code(said, form_open=waiting) if not in_words
+            else "cancel it" if answers.calls_it_off(pa, said) else "")
+    if (waiting or pa is None) and carries_code(left):
+        left = without_code(left)
+    again = (not left or _pending_reply_kind(left) == "proceed"
+             or (_is_acknowledgement(left) and not re.search(r"\d", left)))
+    if kind == "line" and not again:
+        return said             # pasted bank details, their amount on the last line
+    if asks_pin_reset(said):
+        left, again = "reset pin", waiting and pa.action_type == "setpin"
+    if waiting and again:
+        if app_only:
+            reply(msisdn, f"{PIN_IN_CHAT}\n\n{_confirm_prompt(pa)}")
+        elif pa.action_type != "setpin":
+            _resend_pin_card(pa, user, msisdn, PIN_IN_CHAT)
+        else:
+            # The same card and the same SMS code: starting the reset over would
+            # send another SMS and kill the code they are holding.
+            coded = bool(pa.payload.get("pin_reset_otp_hash"))
+            warning = PIN_OR_CODE_IN_CHAT if coded else PIN_IN_CHAT
+            button = pa.payload.get("card_cta") or "Reset PIN"      # the card they have
+            if not _again_with_warning(msisdn, warning, button,
+                                       lambda lead: _send_pin_reset_card(pa, user, msisdn, lead)):
+                reply(msisdn, f"{warning}\n\n{_RESET_CARD_NOT_SENT}")
+        return None
+    if left:
+        reply(msisdn, PIN_IN_CHAT)
+        return left
+    if pa is None:
+        return ""               # handle_inbound answers: something may just have expired
+    reply(msisdn, f"{PIN_IN_CHAT}\n\nPlease carry on from the last step, or reply *cancel* to stop.")
+    return None
+
+
+def _drop_pin_card(pa: PendingAction, msisdn: str, said: str) -> bool:
+    """Leave the open payment and say so - unless its PIN has just passed. Then it
+    is not dropped, and never called dropped: the customer would pay again. False
+    while it is still on its way."""
+    closed = _close(pa)
+    _clear_actions(msisdn)
+    if not closed and pa.action_type != "unlock":
+        said = _why_not_closed(pa)
+    reply(msisdn, said)
+    return said != PAYMENT_GOING_THROUGH
+
+
 def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if is_retired_setup(pa):
         PendingAction.objects.filter(pk=pa.pk).delete()
@@ -6888,6 +7420,12 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         # answered here and nowhere else.
         return reply(msisdn, "⏳ Your payment is going through - I'll send the receipt "
                              "here as soon as it lands.")
+    if ((pa.state == FLOW_PIN_STATE or pa.payload.get("app_approval_only"))
+            and understanding.not_following(text)):
+        # Lost, not saying no: "don't" in it would cancel the payment.
+        if pa.payload.get("app_approval_only"):
+            return reply(msisdn, _confirm_prompt(pa))
+        return answers._card_waiting(pa, msisdn)
     if pa.state == FLOW_FORM_STATE:
         # The transfer form is open. Same escape hatch as the PIN screen below:
         # an unsubmitted form has moved no money, so a clear new instruction
@@ -6925,32 +7463,38 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if pa.action_type == "setpin":
             return _typed_beside_pin_reset(pa, user, msisdn, text)
         unlock = pa.action_type == "unlock"
+        if pa.action_type == "transfer" and (amount := _changed_amount(text)) is not None:
+            return _reopen_transfer(pa, user, msisdn, amount)
         intent = _pending_reply_kind(text)
+        if _amount_answer(text) is not None and not _NAIRA_MARK.search(text):
+            # "make it 3000", "it is 1234": a plain number here may be a PIN, so it
+            # neither changes the payment nor drops it.
+            changing = pa.action_type == "transfer" and _CHANGES_IT.search(text)
+            return reply(msisdn, _CHANGE_THE_AMOUNT if changing
+                         else _UNLOCK_WAITING if unlock else _CARD_WAITING)
+        other = _names_another_intent(text)
+        if (pa.action_type == "transfer" and not intent and not other
+                and _CHANGES_IT.search(text) and _SPELT_AMOUNT.search(text)):
+            return reply(msisdn, _CHANGE_THE_AMOUNT)    # "make it three thousand"
+        if (_GREETING_RE.fullmatch(text.strip().lower()) or understanding.is_greeting(text)
+                or (_SPOKEN.get() and not intent and not other and len(text.split()) <= 2)):
+            # "Good morning", or "Manu" heard in a voice note, more likely a word
+            # misheard than a new request: this payment is not dropped for either.
+            return reply(msisdn, _UNLOCK_WAITING if unlock else _CARD_WAITING)
         if intent == "proceed":
-            if _send_pin_flow(pa, user):
-                return None
-            if not PendingAction.objects.filter(pk=pa.pk).exists():
-                return None  # funds no longer cover it; already explained and cleared
-            return reply(msisdn, _UNLOCK_WAITING if unlock else _confirm_prompt(pa))
+            return _resend_pin_card(pa, user, msisdn)
         if intent == "cancel":
-            _clear_actions(msisdn)
-            if unlock:
-                return reply(msisdn, "Okay - cancelled. Nothing was changed.")
-            return reply(msisdn, "Okay - I've cancelled that payment. Nothing was sent.")
+            _drop_pin_card(pa, msisdn, "Okay - cancelled. Nothing was changed." if unlock
+                           else "Okay - I've cancelled that payment. Nothing was sent.")
+            return None
         if intent == "new" or _is_new_command(text):
             # A different payment (another account number, amount or person),
             # or a different request altogether.
-            _clear_actions(msisdn)
-            reply(msisdn, "Okay - leaving that." if unlock
-                  else "Okay - leaving that payment unconfirmed.")
+            if not _drop_pin_card(pa, msisdn, "Okay - leaving that." if unlock
+                                  else "Okay - leaving that payment unconfirmed."):
+                return None
             return handle_inbound(msisdn, text)
-        if unlock:
-            return reply(msisdn, _UNLOCK_WAITING)
-        cta = "Use PIN"
-        return reply(msisdn, f"🔐 Your payment is still waiting. Tap *{cta}* on the secure screen "
-                             "I sent to enter your PIN - it stays private and never appears in "
-                             "this chat.\n\nReply \"cancel\" to drop it, or send different "
-                             "account details to pay someone else.")
+        return reply(msisdn, _UNLOCK_WAITING if unlock else _CARD_WAITING)
     if pa.state == FLOW_ID_STATE:
         # Identity Flow open. Three different things arrive here and only one of
         # them used to get an answer.

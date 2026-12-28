@@ -1204,7 +1204,7 @@ class AiIntentTests(TestCase):
 
     def test_parsed_intent_is_recorded(self):
         with self._stub({"name": "check_balance", "input": {}}):
-            self.inbound("balance pls", "r1")
+            self.inbound("abeg check wetin dey my account", "r1")
         row = WaMessageLog.objects.get(wa_message_id="r1", direction=WaMessageLog.IN)
         self.assertEqual(row.intent_json.get("name"), "check_balance")
 
@@ -2757,7 +2757,8 @@ class ChatSignupEntryTests(TestCase):
         self.inbound("483920", "nudge-2", msisdn=m)
 
         reply = self.last_reply(m)
-        self.assertIn("Delete for everyone", reply)
+        self.assertIn("Please don't type your PIN or code here. Delete that message.", reply)
+        self.assertIn("[button: Continue sign-up]", reply)
         self.assertNotIn("Where you are", reply)
 
     @override_settings(WHATSAPP=WA)
@@ -2852,10 +2853,14 @@ class SignupPinPrivacyTests(TestCase):
 
     @patch("whatsapp.router.send_flow", return_value={"success": True})
     @patch("whatsapp.router.flows_live", return_value=True)
-    def test_a_pin_typed_in_chat_is_masked_and_the_user_is_told_to_delete_it(self, _live, _flow):
+    def test_a_pin_typed_in_chat_is_masked_and_the_user_is_told_to_delete_it(self, _live, flow):
+        from django.core.cache import cache
+
+        cache.clear()
         m = self.to_pin_step()
         self.inbound("432100", f"p5-{m}", msisdn=m)
-        self.assertIn("Delete for everyone", self.last_reply(m))
+        self.assertIn("Please don't type your PIN here. Delete that message.",
+                      flow.call_args.kwargs["body"])
         # Masked in our log, and the account is NOT created from a chat-typed PIN.
         self.assertFalse(WaMessageLog.objects.filter(msisdn=m, text__contains="432100").exists())
         self.assertTrue(WaMessageLog.objects.filter(msisdn=m, text="[PIN]").exists())
@@ -2929,10 +2934,9 @@ class SignupPinPrivacyTests(TestCase):
                                     status=WhatsAppLink.ACTIVE)
         self.inbound("1234", "stray1", msisdn="2349090000033")
         r = self.last_reply("2349090000033")
-        self.assertIn("Delete for everyone", r)
-        # And the one expiry lever WhatsApp actually offers — the customer's own
-        # per-chat disappearing-messages setting — is suggested alongside.
-        self.assertIn("disappearing messages", r)
+        # One short warning and the way on, as the owner asked (28 Dec 2026).
+        self.assertEqual(r, "⚠️ Please don't type your PIN here. Delete that message.\n\n"
+                            "Reply *menu* to see what you can do.")
         self.assertFalse(WaMessageLog.objects.filter(
             msisdn="2349090000033", text__contains="1234").exists())
 
@@ -2945,7 +2949,7 @@ class SignupPinPrivacyTests(TestCase):
                                     status=WhatsAppLink.ACTIVE)
         self.inbound("12345", "stray5", msisdn="2349090000034")
         r = self.last_reply("2349090000034")
-        self.assertIn("Delete for everyone", r)
+        self.assertIn("Delete that message", r)
         self.assertFalse(WaMessageLog.objects.filter(
             msisdn="2349090000034", text__contains="12345").exists())
 
@@ -2970,7 +2974,7 @@ class SignupPinPrivacyTests(TestCase):
         with mock.patch("whatsapp.router._pin_in_chat_allowed", return_value=False):
             self.inbound("1234", "stuck1", msisdn="2349090000035")
         r = self.last_reply("2349090000035")
-        self.assertIn("Zitch app", r)
+        self.assertIn("Nothing was sent", r)
         self.assertEqual(get_or_create_wallet(user).balance, before)   # nothing moved
         # Failed CLOSED: the action is gone, not waiting for another try.
         self.assertFalse(PendingAction.objects.filter(msisdn="2349090000035").exists())
@@ -4498,8 +4502,11 @@ class ArmedConfirmDoesNotTrapTests(TestCase):
 
     def test_a_stray_number_is_not_treated_as_a_new_command(self):
         """A mistyped confirmation code must not cancel the payment it was for."""
+        from django.core.cache import cache
+
+        cache.clear()
         self._armed()
-        self.assertIn("secure screen", self._say("123456"))
+        self.assertIn("[button: Use PIN]", self._say("123456"))
         self.assertTrue(PendingAction.objects.filter(msisdn=MSISDN).exists())
 
 

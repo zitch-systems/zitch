@@ -381,6 +381,38 @@ body:has(.drawer-veil) .side-edge{display:none;}
   .bubble{max-width:86%;}
 }
 
+/* Why a chat needs attention, older pages, and the two report pages. */
+.convo-reason{margin-top:3px;} .convo-reason .badge{font-size:10.5px;padding:3px 8px;white-space:normal;}
+.chat-left{padding:7px 16px;background:#FFF4E0;color:#9A5B00;border-bottom:1px solid var(--line);}
+.chat-scroll .older{flex-shrink:0;width:100%;}
+.side-nav{min-height:0;overflow-y:auto;}
+.grid-2-1.even{grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+.grid-2-1>*{min-width:0;}
+.funnel-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto 52px;gap:10px;align-items:center;padding:8px 10px;margin-top:4px;}
+.funnel-bar{position:absolute;left:0;top:0;bottom:0;background:#E7F6F5;border-radius:8px;}
+.funnel-row>span:not(.funnel-bar){position:relative;}
+.funnel-drop{color:#B42318;text-align:right;}
+.signup-directory{container-type:inline-size;overflow-x:auto;}
+.signup-table td{vertical-align:top;}
+.signup-table .compact-label{display:none;color:var(--t3);}
+.signup-table td.go{text-align:right;white-space:nowrap;}
+.signup-table .go .btn{margin:0 0 4px 6px;}
+@container (max-width:900px){
+  .signup-table,.signup-table tbody{display:block;}
+  .signup-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+  .signup-table tbody tr{display:grid;gap:7px;padding:14px 16px;border-bottom:1px solid var(--line);}
+  .signup-table tbody tr:last-child{border:0;}
+  .signup-table tbody tr td{display:block;padding:0;border:0;text-align:left;overflow-wrap:anywhere;}
+  .signup-table .compact-label{display:inline;}
+  .signup-table tbody tr td.go{text-align:left;white-space:normal;}
+  .signup-table .go .btn{margin:0 6px 0 0;}
+}
+@media (max-width:1080px){.grid-2-1.even{grid-template-columns:minmax(0,1fr);}}
+@media (max-width:720px){
+  .tbl.slim th,.tbl.slim td{padding:10px 12px;}
+  .grid-2-1{grid-template-columns:minmax(0,1fr);}
+}
+
 /* --- live portal: login + state --- */
 .login-veil { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg, #F4F6F8); }
 .login-card { width: 360px; padding: 28px 26px; display: block; }
