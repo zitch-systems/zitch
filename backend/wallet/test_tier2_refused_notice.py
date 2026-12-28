@@ -549,3 +549,28 @@ class FacePageTests(_Base):
         self.assertEqual(self.user.tier2_review, "")
         self.assertEqual(len(self.told()), 1)
         self.assertIn("Tier 2 verification complete", self.told()[0])
+
+
+class SweepPlacesTests(_Base):
+    """Only so many are looked at each pass. Those with nothing owed yet, and those
+    already told, must not keep the others waiting."""
+
+    def silent(self, number, hours):
+        user, _ = make_user(number, f"{number}@example.test", identity_verified=False)
+        User.objects.filter(pk=user.pk).update(
+            bvn_verified=True, tier=1, tier2_review="pending",
+            tier2_review_at=timezone.now() - timedelta(hours=hours))
+        Wallet.objects.filter(user=user).update(account_number=f"01{number[-8:]}")
+        return user
+
+    def test_young_and_told_checks_do_not_take_the_places_of_one_that_is_owed(self):
+        from whatsapp.verification_web import check_sent_tier2
+
+        from wallet.notices import queue_tier2_no_answer
+
+        self.silent("08030000801", 1)
+        queue_tier2_no_answer(self.silent("08030000802", 30))
+        owed = self.silent("08030000803", 60)
+        with patch.object(views.wema_provider, "get_kyc_status", return_value=TIER_1):
+            check_sent_tier2(limit=1)
+        self.assertTrue(CustomerNotice.objects.filter(user=owed).exists())

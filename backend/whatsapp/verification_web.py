@@ -1045,6 +1045,8 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
     a day is told once, and the bank is still asked every hour for the rest of
     the week. Until then a check from the face page is notify_face_results'."""
     from accounts.views import TIER2_REVIEW_PATIENCE
+    from wallet.models import CustomerNotice
+    from wallet.notices import TIER2_NO_ANSWER
     from wallet.views import tier2_face_pending
 
     now = timezone.now()
@@ -1060,8 +1062,16 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
                                          created__gte=now - TIER2_FOLLOW_UP - timedelta(hours=1))
                       .values("user_id"))
              # Newest first: old ones the bank never answers must not crowd them out.
-             .order_by("-tier2_review_at")[:limit])
-    for user in users:
+             .order_by("-tier2_review_at"))
+    # Each kind has its own places, so one with nothing owed yet, or already told,
+    # never keeps a customer who is owed the message waiting.
+    told = CustomerNotice.objects.filter(
+        kind=CustomerNotice.TIER2_REFUSED, subject=TIER2_NO_ANSWER).values("user_id")
+    day_old = now - TIER2_REVIEW_PATIENCE
+    batch = [*users.filter(tier2_review_at__lt=day_old).exclude(pk__in=told)[:limit],
+             *users.filter(tier2_review_at__gte=day_old)[:limit],
+             *users.filter(tier2_review_at__lt=day_old, pk__in=told)[:limit]]
+    for user in batch:
         try:
             _check_sent_tier2(user, expired=now - user.tier2_review_at > TIER2_REVIEW_PATIENCE,
                               tracked=tier2_face_pending(user))
