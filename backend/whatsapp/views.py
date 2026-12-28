@@ -227,7 +227,7 @@ def flow_endpoint(request):
         record_flow_endpoint("?", "", "signature rejected")
         return JsonResponse({"success": False, "message": "Invalid signature"}, status=401)
 
-    from .flows import handle_flow_request
+    from .flows import form_over, handle_flow_request
     from .flows_crypto import FlowDecryptError, decrypt_request, encrypt_response
 
     try:
@@ -249,8 +249,10 @@ def flow_endpoint(request):
         return HttpResponse(status=421)
 
     action = str((payload or {}).get("action", "?"))[:24]
+    over = ""
     try:
         response = handle_flow_request(payload)
+        over = form_over(payload, response)
     except Exception as exc:  # noqa: BLE001
         # An exception here used to 500, which Meta renders to the customer as a
         # blank panel saying "Something went wrong. Try again later." — no screen,
@@ -275,6 +277,12 @@ def flow_endpoint(request):
             status="failed")
     else:
         record_flow_endpoint(action, str(response.get("screen", ""))[:24])
+    if over:
+        # Encrypted like every other reply. Meta reads the 427, shows the sentence
+        # and switches that button off.
+        logging.getLogger("whatsapp").info("wa_form_over_shown")
+        return HttpResponse(encrypt_response({"error_msg": over}, aes_key, iv),
+                            content_type="text/plain", status=427)
     encrypted = encrypt_response(response, aes_key, iv)
     # Meta expects the raw base64 ciphertext as the body (not JSON-wrapped).
     return HttpResponse(encrypted, content_type="text/plain")
