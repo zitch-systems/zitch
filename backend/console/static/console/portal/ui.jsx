@@ -20,6 +20,7 @@ const ICON_PATHS = {
   arrow: 'M5 12h14M12 5l7 7-7 7',
   bot: 'M12 8V4M8 8h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4zM9 13h.01M15 13h.01',
   user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  chart: 'M4 20V11M10 20V4M16 20v-7M22 20H2',
   pause: 'M10 4H6v16h4zM18 4h-4v16h4z',
   lock: 'M19 11H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zM7 11V7a5 5 0 0 1 10 0v4',
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
@@ -69,7 +70,7 @@ function Card({ title, sub, right, children, pad = true, style }) {
   );
 }
 
-function Kpi({ label, value, delta, deltaDir, icon }) {
+function Kpi({ label, value, delta, deltaDir, note, icon }) {
   return (
     <div className="card kpi">
       <div className="kpi-ic"><Icon name={icon} size={19} /></div>
@@ -77,6 +78,7 @@ function Kpi({ label, value, delta, deltaDir, icon }) {
         <div className="kpi-l">{label}</div>
         <div className="kpi-v num">{value}</div>
         {delta && <div className={'kpi-d ' + (deltaDir === 'down' ? 'down' : 'up')}>{deltaDir === 'down' ? '▼' : '▲'} {delta}</div>}
+        {note && <div className="kpi-d" style={{ color: 'var(--t3)' }}>{note}</div>}
       </div>
     </div>
   );
@@ -187,6 +189,7 @@ const DEMO_ANSWER = {
   '/wa/handover': () => ({ ok: true }),
   '/wa/conv_ai': () => ({ ok: true }),
   '/wa/reply': () => ({ ok: true }),
+  '/wa/resolve': () => ({ ok: true }),
   '/wa/broadcast': (p) => ({
     broadcast: {
       id: 'bc_demo', template: p.template_name, category: p.category, status: 'done',

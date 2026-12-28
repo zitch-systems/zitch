@@ -247,4 +247,80 @@ function Recon({ toast }) {
   );
 }
 
-Object.assign(window, { KycQueue, Products, Recon });
+// ================= SIGN-UPS =================
+const SIGNUP_APART = ['address', 'tier2_sent', 'tier2'];   // counted on their own
+const SIGNUP_STATES = { finished: ['Finished', 'success'], stopped: ['Stopped', 'failed'], active: ['In progress', 'pending'] };
+
+function FunnelRow({ s }) {
+  return (
+    <div className="funnel-row">
+      <span className="funnel-bar" style={{ width: s.pct + '%' }}></span>
+      <span className="funnel-label">{s.label}</span>
+      <span className="num"><b>{s.count.toLocaleString()}</b> <span className="dim sm">{s.pct}%</span></span>
+      <span className="num sm funnel-drop">{s.drop ? '−' + s.drop : ''}</span>
+    </div>
+  );
+}
+
+function SignUps({ openWith }) {
+  const d = window.ZADM.SIGNUPS;
+  const [q, setQ] = useStateC('');
+  const [step, setStep] = useStateC('');
+  const [state, setState] = useStateC('');
+  const rows = d.rows.filter((r) => (!step || r.step === step) && (!state || r.state === state)
+    && ((r.name || '') + r.msisdn).toLowerCase().includes(q.toLowerCase()));
+  const chats = window.ZADM.CONVOS.map((x) => x.msisdn);
+  const select = (label, value, set, options) => (
+    <label>{label}
+      <select value={value} onChange={(e) => set(e.target.value)}>
+        <option value="">All</option>
+        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      </select>
+    </label>
+  );
+  return (
+    <div>
+      <PageHead title="Sign-ups" sub="Where each new WhatsApp number is in signing up." />
+      <Card title="Steps" sub="How many reached each step, and how many went no further.">
+        {d.funnel.filter((s) => !SIGNUP_APART.includes(s.key)).map((s) => <FunnelRow key={s.key} s={s} />)}
+        <div className="drawer-sec">Counted on their own</div>
+        {d.funnel.filter((s) => SIGNUP_APART.includes(s.key)).map((s) => <FunnelRow key={s.key} s={s} />)}
+        <p className="dim sm" style={{ margin: '12px 0 0' }}>{d.existing} people already had an account and are not counted. Exact times are not stored for every step.</p>
+      </Card>
+      <div className="list-filters" style={{ margin: '14px 0' }}>
+        <div className="list-tools"><SearchBox value={q} onChange={setQ} placeholder="Name or WhatsApp number…" /></div>
+        <div className="filter-grid">
+          {select('Stopped at', step, setStep, d.funnel.filter((s) => !SIGNUP_APART.includes(s.key)).map((s) => [s.key, s.label]))}
+          {select('Status', state, setState, Object.entries(SIGNUP_STATES).map(([k, v]) => [k, v[0]]))}
+        </div>
+      </div>
+      {rows.length ? <div className="card signup-directory">
+        <table className="tbl signup-table">
+          <thead><tr><th>Customer</th><th>Stopped at</th><th>Last activity</th><th>Reminder</th><th></th></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const user = window.ZADM.USERS.find((u) => u.name === r.name);
+              return (
+                <tr key={r.msisdn}>
+                  <td className="who"><b>{r.name || '(unlinked)'}</b><div className="sm dim num">{r.msisdn}</div></td>
+                  <td className="at">
+                    <div>{r.stepLabel} <Badge v={SIGNUP_STATES[r.state][1]}>{SIGNUP_STATES[r.state][0]}</Badge></div>
+                    {r.missing.length > 0 && <div className="sm dim">Missing: {r.missing.join(', ')}</div>}
+                  </td>
+                  <td className="last sm"><span className="compact-label">Last activity </span>{window.ZADM.fmtT(r.last)}</td>
+                  <td className="rem sm"><span className="compact-label">Reminder </span>{r.stop ? <Badge v="failed">Asked to stop</Badge> : r.reminder}</td>
+                  <td className="go">
+                    {chats.includes(r.msisdn) && <button type="button" className="btn ghost sm-btn" onClick={() => openWith('wa', r.msisdn)}><Icon name="chat" size={14} /> Open chat</button>}
+                    {user && <button type="button" className="btn ghost sm-btn" onClick={() => openWith('users', user.name)}><Icon name="user" size={14} /> Open customer</button>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div> : <Card><Empty text="No sign-ups match these filters." /></Card>}
+    </div>
+  );
+}
+
+Object.assign(window, { KycQueue, Products, Recon, SignUps });
