@@ -184,12 +184,17 @@ def send_form(ob, lead="", body="") -> bool:
     return bool(sent.get("success"))
 
 
+def _code_waiting(msisdn):
+    """A sign-in is open whose code has been sent and still works."""
+    return WaOnboarding.objects.filter(
+        msisdn=msisdn, step=CODE_STATE, expires_at__gt=timezone.now()).exists()
+
+
 def _try_again(msisdn, text, *, new_code=False):
     """`text` with a Try again button. With a sign-in open, only "resend" asks for
     another code; "I have an account" brings its form back."""
     from .router import reply_buttons
-    if new_code and WaOnboarding.objects.filter(
-            msisdn=msisdn, step=CODE_STATE, expires_at__gt=timezone.now()).exists():
+    if new_code and _code_waiting(msisdn):
         return reply_buttons(msisdn, text, [("resend", "Try again")],
                              fallback=f"{text}\n\nReply *resend* to try again.")
     return reply_buttons(msisdn, text, [("i have an account", "Try again")],
@@ -235,7 +240,9 @@ def start_login(msisdn):
                              "Our support team will help you." + _support_suffix())
     key = "wa-login-send:" + opaque_cache_identifier("wa-login-send", msisdn)
     if not cache.add(key, True, 60):
-        return _try_again(msisdn, "Your sign-in code was just sent. Please try again in a minute.",
+        # The code may never have gone out, or went with a sign-in that has ended.
+        return _try_again(msisdn, "Your sign-in code was just sent. Please try again in a minute."
+                          if _code_waiting(msisdn) else "Please wait a moment, then try again.",
                           new_code=True)
     code = f"{secrets.randbelow(10**6):06d}"
     # The verified phone is the sign-in channel; a verified email gets a copy.

@@ -26,6 +26,7 @@ MSISDN = "2348099990011"
 LOCAL = "08099990011"
 TWO_PAGES = {"RESULT_SCREEN": True}
 ONE_PAGE = {"RESULT_SCREEN": True, "LOGIN_ONE_SCREEN": True}
+WAIT = "Please wait a moment, then try again."
 
 
 @override_settings(WHATSAPP_FLOW=TWO_PAGES, ZITCH_LINKS={"SUPPORT_EMAIL": "help@zitch.test"})
@@ -202,11 +203,12 @@ class ResendTests(SignInEntryBase):
         self.assertEqual(self.exchange({"number": self.code()})["screen"], flows.PIN_CHAIN)
 
     def test_straight_after_a_cancel_try_again_is_a_button(self):
+        # The code that was sent went with the sign-in, so none is spoken of.
         self.open()
         self.say("cancel")
         self.say("i have an account")
         [(body, buttons, extra)] = self.buttons
-        self.assertEqual(body, "Your sign-in code was just sent. Please try again in a minute.")
+        self.assertEqual(body, WAIT)
         self.assertEqual(buttons, [("i have an account", "Try again")])
         self.assertIn("Reply *2*", extra["fallback"])
 
@@ -219,6 +221,26 @@ class ResendTests(SignInEntryBase):
         self.assertEqual(buttons, [("i have an account", "Try again")])
         self.assertFalse(WaOnboarding.objects.exists())
         self.assertEqual(shorten.call_args.args[2], 10)
+
+    def test_a_code_is_said_to_be_sent_only_while_one_works(self):
+        self.sms_ok = False
+        self.say("i have an account")       # nothing went out
+        self.say("i have an account")
+        self.assertEqual([body for body, *_ in self.buttons], [WAIT])
+        self.assertEqual(self.buttons[0][1], [("i have an account", "Try again")])
+        self.sms_ok = True
+        cache.clear()
+        self.open()
+        for wrong in range(2):              # the second wrong code ends the sign-in
+            self.exchange({"number": "000000" if self.sent_code != "000000" else "111111"})
+        self.assertFalse(WaOnboarding.objects.exists())
+        self.say("i have an account")
+        self.assertEqual([body for body, *_ in self.buttons], [WAIT])
+        cache.clear()
+        self.open()
+        WaOnboarding.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.say("i have an account")
+        self.assertEqual([body for body, *_ in self.buttons], [WAIT])
 
     def test_a_form_that_did_not_open_keeps_its_code(self):
         self.card_ok = False
