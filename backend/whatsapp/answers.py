@@ -226,6 +226,11 @@ def small(user, msisdn: str, topic: str) -> bool:
         return False
     if signup_web._must_finish(user):
         return signup_web.nudge(user, msisdn, *(("code",) if topic == "pin_typed" else ("said", said)))
+    if topic == "email":
+        # A connected customer can prove their own inbox here; only someone with
+        # no account yet (not_connected) still gets the support answer.
+        router.start_email_check(user, msisdn)
+        return True
     if topic == "pin_typed":
         router.reply_buttons(msisdn, f"{said}\n\nIf someone may have seen it, reset your PIN.",
                              [("reset pin", "Reset PIN")])

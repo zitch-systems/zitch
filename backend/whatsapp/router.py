@@ -4930,6 +4930,21 @@ def _masked_email(email: str) -> str:
     return f"{shown}@{domain}"
 
 
+#: Codes one customer can have mailed in an hour. The code goes to an address
+#: that is not proven theirs yet, so an unlimited "resend" is a way to post a
+#: stranger's inbox full of Zitch mail. Three covers a typo and a slow inbox.
+EMAIL_CODES_PER_HOUR = 3
+EMAIL_CODES_EXHAUSTED = ("📧 We've already sent you several email codes. Please check your inbox, "
+                         "including spam, and try again in an hour.")
+EMAIL_CONFIRMED_LOCKED = ("Your email address is confirmed, so it can't be changed here. "
+                          "Contact Zitch support to change it.")
+
+
+def _email_code_allowed(user) -> bool:
+    """Count this request against the hour's budget, and say whether to send."""
+    return count_in_window(f"wa:email-code:{user.pk}", 3600) <= EMAIL_CODES_PER_HOUR
+
+
 def _kyc_mail_code(pa: PendingAction, user) -> bool:
     """Mint, send and arm a fresh email code. False if the provider refused it.
 
@@ -4980,6 +4995,9 @@ def _kyc_send_email_code(pa: PendingAction, user, msisdn: str) -> None:
     if rail_error:
         _clear_actions(msisdn)
         return reply(msisdn, rail_error)
+    if not _email_code_allowed(user):
+        _clear_actions(msisdn)
+        return reply(msisdn, EMAIL_CODES_EXHAUSTED)
     if not _kyc_mail_code(pa, user):
         _clear_actions(msisdn)
         return reply(msisdn, "⚠️ We couldn't send the email just now. Please try again shortly.")
@@ -4997,6 +5015,28 @@ def _kyc_send_email_code(pa: PendingAction, user, msisdn: str) -> None:
     _touch(pa, state="email", payload=pa.payload)
     reply(msisdn, f"📧 We sent a 6-digit code to *{user.email}*. Enter it here. "
                   "(Reply *resend* for a new one.)")
+
+
+def start_email_check(user, msisdn: str) -> None:
+    """Confirm the address on the account, on its own.
+
+    Asked for by the customer ("confirm my email", or the button under their
+    account details), never pushed: sign-up does not wait for it and no payment
+    is held up by it. `email_only` marks the session so that proving one inbox
+    does not hand the customer on to the identity ladder they did not ask for.
+    """
+    if user.email_verified:
+        _clear_actions(msisdn)
+        return reply(msisdn, f"✅ Your email address *{user.email}* is already confirmed.")
+    rail_error = _kyc_email_rail_error(user)
+    if rail_error:
+        return reply(msisdn, rail_error)
+    _clear_actions(msisdn)
+    pa = PendingAction.objects.create(
+        user=user, msisdn=msisdn, action_type="kyc", state="idle",
+        payload={"email_only": True}, expires_at=_flow_deadline("idle"),
+    )
+    return _kyc_send_email_code(pa, user, msisdn)
 
 
 # --------------------------------------------------------------------------- #
@@ -5022,12 +5062,22 @@ def kyc_flow_email_address(pa: PendingAction, email: str) -> tuple[str, str]:
     with db_transaction.atomic():
         user = User.objects.select_for_update().get(pk=user.pk)
         current = (user.email or "").strip().lower()
-        if current and current != email:
-            return "retry", "To change the email on your account, close this and reply \"support\" in the chat."
-        if not current:
+        if current != email:
+            if user.email_verified:
+                # Fixed once proven, exactly as in the app: receipts, alerts and
+                # account recovery all read it, and the inbox that proved it is
+                # the only one that can hand it over.
+                return "retry", EMAIL_CONFIRMED_LOCKED
+            # Unproven, so it is still only what somebody typed: a customer who
+            # mistyped it at sign-up can correct it here rather than be sent to
+            # support for a value that grants nothing until a code arrives in it.
             user.email = email
             user.email_verified = False
             user.save(update_fields=["email", "email_verified"])
+    if not _email_code_allowed(user):
+        _clear_actions(pa.msisdn)
+        reply(pa.msisdn, EMAIL_CODES_EXHAUSTED)
+        return "stop", "Too many email codes - see the chat."
     if not _kyc_mail_code(pa, user):
         _clear_actions(pa.msisdn)
         reply(pa.msisdn, "⚠️ We couldn't send the email just now. Please try again shortly.")
@@ -5104,6 +5154,11 @@ def kyc_flow_email_code(pa: PendingAction, code: str) -> tuple[str, str]:
         left = 3 - int(pa.payload.get("code_attempts", 0))
         return "retry", f"That code isn't right. {left} attempt(s) left."
     reply(msisdn, "✅ Email address verified.")
+    if locked.payload.get("email_only"):
+        # Asked for on its own, so it ends on its own: no identity checklist the
+        # customer never opened, and nothing left armed behind them.
+        _clear_actions(msisdn)
+        return "ok", ""
     _kyc_next(locked, user, msisdn)
     return "ok", ""
 
@@ -5259,9 +5314,9 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
         with db_transaction.atomic():
             user = User.objects.select_for_update().get(pk=user.pk)
             current = (user.email or "").strip().lower()
-            if current and current != email:
-                return reply(msisdn, "To change your email, reply *support* and our team will help.")
-            if not current:
+            if current != email:
+                if user.email_verified:
+                    return reply(msisdn, EMAIL_CONFIRMED_LOCKED)
                 user.email = email
                 user.email_verified = False
                 user.save(update_fields=["email", "email_verified"])
@@ -5271,7 +5326,13 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if low == "resend":
             return _kyc_send_email_code(pa, user, msisdn)
         if low == "change":
-            return reply(msisdn, "To change your email, reply *support* and our team will help.")
+            if user.email_verified:
+                return reply(msisdn, EMAIL_CONFIRMED_LOCKED)
+            if _send_email_flow(pa, "address"):
+                return reply(msisdn, "📧 Tap the secure form above to enter the *email address* you "
+                                     "want to use.")
+            _touch(pa, state="email_address", payload=pa.payload)
+            return reply(msisdn, "What's the *email address* you want to use?")
         if not re.fullmatch(r"\d{6}", val):
             return reply(msisdn, "Enter the 6-digit code from the email, or reply *resend*.")
         status, message = kyc_flow_email_code(pa, val)
@@ -5833,12 +5894,17 @@ def _do_account_details(user, msisdn: str) -> None:
             lines += [f"🔢 *{funding.get('account_number', '')}*",
                       f"🏛️ {funding.get('bank_name', '')}"]
     lines.append(f"📱 {user.phone}")
+    unconfirmed_email = bool(user.email) and not user.email_verified
     if user.email:
         lines.append(f"📧 {user.email}" + ("" if user.email_verified else " (unconfirmed)"))
     if account_ready:
         # WhatsApp lets only the customer pin a message, so say how.
         lines.append(f"\n{PIN_TIP}")
-    reply(msisdn, "\n".join(lines))
+    if unconfirmed_email:
+        # "(unconfirmed)" is only worth saying where the fix is one tap away.
+        reply_buttons(msisdn, "\n".join(lines), [("confirm email", "Confirm email")])
+    else:
+        reply(msisdn, "\n".join(lines))
     if account_ready:
         return None
     if wallet.account_number:

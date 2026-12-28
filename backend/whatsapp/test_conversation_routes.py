@@ -292,7 +292,8 @@ SEES = {
     "both numbers": "You need both your BVN and NIN to finish.",
     "lost number": "The bank sends the code to the phone number on your BVN.",
     "pin warning": "⚠️ Please don't type your PIN here. Delete that message.",
-    "email": "You can't confirm your email in this chat. Our support team can help with it.",
+    # This customer's address is already proven, so there is nothing to confirm.
+    "email": "Your email address",
     "referral": "There is no referral offer I can confirm right now.",
     "connected": "✅ Your Zitch account is already connected here.",
     # a payment that is open

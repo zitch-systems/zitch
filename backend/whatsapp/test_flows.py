@@ -801,6 +801,10 @@ class EmailFlowTests(TestCase):
     for ten minutes, and a thread keeps it far longer than that."""
 
     def setUp(self):
+        # Codes an inbox may have are counted per customer in the cache, which
+        # outlives the database rollback between tests and would otherwise spend
+        # one test's budget on the next.
+        cache.clear()
         self.user = _make_user()
         self.user.email, self.user.email_verified = "", False
         self.user.save(update_fields=["email", "email_verified"])
