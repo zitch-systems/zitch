@@ -87,8 +87,8 @@ from .models import AuditLog, ConversationState, PendingAction, SystemSetting, W
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
                         send_list, send_template, send_text, typing_while_waiting)
 from . import savings_loans
-from .pin_words import (PIN_IN_CHAT, PIN_OR_CODE_IN_CHAT, asks_pin_reset, carries_code, code_alone,
-                        without_code)
+from .pin_words import (BVN_IN_CHAT, PIN_IN_CHAT, PIN_OR_CODE_IN_CHAT, asks_pin_reset, carries_code,
+                        code_alone, without_code)
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
 
 User = get_user_model()
@@ -2502,6 +2502,10 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
     if ob is not None:
         return _advance_onboarding(ob, msisdn, text)
 
+    if carries_code(text):
+        # Nothing here was waiting for one. What else they said still counts.
+        reply(msisdn, PIN_IN_CHAT)
+        text = without_code(text)
     raw = text.strip()
     low = raw.lower()
 
@@ -2709,10 +2713,14 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if val.lower() in ("cancel", "quit", "stop"):
         _clear_onboarding(msisdn)
         return reply(msisdn, "No problem - signup cancelled. Reply *1* to start again anytime.")
+    if ob.step.startswith("flow_") and _code_beside_signup(ob, msisdn, val):
+        return None
     if ob.step == FLOW_PRIVACY_STATE:
         return reply(msisdn, _signup_nudge(
             ob, "🔒 Tap the secure screen above to read how Zitch uses your details, "
                 "then *I Understand, Continue* - or reply \"cancel\"."))
+    if ob.step == FLOW_SIGNUP_STATE and re.fullmatch(r"0\d{10}|234\d{10}", re.sub(r"[ +-]", "", val)):
+        return _signup_resume_nudge(ob, msisdn, "enter your details")   # the phone number it asks for
     if ob.step == FLOW_SIGNUP_STATE:
         return reply(msisdn, _signup_nudge(
             ob, "📝 Please fill the secure *Create account* form above - "
@@ -2720,14 +2728,9 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if ob.step == FLOW_PHONE_STATE:
         return _signup_resume_nudge(ob, msisdn, "enter your phone number")
     if ob.step in (FLOW_PHONE_CODE_STATE, FLOW_VERIFY_PW_STATE):
-        return _signup_resume_nudge(ob, msisdn, "enter the SMS code",
-                                    typed=bool(re.fullmatch(r"\d{4,8}", val)))
+        return _signup_resume_nudge(ob, msisdn, "enter the SMS code")
     if ob.step == FLOW_PIN_STATE:
-        # The PIN belongs in the secure screen, never here. If they typed one
-        # anyway it is already masked in our log - but it is still sitting in
-        # their own chat, and only they can remove it.
-        return _signup_resume_nudge(ob, msisdn, "set your PIN",
-                                    typed=bool(re.fullmatch(r"\d{4,6}", val)))
+        return _signup_resume_nudge(ob, msisdn, "set your PIN")
     from .flows import (FLOW_ADDRESS_STATE, FLOW_BVN_STATE, FLOW_PASSWORD_STATE,
                         FLOW_SIGNUP_PIN_STATE)
     later = {FLOW_PASSWORD_STATE: "choose your app password",
@@ -2737,8 +2740,7 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if ob.step in later:
         # These steps had no chat branch at all: any message fell through to
         # the welcome menu below and DELETED a signup that was nearly done.
-        return _signup_resume_nudge(ob, msisdn, later[ob.step],
-                                    typed=bool(re.fullmatch(r"\d{4,11}", val)))
+        return _signup_resume_nudge(ob, msisdn, later[ob.step])
     if ob.step == "first_name":
         if len(val) < 2:
             return reply(msisdn, "Please enter your first name.")
@@ -3983,8 +3985,9 @@ def _signup_status_lines(ob) -> str:
     ])
 
 
-def send_signup_resume(ob) -> bool:
-    """A fresh card that opens the signup on the page it has reached.
+def send_signup_resume(ob, lead: str = "") -> bool:
+    """A fresh card that opens the signup on the page it has reached. `lead` is a
+    line to put above the card's own words.
 
     Every earlier signup card was sent with flow_action=navigate, so WhatsApp
     renders its FIRST page from the message itself - an old card always reopens
@@ -3996,7 +3999,8 @@ def send_signup_resume(ob) -> bool:
     res = send_flow(
         ob.msisdn, sign_onboarding_token(ob),
         header="Continue sign-up",
-        body="Pick up where you left off - what you have entered so far is saved.",
+        body=(f"{lead}\n\n" if lead else "")
+        + "Pick up where you left off - what you have entered so far is saved.",
         screen=(ob.payload or {}).get("flow_screen") or PRIVACY_NOTICE, screen_data={},
         cta="Continue sign-up", on_open="data_exchange",
     )
@@ -4006,38 +4010,53 @@ def send_signup_resume(ob) -> bool:
     return bool(res.get("success"))
 
 
-def _signup_resume_nudge(ob, msisdn: str, what: str, *, typed: bool = False) -> None:
+_SIGNUP_NOT_REOPENED = ("We couldn't open your sign-up form just now. Send any message in a "
+                        "moment to try again, or reply \"cancel\" to start over.")
+
+
+def _signup_resume_nudge(ob, msisdn: str, what: str) -> None:
     """The reply for a signup past its first page: a fresh card that opens on
     the step reached (see send_signup_resume), never "tap the form above",
-    which pointed customers at a card that can only reopen the first page.
-
-    When a code or PIN was typed into the chat (`typed`), the delete-it-now
-    advice is the whole message: it is time-sensitive, and a progress checklist
-    under it is the wrong trade (see _signup_nudge)."""
-    sent = send_signup_resume(ob)
-    where = ("tap *Continue sign-up* above" if sent
-             else "send any message in a moment to reopen your sign-up form")
-    if typed:
-        return reply(msisdn, "🔒 Please enter that in the secure form - not in the chat. "
-                             "Delete the message you just sent (press and hold -> Delete -> "
-                             f"*Delete for everyone*), then {where}.")
-    if sent:
+    which pointed customers at a card that can only reopen the first page."""
+    if send_signup_resume(ob):
         text = (f"📝 Tap *Continue sign-up* above to {what} - you'll pick up where you "
                 "left off. Reply \"cancel\" to start over.")
     else:
-        text = ("We couldn't open your sign-up form just now. Send any message in a "
-                "moment to try again, or reply \"cancel\" to start over.")
+        text = _SIGNUP_NOT_REOPENED
     return reply(msisdn, _signup_nudge(ob, text))
+
+
+def _code_beside_signup(ob, msisdn: str, val: str) -> bool:
+    """A PIN, code or BVN typed in the chat while the sign-up form is open: the
+    form again on the page they were on, with one short warning on top. True when
+    that answered the message.
+
+    The phone number is one of the things the form asks for, so it is not one."""
+    from .flows import FLOW_ADDRESS_STATE, FLOW_BVN_STATE
+
+    long_number = re.search(r"(?<!\d)\d(?:[ -]?\d){10}(?!\d)", val)
+    eleven = re.sub(r"\D", "", long_number.group(0)) if long_number else ""
+    # Every BVN starts with 22; a phone number starts with 0.
+    if eleven.startswith("22") or (eleven and ob.step == FLOW_BVN_STATE and eleven[0] != "0"):
+        warning = BVN_IN_CHAT
+    elif (carries_code(val, form_open=ob.step != FLOW_ADDRESS_STATE)
+          or re.fullmatch(r"\d{4,8}", re.sub(r"[ -]", "", val))):
+        warning = (PIN_OR_CODE_IN_CHAT if ob.step in (FLOW_PHONE_CODE_STATE, FLOW_VERIFY_PW_STATE)
+                   else PIN_IN_CHAT)
+    else:
+        return False
+    if not _again_with_warning(msisdn, warning, "Continue sign-up",
+                               lambda lead: send_signup_resume(ob, lead)):
+        reply(msisdn, f"{warning}\n\n{_SIGNUP_NOT_REOPENED}")
+    return True
 
 
 def _signup_nudge(ob, message: str) -> str:
     """A nudge back to the secure screen, with the progress card under it.
 
-    Only on the plain "tap the screen" nudges. The branches that fire because a
-    CODE or a PIN was typed into the chat carry delete-it-now advice, and that
-    instruction is time-sensitive in a way a checklist is not - burying it under
-    five lines of progress is the wrong trade on the one message where acting
-    fast actually matters.
+    Only on the plain "tap the screen" nudges, not when a code or a PIN was typed
+    into the chat (_code_beside_signup): "delete that message" is time-sensitive in
+    a way a checklist is not, and must not be buried under five lines of progress.
     """
     return f"{message}\n\n*Where you are:*\n{_signup_status_lines(ob)}"
 

@@ -247,7 +247,7 @@ class IdentityPageTests(_LinkBase):
         self.cta.assert_called_once()
         body = self.cta.call_args.args[1]
         self.assertEqual(said, "")
-        self.assertIn("delete that message", body)
+        self.assertIn("Delete that message", body)
         self.assertIn("starts working", body)
         self.assertNotIn(GOOD_PIN, body)
 

@@ -48,6 +48,7 @@ from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 
 from .liveness import camera_csp, liveness_context, secure_camera_headers
 from .models import PendingAction, WhatsAppLink
+from .pin_words import PIN_IN_CHAT
 
 log = logging.getLogger("whatsapp")
 
@@ -366,8 +367,7 @@ NUDGE_TEXT = {
 }
 #: Under the assistant's own sentence, in place of the menu.
 NUDGE_AFTER = "{}\n\nTap Continue to finish signing up."
-NUDGE_CODE = ("⚠️ Please delete that message (press and hold, then *Delete for everyone*). "
-              "We never ask for your PIN in this chat.\n\n")
+NUDGE_CODE = PIN_IN_CHAT + "\n\n"
 NUDGE_CODE_PIN = "Your PIN starts working once you verify your identity. Tap Continue to finish."
 NUDGE_CODE_NO_PIN = "Tap Continue to verify your identity, then create your PIN on that page."
 _SEND_WORDS = ("send money", "send", "transfer")

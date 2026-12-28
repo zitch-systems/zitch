@@ -12,6 +12,7 @@ from .ai import _CODE_DIGITS, BARE_CODE
 PIN_IN_CHAT = "⚠️ Please don't type your PIN here. Delete that message."
 #: The same where a code is (or may be) what is being waited for.
 PIN_OR_CODE_IN_CHAT = "⚠️ Please don't type your PIN or code here. Delete that message."
+BVN_IN_CHAT = "Please don't send your BVN in chat. Enter it on the secure form."
 
 _NOT_WORDS = re.compile(r"[^a-z0-9]+")
 #: Next to "pin", either side: "reset my pin", "my pin is locked".

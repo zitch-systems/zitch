@@ -2757,7 +2757,8 @@ class ChatSignupEntryTests(TestCase):
         self.inbound("483920", "nudge-2", msisdn=m)
 
         reply = self.last_reply(m)
-        self.assertIn("Delete for everyone", reply)
+        self.assertIn("Please don't type your PIN or code here. Delete that message.", reply)
+        self.assertIn("[button: Continue sign-up]", reply)
         self.assertNotIn("Where you are", reply)
 
     @override_settings(WHATSAPP=WA)
@@ -2852,10 +2853,14 @@ class SignupPinPrivacyTests(TestCase):
 
     @patch("whatsapp.router.send_flow", return_value={"success": True})
     @patch("whatsapp.router.flows_live", return_value=True)
-    def test_a_pin_typed_in_chat_is_masked_and_the_user_is_told_to_delete_it(self, _live, _flow):
+    def test_a_pin_typed_in_chat_is_masked_and_the_user_is_told_to_delete_it(self, _live, flow):
+        from django.core.cache import cache
+
+        cache.clear()
         m = self.to_pin_step()
         self.inbound("432100", f"p5-{m}", msisdn=m)
-        self.assertIn("Delete for everyone", self.last_reply(m))
+        self.assertIn("Please don't type your PIN here. Delete that message.",
+                      flow.call_args.kwargs["body"])
         # Masked in our log, and the account is NOT created from a chat-typed PIN.
         self.assertFalse(WaMessageLog.objects.filter(msisdn=m, text__contains="432100").exists())
         self.assertTrue(WaMessageLog.objects.filter(msisdn=m, text="[PIN]").exists())
