@@ -1022,6 +1022,19 @@ def _hand_over_unanswered(pa) -> None:
             tier2_review="pending").update(tier2_review="pending", tier2_review_at=pa.created)
 
 
+def tier2_ongoing(user) -> bool:
+    """The bank has this customer's Tier 2 check and has not answered. For the
+    chat only: the app offers the check again after 24 hours
+    (accounts.views.tier2_claim_state)."""
+    from wallet.views import tier2_face_pending
+
+    if user.face_verified or user.tier >= 2 or user.tier2_review == "rejected":
+        return False
+    if user.tier2_review == "pending" and user.tier2_review_at:
+        return timezone.now() - user.tier2_review_at < TIER2_FOLLOW_UP
+    return tier2_face_pending(user)
+
+
 def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
     """Follow up NIN and face checks sent at sign-up or in the app, and ones from
     the face page the bank did not answer in a day.

@@ -51,6 +51,7 @@ from utility import wema as wema_provider
 from wallet import views as wallet_views
 from wallet.forex import FxError, all_balances, create_fx_quote, currency_balance, execute_fx
 from wallet.models import Wallet, WemaProvisioningAttempt
+from wallet.notices import TIER2_ONGOING_LINE, TIER2_ONGOING_TEXT
 from wallet.services import (
     DuplicateTransaction,
     DAILY_LIMIT_MESSAGE,
@@ -1936,7 +1937,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # timed out, or "cancel" cleared it) was read as free text and answered
     # "Sorry, I didn't get that". The Tier 2 / Tier 3 buttons carry what they
     # mean, so the tap does the same as it would on a live card.
-    if low in ("tier2", "tier3"):
+    if low in ("tier2", "tier3", TIER2_AGAIN):
         return _upgrade_tap(user, msisdn, low)
     if low in ("name_yes", "name_no"):
         # The name it answered is gone, so it is shown again rather than assumed.
@@ -3902,6 +3903,7 @@ _TIER_STATES = {
     "done": ("✅", "Verified"),
     "ready": ("✅", "Verified · tap Upgrade to turn it on"),
     "processing": ("⏳", "Processing"),
+    "ongoing": ("⏳", "Verification ongoing"),
     "rejected": ("❌", "Not approved"),
     "not_sent": ("⬜", "Not started"),
 }
@@ -3915,6 +3917,9 @@ def _tier_state(user, tier: int, claim: str) -> str:
         # Confirmed at the bank. Zitch's own limit still applies it only on the
         # customer's tap (17 Nov 2026), so the card says so.
         return "ready"
+    if tier == 2 and (claim == "processing" or user.tier2_review == "pending"):
+        # Also when the bank has not answered in time: that is not a refusal.
+        return "ongoing"
     if claim == "processing":
         return "processing"
     review = user.tier2_review if tier == 2 else user.tier3_review
@@ -4208,10 +4213,13 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
     )
     _touch(pa, state=KYC_UPGRADE_STATE, payload=pa.payload)
     if user.tier < 2:
+        from .verification_web import tier2_ongoing
+
         return reply_buttons(
             msisdn,
-            status + "\n\n*Upgrade to Tier 2*\n"
-            "Enter your BVN and NIN and take a quick selfie. Your bank checks them together.",
+            status + "\n\n" + (TIER2_ONGOING_LINE if tier2_ongoing(user) else
+                               "*Upgrade to Tier 2*\nEnter your BVN and NIN and take a quick "
+                               "selfie. Your bank checks them together."),
             [("tier2", "Upgrade to Tier 2"), ("later", "Later")],
         )
     from accounts.views import saved_address_parts, tier3_claim_state
@@ -4235,9 +4243,12 @@ TIER3_PROCESSING_TEXT = "⏳ *Tier 3 is pending.*"
 TIER3_REJECTED_TEXT = ("❌ *Tier 3 was not approved.*\n\n"
                        "Your address could not be verified. Tap *Enter address* to enter it again.")
 TIER3_IN_APP_TEXT = ("Add your home address in the Zitch app: Account limits, then Verify Tier 3.")
-TIER2_PROCESSING_TEXT = ("⏳ *Tier 2 is processing.*\n\n"
-                         "Your NIN and face check are with your bank. You don't need to send them again. "
-                         "Reply *8* to check again.")
+#: Upgrade to Tier 2, more than a day after the check was sent. The button is
+#: shown only here, to a customer who asked. WhatsApp keeps old buttons live, so
+#: each tap goes through ``_tier2_from_chat`` again.
+TIER2_LONGER_TEXT = ("⏳ *Tier 2 verification is ongoing.*\n\n"
+                     "There's nothing you need to do. If you prefer, you can send your details again.")
+TIER2_AGAIN = "tier2 again"
 
 
 def _address_again(user, msisdn: str) -> None:
@@ -4315,20 +4326,25 @@ def _send_tier3_from_chat(user, msisdn: str) -> None:
                  "Your verification so far is saved.")
 
 
-def _tier2_from_chat(user, msisdn: str) -> None:
+def _tier2_from_chat(user, msisdn: str, *, again: bool = False) -> None:
     """Upgrade to Tier 2 in the chat: apply a check the bank already confirmed
-    (sign-up sent it), say Processing for one it is still checking, and only
-    otherwise open the face check link."""
+    (sign-up sent it), say one it has not answered is ongoing, and only
+    otherwise open the face check link. ``again`` is a tap on Send again, which
+    opens it for a check sent more than a day ago."""
     from accounts.views import apply_confirmed_tier, tier2_claim_state
-    from wallet.views import refresh_tier2_face
+    from wallet.views import ask_tier2_again, refresh_tier2_face
+
+    from .verification_web import tier2_ongoing
 
     # The sign-up link already sent Tier 2. Ask the bank for its answer before
     # deciding, so a check it confirmed since the card was shown applies here
     # with "You're now Tier 2" and never opens the face check link again.
+    before = user.tier
     refresh_tier2_face(user)
     user.refresh_from_db()
+    ask_tier2_again(user)
     state = tier2_claim_state(user)
-    if state == "ready":
+    if state == "ready" or (state == "done" and before < 2):
         _clear_actions(msisdn)
         if apply_confirmed_tier(user, 2) >= 2:
             from accounts.models import User
@@ -4338,8 +4354,10 @@ def _tier2_from_chat(user, msisdn: str) -> None:
         return _start_kyc(user, msisdn)
     if state == "processing":
         _clear_actions(msisdn)
-        return reply(msisdn, TIER2_PROCESSING_TEXT)
+        return reply(msisdn, TIER2_ONGOING_TEXT)
     _clear_actions(msisdn)
+    if tier2_ongoing(user) and not again:
+        return reply_buttons(msisdn, TIER2_LONGER_TEXT, [(TIER2_AGAIN, "Send again")])
     return _send_web_verification(user, msisdn, 2)
 
 
@@ -4793,10 +4811,10 @@ _GREETING_RE = re.compile(
 
 def _upgrade_tap(user, msisdn: str, low: str) -> None:
     """"Upgrade to Tier 2/3" - the same answer as on the live verification card."""
-    if low == "tier2":
+    if low in ("tier2", TIER2_AGAIN):
         if not user.tier1_identity_verified or user.tier >= 2:
             return _start_kyc(user, msisdn)
-        return _tier2_from_chat(user, msisdn)
+        return _tier2_from_chat(user, msisdn, again=low == TIER2_AGAIN)
     if user.tier < 2:
         return reply(msisdn, "Tier 3 starts after Tier 2. Reply *tier2* to review your identity and live face checks.")
     if user.tier >= 3:
@@ -4819,6 +4837,8 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if low in ("later", "cancel", "no"):
             _clear_actions(msisdn)
             return reply(msisdn, "No problem. Reply *8* whenever you want to continue upgrading.")
+        if low == TIER2_AGAIN:
+            return _upgrade_tap(user, msisdn, low)
         if low in ("tier2", "2", "upgrade", "upgrade to tier 2", "tier2_app", "nin_face"):
             if not user.tier1_identity_verified:
                 return _start_kyc(user, msisdn)

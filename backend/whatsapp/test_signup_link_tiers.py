@@ -193,7 +193,7 @@ class TierCardTests(TestCase):
         self.user.tier2_review, self.user.tier2_review_at = "pending", now
         self.user.tier3_review, self.user.tier3_review_at = "rejected", now
         lines = self.lines()
-        self.assertIn("⏳ Tier 2 · BVN, NIN and face check\n      _Processing · up to", lines)
+        self.assertIn("⏳ Tier 2 · BVN, NIN and face check\n      _Verification ongoing · up to", lines)
         self.assertIn("❌ Tier 3 · Address (saved: Ojo, Lagos)\n      _Not approved", lines)
 
     def test_a_verified_address_is_not_repeated(self):
@@ -217,7 +217,7 @@ class TierCardTests(TestCase):
         self.assertIn("✅ Tier 2 · BVN, NIN and face check\n      _Verified · tap Upgrade to turn it on",
                       sent)
 
-    def test_reply_8_with_tier_2_at_the_bank_says_processing(self):
+    def test_reply_8_with_tier_2_at_the_bank_says_ongoing(self):
         User.objects.filter(pk=self.user.pk).update(tier2_review="pending",
                                                     tier2_review_at=timezone.now())
         self.user.refresh_from_db()
@@ -227,4 +227,4 @@ class TierCardTests(TestCase):
                 patch("whatsapp.router._kyc_outstanding", return_value=[]):
             router._offer_tier_upgrade(self.user, MSISDN)  # noqa: SLF001
         sent = (buttons.call_args or reply.call_args).args[1]
-        self.assertIn("⏳ Tier 2 · BVN, NIN and face check\n      _Processing · up to", sent)
+        self.assertIn("⏳ Tier 2 · BVN, NIN and face check\n      _Verification ongoing · up to", sent)

@@ -1290,6 +1290,19 @@ def refresh_tier2_face(user) -> bool:
     return bool(user.face_verified)
 
 
+def ask_tier2_again(user) -> bool:
+    """The customer asks about a check that is no longer read back for them: its
+    24 hours are over, or the marker was lost. One more look at the bank's record.
+    Returns True once Tier 2 is confirmed."""
+    from django.core.cache import cache
+
+    if (not user.face_verified and user.tier2_review == "pending" and not tier2_face_pending(user)
+            and cache.add(f"wema_tier2_readback:{user.pk}", 1, _TIER2_READBACK_SECONDS)):
+        confirm_wema_tier2(user)
+        user.refresh_from_db()
+    return bool(user.face_verified)
+
+
 def confirm_wema_tier2(user, *, bvn="", nin="", ref="wema_tier2", account_number="", hashed=None):
     """Read the bank's tier back and only then raise Tier 2 locally.
 
