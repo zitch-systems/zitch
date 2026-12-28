@@ -186,11 +186,13 @@ class IdentityPageTests(_LinkBase):
         signup_web.hand_over(self.user, MSISDN)
         signup_web.follow_up_after_form(MSISDN)
         sent = [str(c) for c in (*self.cta.call_args_list, *self.reply.call_args_list)]
-        self.assertEqual(len(sent), 3)
+        self.assertEqual(len(sent), 2)
         for text in sent:
             self.assertNotIn("create your PIN", text)
             self.assertNotIn("password", text)
-        self.assertIn("✓ PIN created", str(self.reply.call_args))
+        self.assertIn("✓ PIN created", str(self.cta.call_args_list[0]))
+        self.assertEqual(self.cta.call_args[0][1],
+                         "Tap Continue to finish setting up your account.")
 
     def test_after_the_bvn_every_way_of_finishing_sends_the_link_again(self):
         self.verified()

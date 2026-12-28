@@ -886,11 +886,15 @@ class HandOverTests(FlowContractMixin, TestCase):
         pa = PendingAction.objects.get(action_type=ACTION_TYPE)
         self.assertEqual((pa.user_id, pa.msisdn, pa.state), (user.pk, NEW_MSISDN, OPEN))
         self.assertEqual(cta.call_args[0][0], NEW_MSISDN)
-        self.assertIn("✓ App password created", [c[0][1] for c in reply.call_args_list][-1])
+        # One message: the ticks lead the card that holds the button.
+        cta.assert_called_once()
+        self.assertTrue(cta.call_args[0][1].startswith(signup_web.TICKS_TEXT + "\n\n"))
+        self.assertNotIn("✓", str(reply.call_args_list))
         self.assertTrue(WhatsAppLink.objects.filter(user=user, status=WhatsAppLink.ACTIVE).exists())
 
     def test_when_the_link_cannot_be_sent_the_form_carries_on_as_before(self):
-        page, _cta, _reply = self.password(cta_ok=False)
+        page, _cta, reply = self.password(cta_ok=False)
+        self.assertNotIn("✓", str(reply.call_args_list))
         self.assertScreen(page, standing_on=flows.VERIFY_PASSWORD)
         self.assertEqual(page["screen"], flows.SIGNUP_BVN)
         self.assertTrue(WaOnboarding.objects.filter(msisdn=NEW_MSISDN).exists())

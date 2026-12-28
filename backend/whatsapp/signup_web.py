@@ -216,8 +216,9 @@ def _forget_old_bvns() -> None:
         log.warning("wa_signup_link_sweep_failed", exc_info=True)
 
 
-def send_link(user, msisdn) -> bool:
-    """Send the "Verify your identity" button for a fresh link. Never raises."""
+def send_link(user, msisdn, lead: str = "") -> bool:
+    """Send the "Verify your identity" button for a fresh link, under ``lead``
+    when there is one. Never raises."""
     from .providers import send_cta_url
     from .release4 import _account_open, _bank_ready
 
@@ -231,6 +232,8 @@ def send_link(user, msisdn) -> bool:
         body = LINK_BODY_PIN if bank else LINK_BODY_NO_BANK_PIN
     else:
         body = LINK_BODY if bank else LINK_BODY_NO_BANK
+    if lead:
+        body = f"{lead}\n\n{body}"
     sent = send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=LINK_FOOTER)
     if not sent.get("success"):
         for row in PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, state=OPEN):
@@ -243,29 +246,16 @@ def send_link(user, msisdn) -> bool:
 
 
 def hand_over(user, msisdn) -> bool:
-    """The password is set: say what is done and send the link. False when the
-    link could not be sent, so the form carries on with its own pages."""
-    from .router import reply
-
-    if not send_link(user, msisdn):
-        return False
-    # The ticks are sent after the button so a failed button never leaves the
-    # customer with ticks and nothing to tap; WhatsApp shows them in order sent.
-    reply(msisdn, TICKS_TEXT_PIN if user.signup_pin else TICKS_TEXT)
-    return True
+    """The password is set: say what is done and send the link, in one message.
+    False when it could not be sent, so the form carries on with its own pages."""
+    return send_link(user, msisdn,
+                     lead=TICKS_TEXT_PIN if user.signup_pin else TICKS_TEXT)
 
 
 #: How soon after the link is sent the form's "finished" message must arrive
 #: for the button to be sent again under it.
 FOLLOW_UP_SECONDS = 15 * 60
-FOLLOW_UP_BODY = ("You're all set in the form. Next, verify your identity: tap Continue "
-                  "to add your BVN and NIN, take a quick face check, add your address "
-                  "and create your PIN.")
-FOLLOW_UP_BODY_NO_BANK = ("You're all set in the form. Tap Continue to add your address "
-                          "and create your PIN.")
-FOLLOW_UP_BODY_PIN = ("You're all set in the form. Next, verify your identity: tap Continue "
-                      "to add your BVN and NIN, take a quick face check and add your address.")
-FOLLOW_UP_BODY_NO_BANK_PIN = "You're all set in the form. Tap Continue to add your address."
+FOLLOW_UP_BODY = "Tap Continue to finish setting up your account."
 
 
 def follow_up_after_form(msisdn) -> bool:
@@ -275,7 +265,6 @@ def follow_up_after_form(msisdn) -> bool:
     Send the same link's button again, once, now that it is the last thing in
     the chat. The link itself is unchanged, so either button works. Never raises."""
     from .providers import send_cta_url
-    from .release4 import _account_open, _bank_ready
 
     try:
         msisdn = str(msisdn or "").removeprefix("+")
@@ -294,12 +283,7 @@ def follow_up_after_form(msisdn) -> bool:
         user = pa.user
         if user.transaction_pin:
             return False
-        bank = bool(user.bvn_verified or _account_open(user) or _bank_ready(user))
-        if user.signup_pin:
-            body = FOLLOW_UP_BODY_PIN if bank else FOLLOW_UP_BODY_NO_BANK_PIN
-        else:
-            body = FOLLOW_UP_BODY if bank else FOLLOW_UP_BODY_NO_BANK
-        sent = send_cta_url(msisdn, body, _url(pa), cta=LINK_CTA, header=LINK_HEADER,
+        sent = send_cta_url(msisdn, FOLLOW_UP_BODY, _url(pa), cta=LINK_CTA, header=LINK_HEADER,
                             footer=LINK_FOOTER)
         log.info("wa_signup_link_follow_up user=%s sent=%s", user.pk, bool(sent.get("success")))
         return bool(sent.get("success"))

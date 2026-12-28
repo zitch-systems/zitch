@@ -49,7 +49,7 @@ class FollowUpTests(_LinkBase):
         self.cta.assert_called_once()
         msisdn, body, url = self.cta.call_args.args[:3]
         self.assertEqual(msisdn, MSISDN)
-        self.assertIn("verify your identity", body)
+        self.assertEqual(body, "Tap Continue to finish setting up your account.")
         self.assertTrue(url.endswith(self.path))           # the same link, not a new one
         self.assertEqual(self.action().state, signup_web.OPEN)
 
