@@ -184,8 +184,8 @@ function AiPerformance() {
       <PageHead title="AI performance" sub="How the assistant answered customers in the last 7 days." />
       <div className="kpi-grid">
         <Kpi icon="chat" label="Messages handled" value={k.handled.toLocaleString()} />
-        <Kpi icon="check" label="Understood" value={k.understood.toLocaleString()} />
-        <Kpi icon="alert" label="Didn't understand" value={k.unclear} note={k.unclear_pct + '% of messages · ' + k.repeat_customers + ' customer(s) more than once'} />
+        <Kpi icon="check" label="Understood" value={k.understood.toLocaleString()} note="Not counting no reply or AI unavailable" />
+        <Kpi icon="alert" label="Didn't understand" value={k.unclear} note={k.unclear_pct + '% of messages · ' + k.repeat_customers + (k.repeat_customers === 1 ? ' customer' : ' customers') + ' more than once'} />
         <Kpi icon="refresh" label="Typical reply time" value={k.reply_median_s + ' s'} />
         <Kpi icon="pause" label="Slowest 5% take over" value={k.reply_p95_s + ' s'} />
         <Kpi icon="user" label="Handed to staff" value={k.handovers} />

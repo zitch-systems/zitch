@@ -476,6 +476,7 @@ def bootstrap(request):
     from wallet.models import Transaction
     from whatsapp.models import (AuditLog, Broadcast, ConversationState, SystemSetting,
                                  WaMessageLog, WhatsAppLink)
+    from whatsapp.reply_facts import ERASED_NOTE
 
     User = request.staff.__class__
 
@@ -518,7 +519,8 @@ def bootstrap(request):
     convos = []
     for cs in convos_qs:
         link = link_user_by_msisdn.get(cs.msisdn)
-        msgs = list(WaMessageLog.objects.filter(msisdn=cs.msisdn).order_by("-created")[:20])[::-1]
+        msgs = list(WaMessageLog.objects.filter(msisdn=cs.msisdn).exclude(ERASED_NOTE)
+                    .order_by("-created")[:20])[::-1]
         convos.append({
             "msisdn": cs.msisdn,
             "user": name_by_id.get(link.user_id) if link else "(unlinked)",

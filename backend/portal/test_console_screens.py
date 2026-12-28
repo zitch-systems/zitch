@@ -39,6 +39,14 @@ class NewPageTests(ScreenWordingMixin, SimpleTestCase):
                 "Top requests", "Not understood", "Exact times are not stored for every step.",
                 "Open chat", "Open customer", "No sign-ups match these filters.")
 
+    def test_sign_ups_wording(self):
+        for name in BOTH:
+            self.assertInBundle(name, "Gone quiet", "Last step",
+                                "Numbers that asked us to stop are not listed.")
+            built = (BUILD / name).read_text(encoding="utf-8")
+            for text in ("Stopped at", "customer(s)", "number(s) no longer"):
+                self.assertNotIn(text, built, name)
+
     def test_the_live_pages_call_their_endpoints(self):
         self.assertInBundle("admin.js", "'ai-performance'", "'onboarding'")
 

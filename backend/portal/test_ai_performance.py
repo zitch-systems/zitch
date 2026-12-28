@@ -57,7 +57,7 @@ class AiPerformanceTests(PortalTestCase):
         AuditLog.objects.filter(pk=made.pk).update(created=utc(5))
         body = self.read()
         self.assertEqual(body["kpis"], {
-            "handled": 4, "understood": 2, "unclear": 2, "unclear_pct": 50.0,
+            "handled": 4, "understood": 1, "unclear": 2, "unclear_pct": 50.0,
             "ai_unavailable": 1, "reply_median_s": 2.0, "reply_p95_s": 2.0, "handovers": 1,
             "repeat_customers": 1})
         day = body["days"][4]
@@ -68,6 +68,18 @@ class AiPerformanceTests(PortalTestCase):
                       {"route": "model_failed", "label": "AI unavailable", "count": 1, "pct": 33.3},
                       {"route": "rules", "label": "Fixed rules", "count": 1, "pct": 33.3}],
             "model_median_ms": 900, "queue_median_ms": 20, "routes_since": "2026-12-05"})
+
+    def test_unanswered_and_ai_outage_messages_are_not_understood(self):
+        for route in ("menu", "none", "model_failed", "model_limit"):
+            self.msg(utc(5), route=route)
+        self.msg(utc(5), route="none", flagged=True)
+        kpis = self.read()["kpis"]
+        self.assertEqual((kpis["handled"], kpis["understood"], kpis["unclear"], kpis["unclear_pct"]),
+                         (5, 1, 1, 20.0))
+
+    def test_a_start_date_after_today_is_refused(self):
+        body = self.read(status=400, **{"from": "2030-01-01", "to": ""})
+        self.assertEqual(body["message"], "Choose a start date up to today.")
 
     def test_top_requests_have_plain_labels(self):
         for name in ("check_balance", "check_balance", "transfer"):

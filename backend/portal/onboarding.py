@@ -14,14 +14,14 @@ from wallet.models import (CustomerNotice, Transaction, Wallet, WemaFaceSession,
                            WemaProvisioningAttempt)
 from whatsapp.how_to_video import asked_to_stop
 from whatsapp.models import SignupReminder, WaMessageLog, WaOnboarding, WhatsAppLink
-from whatsapp.reply_facts import FORM_SENT_LINE
+from whatsapp.reply_facts import ERASED_MARK, FORM_SENT_LINE
 from whatsapp.signup_web import TICKS_TEXT, TICKS_TEXT_PIN
 
 from .attention import REAL, SIGN_IN_STEPS
 from .filters import LAGOS, InvalidFilter, customer_matches
 
 MAX_DAYS, DEFAULT_DAYS = 92, 30
-#: Unfinished and quiet this long is "Stopped"; before that, "In progress".
+#: Unfinished and quiet this long is "Gone quiet"; before that, "In progress".
 QUIET = timedelta(hours=24)
 #: A number that first wrote this long after its account was opened had one already.
 ALREADY = timedelta(minutes=5)
@@ -37,15 +37,17 @@ LABELS = {
     "address": "Address given", "tier2_sent": "Tier 2 sent", "tier2": "Tier 2 confirmed",
     "deposit": "First deposit",
 }
-STATES = {"finished": "Finished", "stopped": "Stopped", "active": "In progress"}
+STATES = {"finished": "Finished", "stopped": "Gone quiet", "active": "In progress"}
 REMINDERS = {"sent": "Sent", "not_sent": "Not sent", "could_not_send": "Could not send",
-             "trying_again": "Trying again", "asked_to_stop": "Asked to stop"}
+             "trying_again": "Trying again"}
 
 
 def _period(f) -> tuple:
     today = timezone.now().astimezone(LAGOS).date()
     last = f.end.date() if f.end else today
     first = f.start.date() if f.start else last - timedelta(days=DEFAULT_DAYS - 1)
+    if first > last:
+        raise InvalidFilter("Choose a start date up to today.")
     if (last - first).days >= MAX_DAYS:
         raise InvalidFilter(f"Choose up to {MAX_DAYS} days.")
     return first, last
@@ -111,7 +113,7 @@ def _cohort(numbers) -> tuple:
                     .values_list("msisdn", flat=True).distinct())
     # Traces only an account leaves. With none now, it was erased or unlinked.
     had_account = set(log.filter(
-        Q(direction=WaMessageLog.OUT, text__in=(TICKS_TEXT, TICKS_TEXT_PIN))
+        Q(direction=WaMessageLog.OUT, text__in=(TICKS_TEXT, TICKS_TEXT_PIN, ERASED_MARK))
         | Q(wa_message_id__startswith="flowexec-")
         | (Q(direction=WaMessageLog.IN) & ~Q(intent_json={})))
         .values_list("msisdn", flat=True).distinct())
@@ -192,7 +194,6 @@ def _rows(found, people) -> list:
     ready = dict(CustomerNotice.objects.filter(user_id__in=ids, kind=CustomerNotice.ACCOUNT_READY)
                  .order_by().values("user_id").annotate(at=Min("created"))
                  .values_list("user_id", "at"))
-    stopped = asked_to_stop(found)
     out = []
     for number in found:
         p = people[number]
@@ -201,7 +202,7 @@ def _rows(found, people) -> list:
         step = "deposit" if p["deposit"] else LINE[p["stage"]]
         checks = kyc.get(pk, {}).get("steps", [])
         sent = reminders.get(pk)
-        reminder = ("asked_to_stop" if number in stopped else "not_sent" if sent is None
+        reminder = ("not_sent" if sent is None
                     else "sent" if sent.sent_at
                     else "trying_again" if sent.next_attempt_at else "could_not_send")
         name = ""
@@ -213,7 +214,6 @@ def _rows(found, people) -> list:
             "state": p["state"], "stateLabel": STATES[p["state"]],
             "first": p["first"].isoformat(), "last": p["last"].isoformat(),
             "accountReady": ready[pk].isoformat() if pk in ready else None,
-            "stop": number in stopped,
             "reminder": {"state": reminder, "label": REMINDERS[reminder],
                          "at": sent.sent_at.isoformat() if sent and sent.sent_at else None},
             "missing": [c["step"] for c in checks
@@ -234,7 +234,9 @@ def report(f) -> dict:
         p["state"] = ("finished" if LINE[p["stage"]] == "finished"
                       else "stopped" if p["last"] <= now - QUIET else "active")
 
-    found = list(people)
+    # Those who said stop stay in the funnel counts, but are not to be followed up.
+    stopped = asked_to_stop(people)
+    found = [n for n in people if n not in stopped]
     if wanted:
         found = [n for n in found
                  if ("deposit" if people[n]["deposit"] else LINE[people[n]["stage"]]) == wanted]

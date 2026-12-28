@@ -249,7 +249,7 @@ function Recon({ toast }) {
 
 // ================= SIGN-UPS =================
 const SIGNUP_APART = ['address', 'tier2_sent', 'tier2'];   // counted on their own
-const SIGNUP_STATES = { finished: ['Finished', 'success'], stopped: ['Stopped', 'failed'], active: ['In progress', 'pending'] };
+const SIGNUP_STATES = { finished: ['Finished', 'success'], stopped: ['Gone quiet', 'failed'], active: ['In progress', 'pending'] };
 
 function FunnelRow({ s }) {
   return (
@@ -285,18 +285,18 @@ function SignUps({ openWith }) {
         {d.funnel.filter((s) => !SIGNUP_APART.includes(s.key)).map((s) => <FunnelRow key={s.key} s={s} />)}
         <div className="drawer-sec">Counted on their own</div>
         {d.funnel.filter((s) => SIGNUP_APART.includes(s.key)).map((s) => <FunnelRow key={s.key} s={s} />)}
-        <p className="dim sm" style={{ margin: '12px 0 0' }}>{d.existing} people already had an account and are not counted. Exact times are not stored for every step.</p>
+        <p className="dim sm" style={{ margin: '12px 0 0' }}>{d.existing}{d.existing === 1 ? ' person already had an account and is not counted.' : ' people already had an account and are not counted.'} Exact times are not stored for every step.</p>
       </Card>
       <div className="list-filters" style={{ margin: '14px 0' }}>
         <div className="list-tools"><SearchBox value={q} onChange={setQ} placeholder="Name or WhatsApp number…" /></div>
         <div className="filter-grid">
-          {select('Stopped at', step, setStep, d.funnel.filter((s) => !SIGNUP_APART.includes(s.key)).map((s) => [s.key, s.label]))}
+          {select('Last step', step, setStep, d.funnel.filter((s) => !SIGNUP_APART.includes(s.key)).map((s) => [s.key, s.label]))}
           {select('Status', state, setState, Object.entries(SIGNUP_STATES).map(([k, v]) => [k, v[0]]))}
         </div>
       </div>
       {rows.length ? <div className="card signup-directory">
         <table className="tbl signup-table">
-          <thead><tr><th>Customer</th><th>Stopped at</th><th>Last activity</th><th>Reminder</th><th></th></tr></thead>
+          <thead><tr><th>Customer</th><th>Last step</th><th>Last activity</th><th>Reminder</th><th></th></tr></thead>
           <tbody>
             {rows.map((r) => {
               const user = window.ZADM.USERS.find((u) => u.name === r.name);
@@ -308,7 +308,7 @@ function SignUps({ openWith }) {
                     {r.missing.length > 0 && <div className="sm dim">Missing: {r.missing.join(', ')}</div>}
                   </td>
                   <td className="last sm"><span className="compact-label">Last activity </span>{window.ZADM.fmtT(r.last)}</td>
-                  <td className="rem sm"><span className="compact-label">Reminder </span>{r.stop ? <Badge v="failed">Asked to stop</Badge> : r.reminder}</td>
+                  <td className="rem sm"><span className="compact-label">Reminder </span>{r.reminder}</td>
                   <td className="go">
                     {chats.includes(r.msisdn) && <button type="button" className="btn ghost sm-btn" onClick={() => openWith('wa', r.msisdn)}><Icon name="chat" size={14} /> Open chat</button>}
                     {user && <button type="button" className="btn ghost sm-btn" onClick={() => openWith('users', user.name)}><Icon name="user" size={14} /> Open customer</button>}
@@ -319,6 +319,7 @@ function SignUps({ openWith }) {
           </tbody>
         </table>
       </div> : <Card><Empty text="No sign-ups match these filters." /></Card>}
+      <p className="dim sm">Numbers that asked us to stop are not listed.</p>
     </div>
   );
 }

@@ -19,6 +19,8 @@ MAX_DAYS = 31
 PHRASES = 20
 #: A route that means the assistant could not be asked, not that it failed to understand.
 UNAVAILABLE = ("model_failed", "model_limit")
+#: Nothing came back, so these are neither understood nor misunderstood.
+NOT_ANSWERED = ("none", *UNAVAILABLE)
 
 ROUTES = {"menu": "Menu and buttons", "rules": "Fixed rules", "model": "AI model",
           "media": "Voice note or photo", "signup": "Sign-up", "staff": "Staff",
@@ -56,6 +58,8 @@ def _seconds(values) -> tuple:
 def _days(f) -> list:
     last = f.end.date() if f.end else timezone.now().astimezone(LAGOS).date()
     first = f.start.date() if f.start else last - timedelta(days=6)
+    if first > last:
+        raise InvalidFilter("Choose a start date up to today.")
     if (last - first).days >= MAX_DAYS:
         raise InvalidFilter(f"Choose up to {MAX_DAYS} days.")
     return [first + timedelta(days=n) for n in range((last - first).days + 1)]
@@ -75,6 +79,7 @@ def report(f) -> dict:
     phrases = defaultdict(lambda: [0, set()])
     unclear_by = Counter()
     since = None
+    understood = 0
     rows = handled.values_list(
         "msisdn", "text", "flagged", "route", "model_ms", "queue_ms", "created",
         "processed_at", "processing_attempts", "processing_error", "intent_json")
@@ -82,6 +87,8 @@ def report(f) -> dict:
          attempts, error, intent) in rows.iterator():
         day = per_day[created.astimezone(LAGOS).date()]
         day["handled"] += 1
+        if not flagged and route not in NOT_ANSWERED:
+            understood += 1
         if flagged:
             day["unclear"] += 1
             unclear_by[msisdn] += 1
@@ -131,7 +138,7 @@ def report(f) -> dict:
         "total": len(top), "page": page, "page_size": size,
         "from": days[0].isoformat(), "to": days[-1].isoformat(),
         "kpis": {
-            "handled": total, "understood": total - unclear, "unclear": unclear,
+            "handled": total, "understood": understood, "unclear": unclear,
             "unclear_pct": round(100 * unclear / total, 1) if total else 0.0,
             "ai_unavailable": sum(routes[r] for r in UNAVAILABLE),
             "reply_median_s": reply_median, "reply_p95_s": reply_p95,

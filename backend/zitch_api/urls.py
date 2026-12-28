@@ -307,8 +307,10 @@ def _whatsapp_outbound_failing():
     try:
         from whatsapp.models import WaMessageLog
 
+        from whatsapp.reply_facts import ERASED_NOTE
+
         recent = list(WaMessageLog.objects.filter(direction=WaMessageLog.OUT)
-                      .order_by("-created").values_list("processing_error", flat=True)[:20])
+                      .exclude(ERASED_NOTE).order_by("-created").values_list("processing_error", flat=True)[:20])
         return all(bool(e) for e in recent) if recent else None
     except Exception:      # noqa: BLE001 — liveness outranks this datum
         return None

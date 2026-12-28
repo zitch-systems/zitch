@@ -3,6 +3,8 @@ was noted while answering it (``providers.note``). Nothing here runs a query on
 the usual reply path, and nothing here writes."""
 import re
 
+from django.db.models import Q
+
 from utility.customer_issues import ERROR_WORDING
 
 from .how_to_video import STOP
@@ -20,6 +22,9 @@ _MORE_ERRORS = re.compile(
 #: "Your PIN is locked. Try again later." is the right answer, not a failure.
 _NOT_ERRORS = re.compile(r"\bpin\b[^.\n]*\blocked\b", re.I)
 
+#: The log row an erasure leaves: our own note, never sent to anyone.
+ERASED_MARK = "[account erased]"
+ERASED_NOTE = Q(direction=WaMessageLog.OUT, text=ERASED_MARK)
 #: Rows the log holds as inbound that no customer wrote.
 NOT_WRITTEN = ("[flow completed]", "[reaction]", "[system]")
 
@@ -37,7 +42,7 @@ def note_welcome_again(msisdn: str) -> None:
 
     inbound = WaMessageLog.objects.filter(msisdn=msisdn, direction=WaMessageLog.IN)
     if (WaMessageLog.objects.filter(msisdn=msisdn, direction=WaMessageLog.OUT)
-            .exclude(text=f"[video] {WELCOME_VIDEO_CAPTION}").exists()
+            .exclude(text__in=(f"[video] {WELCOME_VIDEO_CAPTION}", ERASED_MARK)).exists()
             and not inbound.filter(text__iregex=STOP).exists()):
         note(unclear=True)
 

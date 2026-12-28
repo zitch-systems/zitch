@@ -104,7 +104,7 @@ window.ZADM = (function () {
 
   const AI_PERF = {
     from: ago(6 * 1440), to: ago(0),
-    kpis: { handled: 1284, understood: 1207, unclear: 77, unclear_pct: 6, repeat_customers: 9, reply_median_s: 2.4, reply_p95_s: 8.1, handovers: 14, ai_unavailable: 3 },
+    kpis: { handled: 1284, understood: 1204, unclear: 77, unclear_pct: 6, repeat_customers: 9, reply_median_s: 2.4, reply_p95_s: 8.1, handovers: 14, ai_unavailable: 3 },
     days: [[172, 12], [190, 9], [161, 14], [205, 11], [224, 16], [148, 7], [184, 8]].map(([handled, unclear], i) => ({ day: ago((6 - i) * 1440), handled, unclear })),
     routes: [['Menu and buttons', 702], ['AI model', 386], ['Fixed rules', 131], ['Voice note or photo', 46], ['Sign-up', 19]],
     requests: [['Send money', 212], ['Check balance', 164], ['Buy airtime', 92], ['Buy data', 57], ['Pay a bill', 31]],
@@ -122,7 +122,6 @@ window.ZADM = (function () {
       .map(([key, label, count, drop]) => ({ key, label, count, drop, pct: Math.round(count / 1.2) })),
     rows: [
       signup('Ada Obi', '+234 800 000 0101', 'deposit', 'First deposit', 'finished', 40, 'Not sent', { chat: false }),
-      signup(null, '+234 800 000 0102', 'chose', 'Chose Create account', 'stopped', 1600, 'Asked to stop', { stop: true }),
       signup(null, '+234 800 000 0104', 'account', 'Account number ready', 'stopped', 2100, 'Sent', { missing: ['NIN', 'Face check'] }),
       signup(null, '+234 800 000 0105', 'phone', 'Phone confirmed', 'active', 75, 'Not sent'),
       signup('Seun Afolabi', '+234 818 002 6614', 'finished', 'Sign-up finished', 'finished', 20, 'Not sent'),

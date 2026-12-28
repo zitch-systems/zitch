@@ -6832,7 +6832,11 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
                 return None
         finally:
             _ai_narration.reset(token)
-    pa.payload["typed"] = typed
+    # A name alone can be an answer: only a second empty message running is flagged.
+    idle = not (named or re.search(r"\d", low) or low.startswith("to ") or names_a_bank(low))
+    if idle and pa.payload.get("idle"):
+        note(unclear=True)
+    pa.payload.update(typed=typed, idle=idle)
     _touch(pa, payload=pa.payload)
     if who and named:
         name = "your" + who.lower()[2:] if who.lower().startswith("my ") else who.title()
@@ -6846,8 +6850,6 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         need.append("the amount")
     if acct and amount is not None:
         need.append("the bank")
-    if not (named or re.search(r"\d", low) or low.startswith("to ") or names_a_bank(low)):
-        note(unclear=True)
     return reply(msisdn, "💸 Got it. Now send " + " and ".join(need)
                  + " - e.g. \"5000 to 0123456789 GTBank\" - or fill the secure *Send money* "
                    "form above. Reply \"cancel\" to stop.")

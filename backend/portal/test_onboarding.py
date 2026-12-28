@@ -6,6 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from accounts.models import AccessToken, User
+from compliance.services import erase_user_data
 from wallet.models import Transaction, Wallet
 from whatsapp.login_flow import STATES as SIGN_IN_STEPS
 from whatsapp.models import SignupReminder, WaMessageLog, WaOnboarding, WhatsAppLink
@@ -131,6 +132,26 @@ class OnboardingTests(PortalTestCase):
         body = self.read()
         self.assertEqual((body["unlinked"], body["total"], body["funnel"][0]["count"]), (3, 0, 0))
 
+    def test_erase_user_data_takes_the_number_out_of_the_sign_ups(self):
+        user = self.person(1, account="0123456789", transaction_pin="x")
+        self.msg(1, direction="out", text=f"Tap *Create account* {FORM_SENT_LINE}.")
+        erase_user_data(user)
+        body = self.read()
+        self.assertEqual((body["unlinked"], body["total"], body["funnel"][0]["count"]), (1, 0, 0))
+
+    def test_numbers_that_said_stop_are_counted_but_not_listed(self):
+        self.msg(1)
+        self.msg(2)
+        self.msg(2, text="Stop")
+        body = self.read()
+        self.assertEqual(body["funnel"][0]["count"], 2)
+        self.assertEqual(([r["msisdn"] for r in body["rows"]], body["total"]), ([number(1)], 1))
+        self.assertEqual(body["rows"][0]["stateLabel"], "Gone quiet")
+
+    def test_a_start_date_after_today_is_refused(self):
+        self.assertEqual(self.read(400, **{"from": "2027-01-01"})["message"],
+                         "Choose a start date up to today.")
+
     def test_response_holds_no_bvn_nin_address_pin_hash_or_typed_name(self):
         self.one_per_step()
         User.objects.filter(username="u7").update(
@@ -146,12 +167,10 @@ class OnboardingTests(PortalTestCase):
         SignupReminder.objects.create(user=users[0], sent_at=NOW)
         SignupReminder.objects.create(user=users[1])
         SignupReminder.objects.create(user=users[2], next_attempt_at=NOW)
-        self.msg(5, text="Stop")
         rows = {r["msisdn"]: r for r in self.read()["rows"]}
         self.assertEqual([rows[number(i)]["reminder"]["label"] for i in range(1, 6)],
-                         ["Sent", "Could not send", "Trying again", "Not sent", "Asked to stop"])
+                         ["Sent", "Could not send", "Trying again", "Not sent", "Not sent"])
         self.assertEqual(rows[number(1)]["reminder"]["at"], NOW.isoformat())
-        self.assertEqual([rows[number(i)]["stop"] for i in (4, 5)], [False, True])
 
     def test_constant_queries_for_many_customers(self):
         def count():

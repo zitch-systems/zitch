@@ -432,8 +432,8 @@ function SignUps({ revision, openWith }) {
     <div>
       <PageHead title="Sign-ups" sub="Where each new WhatsApp number is in signing up. First message in the last 30 days unless you choose dates, up to 92." />
       <ListFilters list={list} search="Name or WhatsApp number…" dates="First message" choices={{
-        step: ['Stopped at', SIGNUP_STEPS],
-        state: ['Status', { finished: 'Finished', stopped: 'Stopped', active: 'In progress' }],
+        step: ['Last step', SIGNUP_STEPS],
+        state: ['Status', { finished: 'Finished', stopped: 'Gone quiet', active: 'In progress' }],
       }} />
       {d && <div style={{ marginTop: 16 }}>
         <Card title="Steps" sub="How many reached each step, and how many went no further. Status, step and search do not change these.">
@@ -441,8 +441,8 @@ function SignUps({ revision, openWith }) {
           <div className="drawer-sec">Counted on their own</div>
           {funnel.filter((s) => SIGNUP_APART.includes(s.key)).map((s) => <FunnelRow key={s.key} s={s} />)}
           <p className="dim sm" style={{ margin: '12px 0 0' }}>
-            {d.existing.toLocaleString()} people already had an account and are not counted.
-            {d.unlinked > 0 && ' ' + d.unlinked.toLocaleString() + ' number(s) no longer linked to an account are not counted.'}
+            {d.existing.toLocaleString()}{d.existing === 1 ? ' person already had an account and is not counted.' : ' people already had an account and are not counted.'}
+            {d.unlinked > 0 && ' ' + d.unlinked.toLocaleString() + (d.unlinked === 1 ? ' number no longer linked to an account is not counted.' : ' numbers no longer linked to an account are not counted.')}
             {' '}Exact times are not stored for every step.
           </p>
         </Card>
@@ -450,7 +450,7 @@ function SignUps({ revision, openWith }) {
       <ListPager list={list} />
       {list.rows.length ? <div className="card signup-directory">
         <table className="tbl signup-table">
-          <thead><tr><th>Customer</th><th>Stopped at</th><th>Last activity</th><th>Reminder</th><th></th></tr></thead>
+          <thead><tr><th>Customer</th><th>Last step</th><th>Last activity</th><th>Reminder</th><th></th></tr></thead>
           <tbody>
             {list.rows.map((r) => (
               <tr key={r.msisdn}>
@@ -462,7 +462,7 @@ function SignUps({ revision, openWith }) {
                 <td className="last sm"><span className="compact-label">Last activity </span>{watTime(r.last)}</td>
                 <td className="rem sm">
                   <span className="compact-label">Reminder </span>
-                  {r.stop ? <Badge v="failed">Asked to stop</Badge> : reminder(r)}
+                  {reminder(r)}
                 </td>
                 <td className="go">
                   <button type="button" className="btn ghost sm-btn" onClick={() => openWith('wa', r.msisdn)}><Icon name="chat" size={14} /> Open chat</button>
@@ -473,6 +473,7 @@ function SignUps({ revision, openWith }) {
           </tbody>
         </table>
       </div> : !list.busy && !list.error && <Card><Empty text="No sign-ups match these filters." /></Card>}
+      {d && <p className="dim sm">Numbers that asked us to stop are not listed.</p>}
       <ListPager list={list} bottom />
     </div>
   );

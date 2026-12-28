@@ -10,7 +10,7 @@ from django.utils import timezone
 from whatsapp.how_to_video import asked_to_stop
 from whatsapp.login_flow import STATES as SIGN_IN_STEPS
 from whatsapp.models import ConversationState, WaMessageLog, WaOnboarding, WhatsAppLink
-from whatsapp.reply_facts import NOT_WRITTEN
+from whatsapp.reply_facts import ERASED_NOTE, NOT_WRITTEN
 
 from .filters import LAGOS
 
@@ -44,7 +44,7 @@ def _newest(now) -> dict:
     # Rows from before the job noted whether anything was sent.
     unnoted = Q(route="", processed_at__isnull=False, created__lt=settled,
                 created__gte=REPLIES_LOGGED_FROM)
-    delivered = _OUT & Q(processing_error="")
+    delivered = _OUT & Q(processing_error="") & ~ERASED_NOTE
     return {name: Max("created", filter=rule) for name, rule in (
         ("last_in", REAL),
         ("agent", delivered & Q(sent_by_agent=True)),
@@ -126,6 +126,8 @@ def read(msisdns=None) -> dict:
         seen = state.get("resolved_at")
         newest = max((t[k] for k in ("last_in", "error", "dead") if t[k]), default=None)
         resolved = bool(seen and (newest is None or newest <= seen))
+        if seen and t["dead"] and t["dead"] <= seen:
+            t["dead"] = None    # dealt with: only a newer failure shows
         reason = None if resolved else _reason(
             t, state.get("status"), t["msisdn"] in unfinished, now)
         out[t["msisdn"]] = {

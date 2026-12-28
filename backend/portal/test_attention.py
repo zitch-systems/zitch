@@ -7,6 +7,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import AccessToken, User
+from compliance.services import erase_user_data
 from whatsapp.models import (AuditLog, ConversationState, WaMessageLog, WaOnboarding,
                              WhatsAppLink)
 
@@ -204,6 +205,25 @@ class ResolveTests(ChatCase):
         self.row(5, direction="out", text="Something went wrong.", flagged=True)
         self.assertEqual(self.reason(), "error")
 
+    def test_resolve_waits_while_a_message_is_still_being_answered(self):
+        pk = self.row(1, route="", processed_at=None)
+        self.assertEqual(self.resolve(pk, status=409)["message"],
+                         "We're still answering this customer. Try again shortly.")
+        self.assertFalse(ConversationState.objects.exists())
+
+    def test_a_later_or_long_stuck_message_does_not_block_resolving(self):
+        seen = self.row(20)
+        self.row(1, route="", processed_at=None)
+        self.assertTrue(self.resolve(seen)["success"])
+        self.assertTrue(self.resolve(self.row(16, route="", processed_at=None))["success"])
+
+    def test_a_resolved_dead_letter_stays_resolved_until_a_new_failure(self):
+        self.resolve(self.row(20, route="", processing_error="dead_letter:Timeout"))
+        self.row(10)
+        self.assertIsNone(self.reason())
+        self.row(5, route="", processing_error="dead_letter:Timeout")
+        self.assertEqual(self.reason(), "error")
+
     def test_reopen(self):
         self.resolve(self.row(10, route="none"))
         self.assertEqual(self.resolve(None, resolved=False), {"success": True, "resolved": False})
@@ -234,6 +254,30 @@ class ResolveTests(ChatCase):
 
 
 class HistoryTests(ChatCase):
+    def test_the_reply_window_counts_forms_and_throttled_messages_not_payment_jobs(self):
+        self.row(30 * 60)
+        self.row(60, text="[flow completed]", route="")
+        self.row(30, processing_error="throttled", route="")
+        self.row(5, text="[flow] execute transfer", route="", wa_message_id="flowexec-1")
+        self.assertEqual(self.read("thread", msisdn=ADA)["chat"]["last_in"],
+                         (NOW - timedelta(minutes=30)).isoformat())
+
+    def test_the_erasure_note_is_not_a_message_on_these_screens(self):
+        for i, msisdn in enumerate((ADA, BOLA)):
+            user = User.objects.create(username=f"gone{i}", phone=f"0803000000{i}")
+            WhatsAppLink.objects.create(user=user, wa_msisdn=msisdn, status=WhatsAppLink.ACTIVE)
+        self.row(10, route="")
+        for user in User.objects.filter(username__startswith="gone"):
+            erase_user_data(user)
+        self.assertEqual(WaMessageLog.objects.filter(
+            direction="out", text="[account erased]").count(), 2)
+        rows = self.read()["rows"]     # BOLA never wrote: no chat
+        self.assertEqual([(r["msisdn"], r["last"]) for r in rows],
+                         [(ADA, (NOW - timedelta(minutes=10)).isoformat())])
+        self.assertEqual(rows[0]["reason"]["code"], "no_reply")
+        thread = self.read("thread", msisdn=ADA)
+        self.assertEqual(([m["text"] for m in thread["msgs"]], thread["total"]), (["hello there"], 1))
+
     def test_thread_returns_older_messages_by_cursor_without_gaps_or_repeats(self):
         made = [self.row(1000 - i // 3, text=f"m{i:03d}") for i in range(405)]
         seen, before, pages = [], None, 0

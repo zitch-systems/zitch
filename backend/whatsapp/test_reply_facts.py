@@ -107,18 +107,28 @@ class UnclearTests(Facts):
             row = self.say("sing for me")
         self.assertEqual((row.route, row.flagged), ("declined", False))
 
-    def test_meni_beside_an_open_transfer_form_is_flagged(self):
+    def beside_form(self):
+        router._new_flow(self.user, NUMBER, "transfer", "flow_form", {})
+        pa = PendingAction.objects.get(msisdn=NUMBER)
+
+        def flagged(said):
+            with providers.measuring() as notes:
+                router._typed_beside_form(pa, self.user, NUMBER, said)
+            return bool(notes.get("unclear"))
+
+        return flagged
+
+    def test_meni_beside_an_open_transfer_form_is_flagged_the_second_time_running(self):
         from transfers.models import Bank
 
         Bank.objects.get_or_create(bank_code="058", defaults={"name": "GTBank", "active": True})
-        router._new_flow(self.user, NUMBER, "transfer", "flow_form", {})
-        pa = PendingAction.objects.get(msisdn=NUMBER)
-        with providers.measuring() as notes:
-            router._typed_beside_form(pa, self.user, NUMBER, "Meni")
-        self.assertTrue(notes.get("unclear"))
-        with providers.measuring() as notes:
-            router._typed_beside_form(pa, self.user, NUMBER, "gtb")
-        self.assertFalse(notes.get("unclear"))
+        flagged = self.beside_form()
+        self.assertEqual([flagged(said) for said in ("Meni", "Meni", "gtb")], [False, True, False])
+
+    def test_a_name_beside_the_form_is_not_flagged_on_its_own(self):
+        flagged = self.beside_form()
+        self.assertEqual([flagged(said) for said in ("Ada", "5000", "mum", "Chinedu Okeke")],
+                         [False, False, False, True])
 
     def test_second_welcome_to_an_unread_question_is_flagged(self):
         other = "2348030000002"
@@ -226,7 +236,9 @@ class BackfillTests(TestCase):
         def flagged():
             return set(WaMessageLog.objects.filter(flagged=True).values_list("pk", flat=True))
 
-        call_command("flag_old_chat_rows", stdout=io.StringIO())
+        said = io.StringIO()
+        call_command("flag_old_chat_rows", stdout=said)
+        self.assertIn("1 customer message, 1 error reply.", said.getvalue())
         self.assertEqual(flagged(), set())
         call_command("flag_old_chat_rows", "--apply", stdout=io.StringIO())
         self.assertEqual(flagged(), {asked, error})

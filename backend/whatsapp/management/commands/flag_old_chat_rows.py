@@ -51,4 +51,5 @@ class Command(BaseCommand):
             if apply and flag:
                 WaMessageLog.objects.filter(pk__in=flag).update(flagged=True)
         self.stdout.write(f"{'Flagged' if apply else 'Would flag'}: {unclear} customer "
-                          f"messages, {errors} error replies.")
+                          f"message{'' if unclear == 1 else 's'}, {errors} error "
+                          f"repl{'y' if errors == 1 else 'ies'}.")

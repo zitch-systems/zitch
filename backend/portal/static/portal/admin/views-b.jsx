@@ -295,8 +295,8 @@ function AiPerformance({ revision }) {
       {d && <div style={{ marginTop: 16 }}>
         <div className="kpi-grid">
           <Kpi icon="chat" label="Messages handled" value={k.handled.toLocaleString()} />
-          <Kpi icon="check" label="Understood" value={k.understood.toLocaleString()} />
-          <Kpi icon="alert" label="Didn't understand" value={k.unclear.toLocaleString()} delta={k.unclear_pct + '% of messages · ' + k.repeat_customers + ' customer(s) more than once'} />
+          <Kpi icon="check" label="Understood" value={k.understood.toLocaleString()} delta="Not counting no reply or AI unavailable" />
+          <Kpi icon="alert" label="Didn't understand" value={k.unclear.toLocaleString()} delta={k.unclear_pct + '% of messages · ' + k.repeat_customers + (k.repeat_customers === 1 ? ' customer' : ' customers') + ' more than once'} />
           <Kpi icon="refresh" label="Typical reply time" value={inSeconds(k.reply_median_s)} />
           <Kpi icon="pause" label="Slowest 5% take over" value={inSeconds(k.reply_p95_s)} />
           <Kpi icon="user" label="Handed to staff" value={k.handovers.toLocaleString()} />

@@ -36,6 +36,7 @@ from whatsapp.models import (
     WaMessageLog,
     WhatsAppLink,
 )
+from whatsapp.reply_facts import ERASED_NOTE
 from whatsapp import ai
 from whatsapp.how_to_video import asked_to_stop
 from whatsapp.ops import record_audit
@@ -762,7 +763,8 @@ def recon_run(request):
 @require_cap()
 @filters.filtered
 def inbox(request, f):
-    grouped = WaMessageLog.objects.order_by().values("msisdn").annotate(last=Max("created"))
+    grouped = (WaMessageLog.objects.exclude(ERASED_NOTE).order_by()
+               .values("msisdn").annotate(last=Max("created")))
     recent, page = f.paginate(filters.inbox(grouped, f), default=50)
     last_seen = {r["msisdn"]: r["last"] for r in recent}
     rows = [{**chat, "last": last_seen[chat["msisdn"]].isoformat()}
@@ -813,7 +815,7 @@ def thread(request, f):
         return fail("msisdn required")
     # The NEWEST 200, oldest-first for display, then older pages before the
     # message the console already holds.
-    chat = WaMessageLog.objects.filter(msisdn=msisdn)
+    chat = WaMessageLog.objects.filter(msisdn=msisdn).exclude(ERASED_NOTE)
     messages = chat.filter(text__icontains=f.q) if f.q else chat
     total = messages.count()
     before = f.integer("before", None)
@@ -838,9 +840,15 @@ def thread(request, f):
         for m in reversed(latest[:200])
     ]
     row = _chats([msisdn])[0]
-    last_in = chat.filter(attention.REAL).aggregate(at=Max("created"))["at"]
+    # Anything the customer sent opens WhatsApp's reply window, a completed form too.
+    last_in = (chat.filter(direction=WaMessageLog.IN).exclude(wa_message_id__startswith="flowexec-")
+               .aggregate(at=Max("created"))["at"])
     row["last_in"] = last_in.isoformat() if last_in else None
     return ok(msgs=msgs, total=total, has_more=len(latest) > 200, chat=row)
+
+
+#: Longer unanswered than this is stuck, and no longer holds up "resolved".
+_ANSWERING = timedelta(minutes=15)
 
 
 @api
@@ -861,6 +869,11 @@ def conv_resolve(request):
         seen_at = chat.filter(pk=seen).values_list("created", flat=True).first() if seen else None
         if seen_at is None:
             return fail(_NO_SUCH_MESSAGE)
+        # A failure still to come would sit behind resolved_at and never show.
+        if chat.filter(direction=WaMessageLog.IN, processed_at__isnull=True,
+                       created__lte=seen_at,
+                       created__gte=timezone.now() - _ANSWERING).exists():
+            return fail("We're still answering this customer. Try again shortly.", status=409)
     convo = ConversationState.for_msisdn(msisdn)
     before = {"resolved_at": convo.resolved_at.isoformat() if convo.resolved_at else None}
     convo.resolved_at = seen_at
