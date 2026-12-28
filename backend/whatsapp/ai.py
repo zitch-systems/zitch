@@ -194,13 +194,20 @@ SYSTEM_PROMPT = (
     "question you asked them, and their reply. Then the reply answers your question: "
     "read the two messages together and make the one tool call they describe. A bare "
     "number in reply to a question about an amount is that amount, not a PIN.\n"
-    "- Sometimes background comes first: that the customer is still signing up, or what "
-    "they wrote just before. Use it only to understand the message after \"Message now\". "
+    "- Sometimes background comes first: that the customer is still signing up, what is "
+    "pending, what Zitch last wrote about, or what they wrote just before. Use it only to understand the message after \"Message now\". "
     "Never act on the background, and never take a name, bank or amount from it.\n"
     "- \"How much this balance\", \"wetin remain\" and the like = check_balance.\n"
     "- Someone still signing up who cannot open the page, sees an error, is stuck, or asks "
     "what is next: call continue_signup. Never explain what is wrong with a page, a "
     "browser, a phone or a network: you cannot see it.\n"
+    "- Whether the account is ready or can be used, how long something pending will take, or "
+    "whether it went through: account_status. A link that expired or will not open: "
+    "resend_link. Asking for replies in a language: set_language.\n"
+    "- Pidgin you will meet: \"aza\" or \"drop your acct\" = account_details; \"how far\" = a "
+    "greeting, or \"how is it going\" about what is pending; \"e never enter\" = it has not "
+    "arrived; \"e don tey\" = it is taking long; \"e no gree\" = it does not work; \"run am\", "
+    "\"sharp sharp\" = do it now; \"wetin sup\" = a greeting.\n"
     "- A picture that is no payment: do not describe it back. Ask what they would like to do."
     "\n\n"
     "HOW TO WRITE A REASON: one or two short, plain, polite sentences that answer what the "
@@ -569,6 +576,22 @@ TOOLS = [
      "description": ("The customer is still signing up and the page will not open, shows an error, "
                      "or they are stuck or ask how to finish. Sends the sign-up button again."),
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "account_status",
+     "description": ("They ask whether their account is ready or can be used now (ready), or how "
+                     "long something pending will take or how it went (when)."),
+     "input_schema": {"type": "object",
+                      "properties": {"topic": {"type": "string", "enum": ["ready", "when"]}},
+                      "required": ["topic"]}},
+    {"name": "resend_link",
+     "description": "A Zitch link or page expired or will not open. Sends a fresh one.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "set_language",
+     "description": "They ask Zitch to use a language, or say which one they speak.",
+     "input_schema": {"type": "object",
+                      "properties": {"language": {"type": "string",
+                                                  "enum": ["hausa", "yoruba", "igbo", "pidgin",
+                                                           "english"]}},
+                      "required": ["language"]}},
     {"name": "clarify",
      "description": ("The message isn't a supported action or is ambiguous. `reason` is "
                      "shown to the customer verbatim, so write it to them, not about them."),
@@ -774,14 +797,23 @@ def conversation_text(text: str, context: dict | None = None) -> str:
             f"Their reply: {text}")
 
 
-def background_text(signing_up: bool, earlier: list) -> str:
+def background_text(signing_up: bool, earlier: list, *, waiting: list = (), topic: str = "",
+                    language: str = "") -> str:
     """What the model is told about the chat before the message: whether the customer is
-    still signing up, and their last few messages with every figure taken out, so an
-    old amount or account cannot be read as part of the new request. "" for neither."""
+    still signing up, what is pending and what Zitch last wrote about (topic words, never
+    the text), the language they asked for, and their last few messages with every figure
+    taken out, so an old amount or account cannot be read as part of the new request.
+    "" for none of them."""
     lines = []
     if signing_up:
         lines.append("The customer has not finished signing up; they finish on a page opened "
                      "with the Continue button.")
+    if waiting:
+        lines.append(f"Still waiting for: {', '.join(waiting)}.")
+    if topic:
+        lines.append(f"Zitch last wrote about: {topic}.")
+    if language:
+        lines.append(f"They asked for: {language}.")
     for said in earlier:
         safe = re.sub(rf"{TOKEN_PREFIX}\d+|\d+", "#", privacy_safe_text(said))
         lines.append(f"Just before, they wrote: {' '.join(safe.split())[:200]}")

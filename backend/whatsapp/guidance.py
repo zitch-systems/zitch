@@ -115,8 +115,6 @@ def answer(msisdn: str, text: str, *, naming_someone: bool = False) -> str:
     """Remember the language this message asks for and return what to say, or "" when
     it asks for none. While a step is open (`naming_someone`) a language's name alone
     may be a person or a shop ("Yoruba Fashion"), and is left to that step."""
-    from .models import ConversationState
-
     code = understanding.language_request(text)
     if not code or (naming_someone and understanding.language_named_alone(text)):
         return ""
@@ -126,10 +124,17 @@ def answer(msisdn: str, text: str, *, naming_someone: bool = False) -> str:
         if not names:
             return ENGLISH_ONLY
         return WHICH + (", ".join(names[:-1]) + " or " if names[1:] else "") + names[-1] + "."
+    return choose(msisdn, code)
+
+
+def choose(msisdn: str, code: str) -> str:
+    """Remember this language for the number, and what to say about it."""
+    from .models import ConversationState
+
     convo = ConversationState.for_msisdn(msisdn)
     if convo.language != code:
         convo.language = code
         convo.save(update_fields=["language", "updated"])
     if code == "en":
         return ENGLISH
-    return TEXTS[code]["switched"] if code in on else ENGLISH_ONLY
+    return TEXTS[code]["switched"] if code in switched_on() else ENGLISH_ONLY

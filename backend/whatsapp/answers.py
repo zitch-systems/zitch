@@ -164,6 +164,12 @@ def _in_english(user, msisdn: str, said: str) -> bool:
     return True
 
 
+def language(user, msisdn: str, name: str) -> bool:
+    """The same when the model read which language was asked for."""
+    code = next((c for c, known in understanding.LANGUAGES.items() if known.lower() == name), "")
+    return bool(code) and _in_english(user, msisdn, guidance.choose(msisdn, code))
+
+
 def _choose(said: str) -> str:
     return said + guidance.CHOOSE_BELOW if said == guidance.ENGLISH_ONLY else said
 

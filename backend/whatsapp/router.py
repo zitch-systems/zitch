@@ -2234,8 +2234,9 @@ _BACKGROUND_MESSAGES = 2
 
 
 def _model_background(user, msisdn: str, earlier=None) -> str:
-    """ai.background_text for this chat. Only messages the model has already read are
-    repeated to it, from the masked log; none when it is given the earlier message."""
+    """ai.background_text for this chat. Only messages already read as a request are
+    repeated to it, from the masked log; none when it is given the earlier message.
+    Someone signing up is never shown a tier, so the model is not told of one either."""
     from . import signup_web
 
     said = [] if earlier else list(
@@ -2244,7 +2245,12 @@ def _model_background(user, msisdn: str, earlier=None) -> str:
             created__gte=timezone.now() - _BACKGROUND_FOR)
         .exclude(intent_json={}).order_by("-created")
         .values_list("text", flat=True)[:_BACKGROUND_MESSAGES])[::-1]
-    return ai.background_text(signup_web._must_finish(user), said)
+    signing_up = signup_web._must_finish(user)
+    language = ConversationState.for_msisdn(msisdn).language
+    return ai.background_text(
+        signing_up, said, waiting=[] if signing_up else answers.pending(user),
+        topic="" if signing_up else answers.last_topic(msisdn),
+        language=understanding.LANGUAGES.get(language, ""))
 
 
 def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None) -> None:
