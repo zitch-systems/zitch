@@ -1,5 +1,6 @@
 """What each handled message records for the staff console: who answered it, the
 waits, and the one timing line. Nothing here may add a query or a write."""
+import io
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -225,9 +226,9 @@ class BackfillTests(TestCase):
         def flagged():
             return set(WaMessageLog.objects.filter(flagged=True).values_list("pk", flat=True))
 
-        call_command("flag_old_chat_rows", stdout=open("/dev/null", "w"))
+        call_command("flag_old_chat_rows", stdout=io.StringIO())
         self.assertEqual(flagged(), set())
-        call_command("flag_old_chat_rows", "--apply", stdout=open("/dev/null", "w"))
+        call_command("flag_old_chat_rows", "--apply", stdout=io.StringIO())
         self.assertEqual(flagged(), {asked, error})
         self.assertNotIn(old, flagged())
         self.assertNotIn(new, flagged())
