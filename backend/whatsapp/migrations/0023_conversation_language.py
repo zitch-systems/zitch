@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("whatsapp", "0020_signup_reminder"),
+        ("whatsapp", "0022_wamsg_created_idx"),
     ]
 
     operations = [

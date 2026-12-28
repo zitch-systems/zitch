@@ -279,10 +279,10 @@ function CreditForm({ user, onCredited, toast }) {
   );
 }
 
-function Users({ toast }) {
+function Users({ toast, initial }) {
   const { can } = useRole();
   const [users, setUsers] = useState(D.USERS);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initial || '');
   const [sel, setSel] = useState(null);
   const [busy, setBusy] = useState(false);
   const [detail, setDetail] = useState(null);

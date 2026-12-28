@@ -137,7 +137,7 @@ window.ZAPI = (function () {
   const VIEW_LOADERS = {
     overview: ['summary'], users: [], kyc: [], txns: ['txns'],
     fx: ['fx'], products: [], wa: [], broadcasts: ['broadcasts'],
-    ai: ['ai', 'aiConfig'], recon: [], audit: [], settings: ['settings', 'djangoAdmin'],
+    ai: ['ai', 'aiConfig'], aiperf: [], signups: [], recon: [], audit: [], settings: ['settings', 'djangoAdmin'],
   };
   async function loadView(view, ...args) {
     await Promise.all((VIEW_LOADERS[view] || []).map((k) => load[k](...args)));
@@ -159,7 +159,8 @@ window.ZAPI = (function () {
     loanRemind: (reference) => call('loan-remind', { reference }),
     runMaturities: () => call('run-maturities'),
     runRecon: () => call('run-recon'),
-    thread: (msisdn, q) => call('thread', { msisdn, q }),
+    thread: (msisdn, q, before) => call('thread', { msisdn, q, before }),
+    convResolve: (msisdn, resolved, seen) => call('conv-resolve', { msisdn, resolved, seen }),
     convAi: (msisdn, enabled) => call('conv-ai', { msisdn, enabled }),
     aiGlobal: (enabled) => call('ai-global', { enabled }),
     settingSave: (key, value) => call('setting-save', { key, value }),

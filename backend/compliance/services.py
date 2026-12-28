@@ -365,6 +365,7 @@ def _erase_user_data(user, *, actor=None, note=""):
     from banklink.models import LinkedBankAccount
     from transfers.models import Beneficiary
     from wallet.models import WemaFaceSession, WemaProvisioningAttempt
+    from whatsapp.reply_facts import ERASED_MARK
     from whatsapp.models import (BroadcastRecipient, ConversationState, HowToVideo,
                                  PendingAction, ScanSession, WaMessageLog, WaOnboarding, WhatsAppLink)
     from whatsapp.ops import record_audit
@@ -473,6 +474,10 @@ def _erase_user_data(user, *, actor=None, note=""):
         retained["whatsapp_message_log"] = (
             f"retained with the WhatsApp number — {messages} message(s), the record of "
             "the customer's instructions; review against the retention policy")
+    # A note in our log, never sent: the Sign-ups page reads it, so an erased
+    # number is not chased as an unfinished sign-up.
+    for number in wa_numbers:
+        WaMessageLog.objects.create(msisdn=number, direction=WaMessageLog.OUT, text=ERASED_MARK)
     receipts = BroadcastRecipient.objects.filter(user=user).count()
     if receipts:
         retained["whatsapp_broadcast_receipts"] = (

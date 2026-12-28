@@ -23,6 +23,8 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.utils import timezone
 
+from .providers import measuring
+
 log = logging.getLogger("whatsapp")
 
 PIN_SCREEN = "PIN_SCREEN"
@@ -1162,7 +1164,8 @@ def handle_flow_request(payload: dict) -> dict:
     budget = float(getattr(settings, "WHATSAPP_FLOW_RESPONSE_BUDGET", 8.5) or 8.5)
     token = FLOW_DEADLINE.set(started + budget)
     try:
-        response = _handle_flow_request(payload)
+        with measuring() as waits:
+            response = _handle_flow_request(payload)
     finally:
         FLOW_DEADLINE.reset(token)
     # SUCCESS is a reserved completion envelope. Older published flows without
@@ -1184,9 +1187,10 @@ def handle_flow_request(payload: dict) -> dict:
     # customer sees the same "Couldn't load content" as a malformed response -
     # which matters because the one slow exchange is the one that executes the
     # payment. Without a duration, a timeout and a bad payload are the same log line.
-    log.info("wa_flow_response screen=%s keys=%d ms=%d",
+    log.info("wa_flow_response screen=%s keys=%d ms=%d sends=%d send_ms=%d bank_ms=%d",
              _screen_label(response.get("screen")), len(response.get("data") or {}),
-             int((time.monotonic() - started) * 1000))
+             int((time.monotonic() - started) * 1000), waits.get("sends", 0),
+             waits.get("send_ms", 0), waits.get("bank_ms", 0))
     return response
 
 

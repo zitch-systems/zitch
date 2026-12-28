@@ -1,33 +1,69 @@
 // Zitch Admin — views B: WhatsApp inbox, Broadcasts, AI controls, Audit log, Settings (live)
-const { useState: useStateB, useEffect: useEffectB, useRef: useRefB } = React;
+const { useState: useStateB, useEffect: useEffectB, useLayoutEffect: useLayoutEffectB, useRef: useRefB } = React;
 const DB = window.ZADM;
 
 // ================= WHATSAPP INBOX =================
-function WaInbox({ toast, revision }) {
-  const list = usePortalList('inbox', revision);
-  const [selected, select] = useStateB(null);
+// Badge colour for why a chat needs attention.
+const REASON_TONE = { staff: 'pending', error: 'failed', unclear: 'failed', no_reply: 'failed', signup: 'none' };
+function ReasonBadge({ reason }) {
+  return reason ? <Badge v={REASON_TONE[reason.code]}>{reason.label}</Badge> : null;
+}
+
+function WaInbox({ toast, revision, initial }) {
+  const list = usePortalList('inbox', revision, undefined, undefined, initial);
+  // The open chat stays open through refreshes and the agent's own actions, even
+  // once it leaves the filtered list. Only a click, or a new filter, search or
+  // page, changes it: a reply must never reach a different customer.
+  const [held, setHeld] = useStateB(null);
+  const draftRef = useRefB(null);   // who an unsent reply is addressed to
   const convos = list.rows;
-  const c = convos.find((x) => x.msisdn === selected) || convos[0];
-  // A new inbound message may reorder this list while the agent is typing.
-  useEffectB(() => { if (c && c.msisdn !== selected) select(c.msisdn); }, [c, selected]);
+  const listed = held && convos.find((x) => x.msisdn === held.msisdn);
+  const c = listed || held || convos[0];
+  useEffectB(() => { if (c && c !== held) setHeld(c); }, [c, held]);
+
+  const change = async (apply) => {
+    if (draftRef.current) {
+      const discard = await confirmAction({
+        title: 'Discard your draft to ' + draftRef.current + '?', confirmLabel: 'Discard', danger: true,
+      });
+      if (!discard) return;
+      draftRef.current = null;
+    }
+    setHeld(null);
+    apply();
+  };
+  const guarded = {
+    ...list,
+    update: (patch, delay) => change(() => list.update(patch, delay)),
+    reset: () => change(list.reset),
+    resize: (value) => change(() => list.resize(value)),
+    go: (n) => change(() => list.go(n)),
+  };
+  const f = list.fields;
+  const days = (list.data && list.data.window_days) || 30;
+  const oldest = new Date(Date.now() + 3600000 - days * 86400000).toISOString().slice(0, 10);
+  const beyond = f.attention && ((f.from && f.from < oldest) || (f.to && f.to < oldest));
   return (
     <div>
       <PageHead title="WhatsApp" sub="Search conversations by customer or phone. Dates filter last activity." />
-      <ListFilters list={list} search="Name, WhatsApp number or #ID…" dates="Active" choices={{
+      <ListFilters list={guarded} search="Name, WhatsApp number or #ID…" dates="Active" choices={{
+        attention: ['Needs attention', { unresolved: 'Unresolved', staff: 'Waiting for staff', unclear: "Didn't understand", error: 'Error', no_reply: 'No reply', signup: 'Sign-up not finished' }],
         status: ['Handled by', { bot: 'Bot', human: 'Human', paused: 'Paused' }],
         link: ['Account', { linked: 'Linked', unlinked: 'Unlinked' }],
         ai: ['Chat AI switch', { on: 'On', off: 'Off' }],
       }} />
-      <ListPager list={list} />
+      {beyond && <p className="dim sm" style={{ margin: '8px 0 0' }}>Reasons cover the last {days} days.</p>}
+      <ListPager list={guarded} />
       {c ? <div className="wa-layout">
         <div className="card convo-list">
           {convos.map((cv) => (
             <button key={cv.msisdn} aria-pressed={cv.msisdn === c.msisdn} className={'convo' + (cv.msisdn === c.msisdn ? ' on' : '')}
-              onClick={() => select(cv.msisdn)}>
+              onClick={() => setHeld(cv)}>
               <span className="avatar">{cv.user === '(unlinked)' ? '?' : initials(cv.user)}</span>
               <span className="convo-mid">
                 <b>{cv.user}</b>
                 <span className="dim sm">{cv.msisdn}</span>
+                {cv.reason && <span className="convo-reason"><ReasonBadge reason={cv.reason} /></span>}
               </span>
               <span className="convo-end">
                 <Badge v={cv.status} />
@@ -35,91 +71,183 @@ function WaInbox({ toast, revision }) {
               </span>
             </button>
           ))}
+          {!convos.length && !list.busy && <div className="dim sm" style={{ padding: 12 }}>No conversations match these filters.</div>}
         </div>
-        <ChatPane key={c.msisdn} c={c} toast={toast} reload={list.reload} />
+        <ChatPane key={c.msisdn} c={c} refresh={list.data} toast={toast} reload={list.reload} draftRef={draftRef}
+          left={!list.busy && !list.error && !listed} />
       </div> : !list.busy && !list.error && <Card><Empty text="No conversations match these filters." /></Card>}
     </div>
   );
 }
 
+// Newer and older pages of one chat, put together by message id and in order.
+function mergeMessages(have, got) {
+  const byId = new Map(have.map((m) => [m.id, m]));
+  got.forEach((m) => byId.set(m.id, m));
+  return Array.from(byId.values()).sort((a, b) => (new Date(a.t) - new Date(b.t)) || a.id - b.id);
+}
+
+function MessageTags({ m }) {
+  const tag = (text) => <span className="flag-tag"><Icon name="alert" size={11} /> {text}</span>;
+  return <React.Fragment>
+    {!m.delivered && tag('not delivered')}
+    {m.flagged && tag(m.dir === 'in' ? "didn't understand" : 'error')}
+  </React.Fragment>;
+}
+
 // A fresh pane per number prevents a late response or an unsent draft from
 // being displayed or sent to the next customer. Poll only the selected thread.
-function ChatPane({ c, toast, reload }) {
+function ChatPane({ c, refresh, toast, reload, draftRef, left }) {
   const { can } = useRole();
   const [msgs, setMsgs] = useStateB([]);
+  const [chat, setChat] = useStateB(null);   // the chat's own current row
+  const [total, setTotal] = useStateB(0);
+  const [hasMore, setHasMore] = useStateB(false);
+  const [loadingOlder, setLoadingOlder] = useStateB(false);
+  const [tick, setTick] = useStateB(0);
   const [threadBusy, setThreadBusy] = useStateB(true);
   const [threadError, setThreadError] = useStateB('');
   const [reply, setReply] = useStateB('');
   const [sending, setSending] = useStateB(false);
   const [messageQuery, setMessageQuery] = useStateB('');
   const scrollRef = useRefB(null);
+  const shown = useRefB([]);      // the messages on screen
+  const query = useRefB('');      // which search they belong to
+  const anchor = useRefB(null);   // distance from the bottom while adding older ones
+  const newest = useRefB(null);
+  const row = chat || c;
+
+  const show = (next) => { shown.current = next; setMsgs(next); };
+
+  // Reloads on every list refresh and after every action, and by itself every
+  // 20 seconds, because a filtered list refreshes less often than that.
   useEffectB(() => {
     let disposed = false;
-    const timer = setTimeout(async () => {
+    let again;
+    const load = async () => {
       try {
         const r = await ZAPI.thread(c.msisdn, messageQuery);
-        if (!disposed) { setMsgs(r.msgs || []); setThreadError(''); }
+        if (disposed) return;
+        const got = r.msgs || [];
+        const have = shown.current;
+        // Keep older pages already loaded, unless the newest page no longer
+        // reaches them (a tab left hidden): a gap must not be hidden.
+        const joined = have.length && (!r.has_more || got.some((m) => have.some((x) => x.id === m.id)));
+        if (!joined) setHasMore(!!r.has_more);
+        show(joined ? mergeMessages(have, got) : got);
+        setTotal(r.total || 0);
+        setChat(r.chat || null);
+        setThreadError('');
       } catch (e) {
         if (!disposed) setThreadError(e.message);
-      } finally {
-        if (!disposed) setThreadBusy(false);
       }
-    }, messageQuery ? 280 : 0);
-    return () => { disposed = true; clearTimeout(timer); };
-  }, [c, messageQuery]);
-  useEffectB(() => {
+      if (disposed) return;
+      setThreadBusy(false);
+      again = setTimeout(() => { if (document.hidden) again = setTimeout(load, 20000); else setTick((n) => n + 1); }, 20000);
+    };
+    const timer = setTimeout(load, messageQuery && !shown.current.length ? 280 : 0);
+    return () => { disposed = true; clearTimeout(timer); clearTimeout(again); };
+  }, [c.msisdn, messageQuery, refresh, tick]);
+
+  useLayoutEffectB(() => {
     const el = scrollRef.current;
-    if (el && msgs.length) el.scrollTop = el.scrollHeight;
-  }, [msgs.length, msgs.length && msgs[msgs.length - 1].t]);
+    const last = msgs.length ? msgs[msgs.length - 1].id : null;
+    if (el && anchor.current !== null) el.scrollTop = el.scrollHeight - anchor.current;
+    else if (el && last !== newest.current) el.scrollTop = el.scrollHeight;
+    anchor.current = null;
+    newest.current = last;
+  }, [msgs]);
+
+  const loadOlder = async () => {
+    const asked = messageQuery;
+    setLoadingOlder(true);
+    try {
+      const r = await ZAPI.thread(c.msisdn, asked, shown.current[0].id);
+      if (query.current === asked) {
+        const el = scrollRef.current;
+        anchor.current = el ? el.scrollHeight - el.scrollTop : null;
+        show(mergeMessages(shown.current, r.msgs || []));
+        setHasMore(!!r.has_more);
+        setTotal(r.total || 0);
+      }
+    } catch (e) { toast('⚠ ' + e.message); }
+    setLoadingOlder(false);
+  };
+
+  // WaInbox asks before a filter or search throws an unsent reply away.
+  const name = row.user === '(unlinked)' ? row.msisdn : row.user;
+  useEffectB(() => { draftRef.current = reply.trim() ? name : null; }, [reply, name]);
+  useEffectB(() => () => { draftRef.current = null; }, []);
 
   const act = async (fn, msg) => {
-    try { await fn(); toast(msg); reload(); } catch (e) { toast('⚠ ' + e.message); }
+    try { await fn(); toast(msg); setTick((n) => n + 1); reload(); } catch (e) { toast('⚠ ' + e.message); }
   };
   const sendReply = async () => {
     const text = reply.trim();
-    if (!text || sending || !c) return;
+    if (!text || sending || closed) return;
     setSending(true);
     try {
       await ZAPI.reply(c.msisdn, text);
       setReply('');            // cleared only once it is sent, so a failure keeps the draft
       toast('Agent reply sent (audit logged)');
+      setTick((n) => n + 1);
       reload();
     } catch (e) { toast('⚠ ' + e.message); }
     setSending(false);
   };
+  // WhatsApp refuses a free-form reply more than a day after the customer wrote.
+  const closed = !!chat && !(chat.last_in && Date.now() - new Date(chat.last_in) < 86400000);
+  const resolve = () => act(() => ZAPI.convResolve(c.msisdn, true, msgs[msgs.length - 1].id), 'Marked as resolved (audit logged)');
+  const reopen = () => act(() => ZAPI.convResolve(c.msisdn, false), 'Reopened (audit logged)');
 
   return (
         <div className="card chat-pane">
           <div className="chat-pane-head">
-            <div>
-              <b>{c.user}</b> <span className="dim">{c.msisdn}</span>
-              {c.agent && <span className="dim sm"> · with {c.agent}</span>}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <b>{row.user}</b> <span className="dim">{row.msisdn}</span>
+              {row.agent && <span className="dim sm">· with {row.agent}</span>}
+              <ReasonBadge reason={row.reason} />
+              {row.stopped && <Badge v="failed">Asked to stop</Badge>}
+              {row.resolved && <Badge v="success">Resolved</Badge>}
+              {row.resolved && row.status === 'human' && <Badge v="pending">Still with staff</Badge>}
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <span className="sm dim">AI</span>
-              <Toggle on={c.aiEnabled} disabled={!can.wa || c.status === 'human'} label="conversation AI"
+              <Toggle on={row.aiEnabled} disabled={!can.wa || row.status === 'human'} label="conversation AI"
                 onChange={(v) => act(() => ZAPI.convAi(c.msisdn, v), 'Conversation AI ' + (v ? 'enabled' : 'disabled') + ' (audit logged)')} />
-              {c.status === 'human'
+              {row.status === 'human'
                 ? <button className="btn ghost sm-btn" disabled={!can.wa} onClick={() => act(() => ZAPI.returnBot(c.msisdn), 'Returned to bot (audit logged)')}><Icon name="bot" size={14} /> Return to bot</button>
                 : <button className="btn primary sm-btn" disabled={!can.wa} onClick={() => act(() => ZAPI.handover(c.msisdn), 'Bot paused — conversation handed to you (audit logged)')}><Icon name="user" size={14} /> Take over</button>}
+              {row.resolved
+                ? <button className="btn ghost sm-btn" disabled={!can.wa} onClick={reopen}><Icon name="refresh" size={14} /> Reopen</button>
+                : <button className="btn ghost sm-btn" disabled={!can.wa || !chat || !msgs.length || !!messageQuery} onClick={resolve}
+                    title={messageQuery ? 'Clear the search first' : undefined}><Icon name="check" size={14} /> Mark as resolved</button>}
             </div>
           </div>
           <div className="chat-find">
             <SearchBox placeholder="Search this conversation…" value={messageQuery} busy={threadBusy}
-              onChange={(v) => { setMessageQuery(v); setMsgs([]); setThreadBusy(true); setThreadError(''); }} />
-            <span className="dim sm">Latest 200{messageQuery ? ' matches' : ' messages'} · WAT</span>
+              onChange={(v) => { query.current = v; newest.current = null; setMessageQuery(v); show([]); setHasMore(false); setThreadBusy(true); setThreadError(''); }} />
+            <span className="dim sm">{msgs.length
+              ? 'Showing ' + msgs.length.toLocaleString() + ' of ' + total.toLocaleString() + (messageQuery ? ' matches' : ' messages') + ' · WAT'
+              : 'WAT'}</span>
           </div>
+          {left && <div className="chat-left dim sm">This chat no longer matches your filters.</div>}
           <div className="chat-scroll" ref={scrollRef}>
             {threadError && <div role="alert" className="list-error">{threadError}
-              <button className="btn ghost sm-btn" onClick={reload}>Retry</button></div>}
+              <button className="btn ghost sm-btn" onClick={() => setTick((n) => n + 1)}>Retry</button></div>}
+            {hasMore && msgs.length > 0 && <button type="button" className="btn ghost sm-btn older" disabled={loadingOlder} onClick={loadOlder}>
+              {loadingOlder ? 'Loading older messages…' : 'Load older messages'}</button>}
+            {!hasMore && !messageQuery && msgs.length > 0 && <div className="dim sm" style={{ textAlign: 'center' }}>Start of the conversation</div>}
             {threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>Loading messages…</div>}
             {!threadError && !threadBusy && !msgs.length && <div className="dim sm" style={{ textAlign: 'center', padding: 20 }}>{messageQuery ? 'No matching messages.' : 'No messages yet.'}</div>}
-            {msgs.map((m, i) => (
-              <div key={i} className={'bubble-row' + (m.dir === 'in' ? '' : ' out')}>
+            {msgs.map((m) => (
+              <div key={m.id} data-id={m.id} className={'bubble-row' + (m.dir === 'in' ? '' : ' out')}>
                 <div className={'bubble' + (m.dir === 'in' ? ' in' : m.agent ? ' agent' : ' bot')}>
-                  {m.text}
+                  {m.media
+                    ? <React.Fragment><i>{m.media}</i> {m.text.replace(/^\[(audio|image)\]/, '')}</React.Fragment>
+                    : m.text}
                   <div className="chat-time">{watTime(m.t)}</div>
-                  {m.flagged && <span className="flag-tag"><Icon name="alert" size={11} /> flagged</span>}
+                  <MessageTags m={m} />
                   {m.intent && (
                     <div className="intent num">⚙ {JSON.stringify(m.intent)}</div>
                   )}
@@ -127,13 +255,15 @@ function ChatPane({ c, toast, reload }) {
               </div>
             ))}
           </div>
+          {row.status === 'human' && closed && <div className="note warn" style={{ margin: '10px 16px 0' }}>
+            <Icon name="alert" size={14} /> WhatsApp only lets us reply within 24 hours of the customer's last message.</div>}
           <div className="chat-input">
-            {c.status === 'human' ? (
+            {row.status === 'human' ? (
               <React.Fragment>
-                <input value={reply} disabled={!can.wa || sending} maxLength={4096} onChange={(e) => setReply(e.target.value)}
+                <input value={reply} disabled={!can.wa || sending || closed} maxLength={4096} onChange={(e) => setReply(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); } }}
                   placeholder="Reply as agent…" aria-label="Reply as agent" />
-                <button className="btn primary sm-btn" disabled={!can.wa || sending || !reply.trim()} onClick={sendReply}>
+                <button className="btn primary sm-btn" disabled={!can.wa || sending || closed || !reply.trim()} onClick={sendReply}>
                   <Icon name="send" size={14} /> {sending ? 'Sending…' : 'Send'}
                 </button>
               </React.Fragment>
@@ -143,6 +273,81 @@ function ChatPane({ c, toast, reload }) {
           </div>
           {!can.wa && <p className="rbac-note" style={{ padding: '0 16px 12px' }}><Icon name="lock" size={13} /> Support or super admin only.</p>}
         </div>
+  );
+}
+
+// ================= AI PERFORMANCE =================
+const inSeconds = (s) => (s === null || s === undefined ? '—' : s < 60 ? s + ' s' : (s / 60).toFixed(1) + ' min');
+const inMs = (ms) => (ms === null || ms === undefined ? '—' : inSeconds(Math.round(ms / 100) / 10));
+const dayName = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+function AiPerformance({ revision }) {
+  const list = usePortalList('ai-performance', revision);
+  const d = list.data;
+  const k = d && d.kpis;
+  const most = d ? Math.max(1, ...d.days.map((x) => x.handled)) : 1;
+  return (
+    <div>
+      <PageHead title="AI performance" sub="How the assistant answered customers. Last 7 days unless you choose dates, up to 31." />
+      <ListFilters list={list} search="Search requests…" choices={{}} />
+      {list.error && <ListPager list={list} />}
+      {!d && list.busy && <ViewLoader text="Loading AI performance…" />}
+      {d && <div style={{ marginTop: 16 }}>
+        <div className="kpi-grid">
+          <Kpi icon="chat" label="Messages handled" value={k.handled.toLocaleString()} />
+          <Kpi icon="check" label="Understood" value={k.understood.toLocaleString()} delta="Not counting no reply or AI unavailable" />
+          <Kpi icon="alert" label="Didn't understand" value={k.unclear.toLocaleString()} delta={k.unclear_pct + '% of messages · ' + k.repeat_customers + (k.repeat_customers === 1 ? ' customer' : ' customers') + ' more than once'} />
+          <Kpi icon="refresh" label="Typical reply time" value={inSeconds(k.reply_median_s)} />
+          <Kpi icon="pause" label="Slowest 5% take over" value={inSeconds(k.reply_p95_s)} />
+          <Kpi icon="user" label="Handed to staff" value={k.handovers.toLocaleString()} />
+          <Kpi icon="bot" label="AI unavailable" value={k.ai_unavailable.toLocaleString()} />
+        </div>
+        {!k.handled ? <Card><Empty text="No messages in these dates." /></Card> : <React.Fragment>
+          <div className="grid-2-1">
+            <Card title="Messages per day" sub="The red part was not understood. A wrong answer still counts as understood.">
+              <div className="bars">
+                {d.days.map((x) => (
+                  <div className="bar-col" key={x.day} title={dayName(x.day) + ': ' + x.handled + ' handled, ' + x.unclear + " didn't understand, typical reply " + inSeconds(x.median_s) + ', ' + x.handovers + ' handed to staff'}>
+                    {x.handled > 0 && <div className="bar" style={{ height: (100 * x.handled / most) + '%', overflow: 'hidden' }}>
+                      <div style={{ height: (100 * x.unclear / x.handled) + '%', background: '#E5766C' }}></div>
+                    </div>}
+                  </div>
+                ))}
+              </div>
+              <div className="bars-x"><span>{dayName(d.from)}</span><span>Most in a day: {most.toLocaleString()}</span><span>{dayName(d.to)}</span></div>
+              <p className="dim sm" style={{ margin: '12px 0 0' }}>Reply time runs from when we receive a message to when we finish answering it.</p>
+            </Card>
+            <Card title="How messages were answered">
+              <div className="prov-list">
+                {d.routes.share.map((r) => (
+                  <div className="prov-row" key={r.route}><span>{r.label}</span><span className="num"><b>{r.pct}%</b> <span className="dim sm">{r.count.toLocaleString()}</span></span></div>
+                ))}
+                <div className="prov-row"><span>Typical AI model time</span><b className="num">{inMs(d.routes.model_median_ms)}</b></div>
+                <div className="prov-row"><span>Typical wait before we start</span><b className="num">{inMs(d.routes.queue_median_ms)}</b></div>
+              </div>
+              {d.routes.routes_since && <p className="dim sm" style={{ margin: '12px 0 0' }}>Route and model time are recorded from {dayName(d.routes.routes_since)}.</p>}
+            </Card>
+          </div>
+          <div className="grid-2-1 even">
+            <div>
+              <Card title="Top requests" sub="Requests are recorded for typed messages only, not for menu taps." pad={false}>
+                {list.rows.length ? <table className="tbl slim">
+                  <thead><tr><th>Request</th><th className="r">Times</th></tr></thead>
+                  <tbody>{list.rows.map((r) => <tr key={r.name}><td>{r.label}</td><td className="r num">{r.count.toLocaleString()}</td></tr>)}</tbody>
+                </table> : <Empty text="No requests match." />}
+              </Card>
+              <ListPager list={list} bottom />
+            </div>
+            <Card title="Not understood" sub="Only phrases sent by two or more customers are shown." pad={false}>
+              {d.phrases.length ? <table className="tbl slim">
+                <thead><tr><th>Message</th><th className="r">Times</th><th className="r">Customers</th></tr></thead>
+                <tbody>{d.phrases.map((p) => <tr key={p.text}><td style={{ overflowWrap: 'anywhere' }}>{p.text}</td><td className="r num">{p.times}</td><td className="r num">{p.customers}</td></tr>)}</tbody>
+              </table> : <Empty text="Nothing to show." />}
+            </Card>
+          </div>
+        </React.Fragment>}
+      </div>}
+    </div>
   );
 }
 
@@ -692,4 +897,4 @@ function DjangoAdminCard() {
   );
 }
 
-Object.assign(window, { WaInbox, Broadcasts, AiControls, Audit, Settings });
+Object.assign(window, { WaInbox, AiPerformance, Broadcasts, AiControls, Audit, Settings });

@@ -21,7 +21,8 @@ from django.utils import timezone
 
 from .models import Broadcast, BroadcastRecipient, WaMessageLog
 from .ops import record_audit
-from .providers import send_template
+from .providers import note, noted, send_template, spent
+from .reply_facts import job_facts
 from .router import handle_inbound, reply
 
 log = logging.getLogger("whatsapp.worker")
@@ -227,6 +228,7 @@ def _claim_inbound(pk: int):
             ])
             _page_dead_letter(row, "max_attempts")
             _retire_dead_flow_execution(row)
+            _log_reply(row, "unknown", time.monotonic(), "dead_letter")
             return None, "dead_letter"
         row.processing_started_at = now
         row.processing_attempts += 1
@@ -275,6 +277,26 @@ def process_inbound_message(pk: int, *, raise_errors=False) -> str:
         return _process_inbound_message(pk, raise_errors=raise_errors)
 
 
+def _log_reply(row, kind: str, started: float, outcome: str) -> None:
+    """The one timing line for a message: numbers and fixed words only."""
+    notes = noted()
+    claimed = row.processing_started_at or timezone.now()
+    log.info("wa_reply kind=%s queue_ms=%d total_ms=%d model_ms=%d bank_ms=%d send_ms=%d "
+             "sends=%d attempt=%d outcome=%s", kind,
+             max(0, (claimed - row.created).total_seconds() * 1000),
+             (time.monotonic() - started) * 1000, notes.get("model_ms", 0),
+             notes.get("bank_ms", 0), notes.get("send_ms", 0), notes.get("sends", 0),
+             row.processing_attempts, outcome)
+
+
+def _kind(payload: dict) -> str:
+    for key, kind in (("execute_action", "flow_job"), ("flow_reply", "flow_reply"),
+                      ("media_id", "media"), ("list_reply", "button"), ("tapped", "button")):
+        if payload.get(key):
+            return kind
+    return "text"
+
+
 def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
     from . import media
 
@@ -282,8 +304,11 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
     row, disposition = _claim_inbound(pk)
     if row is None:
         return disposition
+    note(row=row.pk, msisdn=row.msisdn)
+    kind = "unknown"
     try:
         payload = _decrypt(row.processing_payload)
+        kind = _kind(payload)
         if payload.get("media_id"):
             from .retired_setup import retired_setup_pending
             if retired_setup_pending(row.msisdn):
@@ -328,10 +353,12 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
                 handle_inbound(row.msisdn, "")
             else:
                 consented = ai_active(link, convo)
+                interpreting = time.monotonic()
                 said, instead, scanned = media.interpret(
                     str(payload.get("media_kind") or ""), str(payload["media_id"]),
                     str(payload.get("media_caption") or ""),
                     allow_model=consented and model_allowed(row.msisdn))
+                spent("model_ms", interpreting)
                 if consented and instead in media.MODEL_OFF.values():
                     instead = media.MODEL_LIMIT
                 if scanned:
@@ -377,6 +404,7 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
             )
         WaMessageLog.objects.filter(pk=row.pk).update(**updates)
         log.exception("wa_inbound_job_failed id=%s attempt=%s", row.pk, row.processing_attempts)
+        _log_reply(row, kind, started, "dead_letter" if terminal else "retry")
         if terminal:
             _page_dead_letter(row, error)
             _retire_dead_flow_execution(row)
@@ -387,12 +415,9 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
     WaMessageLog.objects.filter(pk=row.pk).update(
         processed_at=timezone.now(), processing_started_at=None,
         next_attempt_at=None, processing_error="", processing_payload=b"",
+        **job_facts(row, payload, noted()),
     )
-    if payload.get("is_text") and str(payload.get("body") or "").strip().lower() in (
-            "hi", "menu", "hello", "start"):
-        log.info("wa_greeting queue_ms=%d processing_ms=%d attempt=%d",
-                 max(0, (row.processing_started_at - row.created).total_seconds() * 1000),
-                 (time.monotonic() - started) * 1000, row.processing_attempts)
+    _log_reply(row, kind, started, "processed")
     return "processed"
 
 

@@ -26,6 +26,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from .models import ConversationState, WaMessageLog, WebhookEvent
+from .reply_facts import ERASED_NOTE
 
 # Under this, a backlog is just the worker's normal poll interval; over it, the
 # queue is not being drained. The worker polls twice a second and leases for five
@@ -57,7 +58,7 @@ def whatsapp_diagnostics() -> dict:
     last_in = (inbound.exclude(wa_message_id__startswith="flowexec-")
                .order_by("-created").values_list("created", flat=True).first())
     inbound_age = _age_seconds(last_in)
-    last_out = (WaMessageLog.objects.filter(direction=WaMessageLog.OUT)
+    last_out = (WaMessageLog.objects.filter(direction=WaMessageLog.OUT).exclude(ERASED_NOTE)
                 .order_by("-created").values_list("created", flat=True).first())
 
     # Dead letters are messages the worker gave up on. They are the difference

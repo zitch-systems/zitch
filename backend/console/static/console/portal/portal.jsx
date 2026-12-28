@@ -13,6 +13,9 @@ function AdminApp({ me, initialRole, onSignOut }) {
   // Bumping dataV remounts the active view, so it re-reads the ZADM collections
   // (views capture them in useState on mount).
   const [dataV, setDataV] = useState(0);
+  // What another page should open with (Sign-ups: Open chat, Open customer).
+  const [jump, setJump] = useState(null);
+  const openWith = (key, value) => { setJump(value); setView(key); };
 
   // Marked at this one point rather than at the ~30 call sites that raise a
   // toast, so a view added later cannot forget to say which portal it is.
@@ -39,8 +42,10 @@ function AdminApp({ me, initialRole, onSignOut }) {
     { key: 'fx', label: 'FX & Treasury', icon: 'fx' },
     { key: 'products', label: 'Products', icon: 'card' },
     { key: 'wa', label: 'WhatsApp', icon: 'chat' },
+    { key: 'signups', label: 'Sign-ups', icon: 'user' },
     { key: 'broadcasts', label: 'Broadcasts', icon: 'megaphone' },
     { key: 'ai', label: 'AI controls', icon: 'spark' },
+    { key: 'aiperf', label: 'AI performance', icon: 'chart' },
     { key: 'recon', label: 'Providers & recon', icon: 'refresh' },
     { key: 'audit', label: 'Audit log', icon: 'file' },
     { key: 'settings', label: 'Settings & team', icon: 'gear' },
@@ -48,7 +53,7 @@ function AdminApp({ me, initialRole, onSignOut }) {
 
   const VIEWS = {
     overview: Overview, users: Users, kyc: KycQueue, txns: Transactions, fx: Fx, products: Products,
-    wa: WaInbox, broadcasts: Broadcasts, ai: AiControls, recon: Recon, audit: Audit, settings: Settings,
+    wa: WaInbox, signups: SignUps, broadcasts: Broadcasts, ai: AiControls, aiperf: AiPerformance, recon: Recon, audit: Audit, settings: Settings,
   };
   const View = VIEWS[view];
   const ctx = { role, can: CAN[role] };
@@ -63,7 +68,7 @@ function AdminApp({ me, initialRole, onSignOut }) {
           </div>
           <nav className="side-nav">
             {NAV.map((n) => (
-              <button key={n.key} className={'side-link' + (view === n.key ? ' on' : '')} onClick={() => setView(n.key)}>
+              <button key={n.key} className={'side-link' + (view === n.key ? ' on' : '')} onClick={() => { setJump(null); setView(n.key); }}>
                 <Icon name={n.icon} size={17} /> {n.label}
                 {n.key === 'wa' && <span className="side-pill">1</span>}
               </button>
@@ -100,7 +105,7 @@ function AdminApp({ me, initialRole, onSignOut }) {
             <button className="btn ghost sm-btn" onClick={onSignOut}><Icon name="logout" size={14} /> Exit demo</button>
           </header>
           <main className="content">
-            <View key={view + ':' + dataV} toast={toast} />
+            <View key={view + ':' + dataV} toast={toast} openWith={openWith} initial={jump} />
           </main>
         </div>
         <ToastHost toasts={toasts} />

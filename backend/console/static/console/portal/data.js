@@ -33,6 +33,12 @@ window.ZADM = (function () {
   const CONVOS = [
     {
       msisdn: '+234 803 221 4421', user: 'Adaeze Okonkwo', status: 'bot', aiEnabled: true, agent: null, last: ago(2),
+      older: [
+        { dir: 'in', text: 'good morning', t: ago(2900) },
+        { dir: 'out', text: 'Good morning Adaeze. What would you like to do?', t: ago(2900) },
+        { dir: 'in', text: '[audio]', t: ago(2890), media: 'Voice note' },
+        { dir: 'out', text: 'Your balance is ₦482,350.75.', t: ago(2889), failed: true },
+      ],
       msgs: [
         { dir: 'in', text: 'send money to my brother john, 5k', t: ago(14), intent: { intent: 'transfer', recipient: 'john', amount: 5000, confidence: 0.96 } },
         { dir: 'out', text: 'Got it 👍 John Adeyemi · GTBank ····1234 · ₦5,000 + ₦10 fee. Reply with your PIN to confirm, or "cancel".', t: ago(14) },
@@ -44,6 +50,7 @@ window.ZADM = (function () {
     },
     {
       msisdn: '+234 901 777 2203', user: 'Tunde Eze', status: 'human', aiEnabled: false, agent: 'Funmi (support)', last: ago(8),
+      reason: { code: 'staff', label: 'Waiting for staff' },
       msgs: [
         { dir: 'in', text: 'why is my account frozen?? I need to pay my supplier today', t: ago(45), intent: { intent: 'support', topic: 'account_frozen', confidence: 0.91 } },
         { dir: 'out', text: 'Your account is under a routine review. An agent will join this chat shortly.', t: ago(44) },
@@ -52,7 +59,7 @@ window.ZADM = (function () {
       ],
     },
     {
-      msisdn: '+234 818 002 6614', user: 'Seun Afolabi', status: 'bot', aiEnabled: true, agent: null, last: ago(20),
+      msisdn: '+234 818 002 6614', user: 'Seun Afolabi', status: 'bot', aiEnabled: true, agent: null, last: ago(20), resolved: true,
       msgs: [
         { dir: 'in', text: 'convert 500k to dollars', t: ago(22), intent: { intent: 'fx_convert', from: 'NGN', to: 'USD', amount: 500000, confidence: 0.95 } },
         { dir: 'out', text: '💱 Quote: ₦500,000 → $336.65 @ ₦1,485.20/$. Valid 60s. Reply with your PIN to confirm.', t: ago(22) },
@@ -62,6 +69,7 @@ window.ZADM = (function () {
     },
     {
       msisdn: '+234 809 114 7765', user: 'Ibrahim Musa', status: 'bot', aiEnabled: true, agent: null, last: ago(31),
+      reason: { code: 'error', label: 'Payment result unknown' },
       msgs: [
         { dir: 'in', text: 'airtime 1k', t: ago(33), intent: { intent: 'airtime', amount: 1000, confidence: 0.93 } },
         { dir: 'out', text: 'MTN ₦1,000 to 0809 114 7765 (your linked number)? Reply with your PIN to confirm.', t: ago(33) },
@@ -71,13 +79,54 @@ window.ZADM = (function () {
     },
     {
       msisdn: '+234 705 110 3344', user: '(unlinked)', status: 'paused', aiEnabled: false, agent: null, last: ago(120),
+      reason: { code: 'unclear', label: "Didn't understand" },
       msgs: [
         { dir: 'in', text: 'hello can i borrow 50k', t: ago(122), intent: { intent: 'unknown', confidence: 0.41 } },
         { dir: 'out', text: 'This number isn\'t linked to a Zitch account yet. Open the app → Settings → WhatsApp, then send LINK <code> here.', t: ago(121) },
         { dir: 'in', text: 'abeg just send am', t: ago(120), flagged: true },
       ],
     },
+    {
+      msisdn: '+234 800 000 0102', user: '(unlinked)', status: 'bot', aiEnabled: true, agent: null, last: ago(1600),
+      reason: { code: 'signup', label: 'Sign-up not finished' }, stopped: true,
+      msgs: [
+        { dir: 'in', text: 'I want to open account', t: ago(1602) },
+        { dir: 'out', text: 'Tap Create account on the secure form above to get started.', t: ago(1601) },
+        { dir: 'in', text: 'stop', t: ago(1600) },
+      ],
+    },
+    {
+      msisdn: '+234 800 000 0103', user: '(unlinked)', status: 'human', aiEnabled: false, agent: 'Funmi (support)', last: ago(3000),
+      reason: { code: 'no_reply', label: 'No reply' },
+      msgs: [{ dir: 'in', text: 'please I need help with my account', t: ago(3000) }],
+    },
   ];
+
+  const AI_PERF = {
+    from: ago(6 * 1440), to: ago(0),
+    kpis: { handled: 1284, understood: 1204, unclear: 77, unclear_pct: 6, repeat_customers: 9, reply_median_s: 2.4, reply_p95_s: 8.1, handovers: 14, ai_unavailable: 3 },
+    days: [[172, 12], [190, 9], [161, 14], [205, 11], [224, 16], [148, 7], [184, 8]].map(([handled, unclear], i) => ({ day: ago((6 - i) * 1440), handled, unclear })),
+    routes: [['Menu and buttons', 702], ['AI model', 386], ['Fixed rules', 131], ['Voice note or photo', 46], ['Sign-up', 19]],
+    requests: [['Send money', 212], ['Check balance', 164], ['Buy airtime', 92], ['Buy data', 57], ['Pay a bill', 31]],
+    phrases: [{ text: 'abeg run am', times: 11, customers: 8 }, { text: 'oya # for my guy', times: 6, customers: 4 }, { text: 'wetin remain', times: 4, customers: 3 }],
+  };
+
+  const signup = (name, msisdn, step, stepLabel, state, mins, reminder, more) => ({
+    name, msisdn, step, stepLabel, state, last: ago(mins), reminder, missing: [], ...more,
+  });
+  const SIGNUPS = {
+    existing: 31,
+    funnel: [['wrote', 'Wrote in', 120, 0], ['chose', 'Chose Create account', 96, 24], ['details', 'Details entered', 81, 15], ['phone', 'Phone confirmed', 74, 7],
+      ['pin', 'PIN chosen', 70, 4], ['bvn', 'BVN sent to the bank', 62, 8], ['account', 'Account number ready', 55, 7], ['finished', 'Sign-up finished', 48, 7],
+      ['address', 'Address given', 33, null], ['tier2_sent', 'Tier 2 sent', 19, null], ['tier2', 'Tier 2 confirmed', 12, null], ['deposit', 'First deposit', 29, 19]]
+      .map(([key, label, count, drop]) => ({ key, label, count, drop, pct: Math.round(count / 1.2) })),
+    rows: [
+      signup('Ada Obi', '+234 800 000 0101', 'deposit', 'First deposit', 'finished', 40, 'Not sent', { chat: false }),
+      signup(null, '+234 800 000 0104', 'account', 'Account number ready', 'stopped', 2100, 'Sent', { missing: ['NIN', 'Face check'] }),
+      signup(null, '+234 800 000 0105', 'phone', 'Phone confirmed', 'active', 75, 'Not sent'),
+      signup('Seun Afolabi', '+234 818 002 6614', 'finished', 'Sign-up finished', 'finished', 20, 'Not sent'),
+    ],
+  };
 
   const BROADCASTS = [
     { id: 'bc_31', template: 'fx_rate_drop_alert', category: 'utility', status: 'done', created: 'Jun 6, 2026', by: 'amara@zitch.com', queued: 3120, sent: 3120, delivered: 3017, read: 2410, failed: 103 },
@@ -164,7 +213,7 @@ window.ZADM = (function () {
 
   const PERMS = [
     { perm: 'View dashboards & logs', super_admin: true, finance: true, support: true, read_only: true },
-    { perm: 'Reply / handover WhatsApp chats', super_admin: true, finance: false, support: true, read_only: false },
+    { perm: 'Reply / handover / resolve WhatsApp chats', super_admin: true, finance: false, support: true, read_only: false },
     { perm: 'Send broadcasts', super_admin: true, finance: false, support: true, read_only: false },
     { perm: 'Refund / requery transactions', super_admin: true, finance: true, support: false, read_only: false },
     { perm: 'Edit FX margin & corridors', super_admin: true, finance: true, support: false, read_only: false },
@@ -228,7 +277,7 @@ window.ZADM = (function () {
   KYCQ.forEach((k) => { k.uid = k.id; });
   CARDS.forEach((c) => { c.cid = c.id; });
 
-  return { USERS, TXNS, CONVOS, BROADCASTS, AUDIT, RATES, FLOAT, PROVIDERS, VOLUME_14D, LOANS, SAVINGS, CARDS, KYCQ, WEBHOOKS, RECONS, TEAM, PERMS, SETTINGS, KPIS, fmtN, fmtT };
+  return { AI_PERF, SIGNUPS, USERS, TXNS, CONVOS, BROADCASTS, AUDIT, RATES, FLOAT, PROVIDERS, VOLUME_14D, LOANS, SAVINGS, CARDS, KYCQ, WEBHOOKS, RECONS, TEAM, PERMS, SETTINGS, KPIS, fmtN, fmtT };
 })();
 
 // --- No backend wiring here, deliberately ----------------------------------

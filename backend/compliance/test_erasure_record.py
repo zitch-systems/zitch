@@ -12,7 +12,10 @@ from accounts.models import OTP, User
 from compliance.models import DataSubjectRequest
 from compliance.services import erase_user_data
 from wallet.tests import make_user
-from whatsapp.models import AuditLog
+from whatsapp import providers, reply_facts
+from whatsapp.health import whatsapp_diagnostics
+from whatsapp.models import AuditLog, WaMessageLog, WhatsAppLink
+from zitch_api.urls import _whatsapp_outbound_failing
 
 PHONE, EMAIL = "08088880021", "gone@zitch.test"
 
@@ -71,3 +74,18 @@ class ErasureRecordTests(TestCase):
         self.assertIn(path, outcome["retained"]["profile_photo"])
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_active)
+
+    def test_the_erasure_note_is_never_sent_or_counted_as_a_reply(self):
+        number = "2348088880021"
+        WhatsAppLink.objects.create(user=self.user, wa_msisdn=number, status=WhatsAppLink.ACTIVE)
+        with mock.patch("whatsapp.providers.send_text") as send:
+            erase_user_data(self.user)
+        send.assert_not_called()
+        note = WaMessageLog.objects.get()
+        self.assertEqual((note.msisdn, note.direction, note.text),
+                         (number, "out", "[account erased]"))
+        self.assertIsNone(_whatsapp_outbound_failing())
+        self.assertIsNone(whatsapp_diagnostics()["last_outbound_age_seconds"])
+        with providers.measuring() as notes:
+            reply_facts.note_welcome_again(number)
+        self.assertNotIn("unclear", notes)

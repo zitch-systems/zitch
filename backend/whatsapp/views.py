@@ -628,6 +628,7 @@ def _process(msg: dict) -> tuple[int, bool] | None:
             message_id=mid, msisdn=frm, logged_text=logged,
             payload={"is_text": is_text, "body": body, "flow_reply": is_flow_reply,
                      "list_reply": is_list_reply, "list_tag": list_tag,
+                     "tapped": msg_type in ("interactive", "button"),
                      # An emoji reaction to one of our messages (a thumbs-up on
                      # a receipt) is not a request: answering it with "I can only
                      # read text" is noise. Recorded, never answered.

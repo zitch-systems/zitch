@@ -129,6 +129,12 @@ class WaMessageLog(models.Model):
     # db_default too: the release still serving during a deploy inserts rows
     # without this column (predeploy.sh migrates before the switch).
     sent_by_agent = models.BooleanField(default=False, db_default=False)
+    # Who answered a customer's message ("menu", "model", "none" when nothing was
+    # sent, ...) and the two waits worth seeing, written in the job's final update
+    # (jobs.py). Blank on rows from before, and on rows that are not a message.
+    route = models.CharField(max_length=12, blank=True, default="", db_default="")
+    model_ms = models.PositiveIntegerField(null=True, blank=True)
+    queue_ms = models.PositiveIntegerField(null=True, blank=True)
     # Durable inbound processing state. A row is no longer synonymous with
     # "processed": if the worker/request dies after claiming it, Meta's retry may
     # reclaim the message after the short lease instead of silently dropping it.
@@ -148,6 +154,8 @@ class WaMessageLog(models.Model):
         indexes = [
             # The operator inbox replays a conversation oldest-first per number.
             models.Index(fields=["msisdn", "created"], name="wamsg_msisdn_created_idx"),
+            # The console's last-30-days reads (needs attention, AI performance).
+            models.Index(fields=["created"], name="wamsg_created_idx"),
             # The worker's queue poll, and the web drain that shadows it.
             #
             # This table is an append-only audit of EVERY message in both
@@ -272,6 +280,9 @@ class ConversationState(models.Model):
     #: The language this number asked for (a key of understanding.LANGUAGES), "" when it
     #: never did. db_default for the release still serving during a deploy (see 0018).
     language = models.CharField(max_length=3, blank=True, default="", db_default="")
+    #: The time of the newest message a staff member had seen when they marked the
+    #: chat resolved. Anything later opens it again (portal/attention.py).
+    resolved_at = models.DateTimeField(null=True, blank=True)
     updated = models.DateTimeField(auto_now=True)
 
     #: How long "it" keeps meaning the same payment. Long enough for a customer
