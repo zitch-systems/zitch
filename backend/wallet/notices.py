@@ -372,22 +372,41 @@ def _welcome_video_digest() -> str:
     return hashlib.sha256(WELCOME_VIDEO_PATH.read_bytes()).hexdigest()[:16]
 
 
-def send_how_to_video(msisdn, *, fresh=False):
-    """Send the how-to video, uploading it to Meta only when there is no upload to
-    reuse. ``fresh`` uploads it again: Meta may have dropped the first one."""
-    from whatsapp.providers import send_video_media, upload_media
-    from whatsapp.router import _log_out
-
+def _how_to_media_key() -> str:
     sender = (getattr(settings, "WHATSAPP", {}) or {}).get("PHONE_NUMBER_ID", "")
-    key = f"whatsapp-media:{sender}:{_welcome_video_digest()}"
+    return f"whatsapp-media:{sender}:{_welcome_video_digest()}"
+
+
+def how_to_media_id(*, upload=True, fresh=False) -> str:
+    """Meta's id for the uploaded how-to video, or "". ``upload=False`` never
+    uploads: a customer waiting for a reply is not made to wait for 5.7 MB."""
+    from whatsapp.providers import upload_media
+
+    key = _how_to_media_key()
     media_id = None if fresh else cache.get(key)
-    if not media_id:
+    if not media_id and upload:
         media_id = upload_media(WELCOME_VIDEO_PATH.read_bytes(), "video/mp4",
                                 WELCOME_VIDEO_PATH.name)
         if not media_id:
             log.warning("welcome_video_upload_failed")
-            return {"success": False, "retryable": True, "error_code": "media_upload_failed"}
+            return ""
         cache.set(key, media_id, timeout=int(WELCOME_VIDEO_MEDIA_LIFE.total_seconds()))
+    return media_id or ""
+
+
+def forget_how_to_media() -> None:
+    cache.delete(_how_to_media_key())
+
+
+def send_how_to_video(msisdn, *, fresh=False):
+    """Send the how-to video, uploading it to Meta only when there is no upload to
+    reuse. ``fresh`` uploads it again: Meta may have dropped the first one."""
+    from whatsapp.providers import send_video_media
+    from whatsapp.router import _log_out
+
+    media_id = how_to_media_id(fresh=fresh)
+    if not media_id:
+        return {"success": False, "retryable": True, "error_code": "media_upload_failed"}
     result = send_video_media(msisdn, media_id, caption=WELCOME_VIDEO_CAPTION)
     _log_out(msisdn, f"[video] {WELCOME_VIDEO_CAPTION}", result)
     return result
