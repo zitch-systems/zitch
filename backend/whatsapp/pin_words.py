@@ -77,18 +77,24 @@ _SIX_TOGETHER = r"\d{6}"
 _SIX = _CODE_DIGITS + "{5}"
 _FEWER_TOGETHER = r"\d{4,5}"
 _FEWER = _CODE_DIGITS + "{3,4}"
-_AFTER = tuple(re.compile(f"(?P<word>{word})(?P<join>{join})(?P<code>{code}){_END}")
-               for word, join, code in (
-                   (_WORD, _LOOSE_JOIN, _SIX_TOGETHER), (_WORD, _LOOSE_JOIN, _SIX),
-                   (_WORD, _JOIN, _FEWER_TOGETHER), (_WORD, _JOIN, _FEWER),
-                   (_CODE_WORD, _LOOSE_JOIN, _SIX_TOGETHER), (_CODE_WORD, _LOOSE_JOIN, _SIX)))
+# Each is written out, not built in a loop, so common.test_slow_patterns can read it.
+_AFTER = (
+    re.compile(f"(?P<word>{_WORD})(?P<join>{_LOOSE_JOIN})(?P<code>{_SIX_TOGETHER}){_END}"),
+    re.compile(f"(?P<word>{_WORD})(?P<join>{_LOOSE_JOIN})(?P<code>{_SIX}){_END}"),
+    re.compile(f"(?P<word>{_WORD})(?P<join>{_JOIN})(?P<code>{_FEWER_TOGETHER}){_END}"),
+    re.compile(f"(?P<word>{_WORD})(?P<join>{_JOIN})(?P<code>{_FEWER}){_END}"),
+    re.compile(f"(?P<word>{_CODE_WORD})(?P<join>{_LOOSE_JOIN})(?P<code>{_SIX_TOGETHER}){_END}"),
+    re.compile(f"(?P<word>{_CODE_WORD})(?P<join>{_LOOSE_JOIN})(?P<code>{_SIX}){_END}"))
 _WHOSE = (r"(?:[\s:=*_~`'\"()-]|(?<![a-z])(?:my|the|your|zitch|bvn|nin|verification|confirmation|"
           r"im|be|transaction|secret|email|login|sign|in|whatsapp|reset|new|old|code|pin)(?![a-z]))*?")
-_BEFORE = tuple(re.compile(f"{_START}(?P<code>{code})(?P<join>[\\s:=-]*(?:(?:is|na|be)\\b)?{_WHOSE})"
-                           f"(?P<word>{word})")
-                for word, code in ((_WORD, _SIX_TOGETHER), (_WORD, _SIX),
-                                   (_WORD, _FEWER_TOGETHER), (_WORD, _FEWER),
-                                   (_CODE_WORD, _SIX_TOGETHER), (_CODE_WORD, _SIX)))
+_BACK_JOIN = rf"(?P<join>[\s:=-]*(?:(?:is|na|be)\b)?{_WHOSE})"
+_BEFORE = (
+    re.compile(f"{_START}(?P<code>{_SIX_TOGETHER}){_BACK_JOIN}(?P<word>{_WORD})"),
+    re.compile(f"{_START}(?P<code>{_SIX}){_BACK_JOIN}(?P<word>{_WORD})"),
+    re.compile(f"{_START}(?P<code>{_FEWER_TOGETHER}){_BACK_JOIN}(?P<word>{_WORD})"),
+    re.compile(f"{_START}(?P<code>{_FEWER}){_BACK_JOIN}(?P<word>{_WORD})"),
+    re.compile(f"{_START}(?P<code>{_SIX_TOGETHER}){_BACK_JOIN}(?P<word>{_CODE_WORD})"),
+    re.compile(f"{_START}(?P<code>{_SIX}){_BACK_JOIN}(?P<word>{_CODE_WORD})"))
 _NEXT_CODE = re.compile(rf"\s*(?:/|\bor\b)\s*(?P<code>\d{{6}}){_END}")
 #: "with my pin", "and my new pin": gone with the PIN they lead to.
 _LEAD = re.compile(r"(?:(?<![a-z])(?:with|use|using|and|then|here|this|is|na|be|my|the|enter|put|new|"
@@ -155,9 +161,8 @@ def _said_with_word(low: str) -> list:
                 break
     # The same six digits again elsewhere in the message are the same PIN.
     for start, end in [span for hit in found for span in hit[3]]:
-        code = low[start:end]
-        if re.fullmatch(r"\d{6}", code):
-            for m in list(re.finditer(rf"(?<!\d){code}(?!\d)", free)):
+        for m in list(re.finditer(r"(?<!\d)\d{6}(?!\d)", free)):
+            if m.group() == low[start:end]:
                 take(m.start(), m.end(), None, [m.span()])
     return sorted(found, key=lambda hit: hit[0])
 
