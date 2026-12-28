@@ -89,8 +89,9 @@ from .models import AuditLog, ConversationState, PendingAction, SystemSetting, W
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
                         send_list, send_template, send_text, typing_while_waiting)
 from . import savings_loans
-from .pin_words import (BVN_IN_CHAT, PIN_IN_CHAT, PIN_OR_CODE_IN_CHAT, asks_pin_reset, carries_code,
-                        code_alone, without_code)
+from .pin_words import (BVN_IN_CHAT, PIN_IN_CHAT, PIN_OR_CODE_IN_CHAT, SECRET_LENGTH, asks_amount,
+                        asks_pin_reset, carries_code, code_alone, numbers_left, said_in_numbers,
+                        without_code)
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
 
 User = get_user_model()
@@ -107,6 +108,8 @@ EXECUTION_TTL = timedelta(minutes=30)
 #: asked of the customer.
 EXECUTING_STATE = "executing"
 PAYMENT_GOING_THROUGH = "Your payment is going through. We'll message you here shortly."
+#: Finished, or closed elsewhere, while a message about it was being read.
+PAYMENT_CLOSED = "That payment is no longer open. Check this chat for its result."
 PIN_FLOW_ATTEMPTS = 2                   # 1 retry then cancel (spec §7)
 #: Retained state name for choosing either identity's ownership proof.
 BVN_METHOD_STATE = "bvn_method"
@@ -1425,16 +1428,27 @@ def is_awaiting_pin(msisdn: str) -> bool:
                 and ob.step not in (FLOW_ADDRESS_STATE, FLOW_BVN_STATE))
 
 
+def is_awaiting_amount(msisdn: str) -> bool:
+    """True if six digits typed now may be the amount an open step or form is for, so
+    the log keeps them. The assistant's own question counts when it asked for one."""
+    pa = _current_action(msisdn)
+    if pa is None or pa.action_type != "clarify":
+        return pa is not None
+    return asks_amount((pa.payload or {}).get("question"))
+
+
 def is_awaiting_bvn(msisdn: str, said: str = "0") -> bool:
     """True if the current flow expects a BVN next (the in-chat virtual-account
     onboarding) - so the webhook masks it and the BVN never reaches the message
     log in clear, the same protection PINs get. At the sign-up form's BVN page a
-    message with no digit in it (`said`) is a question, and support can read it."""
+    message with no number in it (`said`), in digits or in words, is a question, and
+    support can read it."""
     pa = _current_action(msisdn)
     if pa is None:
         from .flows import FLOW_BVN_STATE
 
-        return bool(re.search(r"\d", said or "")) and WaOnboarding.objects.filter(
+        return (bool(re.search(r"\d", said or ""))
+                or numbers_left(said) >= SECRET_LENGTH) and WaOnboarding.objects.filter(
             msisdn=msisdn, step=FLOW_BVN_STATE, expires_at__gte=timezone.now()).exists()
     if is_retired_setup(pa):
         return True
@@ -1934,11 +1948,26 @@ def _may_be_an_answer(pa: PendingAction, user, text: str) -> bool:
                 or text.strip().lower() in re.findall(r"[^\W\d_]+", offered))
 
 
-def _say_what_was_left(msisdn: str, pa) -> None:
-    """A menu or help that was guessed has closed `pa`: say so. Spelt right, both
+def _close(pa) -> bool:
+    """Delete this step unless its PIN has passed, in one statement. True only when
+    this call removed it: nothing else may be told "Nothing was sent"."""
+    return bool(PendingAction.objects.filter(pk=pa.pk).exclude(state=EXECUTING_STATE).delete()[0])
+
+
+def _why_not_closed(pa) -> str:
+    """What became of a payment that _close did not remove."""
+    executing = PendingAction.objects.filter(pk=pa.pk, state=EXECUTING_STATE).exists()
+    return PAYMENT_GOING_THROUGH if executing else PAYMENT_CLOSED
+
+
+def _leave_for_guess(msisdn: str, pa) -> None:
+    """Close `pa` for a menu or help that was guessed, and say so. Spelt right, both
     are as quiet as they have always been."""
-    if (pa is None or pa.action_type in ("clarify", "unlock")
-            or PendingAction.objects.filter(pk=pa.pk).exists()):
+    if pa is None or pa.action_type in ("clarify", "unlock"):
+        return
+    if not _close(pa):
+        if pa.action_type in _MONEY_FLOWS:
+            reply(msisdn, _why_not_closed(pa))
         return
     reply(msisdn, "Okay - leaving that transfer. Nothing was sent."
           if pa.action_type == "transfer" else "Okay - leaving that.")
@@ -2009,6 +2038,8 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
             return None
 
     if low in ("cancel", "quit"):
+        pa = _current_action(msisdn)
+        gone = pa is not None and pa.action_type in _MONEY_FLOWS and not _close(pa)
         _clear_actions(msisdn, include_web=True)
         if PendingAction.objects.filter(msisdn=msisdn, state=EXECUTING_STATE).exclude(action_type="unlock").exists():
             return reply(msisdn, "Your confirmed payment is already processing and cannot be cancelled here. "
@@ -2021,20 +2052,20 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
                       else "has already been submitted and its final result is still unconfirmed")
             return reply(msisdn, f"Your address verification {status} and cannot be cancelled here. "
                          "Check your verification status before starting another request.")
-        return reply(msisdn, 'Okay, cancelled. Reply "menu" for options.')
+        return reply(msisdn, PAYMENT_CLOSED if gone else 'Okay, cancelled. Reply "menu" for options.')
 
     # An in-progress flow consumes the message before any fresh command -
     # except an explicit menu/help reset.
     if low == "help":
         # The approved "help" answer is the help & information text, not the menu.
+        _leave_for_guess(msisdn, dropped)
         _clear_actions(msisdn)
-        _say_what_was_left(msisdn, dropped)
         return _do_support(msisdn)
     # "Hello" heard in a voice note closes nothing: it may be a word misheard.
     if low == "menu" or (low in ("hi", "hello", "start")
                          and not (_SPOKEN.get() and _current_action(msisdn))):
+        _leave_for_guess(msisdn, dropped)
         _clear_actions(msisdn)
-        _say_what_was_left(msisdn, dropped)
         return send_menu(msisdn)
 
     # A test setup command must be able to escape the BVN/PIN Flow that is
@@ -7236,19 +7267,23 @@ def _code_typed(user, msisdn: str, said: str) -> str | None:
     None when that answered the message. Otherwise what is left to handle: the
     message without its PIN, the message as it was when it holds none, or "" for a
     PIN alone with nothing open."""
-    if not carries_code(said, form_open=True):
+    in_words = said_in_numbers(said)
+    if not in_words and not carries_code(said, form_open=True):
         return said
     pa = _current_action(msisdn)
+    in_words = in_words and pa is not None and pa.state == FLOW_PIN_STATE
     app_only = pa is not None and bool(pa.payload.get("app_approval_only"))
     if pa is not None and (is_retired_setup(pa) or pa.state in (EXECUTING_STATE, FLOW_ID_STATE)
                            or pa.state in _CODE_IN_CHAT.get(pa.action_type, ())
                            or (pa.state == "pin" and not app_only)):
         return code_alone(said) or said
     waiting = pa is not None and (pa.state == FLOW_PIN_STATE or app_only)
-    kind = carries_code(said, form_open=waiting)
+    kind = "bare" if in_words else carries_code(said, form_open=waiting)
     if not kind or (kind == "bare" and pa is not None and not waiting):
         return said             # beside a question or a form, a number is an answer
-    left = without_code(said, form_open=waiting)
+    # Said in words, it is looked for a cancel and nothing else: the payment stays.
+    left = (without_code(said, form_open=waiting) if not in_words
+            else "cancel it" if answers.calls_it_off(pa, said) else "")
     if (waiting or pa is None) and carries_code(left):
         left = without_code(left)
     again = (not left or _pending_reply_kind(left) == "proceed"
@@ -7283,13 +7318,14 @@ def _code_typed(user, msisdn: str, said: str) -> str | None:
 
 def _drop_pin_card(pa: PendingAction, msisdn: str, said: str) -> bool:
     """Leave the open payment and say so - unless its PIN has just passed. Then it
-    is not dropped, and never called dropped: the customer would pay again."""
+    is not dropped, and never called dropped: the customer would pay again. False
+    while it is still on its way."""
+    closed = _close(pa)
     _clear_actions(msisdn)
-    if PendingAction.objects.filter(pk=pa.pk, state=EXECUTING_STATE).exists():
-        reply(msisdn, PAYMENT_GOING_THROUGH)
-        return False
+    if not closed and pa.action_type != "unlock":
+        said = _why_not_closed(pa)
     reply(msisdn, said)
-    return True
+    return said != PAYMENT_GOING_THROUGH
 
 
 def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:

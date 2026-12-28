@@ -838,6 +838,13 @@ def extract_intent(text: str, context: dict | None = None, background: str = "")
         return None
     from . import llm
 
+    from .pin_words import asks_amount, hide_lone_code
+
+    # Six digits with nothing to say what they are: an amount only when that was asked.
+    if not (context and asks_amount(context.get("question"))):
+        text = hide_lone_code(text, "[code removed]")
+    if context:
+        context = {**context, "text": hide_lone_code(context.get("text"), "[code removed]")}
     masked, mapping = sanitize_for_model(conversation_text(text, context))
     intent = llm.call_tools(SYSTEM_PROMPT, background + masked, TOOLS)
     if not intent:

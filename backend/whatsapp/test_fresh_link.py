@@ -11,8 +11,8 @@ from django.utils import timezone
 
 from accounts.models import User
 
-from . import router, signup_web
-from .flows import FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE
+from . import answers, router, signup_web
+from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE
 from .login_flow import CODE_STATE
 from .models import ConversationState, PendingAction
 from .test_flows import MSISDN
@@ -25,6 +25,22 @@ NONE_OPEN = "There is no open link right now. What would you like to do?"
 #: Each has a word the open card reads as "cancel", or as something new.
 UNDER_A_CARD = ("the link is showing error", "error on the page", "the page no gree open",
                 "e no gree open", "page no dey load", "link has expired", "page not opening")
+#: A cancel, or a wrong payee, that also says why. The card is for BOLA ADE.
+CALLED_OFF = (
+    "cancel, link no gree open", "cancel the link is not working", "stop it, the page no dey open",
+    "don't send again, link has expired", "I don't want to send again, the button is not opening",
+    "I no wan send again, page no dey open", "leave it, page not opening", "abort, link expired",
+    "cancel it, the page is showing error", "wrong person, the page is blank", "never mind, link expired",
+    "wrong account, link expired", "not Bola, the page is not opening", "no be Bola, link no gree open",
+    "I can't cancel, the page is not opening")
+#: These have the same words, and call nothing off.
+NOT_CALLED_OFF = (
+    "don't cancel, the link is not opening", "I didn't cancel, the link just expired",
+    "the cancel button is not opening", "you don't send the link again, page not opening",
+    "did you cancel it? the link is not opening",
+    "wrong link, the page is blank", "no, the link is not opening", "it's not opening, the link is blank",
+    "I don't want it to expire, page not opening", "the page stopped, link no dey open",
+    "stop sending me a link that is not opening")
 
 
 class NothingOpenTests(ShortMessageCase):
@@ -108,6 +124,83 @@ class CardTests(ShortMessageCase):
         self.assertIn("already processing and cannot be cancelled", self.say("cancel"))
         self.assertEqual(PendingAction.objects.get(pk=pa.pk).state, router.EXECUTING_STATE)
 
+    def test_a_clear_cancel_or_a_wrong_payee_wins_over_the_link(self):
+        for text in CALLED_OFF:
+            with self.subTest(text=text), \
+                    patch.object(router, "_send_pin_flow", return_value=True) as card:
+                pa = self.open("transfer", FLOW_PIN_STATE, {"amount": "200", "name": "BOLA ADE"})
+                out = self.say(text)
+                self.assertFalse(self.is_open(pa))
+                card.assert_not_called()
+                self.assertEqual(out, "Okay - I've cancelled that payment. Nothing was sent.")
+
+    def test_the_same_words_about_the_link_itself_keep_the_payment(self):
+        for text in NOT_CALLED_OFF:
+            with self.subTest(text=text), \
+                    patch.object(router, "_send_pin_flow", return_value=True) as card:
+                pa = self.open("transfer", FLOW_PIN_STATE, {"amount": "200", "name": "BOLA ADE"})
+                out = self.say(text)
+                self.assertTrue(self.is_open(pa))
+                card.assert_called_once()
+                self.assertNotIn("cancelled", out)
+
+    def test_a_cancel_never_stops_a_payment_whose_pin_just_passed(self):
+        pa = self.open("transfer", FLOW_PIN_STATE, {"amount": "200", "name": "BOLA ADE"})
+        PendingAction.objects.filter(pk=pa.pk).update(state=router.EXECUTING_STATE)
+        with patch.object(router, "_current_action", return_value=pa):
+            out = self.say("cancel, link no gree open")
+        self.assertEqual(out, router.PAYMENT_GOING_THROUGH)
+        self.assertTrue(PendingAction.objects.filter(pk=pa.pk, state=router.EXECUTING_STATE).exists())
+
+    def while_read(self, text, happens):
+        """Say `text` with `happens(row)` taking place just before the step is closed."""
+        pa = self.open()
+        row = PendingAction.objects.filter(pk=pa.pk)
+        find = router._current_action
+        with patch.object(router, "_close", wraps=router._close) as close, \
+                patch.object(router, "_current_action",
+                             side_effect=lambda m: find(m) if close.called else pa), \
+                patch.object(router, "_meant", side_effect=lambda *a: happens(row) and None or (
+                    "menu" if text == "Meni" else "help" if text == "help me" else None)):
+            return self.say(text), row
+
+    def test_nothing_was_sent_is_said_only_when_this_message_closed_the_payment(self):
+        for text in ("Meni", "help me", "no", "wrong person", "send 5000 to 0142867395 gtbank"):
+            with self.subTest(text=text, now="executing"):
+                out, row = self.while_read(text, lambda row: row.update(state=router.EXECUTING_STATE))
+                self.assertTrue(out.startswith(router.PAYMENT_GOING_THROUGH), out)
+                self.assertNotIn("Nothing was sent", out)
+                self.assertNotIn("unconfirmed", out)
+                self.assertTrue(row.exists())
+            with self.subTest(text=text, now="finished"):
+                out, row = self.while_read(text, lambda row: row.delete())
+                self.assertTrue(out.startswith(router.PAYMENT_CLOSED), out)
+                self.assertNotIn("Nothing was sent", out)
+                self.assertNotIn("unconfirmed", out)
+        self.assertIn("0142867395", out)        # the new payment still starts
+
+    def test_a_plain_cancel_is_not_confirmed_for_a_payment_already_gone(self):
+        for happens, told in ((lambda row: row.update(state=router.EXECUTING_STATE),
+                               "Your confirmed payment is already processing and cannot be cancelled "
+                               "here. We will send its final result in this chat."),
+                              (lambda row: row.delete(), router.PAYMENT_CLOSED)):
+            with self.subTest(told=told):
+                pa = self.open()
+                row = PendingAction.objects.filter(pk=pa.pk)
+                close = router._close
+                with patch.object(router, "_close", side_effect=lambda p: happens(row) and None or close(p)):
+                    self.assertEqual(self.say("cancel"), told)
+        self.open("clarify", "answer", {"text": "abeg", "question": "What do you need?", "rounds": 1})
+        self.assertEqual(self.say("cancel"), 'Okay, cancelled. Reply "menu" for options.')
+        self.assertFalse(PendingAction.objects.exists())
+
+    def test_closing_a_step_is_one_statement(self):
+        pa = self.open()
+        with self.assertNumQueries(1):
+            self.assertTrue(router._close(pa))
+        with self.assertNumQueries(1):
+            self.assertFalse(router._close(pa))
+
     def test_no_after_the_card_still_cancels(self):
         pa = self.open()
         self.assertIn("cancelled that payment", self.say("no"))
@@ -125,6 +218,19 @@ class FormTests(ShortMessageCase):
         with patch("whatsapp.release3.start_vtu_form", return_value=True) as form:
             self.say("page no dey load")
         form.assert_called_once_with(self.user, MSISDN, "data")
+
+    def test_a_clear_cancel_or_a_wrong_payee_closes_it(self):
+        for state, action in ((FLOW_FORM_STATE, "transfer"), (FLOW_VTU_STATE, "airtime"),
+                              (FLOW_BILL_STATE, "electricity"), (FLOW_ID_STATE, "kyc")):
+            for text in ("cancel, link no gree open", "wrong account, link expired",
+                         "leave it, page not opening"):
+                with self.subTest(state=state, text=text), \
+                        patch.object(answers, "_form_again", return_value=True) as again:
+                    pa = self.open(action, state, {"id_kind": "bvn"} if state == FLOW_ID_STATE else {})
+                    out = self.say(text)
+                    again.assert_not_called()
+                    self.assertFalse(self.is_open(pa))
+                    self.assertEqual(out, 'Okay, cancelled. Reply "menu" for options.')
 
     def test_the_identity_form_is_sent_again(self):
         pa = self.open("kyc", FLOW_ID_STATE, {"id_kind": "bvn", "id_fallback_state": "bvn"})

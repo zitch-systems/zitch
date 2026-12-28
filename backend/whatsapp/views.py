@@ -30,7 +30,8 @@ from .linking import LINK_CODE_TTL
 from .models import Broadcast, BroadcastRecipient, ConversationState, WhatsAppLink
 from .ops import record_audit, validate_broadcast_spec
 from .providers import verify_signature, wa_enabled, wa_live, wa_mode
-from .router import LIST_TAG, MAX_TYPED, is_awaiting_bvn, is_awaiting_pin, reply
+from .router import (LIST_TAG, MAX_TYPED, is_awaiting_amount, is_awaiting_bvn, is_awaiting_pin,
+                     reply)
 
 WHATSAPP_WEBHOOK_BODY_MAX = 1024 * 1024
 WHATSAPP_FLOW_BODY_MAX = 1024 * 1024
@@ -471,10 +472,11 @@ def _redact_chat_log(text: str, *, waiting: bool = False) -> str:
 
     `waiting`: a sign-up, sign-in or payment page is open for a PIN or code, so
     any short number may be it. The words are kept: support has to be able to read
-    what the customer asked for."""
+    what the customer asked for. When four digits or number words are still left after
+    that, the message may be the PIN itself, and none of it is kept."""
     from .ai import _CARD_SHAPE, _luhn_ok
-    from .pin_words import (carries_code, mask_secrets, mask_while_waiting,
-                            split_number_and_code)
+    from .pin_words import (SECRET_LENGTH, carries_code, mask_secrets, mask_while_waiting,
+                            numbers_left, split_number_and_code)
 
     safe = str(text or "")
     if _PIN_RE.fullmatch(safe) or (waiting and carries_code(safe, form_open=True) == "bare"):
@@ -505,7 +507,20 @@ def _redact_chat_log(text: str, *, waiting: bool = False) -> str:
     safe = _LOG_IDENTIFIER_RE.sub(_ident, safe)
     if unplaced:
         safe = _LOG_SHORT_CODE_RE.sub(_LOG_CODE, safe)
-    return mask_while_waiting(safe, _LOG_CODE) if waiting else safe
+    if not waiting:
+        return safe
+    safe = mask_while_waiting(safe, _LOG_CODE)
+    return "[PIN]" if numbers_left(safe) >= SECRET_LENGTH else safe
+
+
+def _logged_words(msisdn: str, said: str) -> str:
+    """What the support log keeps of a typed message. Six digits on their own are
+    hidden, unless the open question or form may have asked for an amount."""
+    from .pin_words import hide_lone_code
+
+    safe = _redact_chat_log(said, waiting=is_awaiting_pin(msisdn))
+    hidden = hide_lone_code(safe, _LOG_CODE)
+    return safe if hidden == safe or is_awaiting_amount(msisdn) else hidden
 
 
 def _inbound_throttled(msisdn: str) -> bool:
@@ -598,9 +613,9 @@ def _process(msg: dict) -> tuple[int, bool] | None:
         # it does it goes through the same redaction every inbound body does.
         # What is recorded is that a voice note or a photo arrived.
         logged = f"[{msg_type}]" + (
-            f" {_redact_chat_log(media_caption, waiting=is_awaiting_pin(frm))}" if media_caption else "")
+            f" {_logged_words(frm, media_caption)}" if media_caption else "")
     else:
-        logged = (_redact_chat_log(body, waiting=is_awaiting_pin(frm)) if body
+        logged = (_logged_words(frm, body) if body
                   else f"[{msg_type or 'non-text'}]")
 
     from .jobs import discard_inbound, enqueue_inbound, process_inbound_message

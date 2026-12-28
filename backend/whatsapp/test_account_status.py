@@ -161,6 +161,29 @@ class ReadyTests(StatusCase):
         self.assertNotIn("verify your identity", out)
         self.assertNotIn("Yes", out)
 
+    def test_a_locked_pin_is_not_a_yes(self):
+        User.objects.filter(pk=self.user.pk).update(
+            pin_locked_until=timezone.now() + timedelta(hours=23), pin_lockout_strikes=2)
+        for text in READY:
+            with self.subTest(text=text):
+                out = self.say(text)
+                self.assertTrue(out.startswith(
+                    "✅ You can receive money now.\n\nTransaction PIN locked after too many wrong "
+                    "attempts. Try again in about 23 hours. You can reset your PIN instead"), out)
+                self.assertNotIn("Yes", out)
+        User.objects.filter(pk=self.user.pk).update(pin_locked_until=timezone.now() - timedelta(minutes=1))
+        self.assertIn("Yes, your account is ready", self.say(READY[0]))
+
+    def test_an_own_limit_of_nothing_is_not_a_yes(self):
+        User.objects.filter(pk=self.user.pk).update(self_txn_limit=0)
+        for text in READY:
+            with self.subTest(text=text):
+                self.assertEqual(self.say(text), "✅ You can receive money now.\n\nYou've set your own limit "
+                                                 "to ₦0, so payments are off. Our support team can help you "
+                                                 "change it.")
+        User.objects.filter(pk=self.user.pk).update(self_txn_limit=5000)
+        self.assertIn("Yes, your account is ready", self.say(READY[0]))
+
     def test_an_account_under_review_gets_the_review_message(self):
         with patch.object(router, "customer_funding_account", return_value={
                 "account_number": "", "has_account": False, "migration_message": "Under review.",
