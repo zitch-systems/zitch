@@ -373,6 +373,11 @@ def _local_phone(msisdn: str) -> str:
         d = "0" + d[3:]
     return d
 
+
+def _phone_forms(msisdn: str) -> list:
+    """Every way an account may hold the number this WhatsApp chats from."""
+    return [_local_phone(msisdn), msisdn, "+" + msisdn]
+
 # Public biller logo URLs (served by the marketing site on Cloudflare). Meta
 # fetches these when we send an image message. Function-level prompts use emoji
 # icons; once a *specific* biller is chosen we show its real logo on the confirm
@@ -2562,7 +2567,7 @@ def _start_onboarding(msisdn: str) -> None:
     if not _chat_signup_allowed():
         _clear_onboarding(msisdn)
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE)
-    if User.objects.filter(phone=_local_phone(msisdn)).exists():
+    if User.objects.filter(phone__in=_phone_forms(msisdn)).exists():
         from .login_flow import start_login
         return start_login(msisdn)
     # One private form for names + email, chained into the PIN pair on the same
@@ -2703,9 +2708,7 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
                                  "connected yet. Contact Zitch support and we'll verify it's you "
                                  "and help you choose a new PIN. Never send your PIN in this chat."
                          + _support_suffix())
-        # "Sign-in code", not "email code": the code may have gone by SMS.
-        return reply(msisdn, "Enter your sign-in code and PIN only in the secure sign-in form above. "
-                     "Never send them in chat. Reply *cancel* to restart.")
+        return _signin_reply(ob, msisdn, text)
     if not _chat_signup_allowed():
         _clear_onboarding(msisdn)
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE)
@@ -2777,6 +2780,33 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
         return _finish_onboarding(ob, msisdn, val)
     _clear_onboarding(msisdn)
     return reply(msisdn, UNLINKED)
+
+
+def _signin_reply(ob: WaOnboarding, msisdn: str, text: str) -> None:
+    """A message typed while the sign-in form is open: the form again, never a
+    pointer at a card further up the chat."""
+    from .login_flow import CODE_STATE, form_not_opened, send_form, start_login
+
+    low = text.strip().lower()
+    waiting_code = ob.step == CODE_STATE
+    if _code_at_a_form(text):
+        warning = PIN_OR_CODE_IN_CHAT if waiting_code else PIN_IN_CHAT
+        if _again_with_warning(msisdn, warning, "Sign in", lambda lead: send_form(ob, lead)):
+            return None
+        return form_not_opened(msisdn, warning)
+    if waiting_code and _NEW_CODE_RE.search(low):
+        return start_login(msisdn)
+    asked = low in ("2", "proceed", "continue", "sign in", "login", "log in") or LINK_INTENT.search(low)
+    # "Code", not "email code": it may have gone by SMS.
+    needs = "your code and PIN" if waiting_code else "your PIN"
+    if not asked and not _card_due(msisdn):
+        return reply(msisdn, f"Tap *Sign in* on the card above to enter {needs}. "
+                             "Reply *cancel* to stop.")
+    body = "" if asked else f"Tap *Sign in* below to enter {needs}. Reply *cancel* to stop."
+    if send_form(ob, body=body):
+        return None
+    _card_not_sent(msisdn)
+    return form_not_opened(msisdn)
 
 
 def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
@@ -4026,6 +4056,12 @@ def _signup_resume_nudge(ob, msisdn: str, what: str) -> None:
     return reply(msisdn, _signup_nudge(ob, text))
 
 
+def _code_at_a_form(val: str, *, form_open: bool = True) -> bool:
+    """A PIN or code typed in the chat while a sign-up or sign-in form is open."""
+    return bool(carries_code(val, form_open=form_open)
+                or re.fullmatch(r"\d{4,8}", re.sub(r"[ -]", "", val.strip())))
+
+
 def _code_beside_signup(ob, msisdn: str, val: str) -> bool:
     """A PIN, code or BVN typed in the chat while the sign-up form is open: the
     form again on the page they were on, with one short warning on top. True when
@@ -4039,8 +4075,7 @@ def _code_beside_signup(ob, msisdn: str, val: str) -> bool:
     # Every BVN starts with 22; a phone number starts with 0.
     if eleven.startswith("22") or (eleven and ob.step == FLOW_BVN_STATE and eleven[0] != "0"):
         warning = BVN_IN_CHAT
-    elif (carries_code(val, form_open=ob.step != FLOW_ADDRESS_STATE)
-          or re.fullmatch(r"\d{4,8}", re.sub(r"[ -]", "", val))):
+    elif _code_at_a_form(val, form_open=ob.step != FLOW_ADDRESS_STATE):
         warning = (PIN_OR_CODE_IN_CHAT if ob.step in (FLOW_PHONE_CODE_STATE, FLOW_VERIFY_PW_STATE)
                    else PIN_IN_CHAT)
     else:
@@ -6936,11 +6971,16 @@ def _again_with_warning(msisdn: str, warning: str, button: str, send) -> bool:
         return True
     if send(warning):
         return True
+    _card_not_sent(msisdn)
+    return False
+
+
+def _card_not_sent(msisdn: str) -> None:
+    """The card _card_due allowed did not go, so the next one need not wait."""
     try:
         cache.delete(_card_due_key(msisdn))
     except Exception:  # noqa: BLE001
         pass
-    return False
 
 
 def _resend_pin_card(pa: PendingAction, user, msisdn: str, warning: str = "") -> None:

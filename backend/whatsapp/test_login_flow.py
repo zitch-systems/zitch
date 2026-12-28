@@ -91,9 +91,10 @@ class WhatsAppLoginTests(TestCase):
     @override_settings(ZITCH_LINKS={"SUPPORT_WA": "2349012345678",
                                     "SUPPORT_EMAIL": "help@zitch.test"})
     def test_failed_signin_gives_actionable_recovery_contacts_without_requiring_the_app(self):
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
         with patch("whatsapp.providers.flows_live", return_value=True), \
              patch("whatsapp.router.reply") as reply:
-            start_login("2348011110000")
+            start_login(self.msisdn)
         message = reply.call_args.args[1]
         self.assertIn("https://wa.me/2349012345678", message)
         self.assertIn("help@zitch.test", message)
@@ -290,7 +291,7 @@ class WhatsAppLoginWithoutEmailTests(TestCase):
              patch("whatsapp.providers.send_flow") as flow, \
              patch("whatsapp.login_flow.send_email") as email, \
              patch("utility.providers.send_sms", return_value={"success": False}), \
-             patch("whatsapp.router.reply") as reply:
+             patch("whatsapp.router.reply_buttons") as reply:
             start_login(self.msisdn)
         email.assert_not_called()
         flow.assert_not_called()

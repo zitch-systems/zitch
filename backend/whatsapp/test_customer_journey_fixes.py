@@ -401,12 +401,14 @@ class SmallCopyTests(TestCase):
     def test_the_sign_in_nudge_does_not_say_email_code(self):
         from whatsapp.login_flow import STATES
 
-        ob = WaOnboarding.objects.create(msisdn=MSISDN, step=STATES[0], payload={},
+        cache.clear()
+        ob = WaOnboarding.objects.create(msisdn=MSISDN, step=STATES[0],
+                                         payload={"nonce": "n", "credentials": "c" * 64},
                                          expires_at=timezone.now() + timedelta(minutes=10))
         before = len(_out())
         router._advance_onboarding(ob, MSISDN, "hello")
         out = _said(before)
-        self.assertIn("sign-in code", out)
+        self.assertIn("enter your code and PIN", out)
         self.assertNotIn("email code", out)
 
     def _expire(self, user, action_type, state):

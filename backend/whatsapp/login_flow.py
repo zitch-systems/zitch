@@ -118,6 +118,7 @@ def _send_login_sms(user, code: str) -> bool:
     works and the PIN is still required. Sent only when the SMS rail is keyed,
     so the form never says "sent by SMS" over a rail that sent nothing."""
     from utility.providers import send_sms, sms_live
+    from .router import FLOW_SEND_TIMEOUT
 
     if not getattr(settings, "WHATSAPP_LOGIN_SMS_CODE", True) or not user.phone:
         return False
@@ -125,7 +126,8 @@ def _send_login_sms(user, code: str) -> bool:
         return False
     try:
         res = send_sms(user.phone, f"Zitch: your WhatsApp sign-in code is {code}. It expires in "
-                                   "10 minutes. Never share it.")
+                                   "10 minutes. Never share it.",
+                       timeout=FLOW_SEND_TIMEOUT)
     except Exception:  # noqa: BLE001 - the email copy still carries the sign-in
         log.warning("wa_login_sms_failed")
         return False
@@ -152,25 +154,89 @@ def _screen(ob, error=""):
                             summary="Enter the code sent to your verified Zitch email.")
 
 
+#: A form may open only on a page no other page leads to (Meta answers 131009
+#: otherwise), so a card tapped again starts on one of these, not on the retry or
+#: chained page the session stands on.
+def _opening_screen(ob) -> str:
+    from .flows import CODE_SCREEN, LOGIN_SCREEN, PIN_SCREEN
+    if ob.step == PIN_STATE:
+        return PIN_SCREEN
+    return LOGIN_SCREEN if _one_screen(ob) else CODE_SCREEN
+
+
+def send_form(ob, lead="", body="") -> bool:
+    """The sign-in card. Sent again it opens the same session: same code, same
+    ten minutes. `lead` goes above its words; `body` replaces them."""
+    from .providers import send_flow
+    if not body:
+        sms_sent, email_sent = ob.payload.get("sms_sent"), ob.payload.get("email_sent")
+        body = ("Enter your PIN to connect this WhatsApp." if ob.step == PIN_STATE else
+                "Enter the code sent to your email and phone number, then your PIN, "
+                "to connect this WhatsApp." if sms_sent and email_sent else
+                "Enter the code sent to your phone number, then your PIN, "
+                "to connect this WhatsApp." if sms_sent else
+                "Enter your email code and existing PIN privately to connect this WhatsApp.")
+    response = _screen(ob)
+    sent = send_flow(ob.msisdn, _token(ob), header="Sign in to Zitch",
+                     body=f"{lead}\n\n{body}" if lead else body,
+                     screen=response["screen"], screen_data=response["data"],
+                     cta="Sign in", on_open="data_exchange")
+    return bool(sent.get("success"))
+
+
+def _try_again(msisdn, text, *, new_code=False):
+    """`text` with a Try again button. With a sign-in open, only "resend" asks for
+    another code; "I have an account" brings its form back."""
+    from .router import reply_buttons
+    if new_code and WaOnboarding.objects.filter(
+            msisdn=msisdn, step=CODE_STATE, expires_at__gt=timezone.now()).exists():
+        return reply_buttons(msisdn, text, [("resend", "Try again")],
+                             fallback=f"{text}\n\nReply *resend* to try again.")
+    return reply_buttons(msisdn, text, [("i have an account", "Try again")],
+                         fallback=f"{text}\n\nReply *2* to try again.")
+
+
+def form_not_opened(msisdn, lead=""):
+    text = "The sign-in form didn't open. Please try again."
+    return _try_again(msisdn, f"{lead}\n\n{text}" if lead else text)
+
+
+def _no_account(msisdn):
+    from .router import UNLINKED_SIGNUP_UNAVAILABLE, _chat_signup_allowed, reply, reply_buttons
+    if not _chat_signup_allowed():
+        return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE)
+    text = ("There's no Zitch account on this number yet. {how} to open one.\n\n"
+            "If you opened Zitch with another number, message us from that number.")
+    return reply_buttons(msisdn, text.format(how="Tap *Create account*"),
+                         [("create account", "Create account")],
+                         fallback=text.format(how="Reply *1*"))
+
+
 @sensitive_variables()
 def start_login(msisdn):
-    from .providers import flows_live, send_flow
-    from .router import _local_phone, reply
+    from .providers import flows_live
+    from .router import _phone_forms, reply
     from .flows import CODE_SCREEN, LOGIN_SCREEN, login_one_screen_live
     if not flows_live():
-        return reply(msisdn, "Secure sign-in is temporarily unavailable. Please try again shortly.")
+        return _try_again(msisdn, "Secure sign-in is temporarily unavailable. Please try again shortly.")
+    # Who is asking comes before the minute's wait: with no account no code is
+    # sent, and telling that customer to wait for one was a dead end.
+    here = User.objects.filter(phone__in=_phone_forms(msisdn)).order_by("pk")
+    user = here.filter(is_active=True, phone_verified=True).exclude(transaction_pin="").first()
+    if user is None:
+        if not here.exists():
+            return _no_account(msisdn)
+        # Never "Create account" here: that sends a number with an account back
+        # to sign-in.
+        return reply(msisdn, "We found your Zitch account, but it can't sign in here yet. "
+                             "Our support team will help you finish." + _support_suffix())
+    if user.pin_reset_required:
+        return reply(msisdn, "Your PIN needs a reset before you can sign in. "
+                             "Our support team will help you." + _support_suffix())
     key = "wa-login-send:" + opaque_cache_identifier("wa-login-send", msisdn)
     if not cache.add(key, True, 60):
-        return reply(msisdn, "Please wait a minute before requesting another sign-in code.")
-    user = User.objects.filter(phone__in=[_local_phone(msisdn), msisdn, "+" + msisdn],
-                               is_active=True, phone_verified=True).first()
-    if not user or not user.transaction_pin:
-        return reply(msisdn, "We couldn't start secure sign-in for this number. Use the WhatsApp number "
-                     "registered on your Zitch account, or contact support to recover access."
-                     + _support_suffix())
-    if user.pin_reset_required:
-        return reply(msisdn, "Your transaction PIN needs a reset. Contact support to recover access securely."
-                     + _support_suffix())
+        return _try_again(msisdn, "Your sign-in code was just sent. Please try again in a minute.",
+                          new_code=True)
     code = f"{secrets.randbelow(10**6):06d}"
     # The verified phone is the sign-in channel; a verified email gets a copy.
     # Either copy works and the PIN is still required. Email is never needed.
@@ -182,7 +248,10 @@ def start_login(msisdn):
                                      "Enter it only in the secure WhatsApp form. Never share it.").get("success"))
     sms_sent = _send_login_sms(user, code)
     if not (email_sent or sms_sent):
-        return reply(msisdn, "We couldn't send your sign-in code. Please try again shortly.")
+        # Nothing went out, so there is no minute to wait for.
+        cache.set(key, True, 10)
+        return _try_again(msisdn, "We couldn't send your sign-in code. Please try again.",
+                          new_code=True)
     one_screen = login_one_screen_live()
     payload = {"user_id": user.pk, "credentials": _credentials(user), "nonce": secrets.token_urlsafe(24),
                "code_hash": hash_chat_code(code), "attempts": 0,
@@ -196,18 +265,10 @@ def start_login(msisdn):
     ob, _ = WaOnboarding.objects.update_or_create(msisdn=msisdn, defaults={
         "step": CODE_STATE, "expires_at": timezone.now() + TTL, "payload": payload,
     })
-    response = _screen(ob)
-    sent = send_flow(msisdn, _token(ob), header="Sign in to Zitch",
-                     body=("Enter the code sent to your email and phone number, then your PIN, "
-                           "to connect this WhatsApp." if sms_sent and email_sent else
-                           "Enter the code sent to your phone number, then your PIN, "
-                           "to connect this WhatsApp." if sms_sent else
-                           "Enter your email code and existing PIN privately to connect this WhatsApp."),
-                     screen=response["screen"], screen_data=response["data"],
-                     cta="Sign in", on_open="data_exchange")
-    if not sent.get("success"):
-        ob.delete()
-        return reply(msisdn, "The secure sign-in form could not open. Please try again shortly.")
+    if not send_form(ob):
+        # The code did go out. The session stays, so Try again sends the form for
+        # that code instead of another SMS.
+        return form_not_opened(msisdn)
 
 
 def _send_login_menu(msisdn, first_name=""):
@@ -257,11 +318,8 @@ def handle_login(token, action, data):
             ob.delete()
             return _result_screen("Reset your transaction PIN securely before signing in again.", "failed")
         if action != "data_exchange":
-            if action == "INIT" and one_screen and ob.step == CODE_STATE:
-                # A re-tapped card opens on the ROOT: LOGIN_RETRY has an
-                # incoming route, so Meta would refuse it as a first screen.
-                from .flows import LOGIN_SCREEN
-                ob.payload["screen"] = LOGIN_SCREEN
+            if action == "INIT":
+                ob.payload["screen"] = _opening_screen(ob)
                 ob.save(update_fields=["payload"])
             return _screen(ob)
         if ob.step == CODE_STATE:
