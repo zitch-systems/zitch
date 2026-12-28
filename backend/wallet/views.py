@@ -1102,6 +1102,10 @@ def upgrade_wema_identity(user, data, *, checked=None):
               level="error", user_id=user.pk)
         _set_tier2_review(user, "pending")
         return _signup_tier2_sent(user, "pending")
+    if response.status_code == 202:
+        # The same from the chat's face page or the app: this request is with the
+        # bank now, also when it follows one that was refused (28 Dec 2026).
+        _set_tier2_review(user, "pending")
     return response
 
 
@@ -1229,7 +1233,11 @@ def _signup_tier2_sent(user, state):
 
 def _tier2_pending(user, bvn="", nin="", hashed=None):
     """Remember an upgrade the bank is still processing so a later read-back can
-    finish it. Only keyed hashes + last 4 digits are kept, never raw IDs."""
+    finish it. Only keyed hashes + last 4 digits are kept, never raw IDs.
+
+    The marker lasts 24 hours from the request. Reading the bank back never
+    makes it last longer: each read used to start a new day, so a check the bank
+    never answered was never reported (28 Dec 2026)."""
     from django.core.cache import cache
 
     key = _TIER2_PENDING_KEY.format(user.pk)
@@ -1237,16 +1245,19 @@ def _tier2_pending(user, bvn="", nin="", hashed=None):
     for kind, raw in (("bvn", bvn), ("nin", nin)):
         if raw:
             marker[kind] = [hash_identifier(raw), raw[-4:]]
-    ttl = _TIER2_PENDING_SECONDS
-    # A read-back of a sign-up check keeps it a sign-up check, for the rest of
-    # its two days (not a fresh two hours each time it is read).
-    previous = cache.get(key)
-    if isinstance(previous, dict) and previous.get("signup"):
-        left = int(previous.get("until", 0) - time.time())
-        if left > 0:
+    until = time.time() + _TIER2_PENDING_SECONDS
+    if not (bvn or nin):
+        # Read back, not sent: what was kept stays, until the same moment.
+        previous = cache.get(key)
+        if isinstance(previous, dict):
             marker = {**previous, **marker}
-            ttl = left
-    cache.set(key, marker or {"face": True}, ttl)
+        if marker.get("until"):
+            until = marker["until"]
+        elif user.tier2_review == "pending" and user.tier2_review_at:
+            until = user.tier2_review_at.timestamp() + _TIER2_PENDING_SECONDS
+    left = int(until - time.time())
+    if left > 0:
+        cache.set(key, {**(marker or {"face": True}), "until": until}, left)
     return JsonResponse({"success": False, "pending": True,
                          "message": "Your bank is still checking your face. We'll update your tier shortly."},
                         status=202)

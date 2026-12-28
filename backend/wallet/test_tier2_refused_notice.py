@@ -5,6 +5,8 @@ refused them, only marked the account. The customer was never told. Now they get
 one chat message with a button that opens a fresh page for the NIN and the face
 check. Tier 1, the account number and the account itself are never touched.
 """
+import time
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -23,6 +25,15 @@ BVN, NIN = "22222222222", "12345678901"
 PHONE, MSISDN, NUBAN = "08030000771", "2348030000771", "0123456789"
 TIER_1 = {"success": True, "tier": "Tier 1", "name": "ADA EZE"}
 TIER_2 = {"success": True, "tier": "Tier 2", "name": "ADA EZE"}
+
+
+@contextmanager
+def later(hours):
+    """The clock moved on, for the code, the database and the cache alike."""
+    now, clock = timezone.now, time.time
+    with patch.object(timezone, "now", side_effect=lambda: now() + timedelta(hours=hours)), \
+            patch("time.time", side_effect=lambda: clock() + hours * 3600):
+        yield
 
 
 class _Base(TestCase):
@@ -311,3 +322,183 @@ class LateAnswerTests(_Base):
         self.late(self.REFUSED, resend=True)
         self.assertEqual(self.user.tier2_review, "pending")
         self.cta.assert_not_called()
+
+
+@override_settings(PAYMENT_PROVIDER="wema")
+class FacePageTests(_Base):
+    """A check sent from the WhatsApp face page that the bank accepted and then
+    said nothing about. The customer heard nothing at all (28 Dec 2026)."""
+
+    TAKEN = {"success": True, "raw": {}}
+
+    def page(self, **kw):
+        from whatsapp.verification_web import ACTION_TYPE, FACE_PENDING
+
+        return PendingAction.objects.create(**{
+            "user": self.user, "msisdn": MSISDN, "action_type": ACTION_TYPE, "state": FACE_PENDING,
+            "payload": {"tier": 2}, "expires_at": timezone.now(), **kw})
+
+    def worker(self, hours, bank=TIER_1):
+        """One pass of the worker, this many hours after the check was sent."""
+        from whatsapp.verification_web import check_sent_tier2, notify_face_results
+
+        with later(hours), patch.object(views.wema_provider, "get_kyc_status", return_value=bank) as read, \
+                patch("accounts.views.send_tier3_address", return_value=(True, "processing", "")), \
+                self.captureOnCommitCallbacks(execute=True):
+            notify_face_results()
+            check_sent_tier2()
+        self.user.refresh_from_db()
+        return read
+
+    def told(self):
+        """Everything the customer was sent."""
+        return ([c.args[1] for c in (*self.reply.call_args_list, *self.cta.call_args_list)]
+                + [c.args[2][0] for c in self.template.call_args_list])
+
+    def test_a_day_without_an_answer_is_told_once(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        for hours in (0.1, 6, 12, 23.9):
+            self.worker(hours)
+        self.assertEqual(self.told(), [])
+        for hours in (24.5, 26, 30, 47, 60):
+            self.worker(hours)
+        self.assertEqual(len(self.told()), 1)
+        self.assertNotIn("wasn't confirmed", self.told()[0])
+
+    def test_reading_the_bank_never_makes_the_wait_longer(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        self.worker(23)
+        with later(24.1):
+            self.assertFalse(views.tier2_face_pending(self.user))
+            # Nor does a read once it is over (Verify in the app, a tap in the chat).
+            with patch.object(views.wema_provider, "get_kyc_status", return_value=TIER_1):
+                self.assertEqual(views.confirm_wema_tier2(self.user).status_code, 202)
+            self.assertFalse(views.tier2_face_pending(self.user))
+
+    def test_a_new_request_gets_its_own_day(self):
+        self.send(self.TAKEN, at_signup=False)
+        with later(20):
+            self.send(self.TAKEN, at_signup=False)
+        with later(30):
+            self.assertTrue(views.tier2_face_pending(self.user))
+
+    def test_a_request_the_bank_took_replaces_an_earlier_refusal(self):
+        from accounts.views import tier2_claim_state
+
+        for at_signup in (False, True):
+            with self.subTest(at_signup=at_signup):
+                refused = timezone.now() - timedelta(days=3)
+                User.objects.filter(pk=self.user.pk).update(
+                    tier2_review="rejected", tier2_review_at=refused)
+                self.user.refresh_from_db()
+                self.assertIn(self.send(self.TAKEN, at_signup=at_signup).status_code, (200, 202))
+                self.user.refresh_from_db()
+                self.assertEqual(self.user.tier2_review, "pending")
+                self.assertGreater(self.user.tier2_review_at, refused)
+                self.assertEqual(tier2_claim_state(self.user), "processing")
+
+    def test_a_worker_that_was_down_for_a_day_still_tells_them(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        self.worker(40)
+        self.assertEqual(len(self.told()), 1)
+
+    def test_nor_does_a_longer_stop_lose_them(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        self.worker(60)
+        self.assertEqual(len(self.told()), 1)
+
+    def test_a_lost_marker_is_not_a_refusal(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        cache.clear()
+        self.worker(3)
+        self.assertEqual(self.told(), [])
+        self.worker(24.5)
+        self.assertEqual(len(self.told()), 1)
+        self.assertNotIn("wasn't confirmed", self.told()[0])
+
+    def test_a_check_sent_before_this_change_is_told_too(self):
+        """The bank took it, and nothing was marked on the account."""
+        self.page()
+        views._tier2_pending(self.user)
+        self.assertEqual(self.user.tier2_review, "")
+        self.worker(24.5)
+        self.worker(26)
+        self.assertEqual(len(self.told()), 1)
+        self.assertEqual(self.user.tier2_review, "pending")
+
+    def test_a_yes_after_that_applies_without_a_message(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        self.worker(24.5)
+        self.worker(70, TIER_2)
+        self.assertEqual((self.user.tier, self.user.face_verified), (2, True))
+        self.assertEqual(len(self.told()), 1)
+
+    def test_a_yes_within_the_day_still_says_complete(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        self.worker(5, TIER_2)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("Tier 2 verification complete", self.told()[0])
+
+    def test_a_refusal_is_said_once_and_the_next_check_starts_clean(self):
+        """Told it was not confirmed, the customer can send it again at once,
+        and that one is followed like any other."""
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        with patch.object(views.wema_provider, "holder_name_mismatch", return_value=True):
+            self.worker(1, TIER_2)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("wasn't confirmed", self.told()[0])
+        self.assertEqual(self.user.tier2_review, "rejected")
+        self.worker(30)
+        self.assertEqual(len(self.told()), 1)
+
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        self.worker(24.5)
+        self.assertEqual(len(self.told()), 2)
+        self.assertNotIn("wasn't confirmed", self.told()[1])
+
+    def test_a_refusal_the_worker_was_late_for_is_not_called_ongoing(self):
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+        views._set_tier2_review(self.user, "rejected")
+        self.worker(30)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("wasn't confirmed", self.told()[0])
+
+    def test_a_customer_already_told_it_failed_hears_nothing_more(self):
+        """The old sweep called a lost marker a failure. No second message."""
+        from whatsapp.verification_web import FACE_FAILED
+
+        self.page(state=FACE_FAILED, payload={"tier": 2, "face_notified": "failed"})
+        with later(0.2):                            # the photo, 12 minutes after the link
+            views._set_tier2_review(self.user, "pending")
+        for hours in (24.5, 26, 100, 168.1):
+            self.worker(hours)
+        self.assertEqual(self.told(), [])
+
+    def test_a_yes_the_app_recorded_meanwhile_is_not_a_refusal(self):
+        from whatsapp.verification_web import notify_face_results
+
+        self.page()
+        self.send(self.TAKEN, at_signup=False)
+
+        def the_app_asks_first(_user):
+            """Another request read the bank between the sweep's two looks."""
+            User.objects.filter(pk=self.user.pk).update(face_verified=True, tier=2, tier2_review="")
+            cache.delete(views._TIER2_PENDING_KEY.format(self.user.pk))
+            return False
+
+        with patch("wallet.views.refresh_tier2_face", side_effect=the_app_asks_first):
+            notify_face_results()
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.tier2_review, "")
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn("Tier 2 verification complete", self.told()[0])
