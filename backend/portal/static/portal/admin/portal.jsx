@@ -74,8 +74,10 @@ const NAV = [
   { key: 'fx', label: 'FX & Treasury', icon: 'fx' },
   { key: 'products', label: 'Products', icon: 'card' },
   { key: 'wa', label: 'WhatsApp', icon: 'chat' },
+  { key: 'signups', label: 'Sign-ups', icon: 'user' },
   { key: 'broadcasts', label: 'Broadcasts', icon: 'megaphone' },
   { key: 'ai', label: 'AI controls', icon: 'spark' },
+  { key: 'aiperf', label: 'AI performance', icon: 'chart' },
   { key: 'recon', label: 'Providers & recon', icon: 'refresh' },
   { key: 'audit', label: 'Audit log', icon: 'file' },
   { key: 'settings', label: 'Settings & team', icon: 'gear' },
@@ -117,6 +119,9 @@ function AdminApp() {
   const [ready, setReady] = useState({ view: null, error: '' });
   const [updated, setUpdated] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
+  // A search to start another page with (Sign-ups: Open chat, Open customer).
+  // Held here so a customer's number never goes into the address bar.
+  const [jump, setJump] = useState(null);
   // True while the drawer is open because the mouse reached the window's left
   // edge (narrow windows): leaving the drawer then closes it again. Opened with
   // the menu button, it stays open until closed.
@@ -140,8 +145,13 @@ function AdminApp() {
     if (key === view) return;
     window.location.hash = '#/' + key;   // hashchange updates the state
   };
+  const openWith = (key, q) => { setJump({ view: key, fields: { q } }); setView(key); };
   useEffect(() => {
-    const onHash = () => setViewState(viewFromHash());
+    const onHash = () => {
+      const next = viewFromHash();
+      setJump((j) => (j && j.view === next ? j : null));
+      setViewState(next);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -189,11 +199,11 @@ function AdminApp() {
 
   const VIEWS = {
     overview: Overview, users: Users, kyc: KycQueue, txns: Transactions, fx: Fx, products: Products,
-    wa: WaInbox, broadcasts: Broadcasts, ai: AiControls, recon: Recon, audit: Audit, settings: Settings,
+    wa: WaInbox, signups: SignUps, broadcasts: Broadcasts, ai: AiControls, aiperf: AiPerformance, recon: Recon, audit: Audit, settings: Settings,
   };
   const View = VIEWS[view];
   // Keep list filters, selected customer and page on refresh.
-  const viewKey = ['users', 'txns', 'kyc', 'wa', 'broadcasts', 'audit', 'products', 'recon'].includes(view) ? view : view + ':' + ver;
+  const viewKey = ['users', 'txns', 'kyc', 'wa', 'signups', 'aiperf', 'broadcasts', 'audit', 'products', 'recon'].includes(view) ? view : view + ':' + ver;
   const ctx = { role: me.role, can: me.caps || {} };
   const isReady = ready.view === view;
 
@@ -249,7 +259,8 @@ function AdminApp() {
           <main className="content">
             {isReady && !ready.error && (
               <ViewBoundary key={viewKey} onRetry={() => refresh(view)}>
-                <View revision={ver} toast={toast} refresh={() => refresh(view)} />
+                <View revision={ver} toast={toast} refresh={() => refresh(view)} openWith={openWith}
+                  initial={jump && jump.view === view ? jump.fields : undefined} />
               </ViewBoundary>
             )}
             {isReady && ready.error && (
