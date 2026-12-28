@@ -447,23 +447,28 @@ def _apply_status(st: dict) -> None:
 _PIN_RE = BARE_CODE
 # Same separator tolerance as the model sanitizer — see whatsapp/ai.py.
 _LOG_IDENTIFIER_RE = re.compile(r"(?<![\d])\d(?:[ -]?\d){6,}(?![\d])")
-_LOG_SECRET_CONTEXT_RE = re.compile(r"(?i)\b(pin|otp|code|password|passcode|passwd|cvv|cvc|secret)\b")
 _LOG_SHORT_CODE_RE = _SHORT_CODE
+_LOG_CODE = "[code redacted]"
 
 
-def _redact_chat_log(text: str) -> str:
+def _redact_chat_log(text: str, *, waiting: bool = False) -> str:
     """Minimise long-lived support-log PII while preserving conversation shape.
 
     Card numbers are collapsed first, however they are spaced — "4242 4242 4242
     4242" is four short groups, so neither the 7+-digit rule nor the bare-PIN
     mask would touch it, and a card in a support log is a card in every export
-    of that log. Then, in a message that talks about a pin/otp/cvv, the short
-    digit groups beside those words are masked too: "my pin is 1234" was stored
-    verbatim before, and the whole-message [PIN] mask only covers bare digits."""
+    of that log. Then, in a message that talks about a pin/otp/cvv, the digits said
+    beside those words are masked too, and the amount beside them is kept.
+
+    `waiting`: a sign-up, sign-in or payment page is open for a PIN or code, so
+    any short number may be it. The words are kept: support has to be able to read
+    what the customer asked for."""
     from .ai import _CARD_SHAPE, _luhn_ok
+    from .pin_words import (carries_code, mask_secrets, mask_while_waiting,
+                            split_number_and_code)
 
     safe = str(text or "")
-    if _PIN_RE.fullmatch(safe):
+    if _PIN_RE.fullmatch(safe) or (waiting and carries_code(safe, form_open=True) == "bare"):
         return "[PIN]"
     # LINK is a short-lived banking-channel capability, even without a "PIN"
     # keyword. Keep it only in the encrypted work payload, never support logs.
@@ -477,15 +482,21 @@ def _redact_chat_log(text: str) -> str:
         return m.group(0)
 
     safe = _CARD_SHAPE.sub(_card, safe)
+    safe, unplaced = mask_secrets(safe, _LOG_CODE, form_open=waiting)
     safe = mask_emails(safe, lambda *_: "[email redacted]")
+    if waiting:
+        safe = split_number_and_code(safe, _LOG_CODE)
+
     def _ident(m):
         digits = re.sub(r"\D", "", m.group(0))
+        if waiting and not re.fullmatch(r"0\d{10}|\d{10}", digits):
+            return _LOG_CODE        # a PIN with a digit too many, or beside something else
         return f"[identifier …{digits[-4:]}]"
 
     safe = _LOG_IDENTIFIER_RE.sub(_ident, safe)
-    if _LOG_SECRET_CONTEXT_RE.search(safe):
-        safe = _LOG_SHORT_CODE_RE.sub("[code redacted]", safe)
-    return safe
+    if unplaced:
+        safe = _LOG_SHORT_CODE_RE.sub(_LOG_CODE, safe)
+    return mask_while_waiting(safe, _LOG_CODE) if waiting else safe
 
 
 def _inbound_throttled(msisdn: str) -> bool:
@@ -569,17 +580,19 @@ def _process(msg: dict) -> tuple[int, bool] | None:
     looks_like_pin = bool(is_text and _PIN_RE.fullmatch(body or ""))
     if is_flow_reply:
         logged = "[flow completed]"
-    elif is_awaiting_pin(frm) or looks_like_pin:
+    elif looks_like_pin:
         logged = "[PIN]"
-    elif is_awaiting_bvn(frm):
+    elif is_awaiting_bvn(frm, body or media_caption):
         logged = "[BVN]"  # keep the BVN out of the message log, like the PIN
     elif media_id:
         # The transcript is NOT logged from here: it does not exist yet, and when
         # it does it goes through the same redaction every inbound body does.
         # What is recorded is that a voice note or a photo arrived.
-        logged = f"[{msg_type}]" + (f" {_redact_chat_log(media_caption)}" if media_caption else "")
+        logged = f"[{msg_type}]" + (
+            f" {_redact_chat_log(media_caption, waiting=is_awaiting_pin(frm))}" if media_caption else "")
     else:
-        logged = _redact_chat_log(body) if body else f"[{msg_type or 'non-text'}]"
+        logged = (_redact_chat_log(body, waiting=is_awaiting_pin(frm)) if body
+                  else f"[{msg_type or 'non-text'}]")
 
     from .jobs import discard_inbound, enqueue_inbound, process_inbound_message
 

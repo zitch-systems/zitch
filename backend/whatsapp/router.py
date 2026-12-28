@@ -1399,23 +1399,31 @@ def active_link_for(msisdn: str) -> WhatsAppLink | None:
 
 
 def is_awaiting_pin(msisdn: str) -> bool:
-    """True if the current flow expects a PIN next - so the webhook masks it.
-    Covers an in-progress money flow AND account onboarding (where the user sets
-    a PIN in chat), so neither PIN is ever written to the message log in clear."""
+    """True if a PIN or one-time code may come next - so the webhook masks any short
+    number. Covers an in-progress money flow AND an open sign-up or sign-in, so
+    neither is ever written to the message log in clear. The sign-up address and
+    BVN pages wait for something else (see is_awaiting_bvn)."""
+    from .flows import FLOW_ADDRESS_STATE, FLOW_BVN_STATE
+
     pa = _current_action(msisdn)
     if pa and pa.state in ("pin", FLOW_PIN_STATE):
         return True
     ob = _current_onboarding(msisdn)
-    return bool(ob and ob.step in ("pin", "pin_confirm", FLOW_PIN_STATE))
+    return bool(ob and (ob.step in ("pin", "pin_confirm") or ob.step.startswith("flow_"))
+                and ob.step not in (FLOW_ADDRESS_STATE, FLOW_BVN_STATE))
 
 
-def is_awaiting_bvn(msisdn: str) -> bool:
+def is_awaiting_bvn(msisdn: str, said: str = "0") -> bool:
     """True if the current flow expects a BVN next (the in-chat virtual-account
     onboarding) - so the webhook masks it and the BVN never reaches the message
-    log in clear, the same protection PINs get."""
+    log in clear, the same protection PINs get. At the sign-up form's BVN page a
+    message with no digit in it (`said`) is a question, and support can read it."""
     pa = _current_action(msisdn)
     if pa is None:
-        return False
+        from .flows import FLOW_BVN_STATE
+
+        return bool(re.search(r"\d", said or "")) and WaOnboarding.objects.filter(
+            msisdn=msisdn, step=FLOW_BVN_STATE, expires_at__gte=timezone.now()).exists()
     if is_retired_setup(pa):
         return True
     if pa.action_type == "add_account" and pa.state == "bvn":

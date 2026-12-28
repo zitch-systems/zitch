@@ -6,7 +6,7 @@ and said nothing about the PIN.
 """
 import re
 
-from .ai import _CODE_DIGITS, BARE_CODE
+from .ai import _CODE_DIGITS, _SHORT_CODE, BARE_CODE
 
 #: The one warning for a PIN typed in the chat; the step that needed it follows.
 PIN_IN_CHAT = "⚠️ Please don't type your PIN here. Delete that message."
@@ -246,3 +246,68 @@ def mask_codes(text: str, mark: str, *, form_open: bool = False) -> str:
         gap = " " if text[start:end].endswith(" ") else ""
         text = text[:start] + mark + gap + text[end:]
     return text
+
+
+# --------------------------------------------------------------------------- #
+# the support log and the model's text
+# --------------------------------------------------------------------------- #
+_SECRET_WORD = re.compile(
+    r"(?<![a-z])(?:pin|otp|code|password|passcode|passwd|cvv|cvc|secret)(?![a-z])")
+_CURRENCY_BEFORE = re.compile(r"(?:₦|(?<![a-z])(?:n|ngn))\s*$|\d,$")
+_CURRENCY_AFTER = re.compile(r"\s*(?:k|naira|ngn|mb|gb)\b|,\d{3}")
+_ASKED_FOR = re.compile(
+    r"(?<![a-z])(?:send|pay|transfer|give|buy|recharge|load|withdraw|borrow|save|make|change|"
+    r"reduce|increase)(?:\s+[a-z]+){0,2}\s+$")
+#: A phone or account number, then a code beside it.
+_NUMBER_THEN_CODE = re.compile(
+    rf"(?<!\d)(?P<number>0(?:[ -]?\d){{10}}|\d(?:[ -]?\d){{9}})[\s-]+{_CODE_DIGITS}{{3,5}}(?!\d)")
+_TWICE = re.compile(r"(?<!\d)(\d{4,6})[\s,/-]+\1(?!\d)")
+_ANY_DIGITS = re.compile(r"(?<![\d…])\d(?:[ .,/:*_\n-]{0,2}\d){2,}")
+_DIGIT_WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple)"
+_SPELLED = re.compile(rf"(?i)(?<![a-z]){_DIGIT_WORD}(?:\W{{1,3}}{_DIGIT_WORD}){{3,}}(?![a-z])")
+
+
+def _an_amount(low: str, start: int, end: int, *, waiting: bool) -> bool:
+    """Whether these digits are plainly money rather than one more PIN."""
+    if _CURRENCY_BEFORE.search(low[:start]) or _CURRENCY_AFTER.match(low, end):
+        return True
+    said = low[start:end]
+    if not re.fullmatch(r"\d+|\d{1,3}(?:,\d{3})+", said):
+        return False
+    asked = bool(_ASKED_FOR.search(low[:start]))
+    round_sum = said.endswith("00")
+    return (asked and round_sum) if waiting else (len(said) < 6 or asked or round_sum)
+
+
+def mask_secrets(text: str, mark: str, *, form_open: bool = False) -> tuple[str, set]:
+    """(the message with its PINs and codes replaced, the secret words in it that had
+    no digits of their own). An amount said beside a PIN stays; with such a word left
+    over, any short number may be what it means, and the caller masks them all."""
+    text = text or ""
+    if BARE_CODE.fullmatch(text):
+        return mark, set()
+    hits = _codes(text, form_open)
+    left_over = {m.group() for m in _SECRET_WORD.finditer(text.lower())
+                 if not any(start <= m.start() < end for start, end, _, _ in hits)}
+    text = _TWICE.sub(mark, mask_codes(text, mark, form_open=form_open))
+    if hits and not left_over:
+        low = text.lower()
+        text = _SHORT_CODE.sub(
+            lambda m: m.group() if low[:m.start()].endswith("…") or _an_amount(
+                low, m.start(), m.end(), waiting=False) else mark, text)
+    return text, left_over
+
+
+def mask_while_waiting(text: str, mark: str) -> str:
+    """For the log while a page waits for a PIN or code: every short number goes,
+    however it is typed or spelled out, but a plain amount in an instruction. A
+    phone or account number is reduced to its own last digits first, by the caller."""
+    text = _SPELLED.sub(mark, text)
+    low = text.lower()
+    return _ANY_DIGITS.sub(
+        lambda m: m.group() if _an_amount(low, m.start(), m.end(), waiting=True) else mark, text)
+
+
+def split_number_and_code(text: str, mark: str) -> str:
+    """"08030000000 482915" typed as one run: the number, and the code masked."""
+    return _NUMBER_THEN_CODE.sub(lambda m: f"{m['number']} {mark}", text)

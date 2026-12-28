@@ -602,7 +602,9 @@ _CARD_SHAPE = re.compile(r"(?<!\d)\d{4}(?:[ -]?\d{2,6}){2,4}(?!\d)")
 # Words that mark the digits near them as a secret rather than an amount:
 # "my pin is 1234" vs "send 1234". Amounts and PINs share a shape; the words
 # around them are the discriminator.
-_SECRET_CONTEXT = re.compile(r"(?i)\b(pin|otp|password|passcode|passwd|cvv|cvc|secret)\b")
+# A bank's, a promo's or a dial code is not a secret, so "code" counts only beside
+# exactly six digits (see pin_words).
+_SECRET_CONTEXT = ("pin", "otp", "password", "passcode", "passwd", "cvv", "cvc", "secret")
 # One code, however it is typed or said: "246810", "246 810", "24 68 10", "2-4-6-8", and
 # "2, 4, 6, 8" from a voice note. A comma before more than one digit is an amount: "4,500".
 _CODE_DIGITS = r"\d(?:(?:[ -]|, ?(?=\d(?!\d)))?\d)"
@@ -697,8 +699,9 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
 
     Two different fates, matching two different kinds of number:
 
-    * Secrets — card numbers (Luhn-confirmed, however they are spaced), and any
-      3-6 digit group in a message that talks about a pin/otp/cvv — are REMOVED.
+    * Secrets — card numbers (Luhn-confirmed, however they are spaced), a PIN or
+      code said beside its word, and any 3-6 digit group in a message that talks
+      about a pin/otp/cvv without saying which digits are it — are REMOVED.
       They are never tokenized, because no intent needs them: nothing the model
       could do with a PIN is something we want done.
     * Identifiers — account, meter, smartcard, phone numbers (7+ digits) — are
@@ -730,8 +733,11 @@ def sanitize_for_model(text: str) -> tuple[str, dict]:
         mapping[token] = re.sub(r"\D", "", m.group(0))
         return token
 
+    from .pin_words import mask_secrets
+
     safe = _LONG_IDENTIFIER.sub(lambda m: _tokenize_run(m.group(0), _tokenize), safe)
-    if _SECRET_CONTEXT.search(safe):
+    safe, unplaced = mask_secrets(safe, "[code removed]")
+    if unplaced.intersection(_SECRET_CONTEXT):
         # Only now that identifiers are tokenized: whatever 3-6 digit groups
         # remain next to secret-words are PIN/OTP/CVV-shaped, not accounts.
         safe = _SHORT_CODE.sub("[code removed]", safe)
