@@ -102,6 +102,7 @@ EXECUTION_TTL = timedelta(minutes=30)
 #: worker. Deliberately not one of _AWAITING_PIN_STATES: nothing more is being
 #: asked of the customer.
 EXECUTING_STATE = "executing"
+PAYMENT_GOING_THROUGH = "Your payment is going through. We'll message you here shortly."
 PIN_FLOW_ATTEMPTS = 2                   # 1 retry then cancel (spec §7)
 #: Retained state name for choosing either identity's ownership proof.
 BVN_METHOD_STATE = "bvn_method"
@@ -1037,7 +1038,8 @@ def _send_pin_flow(pa: PendingAction, user) -> bool:
     # refuses that navigation on the device, mid-payment.
     pa.payload["flow_screen"] = PIN_SCREEN
     pa.payload["flow_pin_tries"] = 0        # a fresh send is a fresh budget
-    _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload)  # persist so the token resolves
+    if not _touch(pa, state=FLOW_PIN_STATE, payload=pa.payload):  # persist so the token resolves
+        return False
     # The card asks for the PIN only. The app link is not offered here: it is the
     # fallback for when this card cannot be sent (_arm_confirm).
     # The available balance rides in the card's small grey footer, under the
@@ -1261,6 +1263,8 @@ def _has_live_funds(pa: PendingAction, user, *, notify: bool = True) -> bool:
         return True
     if balance >= amount:
         return True
+    if pa.pk is not None and not _still_open(pa):
+        return False        # its PIN passed: what is missing is this payment's own money
     _clear_actions(pa.msisdn)
     if notify:
         reply(pa.msisdn, f"Insufficient balance. You have {_money(balance)}, but this payment needs {_money(amount)}. You were not charged.")
@@ -1301,12 +1305,12 @@ def _arm_confirm(pa: PendingAction, user) -> bool:
         return False
     if flows_live() and _send_pin_flow(pa, user):
         return True
-    if pa.pk is not None and not PendingAction.objects.filter(pk=pa.pk).exists():
+    if pa.pk is not None and not _still_open(pa):
         # The card went out but the balance no longer covers the payment:
         # _send_pin_flow already said so ("You were not charged") and removed
         # the action. Saving it again here would revive a payment the customer
         # was just told was dropped, and the fallbacks below would answer
-        # "armed" for a payment that no longer exists.
+        # "armed" for a payment that no longer exists - or is already on its way.
         return False
     if _pin_in_chat_allowed():
         _touch(pa, state="pin", payload=pa.payload)
@@ -1664,7 +1668,14 @@ def _flow_deadline(state: str, payload: dict | None = None):
     return timezone.now() + (PIN_TTL if state in _AWAITING_PIN_STATES else FLOW_TTL)
 
 
-def _touch(pa: PendingAction, **fields) -> None:
+def _still_open(pa: PendingAction) -> bool:
+    """Whether this action is still there and its PIN has not passed yet."""
+    return PendingAction.objects.filter(pk=pa.pk).exclude(state=EXECUTING_STATE).exists()
+
+
+def _touch(pa: PendingAction, **fields) -> bool:
+    """Save the action. False when there was nothing left to save: it is gone, or
+    its PIN passed and it is no longer the chat's to change."""
     for k, v in fields.items():
         setattr(pa, k, v)
     # Computed from the state the flow is moving TO, so arming the confirm starts
@@ -1674,16 +1685,22 @@ def _touch(pa: PendingAction, **fields) -> None:
     pa.expires_at = _flow_deadline(pa.state, pa.payload)
     if pa.pk is None:
         pa.save()
-        return
+        return True
     # An UPDATE only. A plain save() INSERTs when the UPDATE finds no row, so a
     # flow that another request had just cancelled, or an execution had just
     # finished and deleted, came back to life with its confirm still armed.
     # A queryset update, not save(force_update=True): that marks the enclosing
     # transaction for rollback when the row is gone.
+    # Nor does it write over an authorised payment. This copy may be older than
+    # the PIN: saving it put the payment back to waiting, where "cancel" deleted
+    # it and said nothing was sent.
     values = {f.attname: getattr(pa, f.attname) for f in PendingAction._meta.concrete_fields
               if not f.primary_key and f.name != "created"}
-    if not PendingAction.objects.filter(pk=pa.pk).update(**values):
+    if not PendingAction.objects.filter(pk=pa.pk).exclude(
+            state=EXECUTING_STATE).update(**values):
         log.info("wa_pending_action_gone pk=%s state=%s", pa.pk, pa.state)
+        return False
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -6875,6 +6892,35 @@ def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> 
                          "Reply \"cancel\" to stop.")
 
 
+def _resend_pin_card(pa: PendingAction, user, msisdn: str) -> None:
+    """Send the open payment's card (or the "confirm it's you" one) again.
+
+    The row is read again under a lock first. The PIN can pass on another card, or
+    in another worker, while this message is being read, and only a payment still
+    waiting for it is asked for it."""
+    with db_transaction.atomic():
+        live = PendingAction.objects.select_for_update().filter(pk=pa.pk).first()
+    if live is not None and live.state == FLOW_PIN_STATE and _send_pin_flow(live, user):
+        return None
+    now = PendingAction.objects.filter(pk=pa.pk).first()
+    if now is None:
+        return None         # over, or funds no longer cover it: already explained
+    if now.state == EXECUTING_STATE:
+        return reply(msisdn, PAYMENT_GOING_THROUGH)
+    return reply(msisdn, _UNLOCK_WAITING if now.action_type == "unlock" else _confirm_prompt(now))
+
+
+def _drop_pin_card(pa: PendingAction, msisdn: str, said: str) -> bool:
+    """Leave the open payment and say so - unless its PIN has just passed. Then it
+    is not dropped, and never called dropped: the customer would pay again."""
+    _clear_actions(msisdn)
+    if PendingAction.objects.filter(pk=pa.pk, state=EXECUTING_STATE).exists():
+        reply(msisdn, PAYMENT_GOING_THROUGH)
+        return False
+    reply(msisdn, said)
+    return True
+
+
 def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
     if is_retired_setup(pa):
         PendingAction.objects.filter(pk=pa.pk).delete()
@@ -6927,22 +6973,17 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         unlock = pa.action_type == "unlock"
         intent = _pending_reply_kind(text)
         if intent == "proceed":
-            if _send_pin_flow(pa, user):
-                return None
-            if not PendingAction.objects.filter(pk=pa.pk).exists():
-                return None  # funds no longer cover it; already explained and cleared
-            return reply(msisdn, _UNLOCK_WAITING if unlock else _confirm_prompt(pa))
+            return _resend_pin_card(pa, user, msisdn)
         if intent == "cancel":
-            _clear_actions(msisdn)
-            if unlock:
-                return reply(msisdn, "Okay - cancelled. Nothing was changed.")
-            return reply(msisdn, "Okay - I've cancelled that payment. Nothing was sent.")
+            _drop_pin_card(pa, msisdn, "Okay - cancelled. Nothing was changed." if unlock
+                           else "Okay - I've cancelled that payment. Nothing was sent.")
+            return None
         if intent == "new" or _is_new_command(text):
             # A different payment (another account number, amount or person),
             # or a different request altogether.
-            _clear_actions(msisdn)
-            reply(msisdn, "Okay - leaving that." if unlock
-                  else "Okay - leaving that payment unconfirmed.")
+            if not _drop_pin_card(pa, msisdn, "Okay - leaving that." if unlock
+                                  else "Okay - leaving that payment unconfirmed."):
+                return None
             return handle_inbound(msisdn, text)
         if unlock:
             return reply(msisdn, _UNLOCK_WAITING)

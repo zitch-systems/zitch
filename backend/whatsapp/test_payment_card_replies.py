@@ -99,6 +99,61 @@ class OpenCardReplyTests(TestCase):
         self.assertIn("still waiting", _out()[-1])
 
 
+class PassedPinIsNeverPutBackTests(TestCase):
+    """The PIN can pass on another card, or in another worker, while a message is
+    being read. Re-sending the card from the copy that message holds put the
+    payment back to waiting for a PIN; "cancel" then deleted it and said nothing
+    was sent, for money already on its way."""
+
+    def setUp(self):
+        self.user = _make_user()
+        self.pa = PendingAction.objects.create(
+            user=self.user, msisdn=MSISDN, action_type="transfer", state=FLOW_PIN_STATE,
+            payload={"amount": "2800", "account": "9727326728", "bank_code": "100039",
+                     "bank_name": "Paystack-Titan", "name": "PAYSTACK CHECKOUT",
+                     "pin_attempts": 0},
+            expires_at=timezone.now() + timedelta(minutes=5))
+        # self.pa is now the stale copy: the row itself has moved on.
+        PendingAction.objects.filter(pk=self.pa.pk).update(state=router.EXECUTING_STATE)
+
+    def _state(self):
+        return PendingAction.objects.values_list("state", flat=True).get(pk=self.pa.pk)
+
+    def test_asking_again_sends_no_card_and_leaves_the_payment_running(self):
+        with patch("whatsapp.router.send_flow", return_value={"success": True}) as card:
+            router._advance(self.pa, self.user, MSISDN, "go ahead")
+        card.assert_not_called()
+        self.assertEqual(self._state(), router.EXECUTING_STATE)
+        self.assertEqual(_out(), [router.PAYMENT_GOING_THROUGH])
+        router.handle_inbound(MSISDN, "cancel")
+        self.assertEqual(self._state(), router.EXECUTING_STATE)
+        self.assertIn("cannot be cancelled", _out()[-1])
+
+    def test_no_sender_can_write_over_it(self):
+        self.assertFalse(router._touch(self.pa, state=FLOW_PIN_STATE, payload={"amount": "1"}))
+        self.pa.refresh_from_db()
+        self.assertEqual((self.pa.state, self.pa.payload["amount"]),
+                         (router.EXECUTING_STATE, "2800"))
+        self.pa.state = FLOW_PIN_STATE
+        with patch("whatsapp.router.send_flow", return_value={"success": True}) as card:
+            self.assertFalse(router._send_pin_flow(self.pa, self.user))
+        card.assert_not_called()
+        self.assertEqual(self._state(), router.EXECUTING_STATE)
+
+    def test_it_is_never_called_unaffordable_once_its_own_money_has_left(self):
+        with patch("whatsapp.router._fresh_wallet_balance", return_value=Decimal("0")):
+            router._advance(self.pa, self.user, MSISDN, "go ahead")
+            self.assertFalse(router._has_live_funds(self.pa, self.user))
+        self.assertEqual(_out(), [router.PAYMENT_GOING_THROUGH])
+
+    def test_a_cancel_or_a_new_request_never_says_it_was_dropped(self):
+        for said in ("wrong account, don't send", "send 3k to 0123456789 opay"):
+            with self.subTest(said=said):
+                router._advance(self.pa, self.user, MSISDN, said)
+                self.assertEqual(_out()[-1], router.PAYMENT_GOING_THROUGH)
+                self.assertEqual(self._state(), router.EXECUTING_STATE)
+
+
 class ScreenshotIsTheRequestTests(SimpleTestCase):
 
     READ = ("PAYMENT: account=9727326728 bank=Paystack-Titan amount=2800 name=PAYSTACK CHECKOUT\n"
