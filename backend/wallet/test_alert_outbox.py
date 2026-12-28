@@ -1,4 +1,6 @@
 """Durable per-channel acceptance, bounded retries and ambiguous dispatch review."""
+import threading
+import time
 from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
@@ -10,6 +12,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User
+from wallet import alerts
 from wallet.alerts import (
     MAX_ALERT_ATTEMPTS, _dispatch_alert, _email_alert_html, _prepare_alert,
     pending_alert_delivery_ids, retry_pending_whatsapp_alerts, send_transaction_alert,
@@ -236,6 +239,62 @@ class TransactionAlertOutboxTests(TestCase):
         row.refresh_from_db()
         self.assertEqual(row.state, Delivery.ACCEPTED)
         self.assertEqual(row.attempts, 2)
+
+    def test_a_send_cut_off_with_its_worker_is_owed_again_within_half_a_minute(self):
+        # 28 December 2026: the worker ran out of memory one second into a deposit's
+        # alert. The next worker was up in six seconds, and still left the alert for
+        # the five minutes the dead one had claimed it for.
+        row = self.movement().alert_deliveries.get(channel="email")
+        self.email.side_effect = SystemExit     # the process goes away mid-send
+        with self.assertRaises(SystemExit):
+            _dispatch_alert(row.pk)
+        row.refresh_from_db()
+        self.assertEqual(row.state, Delivery.DISPATCHING)
+        self.assertLessEqual(row.lease_expires_at - timezone.now(), timedelta(seconds=30))
+
+    def test_a_slow_send_keeps_its_claim_so_nothing_is_sent_twice(self):
+        row = self.movement().alert_deliveries.get(channel="email")
+        claim = timezone.now() + timedelta(seconds=1)
+        Delivery.objects.filter(pk=row.pk).update(
+            state=Delivery.DISPATCHING, claim_token="in-flight-token", lease_expires_at=claim)
+        row.refresh_from_db()
+        self.assertTrue(alerts._renew_lease(row))
+        row.refresh_from_db()
+        self.assertGreater(row.lease_expires_at, claim + timedelta(seconds=15))
+        self.assertNotIn(row.pk, pending_alert_delivery_ids(limit=10))
+
+    def test_a_claim_that_was_lost_or_finished_is_not_renewed(self):
+        row = self.movement().alert_deliveries.get(channel="email")
+        for state, token in ((Delivery.DISPATCHING, "another-worker"), (Delivery.ACCEPTED, "mine")):
+            with self.subTest(state=state):
+                Delivery.objects.filter(pk=row.pk).update(
+                    state=state, claim_token=token, lease_expires_at=None)
+                row.claim_token = "mine"
+                self.assertFalse(alerts._renew_lease(row))
+                self.assertIsNone(Delivery.objects.get(pk=row.pk).lease_expires_at)
+
+    def test_the_claim_is_renewed_while_the_send_runs_and_not_after(self):
+        renewed = threading.Event()
+        row = self.movement().alert_deliveries.get(channel="email")
+        with patch.object(alerts, "LEASE_RENEW_SECONDS", 0.01), \
+             patch.object(alerts, "_renew_lease", side_effect=lambda _row: renewed.set() or True) as renew:
+            self.email.side_effect = lambda *a, **k: (
+                {"success": renewed.wait(5), "raw": {"id": "email-slow"}})
+            self.assertTrue(_dispatch_alert(row.pk))
+            calls = renew.call_count
+            time.sleep(0.05)
+            self.assertEqual(renew.call_count, calls)
+
+    def test_a_send_that_never_ends_stops_renewing(self):
+        row = self.movement().alert_deliveries.get(channel="email")
+        with patch.object(alerts, "LEASE_RENEW_SECONDS", 0.01), \
+             patch.object(alerts, "LONGEST_SEND_SECONDS", 0.05), \
+             patch.object(alerts, "_renew_lease", return_value=True) as renew:
+            with alerts._claim_kept(row):
+                time.sleep(0.2)
+                calls = renew.call_count
+                time.sleep(0.1)
+                self.assertEqual(renew.call_count, calls)
 
     def test_a_send_cut_off_on_its_last_attempt_is_exhausted_and_reported(self):
         txn = self.movement()

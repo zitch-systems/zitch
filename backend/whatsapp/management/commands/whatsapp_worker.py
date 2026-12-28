@@ -178,6 +178,9 @@ class Command(BaseCommand):
             if not getattr(settings, "WHATSAPP_QUEUE_KEY", ""):
                 raise CommandError("Production WhatsApp worker requires WHATSAPP_QUEUE_KEY")
 
+        from common.memory import return_large_buffers
+
+        return_large_buffers()
         selected = str((getattr(settings, "WHATSAPP_FLOW", {}) or {}).get("FLOW_ID") or "")
         selected = selected if re.fullmatch(r"[0-9]{1,40}", selected) else "unset"
         # Evidence from the running worker, not only an API candidate build.

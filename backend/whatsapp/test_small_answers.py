@@ -22,6 +22,8 @@ BOTH = "You need both your BVN and NIN to finish. Enter them only on the secure 
 LOST = "The bank sends the code to the phone number on your BVN. If you no longer have that number, "
 REFERRAL = ("There is no referral offer I can confirm right now. If you saw one, our support team "
             "can help.")
+APP = ("📱 Yes, Zitch has a mobile app. It shows the same balance and uses the same PIN. You don't "
+       "need it to use Zitch here on WhatsApp.")
 CONNECTED = "✅ Your Zitch account is already connected here."
 ASKED = (("I no want send BVN for chat", PRIVATE), ("Can I use just NIN?", BOTH),
          ("I don't have a BVN", BOTH), ("I lost access to my old number", LOST),
@@ -39,6 +41,10 @@ class SigningUpTests(_LinkBase):
                 self.assertTrue(body.startswith(said), body)
                 self.assertTrue(body.endswith("Tap Continue to finish signing up."), body)
                 self.assertNotIn("Tier 2", body)
+
+    def test_the_app_is_answered_over_the_same_button(self):
+        router.handle_inbound(SIGNING_UP, "do you have an app?")
+        self.assertEqual(self.cta.call_args.args[1], APP + "\n\nTap Continue to finish signing up.")
 
     def test_i_have_an_account_is_told_it_is_connected(self):
         router.handle_inbound(SIGNING_UP, "I already have an account")
@@ -61,7 +67,8 @@ class SigningUpTests(_LinkBase):
 class NotConnectedTests(SignInEntryBase):
 
     def test_each_is_answered_over_the_two_choices(self):
-        for text, said in (*ASKED, ("I typed my pin here", PIN_IN_CHAT)):
+        for text, said in (*ASKED, ("I typed my pin here", PIN_IN_CHAT),
+                           ("do you have an app?", APP)):
             with self.subTest(text=text):
                 self.buttons.clear()
                 self.say(text)
@@ -91,6 +98,20 @@ class ConnectedTests(ShortMessageCase):
             out = self.say("How do I confirm my email?")
         self.assertTrue(out.startswith("You can't confirm your email in this chat. Our support team "
                                        "can help with it."), out)
+
+    def test_the_app_when_it_is_asked_about(self):
+        with self.settings(ZITCH_LINKS={"APP": "https://zitch.test/app", "SUPPORT_WA": "2340000000000"}):
+            self.assertEqual(self.say("Do you have any app"), APP)
+            how = self.say("how do I download the app")
+        self.assertTrue(how.startswith(APP + "\n\nOur support team can help you get it."), how)
+        self.assertIn("wa.me/2340000000000", how)
+        # There is no store page to send anyone to yet.
+        self.assertNotIn("zitch.test/app", how)
+
+    def test_the_app_is_not_mentioned_unasked(self):
+        for text in ("hello", "menu", "help", "what can you do", "thanks", "Any referral bonus?"):
+            with self.subTest(text=text):
+                self.assertNotRegex(self.say(text), r"(?i)\bapp\b")
 
     def test_i_have_an_account(self):
         for text in ("i have an account", "I already have a Zitch account", "log in",

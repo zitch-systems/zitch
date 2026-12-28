@@ -110,7 +110,7 @@ ORDINARY = (
     "first bank", "zenith", "opay", "thanks", "yes", "no", "later", "he sent me 5k", "report it",
     "i didn't get the token", "reply me", "speak to agent", "talk to customer care",
     "i want to speak to someone", "the transfer is not working", "money never enter",
-    "Hello! Can I get more info on this?", "Do you have any app", "account officer",
+    "Hello! Can I get more info on this?", "account officer",
     "change my account name", "deposit slip", "how do I open account", "can i use usd",
     "I received 5k", "Supa", "can i send money to Ada", "can i pay for dstv",
     "can I withdraw my savings", "can i receive dollars", "is it safe", "Bolanle", "Hassan",
@@ -157,6 +157,29 @@ def read(text: str) -> str:
     return ""
 
 
+ASKS_APP = (
+    "Do you have any app", "do you have an app", "do you guys have an app?", "una get app?",
+    "you get app", "is there an app", "is there a mobile app for this", "does zitch have an app",
+    "Zitch get app?", "any app?", "app?", "zitch app", "mobile app", "app dey?", "is zitch an app",
+    "is it an app", "what is the name of your app", "so you have an app", "why didn't you say you have an app",
+    "do you have an app or only WhatsApp", "do you have app for iphone", "is your app on play store",
+    "is the zitch app on ios", "can i use the app too", "is your app out", "do you have a website or app",
+    "abeg una get mobile app", "I want to know if you have an app")
+GETS_APP = (
+    "download app", "how do I download the app", "how can i download your app", "download zitch app",
+    "send me the app link", "app link", "link to download the app", "where can I get the app",
+    "how do i get the zitch app", "where can i find your app", "I want to install the app",
+    "send me your app", "I can't find your app on play store", "what's the link to your app")
+#: Another company's app, or trouble with something else.
+NOT_THE_APP = (
+    "I sent it from my opay app", "I sent it with my bank app", "download my statement",
+    "how do I download my receipt", "send me the link", "it was sent from another app",
+    "do you have an application form", "the app debited me twice", "pay for app store with my card",
+    "transfer from my kuda app to zitch", "what happened to my money in the app",
+    "I applied for a loan", "whatsapp", "is this whatsapp secure", "do you have opay app",
+    "I have the palmpay app", "send 5k to app developer")
+
+
 class ReaderTests(SimpleTestCase):
     def check(self, wanted: str, messages) -> None:
         for text in messages:
@@ -200,6 +223,13 @@ class ReaderTests(SimpleTestCase):
     def test_small_questions(self):
         for topic, messages in WORRY.items():
             self.check(f"worry:{topic}", messages)
+
+    def test_the_app(self):
+        self.check("worry:app", ASKS_APP)
+        self.check("worry:get_app", GETS_APP)
+        for text in NOT_THE_APP:
+            with self.subTest(text=text):
+                self.assertNotIn(u.small_question(text), ("app", "get_app"))
 
     def test_a_number_that_cannot_be_found_is_not_a_refusal(self):
         for text in NOT_PRIVATE:

@@ -22,6 +22,8 @@ Three properties this has to hold:
 """
 import logging
 import re
+import threading
+from contextlib import contextmanager
 from html import escape
 import secrets
 from datetime import timedelta
@@ -30,7 +32,7 @@ from time import monotonic
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import transaction as db_transaction
+from django.db import connections, transaction as db_transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -905,7 +907,14 @@ def pending_alert_delivery_ids(*, limit, exclude=()):
 #: below that is about 85 minutes of trying: long enough to ride out a provider
 #: incident or a token rotation, where five tries used to run out in fifteen.
 MAX_ALERT_ATTEMPTS = 12
-ALERT_LEASE = timedelta(minutes=5)
+#: How long a claimed alert is left to the worker that claimed it. A worker that is
+#: still sending renews its claim every LEASE_RENEW_SECONDS; one that was killed does
+#: not, and the alert is sent again. It was a flat five minutes, which is how long a
+#: customer waited on 28 December 2026 for an alert its worker had died on.
+ALERT_LEASE = timedelta(seconds=30)
+LEASE_RENEW_SECONDS = 8
+#: A send still running after this long has hung. Its claim is left to run out.
+LONGEST_SEND_SECONDS = 300
 #: The longest wait between two tries of one alert.
 MAX_ALERT_BACKOFF = timedelta(minutes=10)
 #: How long to wait before re-sending an alert whose first send ended without a
@@ -1269,6 +1278,42 @@ def _report_alert_route_unavailable(reason):
         log.warning("txn_alert_route_unavailable reason=%s", reason)
 
 
+def _renew_lease(row) -> bool:
+    """Claim the alert for a little longer. False when it is no longer ours to send."""
+    from .models import TransactionAlertDelivery
+
+    now = timezone.now()
+    return bool(TransactionAlertDelivery.objects.filter(
+        pk=row.pk, state=row.DISPATCHING, claim_token=row.claim_token,
+    ).update(lease_expires_at=now + ALERT_LEASE, updated=now))
+
+
+@contextmanager
+def _claim_kept(row):
+    """Renew the claim on `row` for as long as this process is busy sending it."""
+    done = threading.Event()
+
+    def renew():
+        give_up = monotonic() + LONGEST_SEND_SECONDS
+        try:
+            while not done.wait(LEASE_RENEW_SECONDS) and monotonic() < give_up:
+                try:
+                    if not _renew_lease(row):
+                        return
+                except Exception:  # noqa: BLE001 - the next renewal tries again
+                    log.warning("txn_alert_renew_failed delivery=%s", row.pk)
+        finally:
+            connections.close_all()
+
+    keeper = threading.Thread(target=renew, name="alert-claim", daemon=True)
+    keeper.start()
+    try:
+        yield
+    finally:
+        done.set()
+        keeper.join(timeout=1)
+
+
 def _dispatch_alert(pk):
     from .models import TransactionAlertDelivery
 
@@ -1284,7 +1329,8 @@ def _dispatch_alert(pk):
         return False
     row.attempts += 1
     try:
-        result = _send_alert_channel(row)
+        with _claim_kept(row):
+            result = _send_alert_channel(row)
     except Exception:
         # An exception after the persisted boundary cannot prove non-delivery.
         result = {"success": False, "uncertain": True, "code": "dispatch_exception"}

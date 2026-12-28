@@ -1,7 +1,8 @@
-"""What the assistant is told, and the three routes it may pick (28 Dec 2026).
+"""What the assistant is told, and the routes it may pick (28 Dec 2026).
 
 It hears one topic word and what is pending, never what Zitch wrote. account_status,
-resend_link and set_language choose a route only: every reply is written by the code.
+resend_link, set_language and about_app choose a route only: every reply is written by
+the code.
 """
 from decimal import Decimal
 from unittest.mock import patch
@@ -57,10 +58,11 @@ class BackgroundTests(_Chat):
 class RouteTests(_Chat):
     ASK = "abeg explain the matter"
 
-    def test_the_three_routes_are_offered_and_take_no_free_text(self):
+    def test_the_routes_are_offered_and_take_no_free_text(self):
         tools = {t["name"]: t["input_schema"]["properties"] for t in ai.TOOLS}
         self.assertEqual(tools["account_status"]["topic"]["enum"], ["ready", "when"])
         self.assertEqual(tools["resend_link"], {})
+        self.assertEqual(tools["about_app"]["topic"]["enum"], ["exists", "download"])
         self.assertEqual(set(tools["set_language"]["language"]["enum"]),
                          {"hausa", "yoruba", "igbo", "pidgin", "english"})
 
@@ -105,3 +107,14 @@ class RouteTests(_Chat):
         self.ready()
         self.say(self.ASK, name="set_language", language="french")
         self.assertFalse(ConversationState.objects.exclude(language="").exists())
+
+    def test_about_app(self):
+        self.ready()
+        said = self.say(self.ASK, name="about_app", topic="exists")
+        self.assertTrue(said.startswith("📱 Yes, Zitch has a mobile app."), said)
+        self.assertNotIn("support team", said)
+        self.assertIn("support team", self.say(self.ASK, name="about_app", topic="download"))
+
+    def test_about_app_while_signing_up_keeps_the_sign_up_button(self):
+        self.say(self.ASK, name="about_app", topic="exists")
+        self.assertIn("Zitch has a mobile app", self.cta.call_args.args[1])
