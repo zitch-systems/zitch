@@ -3829,6 +3829,7 @@ def _poll_settlement(user, key, action_id, action_type, success, deadline):
         time.sleep(min(_SETTLE_POLL, remaining))
 
 
+@in_chat()
 def run_flow_execution(pa: PendingAction, user) -> str:
     # Token resolution and PIN verification happen before this call. Re-read and
     # lock both records briefly so a concurrent cancel, replay, expiry or account

@@ -23,6 +23,7 @@ SAID_WITHIN = timedelta(minutes=30)
 #: A payment older than this is asked about by name, or reported as a problem.
 PAYMENT_WITHIN = timedelta(hours=24)
 
+SECURE_NOW = "Contact our support team now so they can secure your account."
 NO_LINK = "There is no open link right now. What would you like to do?"
 CREATING = ("⏳ *Your account number is still being created.*\n\nWe'll message you here as soon as "
             "it's ready. You don't need to do anything.")
@@ -42,12 +43,15 @@ def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
     them, or the answer is not known here: the assistant takes it as before."""
     from . import router
 
+    kind = understanding.fixed_request(text)
+    if kind:
+        return _fixed(user, msisdn, kind)
     trouble = understanding.link_trouble(text)
     if trouble:
         return fresh_link(user, msisdn, sure=trouble == "sure")
     checks = understanding.asks_checks(text)
     if checks or understanding.asks_when(text):
-        if status(user, msisdn, convo, checks=checks):
+        if status(user, msisdn, convo, checks=checks, bare=understanding.bare_how_far(text)):
             return True
         if checks:
             router._start_kyc(user, msisdn)     # what is done, and the next check
@@ -61,16 +65,42 @@ def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
                  or ("connected" if understanding.says_has_account(text) else ""))
 
 
+def _fixed(user, msisdn: str, kind: str) -> bool:
+    """A short request that needs no assistant."""
+    from . import router, signup_web
+
+    if kind == "thanks":
+        router.reply(msisdn, router.ANYTIME)
+    elif kind == "verify":
+        if signup_web._must_finish(user):
+            return signup_web.nudge(user, msisdn, "ready")
+        router._start_kyc(user, msisdn)
+    else:
+        router._do_support(
+            msisdn, SECURE_NOW if kind == "urgent" else "",
+            [("reset pin", "Reset PIN")] if kind == "pin" and user.transaction_pin else None)
+    return True
+
+
 def beside(pa, user, msisdn: str, text: str, convo) -> bool:
     """The same with a step open. The step stays as it was, and False leaves the
     message to it."""
     from . import router
     from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE
 
-    said = ("" if pa.state in (router.EXECUTING_STATE, router.BENEFICIARY_NAME_STATE)
-            else guidance.answer(msisdn, text, naming_someone=True))
+    # "English" is heard at every step; another language not where a name is asked.
+    deaf = (pa.state in (router.EXECUTING_STATE, router.BENEFICIARY_NAME_STATE)
+            and understanding.language_request(text) != "en")
+    said = "" if deaf else guidance.answer(msisdn, text, naming_someone=True)
     if said:
         router.reply(msisdn, said)
+        return True
+    kind = "" if pa.state == router.BENEFICIARY_NAME_STATE else understanding.fixed_request(text)
+    if kind == "urgent":            # a stolen phone cannot wait for the step to end
+        router._do_support(msisdn, SECURE_NOW)
+        return True
+    if kind == "thanks" and pa.state == FLOW_PIN_STATE:
+        _card_waiting(pa, msisdn)
         return True
     trouble = understanding.link_trouble(text)
     checks = understanding.asks_checks(text)
@@ -78,6 +108,10 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
     asks = when or understanding.asks_ready(text)
     if pa.action_type == "clarify":
         return False                # the answer to the question that is open
+    if (pa.state == FLOW_PIN_STATE and understanding.money_and_page(text)
+            and not re.search(r"\b(?:cancel|stop)\b", text, re.I)):
+        _card_waiting(pa, msisdn)   # "error" in it must not read as a cancel
+        return True
     if not (trouble or asks):
         topic = understanding.small_question(text)
         # An open identity form is asking for the number, whoever this is.
@@ -102,7 +136,9 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
         router.reply(msisdn, "Not yet. Finish the step on the secure screen first.")
         return True
     if pa.state in (FLOW_FORM_STATE, FLOW_VTU_STATE, FLOW_BILL_STATE) or pa.action_type == "transfer":
-        return status(user, msisdn, convo, checks=checks) if when else ready(user, msisdn)
+        if not when:
+            return ready(user, msisdn)
+        return status(user, msisdn, convo, checks=checks, bare=understanding.bare_how_far(text))
     return False
 
 
@@ -325,10 +361,11 @@ def _form_again(pa, user, msisdn: str) -> bool:
 # --------------------------------------------------------------------------- #
 # "when?"
 # --------------------------------------------------------------------------- #
-def status(user, msisdn: str, convo, *, checks: bool = False) -> bool:
+def status(user, msisdn: str, convo, *, checks: bool = False, bare: bool = False) -> bool:
     """Say what is still pending: what Zitch wrote about last, else the first of the
-    account number, Tier 2, Tier 3 and the last payment. False when nothing is.
-    `checks` leaves the payment out: it was not what they asked."""
+    account number, the last payment, Tier 2 and Tier 3. False when nothing is.
+    `checks` leaves the payment out: it was not what they asked. A `bare` "how far"
+    is a greeting unless what Zitch wrote last is still pending."""
     from . import signup_web
 
     if signup_web._must_finish(user):
@@ -337,21 +374,23 @@ def status(user, msisdn: str, convo, *, checks: bool = False) -> bool:
     if not waiting:
         return False
     said = last_topic(msisdn)
+    if bare and said not in waiting:
+        return False
     _tell(said if said in waiting else waiting[0], user, msisdn, convo)
     return True
 
 
 def pending(user) -> list:
-    """What this customer is waiting for, as topic words: "account", "tier 2", "tier 3",
-    "transfer"."""
+    """What this customer is waiting for, as topic words: "account", "transfer",
+    "tier 2", "tier 3". Money comes before a check."""
     from accounts.views import tier3_claim_state
     from wallet.identity import accepted_identity_pending
 
     return [topic for topic, waiting in (
         ("account", lambda: not _has_number(user) and accepted_identity_pending(user)),
+        ("transfer", lambda: _pending_payment(user) is not None),
         ("tier 2", lambda: _tier2_unsettled(user)),
         ("tier 3", lambda: user.tier >= 2 and tier3_claim_state(user) == "processing"),
-        ("transfer", lambda: _pending_payment(user) is not None),
     ) if waiting()]
 
 

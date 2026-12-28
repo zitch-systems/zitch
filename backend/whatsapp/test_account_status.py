@@ -175,10 +175,34 @@ class ReadyTests(StatusCase):
                               "You can receive money now and send again tomorrow.")
 
 
+class OrderTests(StatusCase):
+
+    def test_a_pending_transfer_is_answered_before_a_tier_2_check(self):
+        self.transfer()
+        User.objects.filter(pk=self.user.pk).update(
+            tier2_review="pending", tier2_review_at=timezone.now() - timedelta(hours=3))
+        for text in ("how long?", "any update"):
+            with self.subTest(text=text):
+                WaMessageLog.objects.all().delete()
+                self.assertIn("still processing", self.say(text))
+
+    def test_a_bare_how_far_is_a_greeting_unless_something_pending_was_just_said(self):
+        self.transfer()
+        for text in ("how far", "How far na?"):
+            with self.subTest(text=text):
+                WaMessageLog.objects.all().delete()
+                out = self.say(text)
+                self.assertIn("what would you like to do?", out)
+                self.assertNotIn("still processing", out)
+        WaMessageLog.objects.create(msisdn=MSISDN, direction=WaMessageLog.OUT,
+                                    text="⏳ Your transfer is processing.")
+        self.assertIn("still processing", self.say("how far"))
+
+
 class Tier2StatusTests(Tier2Base):
 
     def test_an_unanswered_check_is_ongoing_and_never_called_failed(self):
-        for text in (*WHEN, "Does that mean my selfie failed?", "how far"):
+        for text in (*WHEN, "Does that mean my selfie failed?"):
             with self.subTest(text=text):
                 self.review("pending", hours=3)
                 self.say(text)

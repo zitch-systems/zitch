@@ -206,12 +206,31 @@ _DEAD_ALONE = re.compile(
 _NOT_A_LINK = re.compile(
     r"\b(?:card|data|plan|token|meter|bundle|subscription|airtime|transfer|payment|money)\b"
     rf"(?! {_LINK})")
+#: Money that moved, or is feared to have. "Error 404" is not an amount.
+_MONEY_TALK = re.compile(
+    r"\b(?:debit\w*|deduct\w*|charged|charge|charges|cash|sent|paid|naira|money"
+    r"|\d+k|(?<!error )\d{3,})\b|\bdid (?:it|e) (?:still )?go\b")
+#: "The link you sent" is about the link.
+_SENT_LINK = re.compile(
+    rf"\b(?:{_LINK} (?:(?:you|u|una|that was) )?sent(?: (?:me|to me))?"
+    rf"|(?:you|u|una) sent (?:me )?(?:(?:a|the|this|that) )?{_LINK})\b")
+
+
+def _money_talk(low: str) -> bool:
+    return bool(_MONEY_TALK.search(_SENT_LINK.sub("link", low)))
+
+
+def money_and_page(text) -> bool:
+    """"I was debited but the page showed error": a complaint about money, never
+    read as only a link that ran out."""
+    low = _line(text, 120)
+    return bool(_money_talk(low) and _LINK_DEAD.search(low))
 
 
 def link_trouble(text) -> str:
     """"sure" when a link or page is named, "maybe" for "e no gree open", or ""."""
     low = _line(text, 120)
-    if not low or _NOT_A_LINK.search(low):
+    if not low or _NOT_A_LINK.search(low) or _money_talk(low):
         return ""
     if _LINK_DEAD.search(low) or _LINK_AGAIN.fullmatch(low):
         return "sure"
@@ -244,6 +263,11 @@ _WHEN = re.compile(
 def asks_when(text) -> bool:
     """How long, or how it went, about whatever is pending. It names nothing."""
     return bool(_WHEN.fullmatch(_line(text, 60)))
+
+
+def bare_how_far(text) -> bool:
+    """"How far" alone, which is also how people here say hello."""
+    return _line(text, 40) == "how far"
 
 
 #: "How is my Tier 2 verification?", "address check still pending".
@@ -307,6 +331,7 @@ _LANGUAGE_WORDS = {"hausa": "ha", "yoruba": "yo", "igbo": "ig", "ibo": "ig", "pi
 _BEFORE_A_LANGUAGE = frozenset((
     "i", "me", "we", "can", "could", "will", "do", "you", "u", "una", "only", "just", "dey", "want",
     "wan", "prefer", "like", "to", "speak", "understand", "hear", "sabi", "talk", "chat", "reply",
+    "return", "back",
     "yarn", "write", "use", "switch", "change", "language", "with", "in", "abeg", "so"))
 _AFTER_A_LANGUAGE = frozenset(("language", "only", "please", "abeg", "i", "dey", "speak", "sabi"))
 _NO_ENGLISH = re.compile(
@@ -327,6 +352,12 @@ _IN_THE_LANGUAGE = (
 )
 
 
+#: "Stop Hausa", "no more pidgin": back to English.
+_LEAVE_A_LANGUAGE = re.compile(
+    r"(?:(?:stop|no|no more|remove|comot|off) )(?:(?:the|this|speaking|using) )?"
+    r"(?:hausa|yoruba|igbo|ibo|pidgin|pigin|pijin)(?: (?:again|language))?")
+
+
 def language_request(text) -> str:
     """The language asked for (a key of LANGUAGES), "ask" for "no English", or ""."""
     low = _line(text, 60)
@@ -334,6 +365,8 @@ def language_request(text) -> str:
         return ""
     if _NO_ENGLISH.fullmatch(low):
         return "ask"
+    if _LEAVE_A_LANGUAGE.fullmatch(low):
+        return "en"
     for code, pattern in _IN_THE_LANGUAGE:
         if pattern.fullmatch(low):
             return code
@@ -374,8 +407,12 @@ _REFUSES = (r"(?:(?:won't|wont|will not|don't want|dont want|do not want|not|no)
             r"ready|to) )*(?:give|send|share|drop|type|enter|put|tell)|(?:can't|cant|cannot|no fit) "
             r"(?:give|send|share|drop|tell))")
 _SMALL = (
+    # Only what the writer says they did: "send my WAEC pin here" asks for one.
     ("pin_typed", re.compile(
-        r"\b(?:typed|sent|send|wrote|put|dropped|shared|entered)\b.*\bpin\b.*\b(?:here|chat|whatsapp)\b")),
+        r"(?<!can )(?<!could )(?<!should )(?<!may )(?<!make )(?<!fit )\b(?:i|i've|ive|we) "
+        r"(?:(?:have|had|don|just|already|mistakenly|accidentally|also|even) )*"
+        r"(?:typed|sent|send|wrote|put|dropped|shared|entered)\b.*\bpin\b"
+        r".*\b(?:here|chat|whatsapp)\b")),
     ("lost_number", re.compile(
         r"\b(?:lost|lose|misplaced)\b.*\b(?:my|the|that|d) (?:(?:old|former|bvn) )?(?:phone )?"
         r"(?:number|line)\b|\bmy (?:old|former) (?:phone )?(?:number|line) (?:is |don )?"
@@ -418,3 +455,57 @@ def small_question(text) -> str:
     if not low or re.search(r"\d|\bverified already\b|\balready verified\b", low):
         return ""
     return next((topic for topic, pattern in _SMALL if pattern.search(low)), "")
+
+
+# --------------------------------------------------------------------------- #
+# "I don't understand"
+# --------------------------------------------------------------------------- #
+_NOT_FOLLOWING = re.compile(
+    r"(?:(?:sorry|me|i) )*(?:still )?(?:don't|dont|do not|didn't|didnt|did not|can't|cant|cannot|no) "
+    r"(?:really )?(?:understand|get)(?: (?:it|this|that|you|am|one|at all|what you mean))*")
+
+
+def not_following(text) -> bool:
+    """Lost, not saying no: "don't" alone reads as a cancel under a payment card."""
+    return bool(_NOT_FOLLOWING.fullmatch(_line(text, 60)))
+
+
+# --------------------------------------------------------------------------- #
+# short requests with one fixed answer (whatsapp.answers)
+#
+# Whole messages only: one with an amount, a name or a number in it is not one.
+# --------------------------------------------------------------------------- #
+_I_WANT = r"(?:(?:i (?:want|wan|need|would like)(?: to)?|let me|make i|can i|how can i) )?"
+_REQUESTS = (
+    ("urgent", re.compile(
+        r"(?:my|d) phone (?:(?:was|is|has been|have been|don|got) )?stolen"
+        r"|(?:they|someone|somebody|thief) (?:stole|don steal|snatched) my phone"
+        r"|(?:someone|somebody|they) (?:(?:has|have|don) )?hacked (?:into )?my (?:account|acct)"
+        r"|my (?:account|acct) (?:(?:was|is|has been|have been|don|got) )?hacked"
+        rf"|{_I_WANT}(?:block|freeze|lock) my (?:account|acct)"
+        rf"|{_I_WANT}(?:report (?:a )?)?fraud")),
+    ("pin", re.compile(
+        r"my (?:transaction )?pin (?:is )?(?:not working|no dey work|no work|dey not work"
+        r"|doesn't work|does not work|isn't working|isnt working|no gree work)")),
+    ("support", re.compile(
+        rf"{_I_WANT}(?:talk|speak|chat) (?:to|with) (?:(?:a|an|your) )?"
+        r"(?:person|human|someone|somebody|agent|representative|customer care|support)"
+        r"|(?:(?:i (?:want|wan|need)|give me|connect me to) )?(?:(?:a|an) )?(?:human )?agent"
+        r"|(?:(?:what is|wetin be|send|send me|give me|i need) )?(?:(?:the|your) )?"
+        r"customer (?:care|service)(?: (?:number|line|contact|phone number))?"
+        rf"|{_I_WANT}(?:complain|make a complaint|lodge a complaint)")),
+    ("thanks", re.compile(
+        r"(?:thank you|thank u|thanks)(?: (?:so|very) much)?|god bless(?: (?:you|u))?"
+        r"|na ?gode|daalu|dalu")),
+    ("verify", re.compile(
+        rf"{_I_WANT}(?:verify my (?:identity|account)|upgrade(?: my (?:account|acct|tier))?"
+        r"(?: to tier [23])|upgrade my (?:account|acct|tier))"
+        r"|(?:i (?:want|wan|need|would like)(?: to)?|let me|make i|how can i) "
+        r"(?:verify my (?:identity|account)|upgrade)")),
+)
+
+
+def fixed_request(text) -> str:
+    """"urgent" (stolen, hacked, fraud), "pin", "support", "thanks", "verify" or ""."""
+    low = _line(text, 60)
+    return next((kind for kind, pattern in _REQUESTS if low and pattern.fullmatch(low)), "")

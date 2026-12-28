@@ -1045,6 +1045,8 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
     a day is told once, and the bank is still asked every hour for the rest of
     the week. Until then a check from the face page is notify_face_results'."""
     from accounts.views import TIER2_REVIEW_PATIENCE
+    from wallet.models import CustomerNotice
+    from wallet.notices import TIER2_NO_ANSWER
     from wallet.views import tier2_face_pending
 
     now = timezone.now()
@@ -1060,16 +1062,29 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
                                          created__gte=now - TIER2_FOLLOW_UP - timedelta(hours=1))
                       .values("user_id"))
              # Newest first: old ones the bank never answers must not crowd them out.
-             .order_by("-tier2_review_at")[:limit])
-    for user in users:
+             .order_by("-tier2_review_at"))
+    # Each kind has its own places, so one with nothing owed yet, or already told,
+    # never keeps a customer who is owed the message waiting.
+    told = CustomerNotice.objects.filter(
+        kind=CustomerNotice.TIER2_REFUSED, subject=TIER2_NO_ANSWER).values("user_id")
+    day_old = now - TIER2_REVIEW_PATIENCE
+    batch = [*users.filter(tier2_review_at__lt=day_old).exclude(pk__in=told)[:limit],
+             *users.filter(tier2_review_at__gte=day_old)[:limit],
+             *users.filter(tier2_review_at__lt=day_old, pk__in=told)[:limit]]
+    asked = 0
+    for user in batch:
+        if asked >= limit:          # the bank is slow at times: only so many a pass
+            break
         try:
-            _check_sent_tier2(user, expired=now - user.tier2_review_at > TIER2_REVIEW_PATIENCE,
-                              tracked=tier2_face_pending(user))
+            asked += _check_sent_tier2(user, expired=now - user.tier2_review_at > TIER2_REVIEW_PATIENCE,
+                                       tracked=tier2_face_pending(user))
         except Exception:  # noqa: BLE001 - one customer must not stop the rest
+            asked += 1
             log.warning("wa_sent_tier2_check_failed user=%s", user.pk, exc_info=True)
 
 
-def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> None:
+def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> bool:
+    """True when the bank was asked."""
     from django.core.cache import cache
 
     from wallet import views as wallet_views
@@ -1083,24 +1098,25 @@ def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> None:
         # One last look before saying it was not confirmed; hourly at most, when
         # the bank cannot be asked.
         if not cache.add(f"wa_sent_tier2_last_look:{user.pk}", 1, 3600):
-            return
+            return False
         account = (Wallet.objects.filter(user=user).values_list("account_number", flat=True).first() or "")
         if not account:
-            return
+            return False
         status = wallet_views.wema_provider.get_kyc_status(account)
         if not status.get("success") or status.get("mock"):
-            return                      # the bank could not be asked: next sweep
+            return True                 # no answer from the bank: next sweep
         if bank_tier_number(status.get("tier")) not in (2, 3):
             log.info("wa_sent_tier2_no_answer user=%s", user.pk)
             queue_tier2_no_answer(user)
-            return
+            return True
         wallet_views.confirm_wema_tier2(user, account_number=account)
         user.refresh_from_db()
         confirmed = user.face_verified
     else:
-        return
+        return False
     if confirmed:
         tier2_confirmed_late(user)
+    return True
 
 
 def _with_the_face_page(actions):

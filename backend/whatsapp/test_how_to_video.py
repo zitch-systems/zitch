@@ -12,6 +12,7 @@ from wallet.models import CustomerNotice, TransactionAlertDelivery
 from wallet.notices import queue_notice
 from wallet.test_welcome_video import WHATSAPP, FakeGraph
 from wallet.tests import make_user
+from whatsapp import guidance, jobs, media, router
 from whatsapp.how_to_video import send_due
 from whatsapp.models import (ConversationState, HowToVideo, SystemSetting, WaMessageLog,
                              WaOnboarding, WhatsAppLink)
@@ -192,6 +193,53 @@ class FirstReplyTests(TestCase):
         self.assertNotIn("Watch the video", body)
         self.assertEqual([b["reply"]["id"] for b in message["interactive"]["action"]["buttons"]],
                          ["create account", "i have an account"])
+
+    def job(self, msisdn=NEW, **payload):
+        """One inbound message as the webhook queues it."""
+        self.jobs = getattr(self, "jobs", 0) + 1
+        payload = {"is_text": False, "body": "", "media_kind": "", "media_id": "", **payload}
+        row, _ = jobs.enqueue_inbound(message_id=f"wamid.in{self.jobs}", msisdn=msisdn,
+                                      logged_text=payload["body"] or "[media]", payload=payload)
+        with patch("whatsapp.providers.show_typing", return_value=True), \
+                self.captureOnCommitCallbacks(execute=True):
+            jobs.process_inbound_message(row.pk, raise_errors=True)
+
+    def texts(self):
+        return [m["text"]["body"] for m in self.graph.messages if m["type"] == "text"]
+
+    def test_media_first_gets_the_one_welcome_with_the_video(self):
+        for payload, short in ((dict(media_kind="audio", media_id="a1"), media.UNLINKED),
+                               (dict(media_kind="image", media_id="i1"), media.UNLINKED),
+                               ({}, media.CANNOT_READ["other"])):
+            with self.subTest(payload=payload):
+                HowToVideo.objects.all().delete()
+                WaMessageLog.objects.all().delete()
+                self.graph.messages.clear()
+                cache.clear()
+                self.ready()
+                self.job(**payload)
+                self.assertEqual(len(self.graph.messages), 1)
+                self.assertEqual(len(self.with_video()), 1)
+                self.assertEqual(send_due(), 0)
+                self.job(**payload)
+                self.assertEqual(self.texts(), [short])
+                self.assertEqual(len(self.graph.cards), 1)
+                self.assertEqual(self.graph.videos, [])
+
+    def test_a_first_link_or_language_message_is_one_message_with_the_video(self):
+        for text, start in (("Link has expired", router.LINK_CLOSED),
+                            ("I speak Hausa", guidance.TEXTS["ha"]["switched"])):
+            with self.subTest(text=text):
+                HowToVideo.objects.all().delete()
+                WaMessageLog.objects.all().delete()
+                self.graph.messages.clear()
+                cache.clear()
+                self.ready()
+                self.says(text)
+                [message] = self.graph.messages
+                self.assertTrue(message["interactive"]["header"]["video"])
+                self.assertTrue(message["interactive"]["body"]["text"].startswith(start))
+                self.assertEqual(send_due(), 0)
 
     def test_the_first_reply_carries_the_video_and_both_buttons(self):
         self.ready()

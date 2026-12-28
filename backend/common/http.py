@@ -10,6 +10,8 @@ import hashlib
 import json
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -73,6 +75,20 @@ def send_limit_error(user, amount, *, biller=False) -> str | None:
     return bank_spend_error(user, amount, biller=biller)
 
 
+#: Set while a WhatsApp message or form is handled: a refusal said there never sends
+#: the customer to the app.
+_IN_CHAT = ContextVar("zitch_in_chat", default=False)
+
+
+@contextmanager
+def in_chat():
+    token = _IN_CHAT.set(True)
+    try:
+        yield
+    finally:
+        _IN_CHAT.reset(token)
+
+
 def _over_limit_message(user, *, biller=False) -> str:
     """Quote the most this customer can really send, as their limits screen does.
 
@@ -88,8 +104,9 @@ def _over_limit_message(user, *, biller=False) -> str:
         most = min(most, user.daily_bill_limit)
     own = user.self_txn_limit
     if own is not None and own < most:
-        return (f"This is above your own limit of ₦{own:,.0f} for one payment. "
-                "You can change it in the Zitch app: Me → Account limits.")
+        change = ("Our support team can help you change it." if _IN_CHAT.get()
+                  else "You can change it in the Zitch app: Me → Account limits.")
+        return f"This is above your own limit of ₦{own:,.0f} for one payment. {change}"
     more = "" if user.tier >= 3 else " Upgrade your KYC to send more."
     return f"This exceeds your Tier {user.tier} limit of ₦{most:,.0f}.{more}"
 
@@ -239,6 +256,18 @@ MIN_AIRTIME = Decimal("50")
 MIN_ELECTRICITY = Decimal("1000")
 
 
+def _raise_in_chat(user) -> str:
+    """What the chat says after a daily limit. Nothing on the highest tier."""
+    if user.tier >= 3:
+        return ""
+    if user.tier == 2:
+        from accounts.views import tier3_claim_state
+
+        if tier3_claim_state(user) == "processing":
+            return " Reply *8* to check your Tier 3 status."
+    return " Reply *8* to verify and raise it."
+
+
 def daily_limit_error(user, amount, kind) -> "str | None":
     """User-facing reason `amount` breaks the per-day cap for `kind`
     ('transfer' or 'bill'), or None. Non-HTTP, so the WhatsApp router shares it."""
@@ -253,8 +282,10 @@ def daily_limit_error(user, amount, kind) -> "str | None":
         remaining = cap - spent
         if remaining < 0:
             remaining = Decimal("0")
+        raise_it = (_raise_in_chat(user) if _IN_CHAT.get()
+                    else " Upgrade your KYC in the app to raise it.")
         return (f"This would pass your daily {label} limit of ₦{cap:,.0f} "
-                f"(₦{remaining:,.0f} left today). Upgrade your KYC in the app to raise it.")
+                f"(₦{remaining:,.0f} left today).{raise_it}")
     return None
 
 
@@ -296,6 +327,9 @@ def stale_pin_error(user) -> "str | None":
     """
     if not getattr(user, "pin_reset_required", False):
         return None
+    if _IN_CHAT.get():
+        return ("For your security, transaction PINs are now 6 digits. Reply *reset pin* to "
+                "set a new one before sending money.")
     return ("For your security, transaction PINs are now 6 digits. Set a new one before "
             "sending money — on WhatsApp reply *reset pin*; in the Zitch app, Me → Security.")
 

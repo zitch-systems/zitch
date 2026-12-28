@@ -108,6 +108,14 @@ class CardTests(ShortMessageCase):
         self.assertIn("already processing and cannot be cancelled", self.say("cancel"))
         self.assertEqual(PendingAction.objects.get(pk=pa.pk).state, router.EXECUTING_STATE)
 
+    def test_a_money_complaint_under_a_card_does_not_cancel_it(self):
+        for text in ("I was debited but the page showed error", "I closed the page, did the 5k go?",
+                     "the site debit me and e dey show error"):
+            with self.subTest(text=text):
+                pa = self.open()
+                self.assertEqual(self.say(text), router._CARD_WAITING)
+                self.assertTrue(self.is_open(pa))
+
     def test_no_after_the_card_still_cancels(self):
         pa = self.open()
         self.assertIn("cancelled that payment", self.say("no"))

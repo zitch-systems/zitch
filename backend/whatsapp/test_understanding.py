@@ -239,3 +239,34 @@ class OpenAnAccountTests(SimpleTestCase):
                      "close my account", "open the link", "creat a new pin", "send 5k to my account"):
             with self.subTest(text=text):
                 self.assertFalse(u.asks_to_open_account(text))
+
+
+class MoneyAndPinReaderTests(SimpleTestCase):
+
+    def test_a_money_complaint_is_not_a_link_that_expired(self):
+        for text in ("I was debited but the page showed error",
+                     "my account was debited and the form closed",
+                     "the site debit me and e dey show error", "I closed the page, did the 5k go?",
+                     "the page showed error after I sent it", "link expired and you deduct my cash",
+                     "website blank, una charge me", "page error, did ₦5,000 go?",
+                     "I closed the page, did it go?"):
+            with self.subTest(text=text):
+                self.assertEqual(u.link_trouble(text), "")
+
+    def test_a_link_that_was_sent_to_them_is_still_a_link(self):
+        for text in ("the link you sent is not opening", "the link you sent me has expired",
+                     "you sent me a link and e no open", "page shows error 404"):
+            with self.subTest(text=text):
+                self.assertEqual(u.link_trouble(text), "sure")
+
+    def test_the_pin_warning_is_only_for_a_pin_they_typed(self):
+        for text in ("I typed my details and PIN here. What now?", "I have sent my pin here",
+                     "i don send my pin for this chat", "I mistakenly put my PIN on WhatsApp",
+                     "did i send my pin here"):
+            with self.subTest(text=text):
+                self.assertEqual(u.small_question(text), "pin_typed")
+        for text in ("please send my WAEC pin to this chat", "you sent me the wrong pin here",
+                     "can i send my exam pin here", "I want to send my pin here",
+                     "make i send my pin here", "when will the pin be sent to this chat"):
+            with self.subTest(text=text):
+                self.assertEqual(u.small_question(text), "")

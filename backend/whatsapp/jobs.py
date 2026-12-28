@@ -268,6 +268,21 @@ def _execute_authorised_action(action_id: int, user_id) -> None:
     run_flow_execution(pa, user)
 
 
+def _welcome_first(msisdn: str) -> bool:
+    """A voice note, picture or sticker as the first message from a number with no
+    account and no sign-up open: the one welcome, as "hi" gets, in place of a line
+    about linking and a video after it. False once they were written to today."""
+    from .router import _current_onboarding, active_link_for
+
+    if (active_link_for(msisdn) is not None or _current_onboarding(msisdn) is not None
+            or WaMessageLog.objects.filter(
+                msisdn=msisdn, direction=WaMessageLog.OUT,
+                created__gte=timezone.now() - timedelta(hours=24)).exists()):
+        return False
+    handle_inbound(msisdn, "")
+    return True
+
+
 def process_inbound_message(pk: int, *, raise_errors=False) -> str:
     from .providers import answering
 
@@ -345,7 +360,8 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
             if link is None:
                 # Nothing is downloaded or sent to a model for a number that is
                 # not linked to an account.
-                reply(row.msisdn, media.UNLINKED)
+                if not _welcome_first(row.msisdn):
+                    reply(row.msisdn, media.UNLINKED)
             elif not link.user.is_active or convo.status == ConversationState.HUMAN:
                 # A suspended account gets its usual notice; a chat an agent has
                 # taken over stays silent (the console shows the media marker).
@@ -382,7 +398,8 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
 
             number_moved(row.msisdn)
         elif not payload.get("is_text"):
-            reply(row.msisdn, media.CANNOT_READ["other"])
+            if not _welcome_first(row.msisdn):
+                reply(row.msisdn, media.CANNOT_READ["other"])
         elif payload.get("list_reply"):
             handle_inbound(row.msisdn, str(payload.get("body") or ""), list_reply=True,
                            list_tag=str(payload.get("list_tag") or ""))
