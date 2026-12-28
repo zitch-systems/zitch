@@ -37,8 +37,9 @@ def record(kind: str, *, user_id=None, reference: str = "", summary: str = "") -
                   "reference": str(reference or "")[:_LIMITS["reference"]],
                   "summary": _LONG_NUMBER.sub("…", " ".join(str(summary or "").split()))[
                       :_LIMITS["summary"]]}
-        log.warning("customer_issue kind=%s user_id=%s reference=%s summary=%s",
-                    kind, user_id, fields["reference"], fields["summary"])
+        # The summary can name who was paid and how much: it stays in the row.
+        log.warning("customer_issue kind=%s user_id=%s reference=%s",
+                    kind, user_id, fields["reference"])
         # After the surrounding transaction commits (at once when there is none),
         # so a rolled-back change does not report a problem that never happened,
         # and a failed insert cannot break the caller's transaction.

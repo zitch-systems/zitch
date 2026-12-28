@@ -790,6 +790,13 @@ def mask_pii(value: str) -> str:
     return f"{v[:4]}***{v[-2:]}"
 
 
+def id_type(kind) -> str:
+    """Which identity a log line is about: one of three words, never what was passed."""
+    if kind == "bvn":
+        return "bvn"
+    return "nin" if kind == "nin" else "other"
+
+
 def fail(message, status=400, **extra):
     return JsonResponse({"message": message, **extra}, status=status)
 

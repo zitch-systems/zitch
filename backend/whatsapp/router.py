@@ -32,7 +32,7 @@ from accounts import signup_alert
 from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
 from accounts.pin_reset import pin_reset_sms_allowed as _pin_reset_sms_allowed
 from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit_error,
-                         evaluate_transaction_pin, in_chat, mask_pii, send_limit_error,
+                         evaluate_transaction_pin, id_type, in_chat, mask_pii, send_limit_error,
                          velocity_exceeded)
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
@@ -1141,7 +1141,7 @@ def _send_identity_flow(pa: PendingAction, kind: str, fallback_state: str = "") 
     # otherwise it would sit in a Flow state with no Flow open. Account setup
     # parks both ID types in one "bvn" entry state, so it names its own.
     _touch(pa, state=fallback_state or kind, payload=pa.payload)
-    log.warning("wa_identity_flow_send_failed kind=%s pa=%s detail=%r", kind, pa.id,
+    log.warning("wa_identity_flow_send_failed kind=%s pa=%s detail=%r", id_type(kind), pa.id,
                 res.get("error_detail", ""))
     return False
 
@@ -5356,7 +5356,7 @@ def _kyc_submit_identity(pa: PendingAction, user, msisdn: str, kind: str, digits
         # tester's accidental real BVN/NIN into stored identity data.
         setattr(user, last4_field, f"{user.pk:04d}"[-4:])
         user.save(update_fields=[hash_field, last4_field])
-        log.warning("wa_simulated_identity_verified user=%s kind=%s", user.pk, kind)
+        log.warning("wa_simulated_identity_verified user=%s kind=%s", user.pk, id_type(kind))
         # The BVN keeps its OTP round even in simulation - the walkthrough must
         # rehearse the same pages production uses. The code goes to the
         # customer's own phone (the stand-in for the line on the BVN record,
@@ -5619,7 +5619,7 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
     # bank's page leaves no trace on our side at all. Host only - the URL's query
     # string carries the customer's BVN.
     log.info("wa_face_link_sent user=%s kind=%s session=%s verifier=%s",
-             user.pk, kind, session.state[:8], urlparse(url).hostname or "unset")
+             user.pk, id_type(kind), session.state[:8], urlparse(url).hostname or "unset")
     # A BUTTON, not a pasted link. The URL carries the customer's own BVN in its
     # query string, and WhatsApp would render that as visible tappable text sitting
     # in their history forever - while also looking exactly like the phishing
@@ -5641,7 +5641,7 @@ def _kyc_send_face_link(pa: PendingAction, user, msisdn: str, kind: str, digits:
         # Nothing arrived, so nothing moves on: the step stays where it was and
         # the unused session goes, as in _send_identity_face_option. Moving on
         # here left the customer waiting for a link that never came.
-        log.warning("wa_face_link_send_failed user=%s kind=%s", user.pk, kind)
+        log.warning("wa_face_link_send_failed user=%s kind=%s", user.pk, id_type(kind))
         if not session.is_account_recovery:
             session.delete()
         return reply(msisdn, "⚠️ We couldn't send the face check link just now. Send your "
@@ -5919,7 +5919,7 @@ def _page_existing_customer(user, kind: str) -> None:
                   level="error", user_id=user.pk, identity_type=kind, channel="whatsapp")
         except Exception:
             log.exception("wema_existing_customer_alert_failed user=%s", user.pk)
-    log.error("wema_existing_customer_unlinked user=%s kind=%s channel=whatsapp", user.pk, kind)
+    log.error("wema_existing_customer_unlinked user=%s kind=%s channel=whatsapp", user.pk, id_type(kind))
 
 
 _EXISTING_CUSTOMER_REVIEW = "wema.existing_customer_review"
@@ -6405,7 +6405,7 @@ def _send_identity_face_option(pa: PendingAction, user, msisdn: str,
             session.delete()
         return False
     log.info("wa_account_face_option_sent user=%s kind=%s session=%s verifier=%s",
-             user.pk, kind, session.state[:8], urlparse(url).hostname or "unset")
+             user.pk, id_type(kind), session.state[:8], urlparse(url).hostname or "unset")
     return True
 
 

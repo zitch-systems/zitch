@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.core.signals import got_request_exception
 from django.test import RequestFactory, TestCase
 
+from common.http import id_type
 from utility import customer_issues
 from utility.models import CustomerIssue
 from utility.schedule import job_named
@@ -20,13 +21,18 @@ class RecordTests(TestCase):
         issue = CustomerIssue.objects.get()
         self.assertEqual((issue.kind, issue.user_id, issue.summary), ("chat_error", 7, "x y"))
 
-    def test_an_account_or_phone_number_is_cut_to_its_last_four(self):
+    def test_a_long_number_is_cut_to_its_last_four_and_the_log_has_no_summary(self):
         with self.captureOnCommitCallbacks(execute=True), self.assertLogs("zitch", "WARNING") as logs:
-            customer_issues.record("chat_error", summary="0123456789 and 08030000771 failed, NGN 1500000.00")
-        said = "…6789 and …0771 failed, NGN 1500000.00"
-        self.assertEqual(CustomerIssue.objects.get().summary, said)
-        self.assertIn(said, logs.output[0])
-        self.assertNotIn("0123456789", logs.output[0])
+            customer_issues.record("chat_error", user_id=7, reference="ZT-9",
+                                   summary="0123456789 and 08030000771 failed, NGN 1500000.00 to ADA")
+        self.assertEqual(CustomerIssue.objects.get().summary,
+                         "…6789 and …0771 failed, NGN 1500000.00 to ADA")
+        self.assertEqual(logs.records[0].getMessage(),
+                         "customer_issue kind=chat_error user_id=7 reference=ZT-9")
+
+    def test_an_identity_log_line_holds_one_of_three_words(self):
+        self.assertEqual([id_type(k) for k in ("bvn", "nin", "22200000001", "", None)],
+                         ["bvn", "nin", "other", "other", "other"])
 
     def test_record_never_raises(self):
         with mock.patch("django.db.transaction.on_commit", side_effect=RuntimeError("db")):
