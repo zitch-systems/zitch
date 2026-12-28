@@ -923,6 +923,60 @@ def _close_flow(token: str) -> dict:
             "data": {_TERMINATION_KEY: {"params": {"flow_token": token}}}}
 
 
+#: Opening a form whose record is gone: they finished it, or it expired.
+FORM_OVER = "You've finished with this form, or it has expired. Go back to the chat to continue."
+
+
+def _opening_on_result(payload, response: dict) -> bool:
+    """Whether a form being OPENED was answered with the outcome page. WhatsApp
+    opens a form only on a page no other page leads to, so it refuses that one and
+    shows its own "Something went wrong" (28 Dec 2026)."""
+    return (isinstance(payload, dict) and payload.get("action") == "INIT"
+            and response.get("screen") == RESULT_SCREEN)
+
+
+def _menu_again(payload, response: dict) -> dict:
+    """A menu card works for as long as the chat link does, so one opened after its
+    payment ended is a menu again, with the reason if the payment did not go."""
+    token = str(payload.get("flow_token", "")) if isinstance(payload, dict) else ""
+    from .release2 import MENU_PREFIX, menu_screen, resolve_menu_token
+    if not (_opening_on_result(payload, response) and token.startswith(MENU_PREFIX)
+            and resolve_menu_token(token)):
+        return response
+    data = response["data"]
+    failed = data.get("status") == _STATUS_HEADINGS["failed"]
+    return menu_screen(error=data.get("message", "") if failed else "")
+
+
+def _never_again(token: str) -> bool:
+    """True when no later card can carry this token. A card's token is its record's,
+    and a sign-up or payment that is still on record can be sent out again."""
+    from .login_flow import PREFIX as LOGIN_PREFIX, _resolve
+    from .models import PendingAction, WaOnboarding
+    from .router import EXECUTING_STATE
+
+    if token.startswith(LOGIN_PREFIX):
+        return _resolve(token) is None          # every sign-in signs its own nonce
+    prefix = next((p for p in (_OB_PREFIX, _ID_PREFIX) if token.startswith(p)), "")
+    parsed = _parse_signed_handle(token, prefix)
+    if parsed is None:
+        return False
+    model = WaOnboarding if prefix == _OB_PREFIX else PendingAction
+    row = model.objects.filter(id=int(parsed[0])).first()
+    return row is None or row.expired or getattr(row, "state", "") == EXECUTING_STATE
+
+
+def form_over(payload, response: dict) -> str:
+    """What to tell a customer who opened a form that is over, or "".
+
+    Meta's answer for this is HTTP 427 with `error_msg` instead of a page: the
+    sentence is shown and that button is switched off."""
+    if not (_opening_on_result(payload, response)
+            and _never_again(str(payload.get("flow_token") or ""))):
+        return ""
+    return str(response["data"].get("message") or FORM_OVER).replace("*", "").strip()
+
+
 def _success_screen(message: str, status: str = "") -> dict:
     """The terminal screen. `status` is one of router.Outcome's tags; anything
     else (including the default) closes on the neutral "Done" heading, which is
@@ -1176,7 +1230,7 @@ def handle_flow_request(payload: dict) -> dict:
     if (response.get("screen") == SUCCESS_SCREEN
             and _TERMINATION_KEY not in (response.get("data") or {})):
         response = _close_flow(str(payload.get("flow_token", "")) if isinstance(payload, dict) else "")
-    response = _check_contract(response)
+    response = _check_contract(_menu_again(payload, response))
     _check_route(payload, response)
     response = _pop_up_refusal(payload, response)
     # One line per answered exchange. Without it the only trace of a Flow session
@@ -1275,7 +1329,8 @@ def _handle_flow_request(payload: dict) -> dict:
     if str(token).startswith(_OB_PREFIX):
         ob = resolve_onboarding_token(token)
         if ob is None:
-            return _success_screen("This signup expired. Send us a message to start again.")
+            return _success_screen(FORM_OVER if action == "INIT" else
+                                   "This signup expired. Send us a message to start again.")
         # A signup contains several human-paced pages plus two out-of-band code
         # deliveries. Refresh its sliding deadline on every valid exchange so an
         # active customer is never expired merely because email or SMS was slow.
@@ -1353,7 +1408,8 @@ def _handle_flow_request(payload: dict) -> dict:
     if str(token).startswith(_ID_PREFIX):
         pa = resolve_identity_token(token)
         if pa is None:
-            return _success_screen("This verification expired. Reply 8 in the chat to start again.")
+            return _success_screen(FORM_OVER if action == "INIT" else
+                                   "This verification expired. Reply 8 in the chat to start again.")
         kind = pa.payload.get("id_kind", "BVN")
         if action == "data_exchange":
             if kind == "email":

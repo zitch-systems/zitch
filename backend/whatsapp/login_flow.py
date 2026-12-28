@@ -295,12 +295,13 @@ def _send_login_menu(msisdn, first_name=""):
 
 @sensitive_variables()
 def handle_login(token, action, data):
-    from .flows import CODE_RETRY, LOGIN_RETRY, PIN_CHAIN, PIN_RETRY, _result_screen
+    from .flows import CODE_RETRY, FORM_OVER, LOGIN_RETRY, PIN_CHAIN, PIN_RETRY, _result_screen
     from .router import EXECUTING_STATE, _mark_verified
     with transaction.atomic():
         ob = _resolve(token, lock=True)
         if ob is None:
-            return _result_screen("This sign-in has ended. Reply 2 in the chat to start again.", "failed")
+            return _result_screen(FORM_OVER if action == "INIT" else
+                                  "This sign-in has ended. Reply 2 in the chat to start again.", "failed")
         one_screen = _one_screen(ob)
         # Payment dispatch locks action -> user. Use that same order when a
         # successful re-link will retire old chat challenges. Browser grants are

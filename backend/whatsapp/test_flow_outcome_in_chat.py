@@ -116,8 +116,8 @@ def flows_last_try() -> int:
 
 
 class ARetappedCardDoesNotReopenThePinPadTests(TestCase):
-    """A Flow card cannot be recalled, expired or disabled by the business that
-    sent it, so the confirm card stays in the thread and stays tappable forever.
+    """A confirm card cannot be recalled, so it stays in the thread and stays
+    tappable. (Tapping one that is over is what switches it off: form_over.)
 
     The money was never at risk: the flow token stops resolving the moment the
     action leaves the PIN state, so a second submit checks no PIN and moves
