@@ -353,6 +353,8 @@ _REFUSES = (r"(?:(?:won't|wont|will not|don't want|dont want|do not want|not|no)
             r"ready|to) )*(?:give|send|share|drop|type|enter|put|tell)|(?:can't|cant|cannot|no fit) "
             r"(?:give|send|share|drop|tell))")
 _SMALL = (
+    ("pin_typed", re.compile(
+        r"\b(?:typed|sent|send|wrote|put|dropped|shared|entered)\b.*\bpin\b.*\b(?:here|chat|whatsapp)\b")),
     ("lost_number", re.compile(
         r"\b(?:lost|lose|misplaced)\b.*\b(?:my|the|that|d) (?:(?:old|former|bvn) )?(?:phone )?"
         r"(?:number|line)\b|\bmy (?:old|former) (?:phone )?(?:number|line) (?:is |don )?"
@@ -376,9 +378,21 @@ _SMALL = (
 )
 
 
+#: The whole message, so "I have an account with GTBank" is not one.
+_HAS_ACCOUNT = re.compile(
+    r"(?:(?:hi|hello|please|pls) )?(?:(?:i|we) (?:already )?(?:have|get) (?:an? |my )?(?:zitch )?"
+    r"(?:account|acct|wallet)(?: already)?|(?:existing|old) (?:zitch )?(?:account|acct)"
+    r"|(?:i|we) (?:have )?(?:already )?(?:registered|signed up)(?: already)?"
+    r"|log ?in|sign ?in|(?:link|connect) (?:my )?(?:zitch )?(?:account|whatsapp))")
+
+
+def says_has_account(text) -> bool:
+    return bool(_HAS_ACCOUNT.fullmatch(_line(text, 60)))
+
+
 def small_question(text) -> str:
-    """"private" (will not give a BVN or NIN), "only_one", "no_bvn", "lost_number",
-    "email" (how to confirm it), "referral", or ""."""
+    """"pin_typed", "private" (will not give a BVN or NIN), "only_one", "no_bvn",
+    "lost_number", "email" (how to confirm it), "referral", or ""."""
     low = _line(text, 120)
     if not low or re.search(r"\d|\bverified already\b|\balready verified\b", low):
         return ""

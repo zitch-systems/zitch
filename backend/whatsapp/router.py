@@ -2379,6 +2379,10 @@ def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int =
         _new_flow(user, msisdn, "clarify", "answer",
                   {"text": asked_about[-500:], "question": reason[:400], "rounds": rounds + 1})
         return reply(msisdn, f"🤔 {reason}\n\nReply \"menu\" for options, or \"cancel\".")
+    if "?" in reason:           # asked enough: the menu under this has the contact
+        reason = ("Sorry, I still don't understand. Choose from the menu below"
+                  + (", or message our support team." if _support_block() else "."))
+        return reply(msisdn, f"{reason}\n\n{menu_text()}")
     return reply(msisdn, f"🤔 {reason}\n\n" + menu_text())
 
 
@@ -2673,6 +2677,8 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
     if understanding.link_trouble(text) == "sure":
         return _signup_choice(msisdn, LINK_CLOSED)
+    if answers.not_connected(msisdn, text):
+        return None
     return _send_welcome(msisdn)
 
 
@@ -2876,7 +2882,8 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
     if val.lower() in ("cancel", "quit", "stop"):
         _clear_onboarding(msisdn)
         return reply(msisdn, "No problem - signup cancelled. Reply *1* to start again anytime.")
-    if ob.step.startswith("flow_") and _code_beside_signup(ob, msisdn, val):
+    if ob.step.startswith("flow_") and (_code_beside_signup(ob, msisdn, val)
+                                        or answers.not_connected(msisdn, val, ob)):
         return None
     if ob.step == FLOW_PRIVACY_STATE:
         return reply(msisdn, _signup_nudge(

@@ -12,6 +12,7 @@ from decimal import Decimal
 from django.utils import timezone
 
 from . import understanding
+from .pin_words import PIN_IN_CHAT
 
 #: How far back the link in "the link has expired" is looked for.
 LINK_SENT_WITHIN = timedelta(hours=24)
@@ -46,7 +47,8 @@ def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
         return status(user, msisdn, convo)
     if understanding.asks_ready(text):
         return ready(user, msisdn)
-    return False
+    return small(user, msisdn, understanding.small_question(text)
+                 or ("connected" if understanding.says_has_account(text) else ""))
 
 
 def beside(pa, user, msisdn: str, text: str, convo) -> bool:
@@ -59,7 +61,15 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
     when = understanding.asks_when(text)
     asks = when or understanding.asks_ready(text)
     if not (trouble or asks):
-        return False
+        topic = understanding.small_question(text)
+        # An open identity form is asking for the number, whoever this is.
+        said = _said(topic, None if pa.state == FLOW_ID_STATE and topic in ("private", "lost_number")
+                     else user)
+        if not said or pa.state not in (FLOW_PIN_STATE, FLOW_FORM_STATE, FLOW_VTU_STATE,
+                                        FLOW_BILL_STATE, FLOW_ID_STATE):
+            return False
+        router.reply(msisdn, said)
+        return True
     if pa.state == FLOW_PIN_STATE:
         if trouble:
             _card_again(pa, user, msisdn)
@@ -76,6 +86,79 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
     if pa.state in (FLOW_FORM_STATE, FLOW_VTU_STATE, FLOW_BILL_STATE) or pa.action_type == "transfer":
         return status(user, msisdn, convo) if when else ready(user, msisdn)
     return False
+
+
+# --------------------------------------------------------------------------- #
+# small questions with one true answer
+# --------------------------------------------------------------------------- #
+_SMALL = {
+    "private": ("You're right to be careful. Never type your BVN in this chat. Enter it only on "
+                "the secure page, so your bank can confirm it's you."),
+    "both": "You need both your BVN and NIN to finish. Enter them only on the secure page.",
+    "lost_number": ("The bank sends the code to the phone number on your BVN. If you no longer "
+                    "have that number, {}message our support team."),
+    "email": ("You can't confirm your email in this chat. Our support team can help with it."),
+    "referral": ("There is no referral offer I can confirm right now. If you saw one, our support "
+                 "team can help."),
+    "connected": "✅ Your Zitch account is already connected here.",
+}
+_FACE_FIRST = "use the face check on the same page instead, or "
+_WITH_CONTACT = ("lost_number", "email", "referral")
+
+
+def _said(topic: str, user=None) -> str:
+    """The answer, or "" when it is not true for this customer: someone verified has
+    given a BVN already, and only a sign-up needs both numbers."""
+    from . import router, signup_web
+
+    if topic == "pin_typed":
+        return PIN_IN_CHAT
+    if user is not None and topic in ("private", "only_one", "no_bvn", "lost_number"):
+        if user.tier1_identity_verified and not signup_web._must_finish(user):
+            return ""
+        if topic in ("only_one", "no_bvn") and not signup_web._must_finish(user):
+            return ""
+    said = _SMALL.get("both" if topic in ("only_one", "no_bvn") else topic, "")
+    if topic == "lost_number":
+        said = said.format(_FACE_FIRST if router._face_step_available() else "")
+    contact = router._support_block() if topic in _WITH_CONTACT else ""
+    return f"{said}\n\n{contact}" if said and contact else said
+
+
+def small(user, msisdn: str, topic: str) -> bool:
+    """Answer a connected customer with nothing open."""
+    from . import router, signup_web
+
+    said = _said(topic, user)
+    if not said:
+        return False
+    if signup_web._must_finish(user):
+        return signup_web.nudge(user, msisdn, *(("code",) if topic == "pin_typed" else ("said", said)))
+    if topic == "pin_typed":
+        router.reply_buttons(msisdn, f"{said}\n\nIf someone may have seen it, reset your PIN.",
+                             [("reset pin", "Reset PIN")])
+    elif topic in ("private", "lost_number"):
+        router.reply_buttons(msisdn, said, _VERIFY)
+    else:
+        router.reply(msisdn, said + ("\n\n" + router.menu_text() if topic == "connected" else ""))
+    return True
+
+
+def not_connected(msisdn: str, text: str, ob=None) -> bool:
+    """The same for a number with no account here yet: over the welcome's two
+    choices, or over the sign-up form (`ob`) it is filling in."""
+    from . import router
+
+    topic = understanding.small_question(text)
+    said = _said(topic)
+    if not said:
+        return False
+    if ob is None:
+        router._signup_choice(msisdn, said)
+    elif not router._again_with_warning(msisdn, said, "Continue sign-up",
+                                        lambda lead: router.send_signup_resume(ob, lead)):
+        router.reply(msisdn, f"{said}\n\n{router._SIGNUP_NOT_REOPENED}")
+    return True
 
 
 # --------------------------------------------------------------------------- #
