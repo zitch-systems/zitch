@@ -1231,7 +1231,7 @@ _PERSON_ACCOUNT = re.compile(
     r"^(?:(?:can|could)\s+you\s+)?(?:please\s+)?"
     r"(?:get|show|find|give|send\s+me|check|what(?:'s|\s+is)|whats)\s+(?:me\s+)?"
     r"(?P<who>[a-z][a-z' .\-]{1,40}?)(?:'s|s')?\s+"
-    r"(?:account|acct|acc|bank)(?:\s+(?:number|no|details|detail|info))?\s*\??$",
+    r"(?:account|acct|acc|aza|bank)(?:\s+(?:number|no|details|detail|info))?\s*\??$",
     re.I)
 #: "search for queen danjuma", "find Ada", "look up Tunde".
 _PERSON_SEARCH = re.compile(
@@ -1239,7 +1239,7 @@ _PERSON_SEARCH = re.compile(
     r"(?:search|find|look\s*up|lookup)(?:\s+for)?\s+(?P<who>[a-z][a-z' .\-]{1,40}?)"
     r"(?:\s+(?:in|from)\s+my\s+(?:history|transactions|records))?\s*\??$",
     re.I)
-_NOT_A_PERSON = frozenset({"my", "me", "mine", "our", "your", "the", "a", "an", "this", "that",
+_NOT_A_PERSON = frozenset({"my", "mi", "me", "mine", "our", "your", "the", "a", "an", "this", "that",
                            "from", "in", "to", "into", "money", "cash", "funds"})
 
 

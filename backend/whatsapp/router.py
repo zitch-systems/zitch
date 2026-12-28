@@ -12,6 +12,7 @@ import logging
 import re
 import secrets
 import time
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from urllib.parse import urlparse
@@ -1861,6 +1862,83 @@ def _handle_simulation_command(user, msisdn: str, low: str) -> None:
 # --------------------------------------------------------------------------- #
 # entry point (called by the webhook, after dedupe)
 # --------------------------------------------------------------------------- #
+#: Asking for the customer's own account number, once read (understanding.py).
+_OWN_NUMBER = ("account number", "my account number")
+
+#: The message being read is a voice note's transcript.
+_SPOKEN: contextvars.ContextVar[bool] = contextvars.ContextVar("wa_spoken", default=False)
+
+
+@contextmanager
+def spoken(is_voice: bool = True):
+    """Messages handled inside were heard, not typed (jobs.py)."""
+    token = _SPOKEN.set(is_voice)
+    try:
+        yield
+    finally:
+        _SPOKEN.reset(token)
+
+
+#: A question from the assistant that a name can answer.
+_ASKS_FOR_A_NAME = re.compile(r"\b(?:who|whom|whose|name|bank|person|recipient|call)\b", re.I)
+
+
+def _meant(user, msisdn: str, text: str) -> str:
+    """The command a short message means ("Meni" is "menu", "Mi AZA?" is "my account
+    number"), or "" to read it as it stands.
+
+    With something open, the message may be the answer to it: "Meni" is also a
+    person. So the guess is left alone where a name is being given, where it matches
+    somebody or something on offer, and where the step's own reading comes first
+    (_names_another_intent and _typed_beside_form know an account request too)."""
+    from . import understanding
+
+    own = understanding.asks_own_account(text)
+    meant = understanding.command(text)
+    if own and meant != "account details":
+        meant = "my account number"
+    if not meant or meant == text.strip().lower():
+        return ""
+    pa = _current_action(msisdn)
+    if pa is None:
+        return meant
+    if pa.state == BENEFICIARY_NAME_STATE:
+        return ""
+    if _SPOKEN.get() and re.sub(r"[^\w ]", "", text).strip().lower() != meant:
+        return ""               # a transcript is one guess already
+    if pa.action_type == "clarify":
+        return "" if _ASKS_FOR_A_NAME.search(str(pa.payload.get("question") or "")) else meant
+    if pa.state == FLOW_PIN_STATE and _pending_reply_kind(text):
+        return ""               # "cancel it" under a card says more than "cancel"
+    if (pa.state in (FLOW_PIN_STATE, EXECUTING_STATE, "pin")
+            or (pa.action_type == "transfer" and pa.state in ("amount", "account"))):
+        return meant
+    any_command = pa.state in (FLOW_FORM_STATE, FLOW_VTU_STATE)
+    if own or not (any_command or meant in ("menu", "help", "cancel")):
+        return ""
+    return "" if _may_be_an_answer(pa, user, text) else meant
+
+
+def _may_be_an_answer(pa: PendingAction, user, text: str) -> bool:
+    """Whether these words are somebody this customer has paid, a bank, or one of the
+    choices the open step offered."""
+    from .people import find_recipients
+
+    offered = " ".join(str(v) for v in (pa.payload or {}).values()).lower()
+    return bool(find_recipients(user, text).rows or _match_banks(text)
+                or text.strip().lower() in re.findall(r"[^\W\d_]+", offered))
+
+
+def _say_what_was_left(msisdn: str, pa) -> None:
+    """A menu or help that was guessed has closed `pa`: say so. Spelt right, both
+    are as quiet as they have always been."""
+    if (pa is None or pa.action_type in ("clarify", "unlock")
+            or PendingAction.objects.filter(pk=pa.pk).exists()):
+        return
+    reply(msisdn, "Okay - leaving that transfer. Nothing was sent."
+          if pa.action_type == "transfer" else "Okay - leaving that.")
+
+
 def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
     # A voice note's transcript and a picture's words come straight here.
     text = plain_letters((text or "").strip()[:MAX_TYPED])
@@ -1905,6 +1983,12 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
             return handle_inbound(msisdn, left)
         only_a_code = bool(said) and not left
 
+    # "Meni", "balence", "Mi AZA?": from here on, the request itself.
+    guess = None if list_reply else _meant(user, msisdn, text)
+    if guess:
+        text = low = guess
+    dropped = _current_action(msisdn) if guess in ("menu", "help") else None
+
     # A sign-up that moved to its link and is not finished: "continue" (or a
     # greeting) sends a fresh link rather than the menu of an account that
     # cannot pay yet.
@@ -1939,9 +2023,11 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     if low == "help":
         # The approved "help" answer is the help & information text, not the menu.
         _clear_actions(msisdn)
+        _say_what_was_left(msisdn, dropped)
         return _do_support(msisdn)
     if low in ("menu", "hi", "hello", "start"):
         _clear_actions(msisdn)
+        _say_what_was_left(msisdn, dropped)
         return send_menu(msisdn)
 
     # A test setup command must be able to escape the BVN/PIN Flow that is
@@ -2032,8 +2118,10 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     if low in ("balance", "bal"):
         return _do_balance(user, msisdn)
     if low in ("add money", "fund", "fund wallet", "fund account", "deposit",
-               "account", "account number", "add cash", "top up", "topup"):
+               "account", "add cash", "top up", "topup"):
         return _do_add_money(user, msisdn)
+    if low in _OWN_NUMBER:
+        return _do_add_money(user, msisdn, intro="🏦 *Your account number*")
     if low in ("transfer", "send", "send money"):
         return _start_transfer(user, msisdn)
     if low in ("airtime", "data") and vtu_one_screen_live():
@@ -2285,7 +2373,7 @@ _STANDALONE = frozenset((
     "balance", "bal", "transfer", "send", "send money", "airtime", "data", "electricity",
     "cable", "bill", "bills", "pay bill", "history", "transactions", "statement",
     "savings", "loan", "loans", "verify", "kyc", "support", "account", "account number",
-    "account details", "beneficiaries", "reset pin", "change pin", "pin", "add money",
+    "my account number", "account details", "beneficiaries", "reset pin", "change pin", "pin", "add money",
     "fund", "deposit", "convert", "scan", "qr", "exam", "limits", "upgrade",
 ))
 
@@ -2350,7 +2438,7 @@ def _answer_question(pa, user, msisdn: str, text: str) -> None:
 #: synonyms trigger - the gate is only as strong as its least-covered alias.
 _SENSITIVE_READS = {
     "balance", "bal", "my balance", "check balance",
-    "account", "account details", "my account", "account number",
+    "account", "account details", "my account", "account number", "my account number",
     "details", "my details",
     "statement", "history", "transactions", "my transactions", "recent",
     # The statement-file aliases send the same PDF "statement" does.
@@ -2379,7 +2467,7 @@ def _reauth_window() -> timedelta:
 
 
 _NO_PIN_ACCOUNT_READS = {"account", "account details", "my account", "account number",
-                         "details", "my details"}
+                         "my account number", "details", "my details"}
 
 
 def _is_account_read(low: str) -> bool:
@@ -3292,7 +3380,7 @@ def _send_account_details(msisdn: str, wallet, intro: str = "🏦 *Add money to 
     expect_deposit(wallet=wallet)
 
 
-def _do_add_money(user, msisdn: str) -> None:
+def _do_add_money(user, msisdn: str, *, intro: str = "") -> None:
     """Show the user's dedicated Zitch account for bank-transfer funding (credited
     automatically by the reconcile_wema poller) - or, if it hasn't been minted
     yet, run the identity + OTP round-trip right here in the chat."""
@@ -3301,7 +3389,7 @@ def _do_add_money(user, msisdn: str) -> None:
     if funding.get("account_setup_state") in {"partnership_review", "legacy_funding_review"}:
         return _send_account_details(msisdn, wallet)
     if wallet.account_number:
-        return _send_account_details(msisdn, wallet)
+        return _send_account_details(msisdn, wallet, **({"intro": intro} if intro else {}))
     return _start_add_account(user, msisdn)
 
 
@@ -6653,7 +6741,15 @@ def _names_another_intent(text: str) -> bool:
 
     low = (text or "").strip().lower()
     return (any(word in low for word in _INTENT_WORDS) or bool(_INTENT_WORDS_WHOLE.search(low))
-            or read_question(text) is not None)
+            or _wants_own_number(text) or read_question(text) is not None)
+
+
+def _wants_own_number(text: str) -> bool:
+    """The whole message asks for the customer's own account number. Never part of
+    one: "send it to my account number" is a payment."""
+    from .understanding import asks_own_account
+
+    return (text or "").strip().lower() in _OWN_NUMBER or asks_own_account(text)
 
 
 def _reroute_or_reprompt(pa, msisdn: str, text: str, prompt) -> None:
@@ -6875,7 +6971,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         return None
     rest = _FORM_OWN_WORDS["vtu" if vtu else "transfer"].sub(" ", low)
     leaving = (
-        low in ("menu", "hi", "hello", "start", "help", "back")
+        low in ("menu", "hi", "hello", "start", "help", "back", "account details", "my account")
+        or _wants_own_number(text)
         or _names_another_intent(rest)
         or len(rest.split()) >= 5
     )
@@ -6971,6 +7068,13 @@ _NEW_CODE_RE = re.compile(
 _UNLOCK_WAITING = ("🔐 Please confirm it's you first. Tap *Verify identity* on the secure "
                    "screen I sent to enter your PIN - it stays private and never appears in "
                    "this chat.\n\nReply \"cancel\" to stop.")
+
+
+#: Under an open payment card.
+_CARD_WAITING = ("🔐 Your payment is still waiting. Tap *Use PIN* on the secure screen I sent to "
+                 "enter your PIN - it stays private and never appears in this chat.\n\n"
+                 "Reply \"cancel\" to drop it, or send different account details to pay "
+                 "someone else.")
 
 
 _RESET_CARD_NOT_SENT = ("🔐 I couldn't send the secure screen again just now. Use the one "
@@ -7193,6 +7297,11 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return _typed_beside_pin_reset(pa, user, msisdn, text)
         unlock = pa.action_type == "unlock"
         intent = _pending_reply_kind(text)
+        if (_SPOKEN.get() and not intent and len(text.split()) <= 2
+                and not _names_another_intent(text)):
+            # "Manu", heard in a voice note: more likely a word misheard than a new
+            # request, and this payment is not dropped for it.
+            return reply(msisdn, _UNLOCK_WAITING if unlock else _CARD_WAITING)
         if intent == "proceed":
             return _resend_pin_card(pa, user, msisdn)
         if intent == "cancel":
@@ -7206,13 +7315,7 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
                                   else "Okay - leaving that payment unconfirmed."):
                 return None
             return handle_inbound(msisdn, text)
-        if unlock:
-            return reply(msisdn, _UNLOCK_WAITING)
-        cta = "Use PIN"
-        return reply(msisdn, f"🔐 Your payment is still waiting. Tap *{cta}* on the secure screen "
-                             "I sent to enter your PIN - it stays private and never appears in "
-                             "this chat.\n\nReply \"cancel\" to drop it, or send different "
-                             "account details to pay someone else.")
+        return reply(msisdn, _UNLOCK_WAITING if unlock else _CARD_WAITING)
     if pa.state == FLOW_ID_STATE:
         # Identity Flow open. Three different things arrive here and only one of
         # them used to get an answer.

@@ -313,7 +313,7 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
             # a model, which together are the slowest thing the channel does, and
             # Meta retries a webhook it considers slow to acknowledge.
             from .models import ConversationState
-            from .router import active_link_for, ai_active, model_allowed
+            from .router import active_link_for, ai_active, model_allowed, spoken
 
             link = active_link_for(row.msisdn)
             convo = ConversationState.for_msisdn(row.msisdn) if link is not None else None
@@ -344,7 +344,8 @@ def _process_inbound_message(pk: int, *, raise_errors=False) -> str:
                     # Routed as if typed — same parsing, same redaction before the
                     # intent call, same confirm card, same PIN. Media buys the
                     # customer a way to say something, never a way to skip a step.
-                    handle_inbound(row.msisdn, said)
+                    with spoken(payload.get("media_kind") in media.AUDIO_TYPES):
+                        handle_inbound(row.msisdn, said)
                 else:
                     reply(row.msisdn, instead)
         elif payload.get("silent"):
