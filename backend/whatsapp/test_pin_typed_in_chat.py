@@ -74,6 +74,44 @@ class UnderAPaymentCardTests(_Chat):
                 self.assertEqual(pa.state, FLOW_PIN_STATE)
                 self.free.assert_not_called()
 
+    def test_a_pin_said_in_words_or_spread_out_is_one_too(self):
+        # Each was read as a new request: the payment was dropped, and the PIN went on
+        # to the assistant.
+        for said in ("four eight two nine one five", "four 8 two 9 one 5", "48 and 29 and 15",
+                     "my pin na four eight two nine one five", "hudu takwas biyu tara daya biyar",
+                     "eerin ejo eji esan okan arun", "forty eight twenty nine fifteen"):
+            with self.subTest(said=said):
+                cache.clear()
+                PendingAction.objects.all().delete()
+                pa = self._open()
+                self._say(said)
+                [card] = self.cards
+                self.assertTrue(card["body"].startswith(PIN_IN_CHAT + "\n\nSend ₦2,800.00 to"))
+                self.assertTrue(PendingAction.objects.filter(pk=pa.pk, state=FLOW_PIN_STATE).exists())
+                self.free.assert_not_called()
+
+    def test_a_cancel_beside_a_pin_in_words_cancels(self):
+        for said in ("cancel it, my pin is four eight two nine one five",
+                     "wrong person, four eight two nine one five"):
+            with self.subTest(said=said):
+                self._open()
+                self._say(said)
+                self.assertEqual(self.replies[0], PIN_IN_CHAT)
+                self.assertIn("I've cancelled that payment", self.replies[-1])
+                self.assertFalse(PendingAction.objects.exists())
+        self._open()
+        self._say("my pin no dey work, four eight two nine one five")
+        self.assertTrue(PendingAction.objects.exists())
+
+    def test_ordinary_numbers_in_words_are_not_one(self):
+        for said in ("send twenty five thousand five hundred to Ada", "is it one or two accounts",
+                     "send 3550 to 0123456789 gtbank", "cancel, I have two accounts"):
+            with self.subTest(said=said):
+                PendingAction.objects.all().delete()
+                self._open()
+                self._say(said)
+                self.assertEqual(self._warnings(), 0)
+
     def test_a_second_pin_straight_after_points_at_the_card_just_sent(self):
         self._open()
         self._say("482915")
@@ -162,6 +200,13 @@ class UnderAPinResetTests(_Chat):
         self.assertEqual(self.replies,
                          [PIN_OR_CODE_IN_CHAT + "\n\nTap *Reset PIN* on the card above."])
 
+    def test_a_code_said_in_words_keeps_the_reset(self):
+        self._open("setpin", payload={"pin_reset_otp_hash": hash_chat_code("135790")})
+        self._say("one three five seven nine zero")
+        [card] = self.cards
+        self.assertTrue(card["body"].startswith(PIN_OR_CODE_IN_CHAT + "\n\n"))
+        self.assertTrue(PendingAction.objects.exists())
+
     def test_once_the_code_is_proven_only_the_pin_is_named(self):
         self._open("setpin", payload={})
         self._say("482915")
@@ -203,10 +248,11 @@ class WithNothingWaitingTests(_Chat):
 
     def test_amounts_and_exam_pins_are_not_warned(self):
         for said in ("send 5000 to Ada", "0123456789\nGTBank\n5000", "buy 2 waec pin 5000",
-                     "bank code 100013"):
+                     "bank code 100013", "recharge pin 5000 mtn", "I got my pin 250000 to ada"):
             with self.subTest(said=said):
                 self._say(said)
                 self.assertEqual(self._warnings(), 0)
+        self.assertEqual(self.free.call_args.args[2], "I got my pin 250000 to ada")
 
     def test_a_chat_with_an_agent_stays_silent(self):
         convo = ConversationState.for_msisdn(MSISDN)
@@ -214,6 +260,36 @@ class WithNothingWaitingTests(_Chat):
         convo.save()
         self._say("my pin is 482915")
         self.assertEqual(self.replies, [])
+
+
+class AnAmountAfterTheWordPinTests(TestCase):
+    """"recharge pin 5000 mtn" buys airtime, and "I got my pin 250000 to ada" pays Ada."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = _make_user()
+        self.said = []
+        self.enterContext(patch("whatsapp.router.reply",
+                                side_effect=lambda m, text, **k: self.said.append(text)))
+
+    def test_airtime_asks_what_plain_airtime_asks(self):
+        router.handle_inbound(MSISDN, "recharge 5000 mtn")
+        plain, self.said[:] = list(self.said), []
+        PendingAction.objects.all().delete()
+        router.handle_inbound(MSISDN, "recharge pin 5000 mtn")
+        self.assertEqual(self.said, plain)
+
+    def test_the_transfer_starts_with_its_amount(self):
+        with patch("whatsapp.router.ai_active", return_value=True), \
+                patch("whatsapp.router.model_allowed", return_value=True), \
+                patch("whatsapp.ai.llm_available", return_value=True), \
+                patch("whatsapp.router.dispatch_intent", return_value=True) as start, \
+                patch("whatsapp.llm.call_tools", side_effect=lambda system, text, tools: {
+                    "name": "transfer", "input": {"amount": 250000, "recipient_name": "ada"}}
+                    if "250000 to ada" in text else None):
+            router.handle_inbound(MSISDN, "I got my pin 250000 to ada")
+        self.assertEqual(start.call_args.args[2]["input"].get("amount"), 250000)
+        self.assertEqual(self.said, [])
 
 
 class BesideOtherStepsTests(_Chat):

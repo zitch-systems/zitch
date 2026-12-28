@@ -5,8 +5,9 @@ my pin" typed under a payment card was read as "don't": it cancelled the payment
 and said nothing about the PIN.
 """
 import re
+import unicodedata
 
-from .ai import _CODE_DIGITS, _SHORT_CODE, BARE_CODE
+from .ai import _CODE_DIGITS, _LONG_IDENTIFIER, _SHORT_CODE, BARE_CODE
 
 #: The one warning for a PIN typed in the chat; the step that needed it follows.
 PIN_IN_CHAT = "⚠️ Please don't type your PIN here. Delete that message."
@@ -120,6 +121,28 @@ def _only_filler(text: str) -> bool:
     return _FILLER.issuperset(_NOT_WORDS.sub(" ", text.lower().replace("'", "")).split())
 
 
+_AIRTIME = frozenset(("recharge", "airtime", "topup", "vtu", "mtn", "glo", "airtel", "etisalat", "mobile"))
+_MINE = re.compile(r"(?<![a-z])my\s+pin(?![a-z])")
+_JUST_ASKED = re.compile(r"(?<![a-z])(?:send|pay|transfer|give|buy|recharge|load|withdraw)\s+$")
+#: "250000 to Ada", but not "482915 to login".
+_TO_DO = (r"(?!(?:pay|send|transfer|buy|confirm|approve|complete|finish|authori[sz]e|log|login|sign|"
+          r"signin|open|enter|unlock|verify|reset|change|continue|proceed|do|use|get)\b)")
+_TO_SOMEONE = re.compile(rf"\s*(?:to|for|give)\s+{_TO_DO}[a-z\d]")
+
+
+def _the_amount(low: str, start: int, end: int) -> bool:
+    """Whether these digits, the only short number in a message about a PIN, are what is
+    being paid: "recharge pin 5000 mtn", "I got my pin 250000 to Ada". Six digits are
+    only when they are a round sum."""
+    said = low[start:end]
+    if not re.fullmatch(r"\d{3,5}|\d{3}000", said) or re.search(
+            r"\d", _LONG_IDENTIFIER.sub(" ", low[:start] + " " + low[end:])):
+        return False
+    return bool(_TO_SOMEONE.match(low, end) or _JUST_ASKED.search(low[:start])
+                or len(said) < 6 and not _MINE.search(low)
+                and _AIRTIME.intersection(re.findall(r"[a-z]+", low)))
+
+
 def _said_with_word(low: str) -> list:
     """[(cut from, cut to, word at, [code spans])] for each code said beside its word."""
     words = set(_NOT_WORDS.sub(" ", low).split())
@@ -141,8 +164,9 @@ def _said_with_word(low: str) -> list:
             run = re.match(r"\d(?:[ -]?\d)*", low[m.start("code"):]).group(0)
             if re.fullmatch(r"0\d{10}", re.sub(r"\D", "", run)):
                 continue            # a phone number typed in groups
-            if (len(digits) < 6 and not _STRONG.search(m["join"])
-                    and re.match(r"\s*(?:to|for)\b", low[m.end():])):
+            if not _STRONG.search(m["join"]) and (
+                    len(digits) < 6 and re.match(r"\s*(?:to|for)\b", low[m.end():])
+                    or _the_amount(low, *m.span("code"))):
                 continue            # "use pin 5000 to Ada": an amount
             end, codes = m.end(), [m.span("code")]
             while (more := _NEXT_CODE.match(low, end)):
@@ -186,7 +210,7 @@ def _beside_open_page(low: str) -> list:
 
 def _codes(text: str, form_open: bool) -> list:
     # Same length as the original, so a position in one is a position in the other.
-    low = "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+    low = "".join(c.lower() if len(c.lower()) == 1 else c for c in text).replace("9mobile", "_mobile")
     return _said_with_word(low) or (_beside_open_page(low) if form_open else [])
 
 
@@ -241,16 +265,26 @@ def code_alone(text: str) -> str:
     return digits if len(digits) == 6 else ""
 
 
+def _put(mark: str, spans: list, text: str) -> str:
+    """`mark` in place of each span; spans that overlap are one."""
+    joined: list = []
+    for start, end in sorted(spans):
+        if joined and start < joined[-1][1]:
+            joined[-1][1] = max(end, joined[-1][1])
+        else:
+            joined.append([start, end])
+    for start, end in reversed(joined):
+        gap = " " if text[start:end].endswith(" ") else ""
+        text = text[:start] + mark + gap + text[end:]
+    return text
+
+
 def mask_codes(text: str, mark: str, *, form_open: bool = False) -> str:
     """The message with only its PIN or code replaced; amounts beside it stay."""
     text = text or ""
     if BARE_CODE.fullmatch(text):
         return mark
-    spans = sorted(span for hit in _codes(text, form_open) for span in hit[3])
-    for start, end in reversed(spans):
-        gap = " " if text[start:end].endswith(" ") else ""
-        text = text[:start] + mark + gap + text[end:]
-    return text
+    return _put(mark, [span for hit in _codes(text, form_open) for span in hit[3]], text)
 
 
 # --------------------------------------------------------------------------- #
@@ -258,7 +292,9 @@ def mask_codes(text: str, mark: str, *, form_open: bool = False) -> str:
 # --------------------------------------------------------------------------- #
 _SECRET_WORD = re.compile(
     r"(?<![a-z])(?:pin|otp|code|password|passcode|passwd|cvv|cvc|secret)(?![a-z])")
-_CURRENCY_BEFORE = re.compile(r"(?:₦|(?<![a-z])(?:n|ngn))\s*$|\d,$")
+#: The "n" of "p i n 482915" is not the naira's.
+_CURRENCY_BEFORE = re.compile(
+    r"(?:₦|(?<![a-z])(?<!p i )(?<!p\.i\.)(?<!p-i-)(?:n|ngn))\s*$|\d,$")
 _CURRENCY_AFTER = re.compile(r"\s*(?:k|naira|ngn|mb|gb)\b|,\d{3}")
 _ASKED_FOR = re.compile(
     r"(?<![a-z])(?:send|pay|transfer|give|buy|recharge|load|withdraw|borrow|save|make|change|"
@@ -284,6 +320,141 @@ def _an_amount(low: str, start: int, end: int, *, waiting: bool) -> bool:
     return (asked and round_sum) if waiting else (len(said) < 6 or asked or round_sum)
 
 
+# --------------------------------------------------------------------------- #
+# numbers in words, and digits spread out
+#
+# "four eight two nine one five", "hudu takwas biyu tara", "48 and 29 and 15": a PIN
+# is also said, or typed so that it does not look like one. Each digit and each number
+# word counts as one, in English, Pidgin, Yoruba, Hausa and Igbo; an amount, a phone
+# number and an account number count for nothing.
+# --------------------------------------------------------------------------- #
+#: This many left over are a PIN, a code or a BVN.
+SECRET_LENGTH = 4
+_NUMBER_WORDS = frozenset((
+    "zero nought naught nil one two three four five six seven eight nine ten eleven twelve thirteen "
+    "fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fourty fifty sixty "
+    "seventy eighty ninety double triple tri faiv fife siks sevun sevin eit nain "
+    "odo okan ikan eeji eji meji eeta eta meta eerin erin merin aarun arun marun eefa efa mefa eeje "
+    "meje eejo mejo eesan esan mesan eewa mewa "
+    "sifili sifiri daya biyu uku hudu biyar shida bakwai takwas tara goma "
+    "abuo ato ano isii asaa asato itoolu iteghete iri").split())
+#: Everyday words as well ("I wan send", "e jo", "eni"): numbers only beside a real one.
+_MAYBE_NUMBERS = frozenset("oh wan tu fo kan eni eje ejo ewa ise isi asa otu efu".split())
+#: Between two of them, or at the end: "forty eight and twenty nine", "one to five o".
+_BETWEEN = frozenset("and then a o to for da na".split())
+#: "five hundred", "twenty five thousand": the one or two before it are an amount.
+_SUM_AFTER = frozenset("hundred thousand million k grand naira ngn mb gb".split())
+#: "dubu biyar", "puku ise", "egberun marun": the one or two after it are.
+_SUM_BEFORE = frozenset("dubu dari puku nari egberun egbeerun ogorun".split())
+_WORD_OR_NUMBER = re.compile(r"num_ref_\d+|…\d+|[a-z\x00]+|\d[\d\x00]*")
+_SECRET_NAMES = frozenset(("pin", "otp", "password", "passcode", "passwd", "cvv", "cvc", "secret",
+                           "bvn", "nin"))
+_CLOCK = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?![\d:])")
+_DIALLED = re.compile(r"[*#]\d")
+#: How many other words may stand between a number and the word that makes it a secret.
+_BESIDE = 4
+
+
+def _plain(text: str) -> str:
+    """Lower case without accents or keycaps, every character still at its place: a
+    mark that stands on its own ("4️⃣", "ọ́") leaves a NUL, which no message holds."""
+    if text.isascii():
+        return text.lower()
+    out = []
+    for char in text:
+        low = "".join(c for c in unicodedata.normalize("NFKD", char.lower())
+                      if unicodedata.category(c) not in ("Mn", "Me", "Cf"))
+        out.append("\x00" if not low else low if len(low) == 1 else char)
+    return "".join(out).replace("ɗ", "d")
+
+
+def _numbers(text: str, *, waiting: bool) -> tuple[list, list]:
+    """([(start, end, how many digits and number words, whether any is a word, first
+    and last place among the words)] for each unbroken run, [(place, start, word)])."""
+    low = _plain(text)
+    known = [m.span() for m in _LONG_IDENTIFIER.finditer(low)]
+    if not waiting:
+        known += [m.span() for m in _CLOCK.finditer(low)]
+    runs, run, words, ahead = [], [], [], 0
+
+    def close():
+        if any(sure for *_, sure, _ in run) or len(run) > 2:
+            runs.append((run[0][1], run[-1][2], sum(n for _, _, _, n, _, _ in run),
+                         any(is_word for *_, is_word in run), run[0][0], run[-1][0]))
+        run.clear()
+
+    for at, m in enumerate(_WORD_OR_NUMBER.finditer(low)):
+        start, end = m.span()
+        word = m.group().replace("\x00", "")
+        if word[:1].isdigit():
+            money = (_an_amount(low, start, end, waiting=True)
+                     or not waiting and len(word) > 2 and word.endswith("00"))
+            if money or ahead or any(a <= start and end <= b for a, b in known):
+                close()
+            else:
+                run.append((at, start, end, len(word), True, False))
+        elif word in _NUMBER_WORDS or word in _MAYBE_NUMBERS:
+            if not ahead:
+                run.append((at, start, end, 1, word in _NUMBER_WORDS, True))
+            ahead = max(0, ahead - 1)
+            continue
+        elif word in _SUM_AFTER:
+            del run[-2:]
+            close()
+        elif word in _SUM_BEFORE:
+            close()
+            ahead = 2
+            continue
+        elif word and word not in _BETWEEN:
+            close()
+            words.append((at, start, word))
+        ahead = 0
+    close()
+    return runs, words
+
+
+def numbers_left(text: str) -> int:
+    """For the log while a PIN, code or BVN is awaited: how many digits and number
+    words are left that no amount, phone or account number accounts for."""
+    return sum(run[2] for run in _numbers(text or "", waiting=True)[0])
+
+
+def said_in_numbers(text: str) -> bool:
+    """Whether a PIN or code is said here in words, or in digits spread out: "four eight
+    two nine one five", "48 and 29 and 15". "3550" and "one or two" are not."""
+    return any(count >= SECRET_LENGTH and (in_words or len(re.findall(r"\d+", text[start:end])) > 2)
+               for start, end, count, in_words, _, _ in _numbers(text or "", waiting=True)[0])
+
+
+def _in_words(text: str) -> tuple[list, set]:
+    """(spans, where the words "pin", "bvn"... that they belong to start) of secrets
+    said in words, or in digits no other rule here reads as one."""
+    low = _plain(text)
+    runs, words = _numbers(text, waiting=False)
+    if not any(run[2] >= SECRET_LENGTH for run in runs):
+        return [], set()
+    names = {at: (start, word) for at, start, word in words if word in _SECRET_NAMES}
+    if not _OTHER_CODES.search(low):
+        names.update((at, (start, word)) for at, start, word in words if word == "code")
+    for (at, start, a), (_, _, b), (last, _, c) in zip(words, words[1:], words[2:]):
+        if a + b + c == "pin" and last == at + 2:
+            names[last] = (start, "p i n")
+    product = _PRODUCT.intersection(word for _, _, word in words)
+    spans, used = [], set()
+    for start, end, count, in_words, first, last in runs:
+        near = [names[at] for at in names if first - _BESIDE <= at + 1 and at - 1 <= last + _BESIDE]
+        digits = re.sub(r"\D", "", low[start:end])
+        if count < SECRET_LENGTH or not near or not in_words and (product or _DIALLED.search(low)):
+            continue
+        if digits == low[start:end] and (
+                not {"bvn", "nin", "p i n"}.intersection(word for _, word in near)
+                or re.fullmatch(r"(?:19|20)\d\d", digits)):
+            continue                    # one plain number: read by _said_with_word, or a year
+        spans.append((start, end))
+        used.update(at for at, _ in near)
+    return spans, used
+
+
 def mask_secrets(text: str, mark: str, *, form_open: bool = False) -> tuple[str, set]:
     """(the message with its PINs and codes replaced, the secret words in it that had
     no digits of their own). An amount said beside a PIN stays; with such a word left
@@ -292,10 +463,16 @@ def mask_secrets(text: str, mark: str, *, form_open: bool = False) -> tuple[str,
     if BARE_CODE.fullmatch(text):
         return mark, set()
     hits = _codes(text, form_open)
+    spans, used = _in_words(text)
     left_over = {m.group() for m in _SECRET_WORD.finditer(text.lower())
-                 if not any(start <= m.start() < end for start, end, _, _ in hits)}
-    text = _TWICE.sub(mark, mask_codes(text, mark, form_open=form_open))
-    if hits and not left_over:
+                 if m.start() not in used
+                 and not any(start <= m.start() < end for start, end, _, _ in hits)}
+    text = _TWICE.sub(mark, _put(mark, spans + [span for hit in hits for span in hit[3]], text))
+    low = text.lower().replace("9mobile", "_mobile")
+    if left_over and not (hits or spans) and any(
+            _the_amount(low, *m.span()) for m in _SHORT_CODE.finditer(low)):
+        left_over = set()       # the one number in it is what is being paid
+    if (hits or spans) and not left_over:
         low = text.lower()
         text = _SHORT_CODE.sub(
             lambda m: m.group() if low[:m.start()].endswith("…") or _an_amount(
@@ -311,6 +488,46 @@ def mask_while_waiting(text: str, mark: str) -> str:
     low = text.lower()
     return _ANY_DIGITS.sub(
         lambda m: m.group() if _an_amount(low, m.start(), m.end(), waiting=True) else mark, text)
+
+
+#: Six digits typed together, or in halves or pairs.
+_SIX_DIGITS = re.compile(r"(?<!\d)(?:\d{6}|\d{3}[ -]\d{3}|\d\d[ -]\d\d[ -]\d\d)(?!\d)")
+#: What a sum of money, or a number with a name of its own, is said with.
+_MONEY_WORDS = frozenset((
+    "send sending sent pay paying paid payment transfer transaction trf give buy recharge load topup withdraw "
+    "withdrawal borrow save fund deposit credit credited debit debited charge charged refund loan "
+    "repay price cost amount balance limit money cash naira bill total budget "
+    "airtime data electricity light token meter cable mtn glo airtel 9mobile mobile etisalat "
+    "bank mfb account acct aza ref reference ticket order receipt session id "
+    "street road avenue close crescent estate house "
+    "fi firanse ranse sanwo owo tura aika biya kudi ziga zigara zipu kwuo ego").split())
+_AMOUNT_ASKED = re.compile(r"\b(?:how much|amount|price|budget|sum|elo|nawa|ego ole)\b")
+
+
+def asks_amount(question: str) -> bool:
+    """Whether this question of the assistant's is answered with an amount."""
+    return bool(_AMOUNT_ASKED.search(str(question or "").lower()))
+
+
+def hide_lone_code(text: str, mark: str) -> str:
+    """"abeg use 482915": six digits that are the only number in the message, with no
+    word or sign of money, a bank or an account, are far more often a PIN. A round sum
+    ("I need 250000") is left alone."""
+    text = text or ""
+    low = _plain(text)
+    m = _SIX_DIGITS.search(low)
+    if m is None or len(re.findall(r"\d", low)) != 6 or m.group().endswith("000"):
+        return text
+    if ("@" in low or "[email" in low or "*" in low or "#" in low or _OTHER_CODES.search(low)
+            or _CURRENCY_BEFORE.search(low[:m.start()]) or _CURRENCY_AFTER.match(low, m.end())
+            or _TO_SOMEONE.match(low, m.end())):
+        return text
+    from transfers.bank_resolver import NICKNAMES
+
+    words = set(re.findall(r"[a-z]+", low.replace("\x00", "")))
+    if not words.isdisjoint(_MONEY_WORDS) or not words.isdisjoint(NICKNAMES):
+        return text
+    return _put(mark, [m.span()], text)
 
 
 def split_number_and_code(text: str, mark: str) -> str:

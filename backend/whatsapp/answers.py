@@ -33,9 +33,36 @@ TIER3_PENDING = ("⏳ *Tier 3 is pending.*\n\nThe address check can take up to 5
                  "to send it again.")
 ADDRESS_PAGE = "*Upgrade to Tier 3*\nEnter your home address. Your bank verifies it."
 RECEIVE_ONLY = "✅ You can receive money now.\n\n"
+OWN_LIMIT_ZERO = ("You've set your own limit to ₦0, so payments are off. Our support team can help "
+                  "you change it.")
 LIMIT_USED = ("✅ Your account is ready, but you've used today's transfer limit. You can receive "
               "money now and send again tomorrow.")
 _VERIFY = [("verify identity", "Verify identity")]
+
+
+#: The payment is called off, or goes to the wrong place, whatever else is said about
+#: its page. "e no gree open" and "the page is showing error" are only about the page.
+_CALLS_IT_OFF = re.compile(
+    r"(?<!don't )(?<!dont )(?<!didn't )(?<!didnt )(?<! not )(?<!never )(?<!did you )\bcancel\b"
+    r"(?! (?:button|link|page)\b)(?!(?<=\bno cancel) am\b)"
+    r"|\babort\b|\bnever ?mind\b|\b(?:leave|forget|stop) (?:it|am|that|this)\b"
+    r"|^stop\b(?! (?:sending|the link|the page)\b)"
+    r"|(?<!you )(?<!una )\b(?:don't|dont|do not|no) send "
+    r"(?:it|am|that|this|again|money|anything|the (?:money|payment|transfer))\b"
+    r"|\b(?:don't|dont|do not|no|no longer|not) (?:want|wan) (?:to )?"
+    r"(?:send|pay|transfer|buy|do|continue|proceed|it|this|am|again)\b(?! to\b)"
+    r"|\bwrong (?:person|account|acct|name|bank|number|amount|guy|man|woman|recipient|"
+    r"beneficiary|details)\b"
+    r"|\bnot the (?:right|correct) (?:person|account|name|bank)\b")
+_NOT_THEM = re.compile(r"\b(?:not|no be) (?:to |for )?(?!the\b)([a-z]{3,})")
+
+
+def calls_it_off(pa, text: str) -> bool:
+    """Whether a message about a page that will not open also cancels what the page is
+    for, or says it is for the wrong person: "not Ada, the page is not opening"."""
+    low = " ".join(text.lower().replace("’", "'").split())
+    name = re.findall(r"[a-z]+", str((pa.payload or {}).get("name") or "").lower())
+    return bool(_CALLS_IT_OFF.search(low)) or any(m[1] in name for m in _NOT_THEM.finditer(low))
 
 
 def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
@@ -121,6 +148,13 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
                                         FLOW_BILL_STATE, FLOW_ID_STATE):
             return False
         router.reply(msisdn, said)
+        return True
+    if trouble and pa.state in (FLOW_PIN_STATE, FLOW_FORM_STATE, FLOW_VTU_STATE, FLOW_BILL_STATE,
+                                FLOW_ID_STATE) and calls_it_off(pa, text):
+        if pa.state == FLOW_PIN_STATE:
+            router._advance(pa, user, msisdn, "cancel")
+        else:
+            router.handle_inbound(msisdn, "cancel")
         return True
     if pa.state == FLOW_PIN_STATE:
         if trouble:
@@ -451,7 +485,7 @@ def ready(user, msisdn: str) -> bool:
     """What the account can do today, or the one real thing it is waiting for. The
     balance is not shown, so no PIN is asked for."""
     from accounts.views import _limit_state
-    from common.http import unverified_error
+    from common.http import _pin_lock_message, unverified_error
     from wallet.identity import accepted_identity_pending
 
     from . import router, signup_web
@@ -473,7 +507,9 @@ def ready(user, msisdn: str) -> bool:
                              [("reset pin", "Set PIN")])
         return True
     held = (unverified_error(user) or router.bank_spend_error(user, Decimal("0"))
-            or funding.get("migration_message"))
+            or funding.get("migration_message")
+            or user.pin_locked and _pin_lock_message(user)
+            or user.self_txn_limit is not None and user.self_txn_limit <= 0 and OWN_LIMIT_ZERO)
     if held and not user.tier1_identity_verified:
         router.reply_buttons(msisdn, RECEIVE_ONLY + "To send money, verify your identity first.", _VERIFY)
         return True

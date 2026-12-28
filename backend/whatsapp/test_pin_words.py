@@ -35,7 +35,16 @@ class CarriesCodeTests(SimpleTestCase):
                  "i have set my pin, send 5000 to Ada", "I don set my pin. 5000 to Ada",
                  "send 5000 pin", "pin 5000 naira", "use pin 5000 to Ada", "pin 08030000000",
                  "my pin 080 300 00000", "0123456789 5000", "opinion 482915", "spinning 482915",
-                 "send 482915 to Ada", "5k to Ada")
+                 "send 482915 to Ada", "5k to Ada",
+                 "recharge pin 5000 mtn", "airtel recharge pin 1000", "recharge pin 500 9mobile",
+                 "I got my pin 250000 to ada", "i have set my pin, 250000 to ada",
+                 "i don set my pin. 250000 to Ada", "code no work 250000 to ada",
+                 "I got my pin 250000 to 0142867395")
+        # The same words with a PIN in them.
+        self._is("worded", "recharge 200 mtn pin 4829", "recharge mtn 200 my pin 4829",
+                 "recharge 500 mtn pin 482915", "I got my pin 482915 to ada",
+                 "my pin 250000 to login", "my pin is 250000 to ada", "my pin 250000 send 5000 to ada",
+                 "use my pin 482915 to pay Ada")
 
     def test_a_line_of_digits_counts_only_beside_an_open_secure_page(self):
         pasted = "0123456789\nGTBank\n5000"
