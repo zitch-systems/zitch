@@ -41,7 +41,7 @@ from whatsapp.how_to_video import asked_to_stop
 from whatsapp.ops import record_audit
 from whatsapp.router import reply as wa_reply
 
-from . import ai_performance, attention, filters
+from . import ai_performance, attention, filters, onboarding
 from .roles import CAPS, ROLES, caps_of, require_cap, role_of
 
 PAGE = 100  # maximum rows returned by a list read
@@ -876,6 +876,13 @@ def conv_resolve(request):
 @filters.filtered
 def ai_performance_report(request, f):
     return ok(**ai_performance.report(f))
+
+
+@api
+@require_cap()
+@filters.filtered
+def onboarding_report(request, f):
+    return ok(**onboarding.report(f))
 
 
 @api

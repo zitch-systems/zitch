@@ -36,6 +36,7 @@ urlpatterns = [
     path("conv-ai/", views.conv_ai),
     path("conv-resolve/", views.conv_resolve),
     path("ai-performance/", views.ai_performance_report),
+    path("onboarding/", views.onboarding_report),
     path("broadcasts/", views.broadcasts),
     path("ai/", views.ai_state),
     path("ai-global/", views.ai_global),
