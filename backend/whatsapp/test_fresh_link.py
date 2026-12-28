@@ -12,7 +12,8 @@ from django.utils import timezone
 from accounts.models import User
 
 from . import answers, router, signup_web
-from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE
+from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, FLOW_BILL_STATE, FLOW_FORM_STATE,
+                    FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE, IDENTITY_SCREEN)
 from .login_flow import CODE_STATE
 from .models import ConversationState, PendingAction
 from .test_flows import MSISDN
@@ -247,6 +248,41 @@ class FormTests(ShortMessageCase):
         self.assertEqual(form.call_args.args[:2], (pa, "bvn"))
         self.assertTrue(self.is_open(pa))
         self.assertNotIn("leaving", out)
+
+    def test_the_identity_form_comes_back_on_the_page_it_was_on(self):
+        waiting = {"id_kind": "bvn", "id_otp_hash": "x", "id_otp_kind": "bvn", "id_otp_to": "•••••1234"}
+        for payload, screen, label in (
+                ({"id_kind": "bvn"}, IDENTITY_SCREEN, "BVN"),
+                ({"id_kind": "nin"}, IDENTITY_SCREEN, "NIN"),
+                ({"id_kind": ACCOUNT_OTP, "using_bvn": True}, CODE_SCREEN, "SMS code"),
+                ({"id_kind": "email", "id_step": "address"}, EMAIL_SCREEN, "Email address"),
+                ({"id_kind": "email", "id_step": "code"}, CODE_SCREEN, "Email code"),
+                (waiting, CODE_SCREEN, "BVN code")):
+            with self.subTest(payload=payload), \
+                    patch.object(router, "flows_live", return_value=True), \
+                    patch.object(router, "send_flow", return_value={"success": True}) as form:
+                pa = self.open("kyc", FLOW_ID_STATE, dict(payload))
+                out = self.say("link has expired")
+                self.assertEqual(form.call_count, 1)
+                sent = form.call_args.kwargs
+                self.assertEqual((sent["screen"], sent["screen_data"]["label"]), (screen, label))
+                self.assertEqual(out, "")
+                pa.refresh_from_db()
+                self.assertEqual(pa.state, FLOW_ID_STATE)
+                self.assertEqual(pa.payload["id_kind"], payload["id_kind"])
+                self.assertEqual(pa.payload["flow_screen"], screen)
+
+    def test_a_code_page_that_cannot_be_sent_still_takes_the_code_here(self):
+        for payload in ({"id_kind": ACCOUNT_OTP, "using_bvn": True},
+                        {"id_kind": "email", "id_step": "code"},
+                        {"id_kind": "bvn", "id_otp_hash": "x", "id_otp_kind": "bvn"}):
+            with self.subTest(payload=payload), \
+                    patch.object(router, "flows_live", return_value=True), \
+                    patch.object(router, "send_flow", return_value={"success": False}):
+                pa = self.open("kyc", FLOW_ID_STATE, dict(payload))
+                out = self.say("link has expired")
+                self.assertTrue(self.is_open(pa))
+                self.assertEqual(out, "Type the 6-digit code from your message here.")
 
 
 class Tier2LinkTests(Tier2Base):

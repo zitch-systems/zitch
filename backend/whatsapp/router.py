@@ -72,7 +72,7 @@ from wallet.services import (
 
 from . import ai, answers, guidance, understanding
 from .auth_proof import hash_chat_code
-from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
+from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, _identity_otp_screen, pin_contract,
                     FLOW_FORM_STATE, IDENTITY_CHAIN,
                     FLOW_ID_STATE, FLOW_PHONE_CODE_STATE, FLOW_PHONE_STATE, FLOW_PIN_STATE,
                     FLOW_PRIVACY_STATE,
@@ -1146,6 +1146,28 @@ def _send_identity_flow(pa: PendingAction, kind: str, fallback_state: str = "") 
     return False
 
 
+def _send_identity_code_flow(pa: PendingAction) -> bool:
+    """The page for the code we texted for a BVN or NIN, opened on its own. It is
+    normally the second page of that form, which cannot be reopened half-way."""
+    if not flows_live():
+        return False
+    data = _identity_otp_screen(pa)["data"]
+    before = pa.payload.get("flow_screen")
+    pa.payload["flow_screen"] = CODE_SCREEN
+    _touch(pa, state=FLOW_ID_STATE, payload=pa.payload)
+    res = send_flow(
+        pa.msisdn, sign_identity_token(pa),
+        header="Verify your identity", body="Enter the code privately - it never appears in this chat.",
+        screen=CODE_SCREEN, screen_data=data, cta="Enter securely",
+    )
+    if res.get("success"):
+        return True
+    pa.payload["flow_screen"] = before
+    _touch(pa, state=FLOW_ID_STATE, payload=pa.payload)
+    log.warning("wa_identity_code_flow_send_failed pa=%s detail=%r", pa.id, res.get("error_detail", ""))
+    return False
+
+
 def _send_email_flow(pa: PendingAction, step: str) -> bool:
     """Run the email step in the encrypted Flow, the same way BVN and NIN run.
 
@@ -1748,7 +1770,7 @@ def _touch(pa: PendingAction, **fields) -> bool:
               if not f.primary_key and f.name != "created"}
     if not PendingAction.objects.filter(pk=pa.pk).exclude(
             state=EXECUTING_STATE).update(**values):
-        log.info("wa_pending_action_gone pk=%s state=%s", pa.pk, pa.state)
+        log.info("wa_pending_action_gone pk=%s", pa.pk)
         return False
     return True
 

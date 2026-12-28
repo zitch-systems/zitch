@@ -165,7 +165,7 @@ def _said_with_word(low: str) -> list:
             if re.fullmatch(r"0\d{10}", re.sub(r"\D", "", run)):
                 continue            # a phone number typed in groups
             if not _STRONG.search(m["join"]) and (
-                    len(digits) < 6 and re.match(r"\s*(?:to|for)\b", low[m.end():])
+                    len(digits) < 6 and re.match(r"(?:to|for)\b", low[m.end():].lstrip())
                     or _the_amount(low, *m.span("code"))):
                 continue            # "use pin 5000 to Ada": an amount
             end, codes = m.end(), [m.span("code")]
@@ -295,7 +295,8 @@ _SECRET_WORD = re.compile(
 #: The "n" of "p i n 482915" is not the naira's.
 _CURRENCY_BEFORE = re.compile(
     r"(?:₦|(?<![a-z])(?<!p i )(?<!p\.i\.)(?<!p-i-)(?:n|ngn))\s*$|\d,$")
-_CURRENCY_AFTER = re.compile(r"\s*(?:k|naira|ngn|mb|gb)\b|,\d{3}")
+_UNIT = re.compile(r"(?:k|naira|ngn|mb|gb)\b")
+_THOUSANDS = re.compile(r",\d{3}")
 _ASKED_FOR = re.compile(
     r"(?<![a-z])(?:send|pay|transfer|give|buy|recharge|load|withdraw|borrow|save|make|change|"
     r"reduce|increase)(?:\s+[a-z]+){0,2}\s+$")
@@ -308,9 +309,13 @@ _DIGIT_WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|t
 _SPELLED = re.compile(rf"(?i)(?<![a-z]){_DIGIT_WORD}(?:\W{{1,3}}{_DIGIT_WORD}){{3,}}(?![a-z])")
 
 
+def _currency_after(low: str, end: int) -> bool:
+    return bool(_THOUSANDS.match(low, end) or _UNIT.match(low[end:].lstrip()))
+
+
 def _an_amount(low: str, start: int, end: int, *, waiting: bool) -> bool:
     """Whether these digits are plainly money rather than one more PIN."""
-    if _CURRENCY_BEFORE.search(low[:start]) or _CURRENCY_AFTER.match(low, end):
+    if _CURRENCY_BEFORE.search(low[:start]) or _currency_after(low, end):
         return True
     said = low[start:end]
     if not re.fullmatch(r"\d+|\d{1,3}(?:,\d{3})+", said):
@@ -519,7 +524,7 @@ def hide_lone_code(text: str, mark: str) -> str:
     if m is None or len(re.findall(r"\d", low)) != 6 or m.group().endswith("000"):
         return text
     if ("@" in low or "[email" in low or "*" in low or "#" in low or _OTHER_CODES.search(low)
-            or _CURRENCY_BEFORE.search(low[:m.start()]) or _CURRENCY_AFTER.match(low, m.end())
+            or _CURRENCY_BEFORE.search(low[:m.start()]) or _currency_after(low, m.end())
             or _TO_SOMEONE.match(low, m.end())):
         return text
     from transfers.bank_resolver import NICKNAMES

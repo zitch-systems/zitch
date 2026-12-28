@@ -20,6 +20,14 @@ class RecordTests(TestCase):
         issue = CustomerIssue.objects.get()
         self.assertEqual((issue.kind, issue.user_id, issue.summary), ("chat_error", 7, "x y"))
 
+    def test_an_account_or_phone_number_is_cut_to_its_last_four(self):
+        with self.captureOnCommitCallbacks(execute=True), self.assertLogs("zitch", "WARNING") as logs:
+            customer_issues.record("chat_error", summary="0123456789 and 08030000771 failed, NGN 1500000.00")
+        said = "…6789 and …0771 failed, NGN 1500000.00"
+        self.assertEqual(CustomerIssue.objects.get().summary, said)
+        self.assertIn(said, logs.output[0])
+        self.assertNotIn("0123456789", logs.output[0])
+
     def test_record_never_raises(self):
         with mock.patch("django.db.transaction.on_commit", side_effect=RuntimeError("db")):
             customer_issues.record("chat_error")  # must not raise

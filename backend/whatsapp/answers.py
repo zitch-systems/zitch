@@ -386,10 +386,33 @@ def _form_again(pa, user, msisdn: str) -> bool:
     if pa.state == FLOW_BILL_STATE:
         return bool(release2.start_bill_form(user, msisdn))
     if pa.state == FLOW_ID_STATE:
-        kind = str(pa.payload.get("id_kind") or "bvn").lower()
-        return bool(router._send_identity_flow(
-            pa, kind, fallback_state=router._identity_fallback_state(pa)))
+        return _identity_form_again(pa, msisdn)
     return False
+
+
+def _identity_form_again(pa, msisdn: str) -> bool:
+    """The page this step is on: the BVN or NIN, the email address, or a code. All of
+    them were sent as the page for the number, which asked for an "ACCOUNT_OTP"."""
+    from . import router
+    from .flows import ACCOUNT_OTP
+
+    step = str(pa.payload.get("id_kind") or "").lower()
+    if step == ACCOUNT_OTP:
+        sent = router._send_account_otp_flow(pa)
+    elif step == "email":
+        code = pa.payload.get("id_step") == "code"
+        sent = router._send_email_flow(pa, "code" if code else "address")
+        if not code:
+            return bool(sent)
+    elif pa.payload.get("id_otp_hash"):
+        sent = router._send_identity_code_flow(pa)
+    else:
+        return bool(router._send_identity_flow(
+            pa, "nin" if step == "nin" else "bvn",
+            fallback_state=router._identity_fallback_state(pa)))
+    if not sent:
+        router.reply(msisdn, "Type the 6-digit code from your message here.")
+    return True
 
 
 # --------------------------------------------------------------------------- #
