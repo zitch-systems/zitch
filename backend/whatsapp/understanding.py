@@ -145,6 +145,19 @@ def command(text) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
+def asks_to_open_account(text) -> bool:
+    """"creat account", "create an accouny": the correct spellings are the router's
+    CREATE_INTENT. For a number that is not connected yet."""
+    words = [w for w in _words(text)
+             if w not in ("i", "want", "wan", "to", "a", "an", "my", "new", "me", "the", "zitch")]
+    if len(words) != 2:
+        return False
+    verb, noun = words
+    return ((verb in ("open", "opne", "creating", "opening", "crate")
+             or _apart(verb, "create") is not None)
+            and (noun in ("acct", "acc", "acount") or _apart(noun, "account") is not None))
+
+
 # --------------------------------------------------------------------------- #
 # "Mi AZA?": the customer's own account number
 # --------------------------------------------------------------------------- #

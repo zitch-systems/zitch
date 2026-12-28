@@ -347,6 +347,7 @@ NUDGE_TEXT = {
     "send": "Verify your identity to send money. Tap Continue to finish.",
     "read": "Verify your identity to see your balance and history. Tap Continue to finish.",
     "trouble": "Sorry about that. Tap Continue to open the page again and finish signing up.",
+    "ready": "Not yet. Tap Continue to finish signing up.",
     "unclear": "Sorry, I didn't get that. Tap Continue to finish signing up.",
 }
 #: Under the assistant's own sentence, in place of the menu.

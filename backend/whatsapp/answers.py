@@ -1,0 +1,330 @@
+"""Short questions answered from where the customer really stands, without the model:
+"Link has expired", "Like which time??", "Can I use the bank now?" (28 Dec 2026).
+
+whatsapp.understanding says what a message asks. This says what is true, and sends it.
+Nothing here starts, changes or drops a payment. An unfinished sign-up is always
+answered first and only with its own button, so Tier 2 is never mentioned to it.
+"""
+import re
+from datetime import timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+
+from . import understanding
+
+#: How far back the link in "the link has expired" is looked for.
+LINK_SENT_WITHIN = timedelta(hours=24)
+#: A PIN reset this recently out of time is the one "the link" was about.
+RESET_WITHIN = timedelta(hours=1)
+#: What Zitch wrote this recently is what "when?" is about.
+SAID_WITHIN = timedelta(minutes=30)
+#: A payment older than this is asked about by name, or reported as a problem.
+PAYMENT_WITHIN = timedelta(hours=24)
+
+NO_LINK = "There is no open link right now. What would you like to do?"
+CREATING = ("⏳ *Your account number is still being created.*\n\nWe'll message you here as soon as "
+            "it's ready. You don't need to do anything.")
+NOT_YET = ("⏳ *Not yet.* Your account number is still being created. We'll message you here as "
+           "soon as it's ready.")
+TIER3_PENDING = ("⏳ *Tier 3 is pending.*\n\nThe address check can take up to 5 days. You don't need "
+                 "to send it again.")
+ADDRESS_PAGE = "*Upgrade to Tier 3*\nEnter your home address. Your bank verifies it."
+RECEIVE_ONLY = "✅ You can receive money now.\n\n"
+LIMIT_USED = ("✅ Your account is ready, but you've used today's transfer limit. You can receive "
+              "money now and send again tomorrow.")
+_VERIFY = [("verify identity", "Verify identity")]
+
+
+def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
+    """Answer one of these questions when no step is open. False when it is none of
+    them, or the answer is not known here: the assistant takes it as before."""
+    trouble = understanding.link_trouble(text)
+    if trouble:
+        return fresh_link(user, msisdn, sure=trouble == "sure")
+    if understanding.asks_when(text):
+        return status(user, msisdn, convo)
+    if understanding.asks_ready(text):
+        return ready(user, msisdn)
+    return False
+
+
+def beside(pa, user, msisdn: str, text: str, convo) -> bool:
+    """The same with a step open. The step stays as it was, and False leaves the
+    message to it."""
+    from . import router
+    from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE
+
+    trouble = understanding.link_trouble(text)
+    when = understanding.asks_when(text)
+    asks = when or understanding.asks_ready(text)
+    if not (trouble or asks):
+        return False
+    if pa.state == FLOW_PIN_STATE:
+        if trouble:
+            _card_again(pa, user, msisdn)
+        elif not when and router._pending_reply_kind(text) == "proceed":
+            return False            # "can I transfer now" under the card: this payment
+        else:
+            _card_waiting(pa, msisdn)
+        return True
+    if trouble:
+        return _form_again(pa, user, msisdn)
+    if pa.state == FLOW_ID_STATE:
+        router.reply(msisdn, "Not yet. Finish the step on the secure screen first.")
+        return True
+    if pa.state in (FLOW_FORM_STATE, FLOW_VTU_STATE, FLOW_BILL_STATE) or pa.action_type == "transfer":
+        return status(user, msisdn, convo) if when else ready(user, msisdn)
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# a link, card or form that will not open
+# --------------------------------------------------------------------------- #
+def fresh_link(user, msisdn: str, *, sure: bool) -> bool:
+    """What the last link was for, again. A bare "e no gree open" (not `sure`) is only
+    answered when there was one."""
+    from . import router, signup_web
+
+    if signup_web._must_finish(user):
+        return signup_web.nudge(user, msisdn, "trouble")
+    tier = _last_link(user, msisdn)
+    if tier == 2 and user.tier >= 2:
+        router.reply(msisdn, f"✅ You're already Tier {user.tier}.")
+        return True
+    if tier == 2 or (tier is None and _tier2_unsettled(user)):
+        router._tier2_from_chat(user, msisdn)
+        return True
+    if tier == 3:
+        _address_page(user, msisdn)
+        return True
+    if not sure:
+        return False
+    router.reply_buttons(msisdn, NO_LINK, [*_VERIFY, ("reset pin", "Reset PIN")])
+    return True
+
+
+def expired_reset(user, msisdn: str, text: str) -> bool:
+    """A PIN reset that ran out of time while its page would not open starts again,
+    in place of "that session expired, reply reset pin"."""
+    from . import router
+
+    if not understanding.link_trouble(text):
+        return False
+    stale = router._expired_actions(msisdn).order_by("-created").first()
+    if (stale is None or stale.action_type != "setpin"
+            or stale.expires_at < timezone.now() - RESET_WITHIN):
+        return False
+    router._expired_actions(msisdn).delete()
+    router._start_pin_reset(user, msisdn)
+    return True
+
+
+def _last_link(user, msisdn: str) -> int | None:
+    """The tier of the last verification link sent here, used or not."""
+    from .models import PendingAction
+
+    row = (PendingAction.objects
+           .filter(user=user, msisdn=msisdn, action_type="verification_web",
+                   created__gte=timezone.now() - LINK_SENT_WITHIN)
+           .order_by("-created").first())
+    tier = (row.payload or {}).get("tier") if row else None
+    return tier if tier in (2, 3) else None
+
+
+def _tier2_unsettled(user) -> bool:
+    """A Tier 2 check the bank turned down, or has not answered. Someone who never
+    started one is not sent to it: tier2_claim_state cannot tell the two apart."""
+    from .verification_web import tier2_ongoing
+
+    return user.tier < 2 and (user.tier2_review == "rejected" or tier2_ongoing(user))
+
+
+def _address_page(user, msisdn: str) -> None:
+    """The Tier 3 page again. The saved address is not sent to the bank from here:
+    the customer reported a link, and asked for nothing else."""
+    from accounts.views import tier3_claim_state
+
+    from . import router, verification_web
+
+    state = tier3_claim_state(user)
+    if state == "done":
+        return router.reply(msisdn, "✅ You are already on Tier 3.")
+    if state == "processing":
+        return router.reply(msisdn, TIER3_PENDING)
+    if state == "ready":
+        return router._offer_tier_upgrade(user, msisdn)
+    verification_web.send_address_page(user, msisdn, ADDRESS_PAGE)
+
+
+def _card_again(pa, user, msisdn: str) -> None:
+    from . import router
+
+    if pa.action_type != "setpin":
+        return router._resend_pin_card(pa, user, msisdn)
+    if not router._send_pin_reset_card(pa, user, msisdn):
+        router.reply(msisdn, router._RESET_CARD_NOT_SENT)
+
+
+def _card_waiting(pa, msisdn: str) -> None:
+    from . import router
+
+    if pa.action_type == "setpin":
+        said = "🔐 Your PIN reset is still open. Tap the button on the secure screen I sent to finish."
+    elif not router._still_open(pa):
+        said = router.PAYMENT_GOING_THROUGH     # its PIN passed while this was being read
+    else:
+        said = router._UNLOCK_WAITING if pa.action_type == "unlock" else router._CARD_WAITING
+    router.reply(msisdn, said)
+
+
+def _form_again(pa, user, msisdn: str) -> bool:
+    """An open form that will not load, sent again. It has moved no money."""
+    from . import release2, release3, router
+    from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_VTU_STATE
+
+    if pa.state == FLOW_FORM_STATE:
+        router._start_transfer(user, msisdn)
+        return True
+    if pa.state == FLOW_VTU_STATE:
+        kind = "data" if str(pa.payload.get("vtu_kind") or pa.action_type) == "data" else "airtime"
+        return bool(release3.start_vtu_form(user, msisdn, kind))
+    if pa.state == FLOW_BILL_STATE:
+        return bool(release2.start_bill_form(user, msisdn))
+    if pa.state == FLOW_ID_STATE:
+        kind = str(pa.payload.get("id_kind") or "bvn").lower()
+        return bool(router._send_identity_flow(
+            pa, kind, fallback_state=router._identity_fallback_state(pa)))
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# "when?"
+# --------------------------------------------------------------------------- #
+def status(user, msisdn: str, convo) -> bool:
+    """Say what is still pending: what Zitch wrote about last, else the first of the
+    account number, Tier 2, Tier 3 and the last payment. False when nothing is."""
+    from . import signup_web
+
+    if signup_web._must_finish(user):
+        return signup_web.nudge(user, msisdn, "ready")
+    waiting = pending(user)
+    if not waiting:
+        return False
+    said = last_topic(msisdn)
+    _tell(said if said in waiting else waiting[0], user, msisdn, convo)
+    return True
+
+
+def pending(user) -> list:
+    """What this customer is waiting for, as topic words: "account", "tier 2", "tier 3",
+    "transfer"."""
+    from accounts.views import tier3_claim_state
+    from wallet.identity import accepted_identity_pending
+
+    return [topic for topic, waiting in (
+        ("account", lambda: not _has_number(user) and accepted_identity_pending(user)),
+        ("tier 2", lambda: _tier2_unsettled(user)),
+        ("tier 3", lambda: user.tier >= 2 and tier3_claim_state(user) == "processing"),
+        ("transfer", lambda: _pending_payment(user) is not None),
+    ) if waiting()]
+
+
+#: Read in this order: a Tier 2 message also says "your account works as normal".
+_TOPICS = (("tier 2", re.compile(r"\btier 2\b", re.I)), ("tier 3", re.compile(r"\btier 3\b", re.I)),
+           ("account", re.compile(r"\baccount (?:number|setup)\b", re.I)),
+           ("transfer", re.compile(r"\b(?:payment|transfer)\b", re.I)))
+
+
+def last_topic(msisdn: str) -> str:
+    """One word for what Zitch last wrote about here, or "". Never the words themselves."""
+    from .models import WaMessageLog
+
+    said = (WaMessageLog.objects
+            .filter(msisdn=msisdn, direction=WaMessageLog.OUT, sent_by_agent=False,
+                    created__gte=timezone.now() - SAID_WITHIN)
+            .order_by("-created", "-pk").values_list("text", flat=True).first()) or ""
+    return next((topic for topic, words in _TOPICS if words.search(said)), "")
+
+
+def _has_number(user) -> bool:
+    from wallet.models import Wallet
+
+    return Wallet.objects.filter(user=user).exclude(account_number="").exists()
+
+
+def _pending_payment(user):
+    from wallet.models import Transaction
+
+    return (Transaction.objects
+            .filter(user=user, direction=Transaction.OUT, transaction_status=Transaction.PENDING,
+                    created__gte=timezone.now() - PAYMENT_WITHIN)
+            .order_by("-created").first())
+
+
+def _tell(topic: str, user, msisdn: str, convo) -> None:
+    from . import router
+
+    if topic == "account":
+        return router.reply(msisdn, CREATING)
+    if topic == "tier 2":
+        return router._tier2_from_chat(user, msisdn)     # asks the bank for its answer first
+    if topic == "tier 3":
+        return router.reply(msisdn, TIER3_PENDING)
+    txn = _pending_payment(user)
+    service = str(getattr(txn, "service", ""))
+    what = "last transfer" if service.startswith("Transfer to ") else "last payment"
+    if service.startswith("Transfer to ") and not router._needs_reauth(convo):
+        what = f"{router._money(txn.amount)} transfer to {service[len('Transfer to '):]}"
+    router.reply(msisdn, f"⏳ Your {what} is still processing. We'll message you here once it's "
+                         "confirmed.")
+
+
+# --------------------------------------------------------------------------- #
+# "Can I use the bank now?"
+# --------------------------------------------------------------------------- #
+def ready(user, msisdn: str) -> bool:
+    """What the account can do today, or the one real thing it is waiting for. The
+    balance is not shown, so no PIN is asked for."""
+    from accounts.views import _limit_state
+    from common.http import unverified_error
+    from wallet.identity import accepted_identity_pending
+
+    from . import router, signup_web
+    from .money_questions import _left_today, _whole
+
+    if signup_web._must_finish(user):
+        return signup_web.nudge(user, msisdn, "ready")
+    funding = router.customer_funding_account(user)
+    if not funding.get("has_account"):
+        if funding.get("migration_message"):
+            router.reply(msisdn, funding["migration_message"])
+        elif not _has_number(user) and accepted_identity_pending(user):
+            router.reply(msisdn, NOT_YET)
+        else:
+            router._do_add_money(user, msisdn)      # carries the setup on, or says why it cannot
+        return True
+    if not user.transaction_pin:
+        router.reply_buttons(msisdn, RECEIVE_ONLY + "To send money, set your PIN first.",
+                             [("reset pin", "Set PIN")])
+        return True
+    held = (unverified_error(user) or router.bank_spend_error(user, Decimal("0"))
+            or funding.get("migration_message"))
+    if held and not user.tier1_identity_verified:
+        router.reply_buttons(msisdn, RECEIVE_ONLY + "To send money, verify your identity first.", _VERIFY)
+        return True
+    if held:
+        router.reply(msisdn, RECEIVE_ONLY + held)
+        return True
+    daily = Decimal(_limit_state(user)["daily_transfer_limit"])
+    if _left_today(user, daily)[1] <= 0:
+        router.reply(msisdn, LIMIT_USED)
+        return True
+    can = ["receive money", "send money"]
+    if funding.get("bill_payments_available"):
+        can += ["buy airtime and data", "pay bills"]
+    router.reply(msisdn, "✅ *Yes, your account is ready.*\n\n"
+                         f"You can {', '.join(can[:-1])}{',' if len(can) > 2 else ''} and {can[-1]}. "
+                         f"Your limit is {_whole(daily)} a day.\n\n"
+                         "Reply *2* to send money or *7* for your account details.")
+    return True

@@ -70,7 +70,7 @@ from wallet.services import (
     run_provider_purchase,
 )
 
-from . import ai
+from . import ai, answers, understanding
 from .auth_proof import hash_chat_code
 from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
                     FLOW_FORM_STATE, IDENTITY_CHAIN,
@@ -1891,8 +1891,6 @@ def _meant(user, msisdn: str, text: str) -> str:
     person. So the guess is left alone where a name is being given, where it matches
     somebody or something on offer, and where the step's own reading comes first
     (_names_another_intent and _typed_beside_form know an account request too)."""
-    from . import understanding
-
     own = understanding.asks_own_account(text)
     meant = understanding.command(text)
     if own and meant != "account details":
@@ -2051,8 +2049,13 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         reply(msisdn, "Okay - leaving that.")
         return _start_pin_reset(user, msisdn)
     if pa is not None:
+        # "e no gree open", "when?", "can I use the bank now?": answered beside the
+        # step, before its own reading takes "no" for a cancel.
+        if not list_reply and answers.beside(pa, user, msisdn, text, convo):
+            return None
         return _advance(pa, user, msisdn, text)
-    if not list_reply and _late_setup_answer(user, msisdn, text):
+    if not list_reply and (_late_setup_answer(user, msisdn, text)
+                           or answers.expired_reset(user, msisdn, text)):
         return None
     # Nothing live - but if something just ran out, say so before treating this
     # message as the start of something new. The message itself is still handled
@@ -2090,7 +2093,11 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # Answered as one, not with "Sorry, I didn't get that" and the whole menu.
     if not re.search(r"\d", low) and _is_acknowledgement(low):
         return reply(msisdn, "👍 Reply \"menu\" whenever you need anything.")
-    if _GREETING_RE.fullmatch(low):
+    if understanding.link_trouble(text) and timed_out:
+        return None             # the notice about what ran out is the answer
+    if answers.with_nothing_open(user, msisdn, text, convo):
+        return None
+    if _GREETING_RE.fullmatch(low) or understanding.is_greeting(text):
         return send_menu(msisdn)
 
     # Idle re-auth. WhatsApp's Chat Lock guards the window and we can neither
@@ -2643,7 +2650,7 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
         from .login_flow import start_login
         return start_login(msisdn)
     if low in ("1", "create", "create account", "sign up", "signup", "register", "open account", "new", "get started") \
-            or CREATE_INTENT.search(low):
+            or CREATE_INTENT.search(low) or understanding.asks_to_open_account(text):
         return _start_onboarding(msisdn)
 
     # 4. Default welcome (with the create/link choices). A chat handed to
@@ -2657,7 +2664,21 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
     if not _chat_signup_allowed():
         block = _more_info_block()
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
+    if understanding.link_trouble(text) == "sure":
+        return _signup_choice(msisdn, LINK_CLOSED)
     return _send_welcome(msisdn)
+
+
+#: "Link has expired" from a number that is not connected, with no form open.
+LINK_CLOSED = "That link is closed. Choose an option below to continue."
+_SIGNUP_CHOICE = [("create account", "Create account"), ("i have an account", "I have an account")]
+
+
+def _signup_choice(msisdn: str, said: str) -> None:
+    """One line over the welcome's two buttons, without the welcome or its video."""
+    reply_buttons(msisdn, said, _SIGNUP_CHOICE,
+                  fallback=f"{said}\n\nReply *1* to create a new account, or *2* if you already "
+                           "have one.")
 
 
 def _send_welcome(msisdn: str, *, video: bool = True) -> None:
@@ -2671,7 +2692,7 @@ def _send_welcome(msisdn: str, *, video: bool = True) -> None:
 
     block = _more_info_block()
     tail = f"\n\n{block}" if block else ""
-    buttons = [("create account", "Create account"), ("i have an account", "I have an account")]
+    buttons = _SIGNUP_CHOICE
     if video and wa_live() and SystemSetting.get_bool(how_to_video.SWITCH, True):
         media_id = how_to_media_id(upload=False)
         row = how_to_video.claim_for_first_reply(msisdn) if media_id else None
@@ -2856,6 +2877,8 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
                 "then *I Understand, Continue* - or reply \"cancel\"."))
     if ob.step == FLOW_SIGNUP_STATE and re.fullmatch(r"0\d{10}|234\d{10}", re.sub(r"[ +-]", "", val)):
         return _signup_resume_nudge(ob, msisdn, "enter your details")   # the phone number it asks for
+    if ob.step == FLOW_SIGNUP_STATE and understanding.link_trouble(val):
+        return _signup_resume_nudge(ob, msisdn, "enter your details")
     if ob.step == FLOW_SIGNUP_STATE:
         return reply(msisdn, _signup_nudge(
             ob, "📝 Please fill the secure *Create account* form above - "
@@ -2928,7 +2951,8 @@ def _signin_reply(ob: WaOnboarding, msisdn: str, text: str) -> None:
         return form_not_opened(msisdn, warning)
     if waiting_code and _NEW_CODE_RE.search(low):
         return start_login(msisdn)
-    asked = low in ("2", "proceed", "continue", "sign in", "login", "log in") or LINK_INTENT.search(low)
+    asked = (low in ("2", "proceed", "continue", "sign in", "login", "log in")
+             or LINK_INTENT.search(low) or understanding.link_trouble(text))
     # "Code", not "email code": it may have gone by SMS.
     needs = "your code and PIN" if waiting_code else "your PIN"
     if not asked and not _card_due(msisdn):
@@ -6747,9 +6771,7 @@ def _names_another_intent(text: str) -> bool:
 def _wants_own_number(text: str) -> bool:
     """The whole message asks for the customer's own account number. Never part of
     one: "send it to my account number" is a payment."""
-    from .understanding import asks_own_account
-
-    return (text or "").strip().lower() in _OWN_NUMBER or asks_own_account(text)
+    return (text or "").strip().lower() in _OWN_NUMBER or understanding.asks_own_account(text)
 
 
 def _reroute_or_reprompt(pa, msisdn: str, text: str, prompt) -> None:

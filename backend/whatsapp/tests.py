@@ -1204,7 +1204,7 @@ class AiIntentTests(TestCase):
 
     def test_parsed_intent_is_recorded(self):
         with self._stub({"name": "check_balance", "input": {}}):
-            self.inbound("balance pls", "r1")
+            self.inbound("abeg check wetin dey my account", "r1")
         row = WaMessageLog.objects.get(wa_message_id="r1", direction=WaMessageLog.IN)
         self.assertEqual(row.intent_json.get("name"), "check_balance")
 

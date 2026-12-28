@@ -175,7 +175,8 @@ class SignupHelpTests(_Chat):
     def test_someone_already_set_up_is_told_so(self):
         self.ready()
         before = self.cta.call_count
-        out = self.say("the page is not opening", name="continue_signup")
+        # "the page is not opening" no longer reaches the model (test_fresh_link).
+        out = self.say("I want to continue my registration", name="continue_signup")
         self.assertEqual(self.cta.call_count, before)
         self.assertIn("already set up", out)
 

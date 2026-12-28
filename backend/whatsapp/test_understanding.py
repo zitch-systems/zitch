@@ -212,3 +212,18 @@ class ReaderTests(SimpleTestCase):
         self.assertTrue(u.language_named_alone("Hausa"))
         self.assertTrue(u.language_named_alone("yoruba pls"))
         self.assertFalse(u.language_named_alone("speak hausa"))
+
+
+class OpenAnAccountTests(SimpleTestCase):
+
+    def test_misspelt_requests_to_open_an_account(self):
+        for text in ("creat account", "create an accouny", "crate account", "opne account",
+                     "I want to creat an acount", "open acct", "creating account"):
+            with self.subTest(text=text):
+                self.assertTrue(u.asks_to_open_account(text))
+
+    def test_not_a_request_to_open_one(self):
+        for text in ("my account", "i have an account", "create", "account", "great account",
+                     "close my account", "open the link", "creat a new pin", "send 5k to my account"):
+            with self.subTest(text=text):
+                self.assertFalse(u.asks_to_open_account(text))

@@ -7,6 +7,7 @@ The other half matters as much: a guess must never drop a payment without saying
 save itself as somebody's name, or take the place of an answer.
 """
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.utils import timezone
 
@@ -17,6 +18,7 @@ from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_PIN_STATE, FLOW_VTU_ST
 from .models import ConversationState, PendingAction
 from .test_chat_followups import ACCOUNT, ChatTestCase
 from .test_flows import MSISDN
+from .test_sign_in_entry import SignInEntryBase
 from .tests import give_account
 
 NUMBER = "0100000123"
@@ -244,3 +246,28 @@ class VoiceNoteTests(ShortMessageCase):
 
     def test_with_nothing_open_a_note_is_read_like_a_message(self):
         self.assertIn(NUMBER, self.hear("My aza?"))
+
+
+class GreetingTests(ShortMessageCase):
+
+    def test_everyday_greetings_get_the_menu(self):
+        for text in ("sannu", "ina kwana", "bawo ni", "e kaaro", "Ẹ káàárọ̀", "kedu", "how far", "wetin sup"):
+            with self.subTest(text=text), patch.object(router, "send_menu") as menu:
+                router.handle_inbound(MSISDN, text)
+                menu.assert_called_once_with(MSISDN)
+
+
+class NotConnectedTests(SignInEntryBase):
+
+    def test_a_misspelt_create_account_starts_it(self):
+        for text in ("creat account", "create an accouny"):
+            with self.subTest(text=text), patch.object(router, "_start_onboarding") as start:
+                self.say(text)
+                start.assert_called_once()
+
+    def test_a_greeting_gets_the_welcome(self):
+        for text in ("sannu", "bawo ni", "kedu"):
+            with self.subTest(text=text):
+                self.say(text)
+                [(body, _buttons, _kw)] = self.buttons
+                self.assertTrue(body.startswith(router.WELCOME_INTRO))
