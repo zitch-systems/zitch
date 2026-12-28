@@ -11,7 +11,7 @@ import secrets
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
@@ -22,6 +22,7 @@ from accounts.models import User
 from common.http import evaluate_transaction_pin
 from common.ratelimit import opaque_cache_identifier
 from utility.providers import email_live, send_email
+from .auth_proof import hash_chat_code
 from .models import PendingAction, WaOnboarding, WhatsAppLink
 
 PREFIX = "lg"
@@ -184,7 +185,7 @@ def start_login(msisdn):
         return reply(msisdn, "We couldn't send your sign-in code. Please try again shortly.")
     one_screen = login_one_screen_live()
     payload = {"user_id": user.pk, "credentials": _credentials(user), "nonce": secrets.token_urlsafe(24),
-               "code_hash": make_password(code), "attempts": 0,
+               "code_hash": hash_chat_code(code), "attempts": 0,
                "screen": LOGIN_SCREEN if one_screen else CODE_SCREEN}
     if one_screen:
         payload["one_screen"] = True

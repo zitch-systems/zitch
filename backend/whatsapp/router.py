@@ -69,6 +69,7 @@ from wallet.services import (
 )
 
 from . import ai
+from .auth_proof import hash_chat_code
 from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
                     FLOW_FORM_STATE, IDENTITY_CHAIN,
                     FLOW_ID_STATE, FLOW_PHONE_CODE_STATE, FLOW_PHONE_STATE, FLOW_PIN_STATE,
@@ -3031,7 +3032,7 @@ def send_onboarding_phone_code(ob: WaOnboarding) -> bool:
                         timeout=FLOW_SEND_TIMEOUT)
         if not sent.get("success"):
             return False
-    ob.payload.update({"phone_code_hash": make_password(code),
+    ob.payload.update({"phone_code_hash": hash_chat_code(code),
                        "phone_code_exp": (timezone.now() + timedelta(minutes=15)).isoformat(),
                        "phone_code_attempts": 0})
     ob.payload.pop("phone_code_locked_until", None)
@@ -3292,7 +3293,7 @@ def _start_pin_reset(user, msisdn: str) -> None:
                                      "PIN can't be reset yet. Reply *reset pin* to try again "
                                      "shortly, or contact Zitch support.")
         payload.update({
-            "pin_reset_otp_hash": make_password(code),
+            "pin_reset_otp_hash": hash_chat_code(code),
             "pin_reset_otp_exp": (timezone.now() + timedelta(minutes=10)).isoformat(),
             "pin_reset_otp_attempts": 0,
             "flow_screen": CODE_SCREEN,
@@ -4540,7 +4541,7 @@ def _kyc_send_phone_code(pa: PendingAction, user, msisdn: str) -> None:
     if not sent.get("success"):
         _clear_actions(msisdn)
         return reply(msisdn, "⚠️ We couldn't send the SMS just now. Please try again shortly.")
-    pa.payload["code_hash"] = make_password(code)
+    pa.payload["code_hash"] = hash_chat_code(code)
     pa.payload["code_exp"] = (timezone.now() + timedelta(minutes=10)).isoformat()
     pa.payload["code_attempts"] = 0
     _touch(pa, state="phone", payload=pa.payload)
@@ -4610,7 +4611,7 @@ def _kyc_mail_code(pa: PendingAction, user) -> bool:
                                "the code."))
     if not sent.get('success'):
         return False
-    challenge = {"code_hash": make_password(code),
+    challenge = {"code_hash": hash_chat_code(code),
                  "code_exp": (timezone.now() + timedelta(minutes=10)).isoformat(),
                  "code_attempts": 0, "code_target": target,
                  "code_target_label": _masked_email(user.email)}
@@ -5358,7 +5359,7 @@ def _kyc_send_identity_otp(pa: PendingAction, user, kind: str, phone: str):
                 or not secrets.compare_digest(getattr(current, f"{kind}_hash", ""), identity_hash)):
             return failed("session_changed", "the identity submission changed during SMS delivery")
         locked.payload.update({
-            "id_otp_hash": make_password(code),
+            "id_otp_hash": hash_chat_code(code),
             "id_otp_exp": (timezone.now() + timedelta(minutes=10)).isoformat(),
             "id_otp_attempts": 0,
             "id_otp_to": masked_phone,
