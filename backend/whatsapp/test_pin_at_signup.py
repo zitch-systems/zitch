@@ -279,7 +279,7 @@ class IdentityPageTests(_LinkBase):
     def test_a_button_that_cannot_be_sent_falls_back_to_the_words(self):
         self.cta.return_value = {"success": False}
         self.assertIn("reply *8*", self.say("2"))
-        self.assertIn("delete that message", self.say(GOOD_PIN))
+        self.assertIn("Delete that message", self.say(GOOD_PIN))
 
     def test_a_row_tapped_on_an_expired_list_is_not_a_menu_number(self):
         self.cta.reset_mock()

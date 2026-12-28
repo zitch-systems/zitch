@@ -16,6 +16,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -529,6 +530,7 @@ class FlowArmingTests(TestCase):
     def test_chat_message_during_flow_is_nudged_not_executed(self):
         from .router import handle_inbound
 
+        cache.clear()
         pa = _transfer_action(self.user)
         before = get_or_create_wallet(self.user).balance
         handle_inbound(MSISDN, "1234")   # user types the PIN in chat by mistake
@@ -536,7 +538,8 @@ class FlowArmingTests(TestCase):
         self.assertEqual(pa.state, FLOW_PIN_STATE)                       # unchanged
         self.assertEqual(get_or_create_wallet(self.user).balance, before)  # no debit
         last = router_last_reply()
-        self.assertIn("secure screen", last.lower())
+        self.assertIn("don't type your pin here", last.lower())
+        self.assertIn("[button: use pin]", last.lower())
 
 
 def router_last_reply():

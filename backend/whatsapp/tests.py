@@ -2929,10 +2929,9 @@ class SignupPinPrivacyTests(TestCase):
                                     status=WhatsAppLink.ACTIVE)
         self.inbound("1234", "stray1", msisdn="2349090000033")
         r = self.last_reply("2349090000033")
-        self.assertIn("Delete for everyone", r)
-        # And the one expiry lever WhatsApp actually offers — the customer's own
-        # per-chat disappearing-messages setting — is suggested alongside.
-        self.assertIn("disappearing messages", r)
+        # One short warning and the way on, as the owner asked (28 Dec 2026).
+        self.assertEqual(r, "⚠️ Please don't type your PIN here. Delete that message.\n\n"
+                            "Reply *menu* to see what you can do.")
         self.assertFalse(WaMessageLog.objects.filter(
             msisdn="2349090000033", text__contains="1234").exists())
 
@@ -2945,7 +2944,7 @@ class SignupPinPrivacyTests(TestCase):
                                     status=WhatsAppLink.ACTIVE)
         self.inbound("12345", "stray5", msisdn="2349090000034")
         r = self.last_reply("2349090000034")
-        self.assertIn("Delete for everyone", r)
+        self.assertIn("Delete that message", r)
         self.assertFalse(WaMessageLog.objects.filter(
             msisdn="2349090000034", text__contains="12345").exists())
 
@@ -4498,8 +4497,11 @@ class ArmedConfirmDoesNotTrapTests(TestCase):
 
     def test_a_stray_number_is_not_treated_as_a_new_command(self):
         """A mistyped confirmation code must not cancel the payment it was for."""
+        from django.core.cache import cache
+
+        cache.clear()
         self._armed()
-        self.assertIn("secure screen", self._say("123456"))
+        self.assertIn("[button: Use PIN]", self._say("123456"))
         self.assertTrue(PendingAction.objects.filter(msisdn=MSISDN).exists())
 
 

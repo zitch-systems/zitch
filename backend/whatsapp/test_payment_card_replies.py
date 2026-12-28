@@ -15,6 +15,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase, SimpleTestCase
 from django.utils import timezone
 
@@ -93,10 +94,13 @@ class OpenCardReplyTests(TestCase):
         self.assertGreaterEqual(again.call_count, 2)       # re-routed as the new payment
 
     def test_a_stray_code_keeps_the_card(self):
+        # The card itself comes back, with one short warning (28 Dec 2026).
+        cache.clear()
         pa = self._armed()
         router.handle_inbound(MSISDN, "123456")
         self.assertTrue(PendingAction.objects.filter(pk=pa.pk).exists())
-        self.assertIn("still waiting", _out()[-1])
+        self.assertIn("Please don't type your PIN here", _out()[-1])
+        self.assertIn("[button: Use PIN]", _out()[-1])
 
 
 class PassedPinIsNeverPutBackTests(TestCase):

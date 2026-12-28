@@ -211,7 +211,7 @@ class ModelQuestionTests(ChatTestCase):
         with patch("whatsapp.ai.extract_intent",
                    return_value=self.clarify("Which bank is the account with?")):
             self.say("send money to my landlord")
-        self.assertIn("PIN or code", self.say("4821"))
+        self.assertIn("Please don't type your PIN here", self.say("4821"))
 
     def test_a_date_answers_a_question_about_one(self, _avail):
         for asked, answers in (("Which date was it?", True), ("Which bank is it with?", False)):

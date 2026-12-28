@@ -87,7 +87,8 @@ from .models import AuditLog, ConversationState, PendingAction, SystemSetting, W
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
                         send_list, send_template, send_text, typing_while_waiting)
 from . import savings_loans
-from .pin_words import asks_pin_reset
+from .pin_words import (PIN_IN_CHAT, PIN_OR_CODE_IN_CHAT, asks_pin_reset, carries_code, code_alone,
+                        without_code)
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
 
 User = get_user_model()
@@ -1014,10 +1015,11 @@ def _flow_fields(pa: PendingAction) -> dict:
     return _with_context({"amount": _flow_summary(pa), "recipient": "", "details": ""})
 
 
-def _send_pin_flow(pa: PendingAction, user) -> bool:
+def _send_pin_flow(pa: PendingAction, user, lead: str = "") -> bool:
     """Send the secure PIN Flow for this action and move it to the flow_pin state.
     Returns True if the Flow was dispatched; False to fall back to SMS/PIN. The
-    signed flow_token maps Meta's later data-exchange call back to THIS action."""
+    signed flow_token maps Meta's later data-exchange call back to THIS action.
+    `lead` is a line to put above the card's own words."""
     # Recheck immediately before rendering the card. The balance can change after
     # the action was first armed (for example, another app or WhatsApp payment).
     # Never dispatch a card whose numeric balance is already stale.
@@ -1050,6 +1052,8 @@ def _send_pin_flow(pa: PendingAction, user) -> bool:
         body = "Enter your existing PIN privately to continue using your account here."
         cta = "Verify identity"
         footer = ""
+    if lead:
+        body = f"{lead}\n\n{body}"
     # "unlock" re-verifies the owner after a lull - no money moves, so the
     # card should never claim to be a payment.
     header = "Confirm identity" if pa.action_type == "unlock" else "Confirm payment"
@@ -1548,9 +1552,9 @@ def _late_setup_answer(user, msisdn: str, text: str) -> bool:
     return True
 
 
-def _announce_timeout(msisdn: str) -> bool:
+def _announce_timeout(msisdn: str, lead: str = "") -> bool:
     """Tell the customer their flow ran out of time, then clear it. Returns
-    whether anything had in fact expired.
+    whether anything had in fact expired. `lead` is a line to put above it.
 
     Worth a message of its own because the two windows are short by design: a
     customer who steps away mid-payment comes back to a thread that says what
@@ -1564,6 +1568,7 @@ def _announce_timeout(msisdn: str) -> bool:
     if stale is None:
         return False
     armed = stale.state in _AWAITING_PIN_STATES
+    lead = f"{lead}\n\n" if lead else ""
     expired.delete()
     # Only news while the customer could still be expecting it. A form opened
     # from the menu and never touched, or one left by a re-link, can expire days
@@ -1578,7 +1583,7 @@ def _announce_timeout(msisdn: str) -> bool:
             "unlock": "Repeat your request to confirm your identity securely.",
             "setpin": "Reply *reset pin* to continue securely.",
         }.get(stale.action_type, "Reply *6* to continue account setup, or choose another menu option.")
-        reply(msisdn, f"⌛ That {purpose} session expired. Your saved account details and completed "
+        reply(msisdn, f"{lead}⌛ That {purpose} session expired. Your saved account details and completed "
                       f"verification are unchanged.\n\n{restart}")
         return True
     mins = int((PIN_TTL if armed else FLOW_TTL).total_seconds() // 60)
@@ -1586,7 +1591,7 @@ def _announce_timeout(msisdn: str) -> bool:
     # Only a flow that could have charged something says nothing was: saying it
     # after editing a saved recipient reads as if money had been at stake.
     charged = " and nothing was charged" if stale.action_type in _MONEY_FLOWS else ""
-    reply(msisdn, f"⌛ {what} - it expired after {mins} minute{'' if mins == 1 else 's'}"
+    reply(msisdn, f"{lead}⌛ {what} - it expired after {mins} minute{'' if mins == 1 else 's'}"
                   f"{charged}.\n\nStart again whenever you're ready.")
     return True
 
@@ -1847,6 +1852,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         return _handle_unlinked(msisdn, text)
 
     user = link.user
+    said = text
     if asks_pin_reset(text):
         text = "reset pin"      # however it was worded, one request from here on
     low = text.lower()
@@ -1870,6 +1876,17 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     convo = ConversationState.for_msisdn(msisdn)
     if convo.status == ConversationState.HUMAN:
         return
+
+    # A PIN typed here: one short warning, then the step that needed it. Whatever
+    # else the message asked for is handled without the PIN in it.
+    only_a_code = False
+    if not list_reply:
+        left = _code_typed(user, msisdn, said)
+        if left is None:
+            return None
+        if left and left != said:
+            return handle_inbound(msisdn, left)
+        only_a_code = bool(said) and not left
 
     # A sign-up that moved to its link and is not finished: "continue" (or a
     # greeting) sends a fresh link rather than the menu of an account that
@@ -1937,12 +1954,17 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # Nothing live - but if something just ran out, say so before treating this
     # message as the start of something new. The message itself is still handled
     # below, so "balance" after a timeout still answers with the balance.
-    timed_out = _announce_timeout(msisdn)
-    if timed_out and ai.BARE_CODE.fullmatch(low):
-        # ...except a PIN or code, which was plainly the answer to the flow that
-        # just died. The stray-PIN warning below is true but not the point here,
-        # and it would be the last thing they read.
-        return None
+    timed_out = _announce_timeout(msisdn, lead=PIN_IN_CHAT if only_a_code else "")
+    if only_a_code:
+        # A PIN or code with nothing waiting for one. It is masked in our log, but
+        # it stays in the customer's own thread and only they can remove it. After
+        # a timeout it was plainly the answer to the flow that just died, and that
+        # message carries the warning.
+        from . import signup_web
+
+        if timed_out or signup_web.nudge(user, msisdn, "code"):
+            return None
+        return reply(msisdn, f"{PIN_IN_CHAT}\n\nReply *menu* to see what you can do.")
     if list_reply:
         # A row tapped on a list whose picker is gone. Every list is sent by a
         # live picker, so its row ids ("5", "2") are that picker's - read here
@@ -1986,31 +2008,6 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # names a recipient and writes to the address book.
     if _handle_save_button(user, msisdn, low):
         return None
-
-    # A bare 4-6 digit message with nothing expecting one is very often a PIN
-    # typed out of habit. It is already masked in our log, but it is still in
-    # the customer's own thread and only they can remove it - WhatsApp gives a
-    # business no way to delete or expire a message it received.
-    # The same rule the webhook masks as [PIN] - it was \d{4}|\d{6} here, which
-    # let a stray 5-digit code fall past this branch into the AI layer while the
-    # log called it a PIN, and later "246 810" did the same.
-    if ai.BARE_CODE.fullmatch(low):
-        # The disappearing-messages tip is WhatsApp's ONE real expiry lever, and
-        # it is the customer's to pull, not ours: a business cannot enable it by
-        # API, delete a received message, or send view-once text. Everything
-        # else we do (Flows, masking) keeps secrets out of the thread - this
-        # tip is for the ones the customer puts there themselves.
-        from . import signup_web
-
-        if signup_web.nudge(user, msisdn, "code"):
-            return None
-        return reply(msisdn, "⚠️ That looks like a *PIN or code*, and nothing here was waiting for one.\n\n"
-                             "We never ask for your PIN in this chat - please delete that message "
-                             "(press and hold -> Delete -> *Delete for everyone*).\n\n"
-                             "💡 Tip: turn on *disappearing messages* for this chat (tap our name "
-                             "-> Disappearing messages -> 24 hours) so anything sent here expires "
-                             "on its own.\n\n"
-                             "Reply \"menu\" for options.")
 
     # Fresh command (keyword or menu number). Numbers come from the one menu
     # list (menu_keyword), so the menu text and the routing cannot disagree.
@@ -3312,9 +3309,10 @@ def _start_pin_reset(user, msisdn: str) -> None:
                          "Reply *reset pin* to try again shortly, or contact Zitch support.")
 
 
-def _send_pin_reset_card(pa: PendingAction, user, msisdn: str) -> bool:
+def _send_pin_reset_card(pa: PendingAction, user, msisdn: str, lead: str = "") -> bool:
     """Send this PIN reset's secure card at the step it is on - the SMS code page
     while the code is unproven, otherwise the new-PIN page. True if it went.
+    `lead` is a line to put above the card's own words.
 
     Shared by the first send and by "continue" under an open reset. "continue"
     used to re-send the PAYMENT card ("Confirm payment", opening on the PIN pad),
@@ -3340,6 +3338,8 @@ def _send_pin_reset_card(pa: PendingAction, user, msisdn: str) -> bool:
     pa.payload["flow_screen"] = screen
     pa.payload["card_cta"] = cta        # what the chat names when it points at the card
     _touch(pa, payload=pa.payload)
+    if lead:
+        body = f"{lead}\n\n{body}"
     return bool(send_flow(msisdn, sign_flow_token(pa), header=header, body=body,
                           screen=screen, screen_data=data, cta=cta).get("success"))
 
@@ -6856,6 +6856,10 @@ _UNLOCK_WAITING = ("🔐 Please confirm it's you first. Tap *Verify identity* on
                    "this chat.\n\nReply \"cancel\" to stop.")
 
 
+_RESET_CARD_NOT_SENT = ("🔐 I couldn't send the secure screen again just now. Use the one "
+                        "I sent earlier, or reply *reset pin* to start again.")
+
+
 def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> None:
     """A message typed while the PIN reset card is open.
 
@@ -6874,8 +6878,7 @@ def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> 
     if intent == "proceed":
         if _send_pin_reset_card(pa, user, msisdn):
             return reply(msisdn, "🔐 I've sent the secure screen again - tap it to carry on.")
-        return reply(msisdn, "🔐 I couldn't send the secure screen again just now. Use the one "
-                             "I sent earlier, or reply *reset pin* to start again.")
+        return reply(msisdn, _RESET_CARD_NOT_SENT)
     if intent == "cancel":
         _clear_actions(msisdn)
         return reply(msisdn, "Okay - I've cancelled the PIN reset. Nothing was changed.")
@@ -6893,22 +6896,117 @@ def _typed_beside_pin_reset(pa: PendingAction, user, msisdn: str, text: str) -> 
                          "Reply \"cancel\" to stop.")
 
 
-def _resend_pin_card(pa: PendingAction, user, msisdn: str) -> None:
-    """Send the open payment's card (or the "confirm it's you" one) again.
+def _card_due(msisdn: str) -> bool:
+    """Whether a card may go out again for a PIN typed in the chat. One each 30
+    seconds: someone typing it over and over is shown the card already there."""
+    try:
+        return bool(cache.add(_card_due_key(msisdn), True, 30))
+    except Exception:  # noqa: BLE001 - a card too many beats no card
+        return True
+
+
+def _card_due_key(msisdn: str) -> str:
+    return "wa:code-card:" + opaque_cache_identifier("wa-code-card", msisdn)
+
+
+def _again_with_warning(msisdn: str, warning: str, button: str, send) -> bool:
+    """Put the warning on top of the card that is waiting, and send that card
+    again with `send(lead)`. False when it could not be sent."""
+    if not _card_due(msisdn):
+        reply(msisdn, f"{warning}\n\nTap *{button}* on the card above.")
+        return True
+    if send(warning):
+        return True
+    try:
+        cache.delete(_card_due_key(msisdn))
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _resend_pin_card(pa: PendingAction, user, msisdn: str, warning: str = "") -> None:
+    """Send the open payment's card (or the "confirm it's you" one) again, with
+    `warning` on top when a PIN was typed in the chat.
 
     The row is read again under a lock first. The PIN can pass on another card, or
     in another worker, while this message is being read, and only a payment still
     waiting for it is asked for it."""
     with db_transaction.atomic():
         live = PendingAction.objects.select_for_update().filter(pk=pa.pk).first()
-    if live is not None and live.state == FLOW_PIN_STATE and _send_pin_flow(live, user):
-        return None
+    unlock = pa.action_type == "unlock"
+    if live is not None and live.state == FLOW_PIN_STATE:
+        if warning:
+            if _again_with_warning(msisdn, warning, "Verify identity" if unlock else "Use PIN",
+                                   lambda lead: _send_pin_flow(live, user, lead)):
+                return None
+        elif _send_pin_flow(live, user):
+            return None
     now = PendingAction.objects.filter(pk=pa.pk).first()
     if now is None:
-        return None         # over, or funds no longer cover it: already explained
+        # Over, or funds no longer cover it: already explained.
+        return reply(msisdn, warning) if warning else None
     if now.state == EXECUTING_STATE:
-        return reply(msisdn, PAYMENT_GOING_THROUGH)
-    return reply(msisdn, _UNLOCK_WAITING if now.action_type == "unlock" else _confirm_prompt(now))
+        answer = PAYMENT_GOING_THROUGH
+    else:
+        answer = _UNLOCK_WAITING if unlock else _confirm_prompt(now)
+    return reply(msisdn, f"{warning}\n\n{answer}" if warning else answer)
+
+
+#: Steps that ask for a code in the chat itself. "otp is 482915" there is the answer.
+_CODE_IN_CHAT = {"kyc": ("phone", "email", "email_address", "bvn", "nin"),
+                 "add_account": ("otp", "bvn")}
+
+
+def _code_typed(user, msisdn: str, said: str) -> str | None:
+    """A PIN or code typed in the chat. Warns once, briefly, and brings back the
+    step that needed it.
+
+    None when that answered the message. Otherwise what is left to handle: the
+    message without its PIN, the message as it was when it holds none, or "" for a
+    PIN alone with nothing open."""
+    if not carries_code(said, form_open=True):
+        return said
+    pa = _current_action(msisdn)
+    app_only = pa is not None and bool(pa.payload.get("app_approval_only"))
+    if pa is not None and (is_retired_setup(pa) or pa.state in (EXECUTING_STATE, FLOW_ID_STATE)
+                           or pa.state in _CODE_IN_CHAT.get(pa.action_type, ())
+                           or (pa.state == "pin" and not app_only)):
+        return code_alone(said) or said
+    waiting = pa is not None and (pa.state == FLOW_PIN_STATE or app_only)
+    kind = carries_code(said, form_open=waiting)
+    if not kind or (kind == "bare" and pa is not None and not waiting):
+        return said             # beside a question or a form, a number is an answer
+    left = without_code(said, form_open=waiting)
+    if (waiting or pa is None) and carries_code(left):
+        left = without_code(left)
+    again = (not left or _pending_reply_kind(left) == "proceed"
+             or (_is_acknowledgement(left) and not re.search(r"\d", left)))
+    if kind == "line" and not again:
+        return said             # pasted bank details, their amount on the last line
+    if asks_pin_reset(said):
+        left, again = "reset pin", waiting and pa.action_type == "setpin"
+    if waiting and again:
+        if app_only:
+            reply(msisdn, f"{PIN_IN_CHAT}\n\n{_confirm_prompt(pa)}")
+        elif pa.action_type != "setpin":
+            _resend_pin_card(pa, user, msisdn, PIN_IN_CHAT)
+        else:
+            # The same card and the same SMS code: starting the reset over would
+            # send another SMS and kill the code they are holding.
+            coded = bool(pa.payload.get("pin_reset_otp_hash"))
+            warning = PIN_OR_CODE_IN_CHAT if coded else PIN_IN_CHAT
+            button = pa.payload.get("card_cta") or "Reset PIN"      # the card they have
+            if not _again_with_warning(msisdn, warning, button,
+                                       lambda lead: _send_pin_reset_card(pa, user, msisdn, lead)):
+                reply(msisdn, f"{warning}\n\n{_RESET_CARD_NOT_SENT}")
+        return None
+    if left:
+        reply(msisdn, PIN_IN_CHAT)
+        return left
+    if pa is None:
+        return ""               # handle_inbound answers: something may just have expired
+    reply(msisdn, f"{PIN_IN_CHAT}\n\nPlease carry on from the last step, or reply *cancel* to stop.")
+    return None
 
 
 def _drop_pin_card(pa: PendingAction, msisdn: str, said: str) -> bool:
