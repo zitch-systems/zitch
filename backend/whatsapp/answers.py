@@ -213,6 +213,9 @@ def fresh_link(user, msisdn: str, *, sure: bool) -> bool:
         return True
     if not sure:
         return False
+    if "account" in pending(user):
+        router.reply(msisdn, guidance.say(msisdn, "waiting", CREATING))
+        return True             # they have finished: no page is left to open
     router.reply_buttons(msisdn, NO_LINK, [*_VERIFY, ("reset pin", "Reset PIN")])
     return True
 

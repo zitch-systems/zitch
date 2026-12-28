@@ -2030,7 +2030,9 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
         _clear_actions(msisdn)
         _say_what_was_left(msisdn, dropped)
         return _do_support(msisdn)
-    if low in ("menu", "hi", "hello", "start"):
+    # "Hello" heard in a voice note closes nothing: it may be a word misheard.
+    if low == "menu" or (low in ("hi", "hello", "start")
+                         and not (_SPOKEN.get() and _current_action(msisdn))):
         _clear_actions(msisdn)
         _say_what_was_left(msisdn, dropped)
         return send_menu(msisdn)
@@ -7010,7 +7012,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         return None
     rest = _FORM_OWN_WORDS["vtu" if vtu else "transfer"].sub(" ", low)
     leaving = (
-        low in ("menu", "hi", "hello", "start", "help", "back", "account details", "my account")
+        low in ("menu", "help", "back", "account details", "my account")
+        or (low in ("hi", "hello", "start") and not _SPOKEN.get())
         or _wants_own_number(text)
         or _names_another_intent(rest)
         or len(rest.split()) >= 5
@@ -7348,10 +7351,14 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
             changing = pa.action_type == "transfer" and _CHANGES_IT.search(text)
             return reply(msisdn, _CHANGE_THE_AMOUNT if changing
                          else _UNLOCK_WAITING if unlock else _CARD_WAITING)
-        if (_SPOKEN.get() and not intent and len(text.split()) <= 2
-                and not _names_another_intent(text)):
-            # "Manu", heard in a voice note: more likely a word misheard than a new
-            # request, and this payment is not dropped for it.
+        other = _names_another_intent(text)
+        if (pa.action_type == "transfer" and not intent and not other
+                and _CHANGES_IT.search(text) and _SPELT_AMOUNT.search(text)):
+            return reply(msisdn, _CHANGE_THE_AMOUNT)    # "make it three thousand"
+        if (_GREETING_RE.fullmatch(text.strip().lower()) or understanding.is_greeting(text)
+                or (_SPOKEN.get() and not intent and not other and len(text.split()) <= 2)):
+            # "Good morning", or "Manu" heard in a voice note, more likely a word
+            # misheard than a new request: this payment is not dropped for either.
             return reply(msisdn, _UNLOCK_WAITING if unlock else _CARD_WAITING)
         if intent == "proceed":
             return _resend_pin_card(pa, user, msisdn)

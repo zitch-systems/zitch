@@ -1429,6 +1429,7 @@ def _amount_answer(text: str):
 #: What marks an amount under a payment card. A plain number there may be a PIN.
 _NAIRA_MARK = re.compile(r"\d[km]\b|₦|\b(?:naira|ngn)\b|\bn\d|\d,\d{3}\b", re.I)
 _CHANGES_IT = re.compile(r"\b(?:make|change|reduce|try|use|let|lets|do|just|only|instead|rather)\b", re.I)
+_SPELT_AMOUNT = re.compile(r"\b(?:hundred|thousand|million)\b", re.I)
 
 
 def _changed_amount(text: str):
