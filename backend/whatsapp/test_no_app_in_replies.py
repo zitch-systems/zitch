@@ -1,6 +1,7 @@
 """Nothing said in WhatsApp sends the customer to "the app" (28 Dec 2026).
 
-Everything is done in the chat. Every sentence the chat modules hold is read, so a new
+Everything is done in the chat. The one reply that names it is to someone who asks
+whether there is one. Every sentence the chat modules hold is read, so a new
 one cannot bring the app back unnoticed.
 """
 import ast
@@ -20,8 +21,13 @@ from .test_short_messages import ShortMessageCase
 
 MODULES = ("answers", "flows", "guidance", "jobs", "media", "people", "release2", "release4",
            "router", "router_tail", "savings_loans", "signup_web", "verification_web")
-#: The sign-up password signs in to the app and nowhere else, and that page is off.
-ALLOWED = "This is the password you'll use to sign in to the Zitch app."
+ALLOWED = (
+    # The sign-up password signs in to the app and nowhere else, and that page is off.
+    "This is the password you'll use to sign in to the Zitch app.",
+    # answers.py, "do you have an app?"
+    "📱 Yes, Zitch has a mobile app. It shows the same balance and uses the same PIN. You don't need "
+    "it to use Zitch here on WhatsApp.",
+)
 
 
 def sentences(module):
@@ -37,7 +43,8 @@ class NoAppTests(SimpleTestCase):
     def test_no_sentence_names_the_app(self):
         found = [f"{module}.py:{line} {text[:90]!r}" for module in MODULES
                  for line, text in sentences(module)
-                 if re.search(r"\b(?:zitch|the|mobile) app\b", text, re.I) and ALLOWED not in text]
+                 if re.search(r"\b(?:zitch|the|mobile) app\b", text, re.I)
+                 and not any(said in text for said in ALLOWED)]
         self.assertEqual(found, [])
 
     def test_the_link_used_when_the_pin_card_cannot_be_sent(self):

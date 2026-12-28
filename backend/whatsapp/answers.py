@@ -189,9 +189,13 @@ _SMALL = {
     "referral": ("There is no referral offer I can confirm right now. If you saw one, our support "
                  "team can help."),
     "connected": "✅ Your Zitch account is already connected here.",
+    # Said only to someone who asks. No link: the app is not in a store yet.
+    "app": ("📱 Yes, Zitch has a mobile app. It shows the same balance and uses the same PIN. You "
+            "don't need it to use Zitch here on WhatsApp."),
 }
+_SMALL["get_app"] = _SMALL["app"] + "\n\nOur support team can help you get it."
 _FACE_FIRST = "use the face check on the same page instead, or "
-_WITH_CONTACT = ("lost_number", "email", "referral")
+_WITH_CONTACT = ("lost_number", "email", "referral", "get_app")
 
 
 def _said(topic: str, user=None) -> str:

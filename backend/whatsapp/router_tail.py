@@ -3382,7 +3382,7 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
         elif not signup_web.nudge(user, msisdn, "trouble"):
             _start_kyc(user, msisdn)
         return True
-    # Three routes with no money in them: the model picks one, answers.py writes the reply.
+    # Routes with no money in them: the model picks one, answers.py writes the reply.
     if name == "account_status":
         return ((p.get("topic") == "when"
                  and answers.status(user, msisdn, ConversationState.for_msisdn(msisdn)))
@@ -3391,6 +3391,8 @@ def _dispatch_intent(user, msisdn: str, name, p: dict) -> bool:
         return answers.fresh_link(user, msisdn, sure=True)
     if name == "set_language":
         return answers.language(user, msisdn, str(p.get("language") or ""))
+    if name == "about_app":
+        return answers.small(user, msisdn, "get_app" if p.get("topic") == "download" else "app")
     if name == "contact_support":
         _do_support(msisdn)
         return True

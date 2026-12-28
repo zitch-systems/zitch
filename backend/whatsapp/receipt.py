@@ -725,13 +725,17 @@ def _render_gate() -> threading.BoundedSemaphore:
     its eight alert threads, which is past the 512 MB plan. The process was
     killed mid-send, and those nine alerts never reached the customer. One at a
     time keeps the worker near 200 MB however many alerts are due; the queue costs
-    about a second a receipt.
+    about a second a receipt. That holds only because each drawing's memory goes
+    back when it is done (common.memory).
     """
     global _gate
     with _gate_lock:
         if _gate is None:
             from django.conf import settings
 
+            from common.memory import return_large_buffers
+
+            return_large_buffers()
             limit = int(getattr(settings, "RECEIPT_RENDER_CONCURRENCY", 1) or 1)
             _gate = threading.BoundedSemaphore(max(1, limit))
         return _gate

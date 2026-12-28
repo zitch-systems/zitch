@@ -406,6 +406,31 @@ _NO = r"(?:don't|dont|do not|no|never|didn't)"
 _REFUSES = (r"(?:(?:won't|wont|will not|don't want|dont want|do not want|not|no) (?:(?:want|wan|go|going|"
             r"ready|to) )*(?:give|send|share|drop|type|enter|put|tell)|(?:can't|cant|cannot|no fit) "
             r"(?:give|send|share|drop|tell))")
+#: Zitch's own app: "opay app" and "my bank app" are not it.
+_APP = r"(?:zitch )?(?:mobile |phone )?app(?:s|lication)?(?! form)"
+_THE = r"(?:(?:the|d|your|una|this|zitch) )?"
+_STORE = r"(?:the )?(?:play ?store|google play|app ?store|ios|iphone|android|my phone|phone)"
+_GET_APP = re.compile(
+    rf"(?:(?:how|where) (?:(?:do|can|will|fit) )?(?:(?:i|we) |to )?(?:fit )?|i (?:want|wan|need) to "
+    rf"|(?:i )?(?:can i|can't|cant|cannot|no fit) |let me )?(?:download|install|get|find|see) {_THE}{_APP}"
+    rf"(?: (?:on|from|in|for) {_STORE})?"
+    rf"|(?:(?:send|give|drop|share)(?: me| us)? )?{_THE}{_APP} (?:download )?link"
+    rf"|(?:(?:send|give)(?: me| us)?) (?:the|your) {_APP}"
+    rf"|(?:(?:what's|whats|what is|where is|send me|give me) )?(?:(?:the|a) )?(?:download )?link "
+    rf"(?:to|for) (?:(?:download|get|install) )?{_THE}{_APP}")
+_HAS_APP = re.compile(
+    rf"(?:(?:i (?:want|wan|need) to (?:know|ask) )?(?:if|whether) |so |and |but )?(?:"
+    rf"(?:(?:do|does|did) )?(?:you|u|una|zitch|it)(?: (?:guys|people))? (?:have|has|get|got) "
+    rf"(?:(?:an?|any|your|una) )?(?:own )?(?:website (?:or|and) )?{_APP}"
+    rf"(?: or .{{1,30}}| (?:for|on) (?:{_STORE}|this|it)| too| yet)?"
+    rf"|(?:is|are) there (?:(?:an?|any) )?{_APP}(?: (?:for|on) (?:{_STORE}|this|it))?"
+    rf"|(?:is|be) (?:zitch|it|this) an? {_APP}"
+    rf"|(?:(?:any|the|your|una|get) )?{_APP}(?: (?:dey|available))?"      # "Zitch get app?"
+    rf"|(?:what's|whats|what is|wetin be) (?:the name of )?(?:your|una|the) {_APP}(?: name)?"
+    rf"|(?:is|are) (?:the|your|una) {_APP} (?:out|ready|live|available|(?:on|in|for) {_STORE})"
+    rf"|why (?:didn't|didnt|did not|don't|dont|no) (?:you|una|it) (?:say|tell me) (?:that )?"
+    rf"(?:you|una|zitch|there) (?:have|has|get|is) an? {_APP}"
+    rf"|can (?:i|we) (?:(?:also|still) )?use (?:the|your|an) {_APP}(?: (?:too|also|instead|as well))?)")
 _SMALL = (
     # Only what the writer says they did: "send my WAEC pin here" asks for one.
     ("pin_typed", re.compile(
@@ -450,10 +475,16 @@ def says_has_account(text) -> bool:
 
 def small_question(text) -> str:
     """"pin_typed", "private" (will not give a BVN or NIN), "only_one", "no_bvn",
-    "lost_number", "email" (how to confirm it), "referral", or ""."""
+    "lost_number", "email" (how to confirm it), "referral", "app" (is there one),
+    "get_app" (where to download it), or ""."""
     low = _line(text, 120)
     if not low or re.search(r"\d|\bverified already\b|\balready verified\b", low):
         return ""
+    if re.search(r"\bapp", low):
+        if _HAS_APP.fullmatch(low):
+            return "app"
+        if _GET_APP.fullmatch(low):
+            return "get_app"
     return next((topic for topic, pattern in _SMALL if pattern.search(low)), "")
 
 
