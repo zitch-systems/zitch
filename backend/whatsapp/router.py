@@ -1281,7 +1281,13 @@ def _has_live_funds(pa: PendingAction, user, *, notify: bool = True) -> bool:
     if pa.pk is not None and not _still_open(pa):
         return False        # its PIN passed: what is missing is this payment's own money
     _clear_actions(pa.msisdn)
-    if notify:
+    p = pa.payload or {}
+    if notify and pa.action_type == "transfer" and p.get("account") and p.get("bank_name"):
+        _low_balance(user, pa.msisdn, balance, amount, p["account"], p["bank_name"],
+                     bank=_bank_on_file(SimpleNamespace(bank_name=p["bank_name"],
+                                                        bank_code=p.get("bank_code", ""))),
+                     name=p.get("name", ""), note=p.get("narration", ""))
+    elif notify:
         reply(pa.msisdn, f"Insufficient balance. You have {_money(balance)}, but this payment needs {_money(amount)}. You were not charged.")
     return False
 
@@ -2272,7 +2278,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     whole = picked
     # "send 5k to mum" - a saved recipient by the name the customer gave them.
     # A miss falls through on purpose; the guided form below still answers it.
-    if _start_transfer_to_saved(user, msisdn, whole):
+    if _start_transfer_to_same(user, msisdn, whole) \
+            or _start_transfer_to_saved(user, msisdn, whole):
         return
     # Try a one-line paste: "0123456789 GTBank John Doe 5000".
     if _start_transfer_from_paste(user, msisdn, whole):
@@ -7099,6 +7106,10 @@ _CARD_WAITING = ("🔐 Your payment is still waiting. Tap *Use PIN* on the secur
                  "someone else.")
 
 
+_CHANGE_THE_AMOUNT = ("🔐 Your payment is still waiting. To change the amount, type it like *3k* or "
+                      "*₦3,000*.")
+
+
 _RESET_CARD_NOT_SENT = ("🔐 I couldn't send the secure screen again just now. Use the one "
                         "I sent earlier, or reply *reset pin* to start again.")
 
@@ -7318,7 +7329,15 @@ def _advance(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if pa.action_type == "setpin":
             return _typed_beside_pin_reset(pa, user, msisdn, text)
         unlock = pa.action_type == "unlock"
+        if pa.action_type == "transfer" and (amount := _changed_amount(text)) is not None:
+            return _reopen_transfer(pa, user, msisdn, amount)
         intent = _pending_reply_kind(text)
+        if _amount_answer(text) is not None and not _NAIRA_MARK.search(text):
+            # "make it 3000", "it is 1234": a plain number here may be a PIN, so it
+            # neither changes the payment nor drops it.
+            changing = pa.action_type == "transfer" and _CHANGES_IT.search(text)
+            return reply(msisdn, _CHANGE_THE_AMOUNT if changing
+                         else _UNLOCK_WAITING if unlock else _CARD_WAITING)
         if (_SPOKEN.get() and not intent and len(text.split()) <= 2
                 and not _names_another_intent(text)):
             # "Manu", heard in a voice note: more likely a word misheard than a new
