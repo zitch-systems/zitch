@@ -55,7 +55,7 @@ class TheFlowCardIsTheOnlyCardTests(TestCase):
             router._send_confirm(pa, MSISDN, "Confirm airtime\n₦5,000.00 MTN → 08166938327")
         said = reply.call_args[0][1]
         self.assertIn("₦5,000.00", said)
-        self.assertIn("Open the Zitch app", said)
+        self.assertIn("Confirm this payment securely:", said)
 
     def test_chat_fallback_includes_bill_fee_and_total(self):
         pa = _airtime_action(self.user, "pin")

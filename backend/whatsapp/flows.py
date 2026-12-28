@@ -2958,8 +2958,8 @@ def arm_vtu(pa, data: dict, refuse) -> dict:
         # satisfy is worse than a clear "set one first".
         _clear_actions(pa.msisdn)
         return _success_screen(
-            "You haven't set a transaction PIN yet - it's what authorises payments here "
-            "and in the Zitch app. Close this and reply \"set pin\" in the chat, then try "
+            "You haven't set a transaction PIN yet - it's what authorises your "
+            "payments. Close this and reply \"set pin\" in the chat, then try "
             "again.", status="failed")
 
     pa.payload.update({"phone": phone, "amount": str(amount), "meta": meta,
@@ -3160,8 +3160,8 @@ def _submit_transfer_form(token: str, data: dict, render=None) -> dict:
     if not user.transaction_pin:
         _clear_actions(pa.msisdn)
         return _success_screen(
-            "You haven't set a transaction PIN yet - it's what authorises payments here "
-            "and in the Zitch app. Close this and reply \"set pin\" in the chat, then try "
+            "You haven't set a transaction PIN yet - it's what authorises your "
+            "payments. Close this and reply \"set pin\" in the chat, then try "
             "the transfer again.")
 
     pa.payload.update({"amount": str(amount), "account": account,
@@ -3299,8 +3299,8 @@ def _submit_new_pin(pa, user, pin: str) -> dict:
     user.save(update_fields=list(user.PIN_UPDATE_FIELDS))
     _clear_actions(pa.msisdn)
     _mark_verified(pa.msisdn)
-    reply(pa.msisdn, "✅ *Your new 6-digit PIN is set.* Use it to authorise payments here "
-                     "and in the Zitch app - it's one PIN for both.")
+    reply(pa.msisdn, "✅ *Your new 6-digit PIN is set.* Use it to authorise your "
+                     "payments.")
     if replaced:
         _email_pin_changed_notice(user)
     return _success_screen("PIN set ✅ — see the chat.")

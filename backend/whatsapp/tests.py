@@ -2974,7 +2974,7 @@ class SignupPinPrivacyTests(TestCase):
         with mock.patch("whatsapp.router._pin_in_chat_allowed", return_value=False):
             self.inbound("1234", "stuck1", msisdn="2349090000035")
         r = self.last_reply("2349090000035")
-        self.assertIn("Zitch app", r)
+        self.assertIn("Nothing was sent", r)
         self.assertEqual(get_or_create_wallet(user).balance, before)   # nothing moved
         # Failed CLOSED: the action is gone, not waiting for another try.
         self.assertFalse(PendingAction.objects.filter(msisdn="2349090000035").exists())

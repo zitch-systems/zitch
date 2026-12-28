@@ -322,8 +322,8 @@ def _submit_bill_amount(pa, data: dict) -> dict:
         # worse than a clear "set one first".
         _clear_actions(pa.msisdn)
         return F._success_screen(
-            "You haven't set a transaction PIN yet - it's what authorises payments here "
-            "and in the Zitch app. Close this and reply \"set pin\" in the chat, then try "
+            "You haven't set a transaction PIN yet - it's what authorises your "
+            "payments. Close this and reply \"set pin\" in the chat, then try "
             "again.", status="failed")
     pa.payload["pin_attempts"] = 0
     fields = _flow_fields(pa)

@@ -1322,7 +1322,7 @@ def _arm_confirm(pa: PendingAction, user) -> bool:
     if not user.transaction_pin:
         _clear_actions(pa.msisdn)
         reply(pa.msisdn, "🔐 You haven't set a transaction PIN yet - it's what authorises "
-                         "payments here and in the Zitch app.\n\nReply *reset pin* to set your "
+                         "your payments.\n\nReply *reset pin* to set your "
                          "6-digit PIN now, then try again.")
         return False
     if flows_live() and _send_pin_flow(pa, user):
@@ -1353,7 +1353,7 @@ def _confirm_prompt(pa: PendingAction) -> str:
     if pa.state == "blocked":
         return "Secure confirmation is temporarily unavailable. Please try this payment again shortly or contact Zitch support."
     if pa.payload.get("app_approval_only"):
-        return (f"🔐 Open the Zitch app to confirm securely:\n{_approve_url(pa)}\n\n"
+        return (f"🔐 Confirm this payment securely:\n{_approve_url(pa)}\n\n"
                 'Or reply "cancel".')
     if pa.state == FLOW_PIN_STATE:
         # The secure Flow is already open and carries its own confirm button, so
@@ -3019,8 +3019,7 @@ def _finish_onboarding(ob: WaOnboarding, msisdn: str, pin: str) -> bool:
     _clear_onboarding(msisdn)
     if user.transaction_pin:
         _mark_verified(msisdn)
-    pw_hash = (ob.payload.get("flow_pw_hash") or "").strip()
-    _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin, pw_hash)
+    _send_signup_welcome_text(user, msisdn, fn, user.transaction_pin)
     return True
 
 
@@ -3104,7 +3103,7 @@ def _open_onboarded_account(ob: WaOnboarding, msisdn: str, pin: str):
     return user
 
 
-def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin, pw_hash: str) -> None:
+def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin) -> None:
     """The welcome a signup without the in-form BVN step ends on, then straight
     into account setup in the chat."""
     reply(
@@ -3123,12 +3122,6 @@ def _send_signup_welcome_text(user, msisdn: str, fn: str, has_pin, pw_hash: str)
         + ("" if has_pin else
            "🔐 Reply *reset pin* to set your *transaction PIN* securely before "
            "you send money.\n\n")
-        # One account, both doors. Nothing else tells them the credential they
-        # just chose is the one that opens the app, and a customer who does not
-        # know that runs "Forgot password" on an account they set up two minutes
-        # ago. The password itself is of course never repeated back.
-        + (f"📱 *The Zitch app is the same account.* Sign in with *{user.email}* "
-           "and the password you just chose.\n\n" if pw_hash and user.email else "")
         # Verification runs now, not "later": account setup below collects the ID
         # and the SMS code, then rolls into whatever is left. Only when the bank
         # integration is off is there nothing to roll into, so only then is the
@@ -3398,8 +3391,8 @@ def _send_account_details(msisdn: str, wallet, intro: str = "🏦 *Add money to 
     if funding.get("account_setup_state") == "partnership_unavailable":
         return reply(msisdn,
                      "Bank transfer funding is temporarily unavailable. Do not send "
-                     "money to a previously issued Zitch account until your active "
-                     "partner-bank account is confirmed in the app.")
+                     "money to a previously issued Zitch account until your "
+                     "new account number is confirmed here.")
     if not funding.get("can_fund") or not funding.get("account_number"):
         return reply(msisdn,
                      "Your partner-bank funding account is not ready yet. "
@@ -4494,7 +4487,6 @@ def _offer_tier_upgrade(user, msisdn: str) -> None:
 TIER3_PROCESSING_TEXT = "⏳ *Tier 3 is pending.*"
 TIER3_REJECTED_TEXT = ("❌ *Tier 3 was not approved.*\n\n"
                        "Your address could not be verified. Tap *Enter address* to enter it again.")
-TIER3_IN_APP_TEXT = ("Add your home address in the Zitch app: Account limits, then Verify Tier 3.")
 #: Upgrade to Tier 2, more than a day after the check was sent. The button is
 #: shown only here, to a customer who asked. WhatsApp keeps old buttons live, so
 #: each tap goes through ``_tier2_from_chat`` again.
@@ -4928,7 +4920,7 @@ def kyc_flow_email_address(pa: PendingAction, email: str) -> tuple[str, str]:
         user = User.objects.select_for_update().get(pk=user.pk)
         current = (user.email or "").strip().lower()
         if current and current != email:
-            return "retry", "To change the email on your account, use your security details in the Zitch app."
+            return "retry", "To change the email on your account, close this and reply \"support\" in the chat."
         if not current:
             user.email = email
             user.email_verified = False
@@ -5165,7 +5157,7 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
             user = User.objects.select_for_update().get(pk=user.pk)
             current = (user.email or "").strip().lower()
             if current and current != email:
-                return reply(msisdn, "To change your email, verify your security details in the Zitch app.")
+                return reply(msisdn, "To change your email, reply *support* and our team will help.")
             if not current:
                 user.email = email
                 user.email_verified = False
@@ -5176,7 +5168,7 @@ def _advance_kyc(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if low == "resend":
             return _kyc_send_email_code(pa, user, msisdn)
         if low == "change":
-            return reply(msisdn, "To change your email, verify your security details in the Zitch app.")
+            return reply(msisdn, "To change your email, reply *support* and our team will help.")
         if not re.fullmatch(r"\d{6}", val):
             return reply(msisdn, "Enter the 6-digit code from the email, or reply *resend*.")
         status, message = kyc_flow_email_code(pa, val)

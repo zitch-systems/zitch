@@ -478,7 +478,7 @@ def _flow_pin_ok(pa: PendingAction, user, msisdn: str, text: str) -> bool:
         return False
     if pa.payload.get("otp_hash") or not _pin_in_chat_allowed():
         _clear_actions(msisdn)
-        reply(msisdn, "For your security this needs to be confirmed in the Zitch app. "
+        reply(msisdn, "For your security, your PIN can't be used in this chat. "
                       "Nothing was sent - please start again.")
         return False
     ok, code, message = evaluate_transaction_pin(user, text)
@@ -2842,7 +2842,7 @@ def _exec_exam(pa: PendingAction, user, msisdn: str) -> str:
     def receipt(txn, result):
         from exams.receipts import purchased_pins
 
-        pin_text = ", ".join(purchased_pins(result)) or "Check Zitch app History or contact support with this reference."
+        pin_text = ", ".join(purchased_pins(result)) or "Contact support with this reference."
         return ("Exam PIN receipt", [
             ("Exam", name), ("Product", pa.payload["description"]),
             ("Quantity", str(quantity)), ("Phone", phone),

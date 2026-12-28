@@ -131,7 +131,7 @@ def discard_inbound(*, message_id: str, msisdn: str, logged_text: str,
 FLOW_EXECUTION_PREFIX = "flowexec-"
 DEAD_EXECUTION_MESSAGE = (
     "⚠️ We couldn't confirm whether your payment went through. Please check your "
-    "balance and history in the Zitch app before trying again - if money left your "
+    "balance (reply *1*) and history (reply *9*) before trying again - if money left your "
     "wallet without arriving, it will be resolved and you'll hear from us. "
     "Our team has been alerted.")
 
