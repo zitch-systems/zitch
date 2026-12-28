@@ -23,6 +23,8 @@ from contextlib import contextmanager
 from django.conf import settings
 from django.utils import timezone
 
+from common.http import in_chat
+
 log = logging.getLogger("whatsapp")
 
 PIN_SCREEN = "PIN_SCREEN"
@@ -1152,6 +1154,7 @@ def flow_time_left() -> float | None:
     return None if deadline is None else deadline - time.monotonic()
 
 
+@in_chat()
 def handle_flow_request(payload: dict) -> dict:
     """Route a decrypted Flows request to its response. Never raises - any
     unexpected shape resolves to a safe terminal screen so the endpoint always

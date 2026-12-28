@@ -32,7 +32,7 @@ from accounts import signup_alert
 from accounts.pin_reset import PIN_RESET_SMS_PER_DAY, PIN_RESET_SMS_PER_HOUR  # noqa: F401
 from accounts.pin_reset import pin_reset_sms_allowed as _pin_reset_sms_allowed
 from common.http import (MIN_AIRTIME, MIN_ELECTRICITY, MIN_TRANSFER, daily_limit_error,
-                         evaluate_transaction_pin, mask_pii, send_limit_error,
+                         evaluate_transaction_pin, in_chat, mask_pii, send_limit_error,
                          velocity_exceeded)
 from common.phones import normalize_nigerian_mobile
 from common.products import MESSAGES as PRODUCT_MESSAGES, product_available
@@ -1944,6 +1944,7 @@ def _say_what_was_left(msisdn: str, pa) -> None:
           if pa.action_type == "transfer" else "Okay - leaving that.")
 
 
+@in_chat()
 def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag: str = "") -> None:
     # A voice note's transcript and a picture's words come straight here.
     text = plain_letters((text or "").strip()[:MAX_TYPED])
@@ -6593,6 +6594,7 @@ def _qr_summary(intent: dict) -> str:
     return "\n".join(f"{k}: {v}" for k, v in rows)
 
 
+@in_chat()
 def handle_scanned_qr(msisdn: str, intent: dict) -> None:
     """A decoded payment QR -> the next step in the chat.
 
