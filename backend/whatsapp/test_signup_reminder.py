@@ -181,7 +181,9 @@ class BankDownTests(_Base):
     def test_once_the_bank_takes_their_own_try_the_error_is_forgotten(self):
         self.fail(minutes=1)
         self.start_bvn.side_effect = lambda user, bvn="": self._bank_sends_code()
-        self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
+        # On the real clock the link of NOON has closed by 12:30 that day.
+        with patch("django.utils.timezone.now", return_value=NOON + timedelta(minutes=2)):
+            self.assertEqual(self.post("bvn_start", bvn=BVN, via="sms").status_code, 200)
         self.assertNotIn("bank_down_at", self.action().payload)
 
     def test_a_new_link_remembers_the_error(self):

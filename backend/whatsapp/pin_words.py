@@ -130,6 +130,15 @@ _TO_DO = (r"(?!(?:pay|send|transfer|buy|confirm|approve|complete|finish|authori[
 _TO_SOMEONE = re.compile(rf"\s*(?:to|for|give)\s+{_TO_DO}[a-z\d]")
 
 
+#: How far before a number its "₦" or "send" is looked for. Reading from the start of the
+#: message again for each number took half a second on a long list of them.
+_BACK = 80
+
+
+def _just_before(pattern, low: str, start: int) -> bool:
+    return bool(pattern.search(low, max(0, start - _BACK), start))
+
+
 def _the_amount(low: str, start: int, end: int) -> bool:
     """Whether these digits, the only short number in a message about a PIN, are what is
     being paid: "recharge pin 5000 mtn", "I got my pin 250000 to Ada". Six digits are
@@ -138,7 +147,7 @@ def _the_amount(low: str, start: int, end: int) -> bool:
     if not re.fullmatch(r"\d{3,5}|\d{3}000", said) or re.search(
             r"\d", _LONG_IDENTIFIER.sub(" ", low[:start] + " " + low[end:])):
         return False
-    return bool(_TO_SOMEONE.match(low, end) or _JUST_ASKED.search(low[:start])
+    return bool(_TO_SOMEONE.match(low, end) or _just_before(_JUST_ASKED, low, start)
                 or len(said) < 6 and not _MINE.search(low)
                 and _AIRTIME.intersection(re.findall(r"[a-z]+", low)))
 
@@ -315,12 +324,12 @@ def _currency_after(low: str, end: int) -> bool:
 
 def _an_amount(low: str, start: int, end: int, *, waiting: bool) -> bool:
     """Whether these digits are plainly money rather than one more PIN."""
-    if _CURRENCY_BEFORE.search(low[:start]) or _currency_after(low, end):
+    if _just_before(_CURRENCY_BEFORE, low, start) or _currency_after(low, end):
         return True
     said = low[start:end]
     if not re.fullmatch(r"\d+|\d{1,3}(?:,\d{3})+", said):
         return False
-    asked = bool(_ASKED_FOR.search(low[:start]))
+    asked = _just_before(_ASKED_FOR, low, start)
     round_sum = said.endswith("00")
     return (asked and round_sum) if waiting else (len(said) < 6 or asked or round_sum)
 
@@ -524,7 +533,7 @@ def hide_lone_code(text: str, mark: str) -> str:
     if m is None or len(re.findall(r"\d", low)) != 6 or m.group().endswith("000"):
         return text
     if ("@" in low or "[email" in low or "*" in low or "#" in low or _OTHER_CODES.search(low)
-            or _CURRENCY_BEFORE.search(low[:m.start()]) or _currency_after(low, m.end())
+            or _just_before(_CURRENCY_BEFORE, low, m.start()) or _currency_after(low, m.end())
             or _TO_SOMEONE.match(low, m.end())):
         return text
     from transfers.bank_resolver import NICKNAMES
