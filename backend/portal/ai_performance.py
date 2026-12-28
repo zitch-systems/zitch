@@ -42,7 +42,7 @@ REQUESTS = {
 def _phrase(text: str) -> str:
     """A not-understood message with nothing that could name anyone's number."""
     text = re.sub(r"\[[^\]]*\]", " ", (text or "").lower())
-    text = re.sub(r"\S+@\S+", "#email", text)
+    text = re.sub(r"[^\s@]+@\S+", "#email", text)
     return " ".join(re.sub(r"\d+", "#", text).split())
 
 

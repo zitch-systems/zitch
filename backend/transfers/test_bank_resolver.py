@@ -1,7 +1,7 @@
 """Which bank a customer means: the words they typed, then the account number.
 
 The messages here are the ones customers send. Two are from production: "Transfer
-to access 1668720613 centrac enterprise 1800" was answered with "Which bank?" and
+to access 2000000121 brightway enterprise 1800" was answered with "Which bank?" and
 AAA Finance first, and the same message without the amount lost its amount
 question. See transfers.bank_resolver for the rules.
 """
@@ -26,9 +26,9 @@ BANKS = [
     ("nip090614", "Aella Microfinance Bank", "090614", False),
 ]
 
-#: The production account number. Its check digit fits Access, First Bank, UBA,
+#: An invented account number. Its check digit fits Access, First Bank, UBA,
 #: PalmPay and the three microfinance banks above - so the words have to decide.
-SCREENSHOT_ACCOUNT = "1668720613"
+SCREENSHOT_ACCOUNT = "2000000121"
 
 
 def nuban_for(bank_code: str, serial: str = "221794052") -> str:
@@ -56,8 +56,8 @@ class SentenceTests(ResolverTestCase):
     def test_the_screenshot_sentence_names_access_bank(self):
         fits = self.names(router.nuban_bank_candidates(SCREENSHOT_ACCOUNT))
         self.assertIn("ABU Microfinance bank", fits)   # the check digit alone cannot tell
-        for text in ("Transfer to access 1668720613 centrac enterprise 1800",
-                     "Transfer to access 1668720613 centrac enterprise"):
+        for text in ("Transfer to access 2000000121 brightway enterprise 1800",
+                     "Transfer to access 2000000121 brightway enterprise"):
             res = self.resolve(text, SCREENSHOT_ACCOUNT)
             self.assertEqual(res.bank, self.banks["access"], text)
             self.assertTrue(res.named)

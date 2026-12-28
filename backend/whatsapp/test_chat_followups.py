@@ -2,12 +2,12 @@
 
 From production, 14 November 2026:
 
-1. "Transfer to access 1668720613 centrac enterprise" was answered "How much
-   would you like to transfer to Centrac Enterprise?" with the whole menu under
+1. "Transfer to access 2000000121 brightway enterprise" was answered "How much
+   would you like to transfer to Brightway Enterprise?" with the whole menu under
    it. Nothing remembered the question, so the "1800" that answered it was read
    as a stray PIN: "That looks like a PIN or code, and nothing here was waiting
    for one."
-2. "Transfer to access 1668720613 centrac enterprise 1800" was answered "Which
+2. "Transfer to access 2000000121 brightway enterprise 1800" was answered "Which
    bank?" with AAA Finance, ABU Microfinance Bank and Access Bank, alphabetically.
 """
 from datetime import timedelta
@@ -21,7 +21,7 @@ from whatsapp import ai, router
 from whatsapp.models import PendingAction, SystemSetting, WaMessageLog, WhatsAppLink
 from whatsapp.test_flows import MSISDN, _make_user
 
-ACCOUNT = "1668720613"
+ACCOUNT = "2000000121"
 BANKS = [
     ("access", "Access Bank", "044", True), ("gtb", "GTBank", "058", True),
     ("firstbank", "First Bank", "011", True), ("uba", "UBA", "033", True),
@@ -30,7 +30,7 @@ BANKS = [
     ("nip090197", "ABU Microfinance bank", "090197", False),
     ("nip090483", "ADA MFB", "090483", False),
 ]
-NAME_ENQUIRY = {"success": True, "name": "CENTRAC ENTERPRISE", "mock": True}
+NAME_ENQUIRY = {"success": True, "name": "BRIGHTWAY ENTERPRISE", "mock": True}
 
 
 def _out():
@@ -67,7 +67,7 @@ class ScreenshotTests(ChatTestCase):
         self.assertNotIn("name", draft.payload)
 
     def test_the_amount_question_is_remembered_and_1800_is_the_amount(self):
-        asked = self.say("Transfer to access 1668720613 centrac enterprise")
+        asked = self.say("Transfer to access 2000000121 brightway enterprise")
         self.assertIn(f"How much would you like to send to Access Bank {ACCOUNT}?", asked)
         self.assertNotIn(router.menu_text(), asked)
 
@@ -75,12 +75,12 @@ class ScreenshotTests(ChatTestCase):
         self.assertNotIn("PIN or code", answered)
         self.assertIn("Confirm transfer", answered)
         self.assertIn("₦1,800.00", answered)
-        self.assertIn("CENTRAC ENTERPRISE", answered)
+        self.assertIn("BRIGHTWAY ENTERPRISE", answered)
         self.assertIn("Access Bank", answered)
         self.enquiry.assert_called_once_with(ACCOUNT, "044")
 
     def test_the_bank_in_the_sentence_is_the_bank(self):
-        out = self.say("Transfer to access 1668720613 centrac enterprise 1800")
+        out = self.say("Transfer to access 2000000121 brightway enterprise 1800")
         self.assertNotIn("Which bank", out)
         self.assertNotIn("AAA FINANCE", out)
         self.assertIn("Confirm transfer", out)
@@ -109,7 +109,7 @@ class ScreenshotTests(ChatTestCase):
 class AmountQuestionTests(ChatTestCase):
 
     def ask(self):
-        self.say("Transfer to access 1668720613 centrac enterprise")
+        self.say("Transfer to access 2000000121 brightway enterprise")
 
     def test_an_amount_with_words_around_it(self):
         self.ask()
@@ -238,18 +238,18 @@ class ModelQuestionTests(ChatTestCase):
 class ModelInputTests(TestCase):
 
     def test_a_reply_reaches_the_model_with_its_question(self):
-        text = ai.conversation_text("1800", {"text": "Transfer to access 1668720613",
+        text = ai.conversation_text("1800", {"text": "Transfer to access 2000000121",
                                              "question": "How much would you like to send?"})
         masked, mapping = ai.sanitize_for_model(text)
-        self.assertNotIn("1668720613", masked)
-        self.assertIn("1668720613", mapping.values())
+        self.assertNotIn("2000000121", masked)
+        self.assertIn("2000000121", mapping.values())
         self.assertIn("You asked them: How much would you like to send?", masked)
         self.assertTrue(masked.endswith("Their reply: 1800"))
 
     def test_a_transfer_no_longer_needs_an_amount_and_knows_the_short_names(self):
         tool = next(t for t in ai.TOOLS if t["name"] == "transfer")
         self.assertNotIn("amount", tool["input_schema"].get("required", []))
-        for phrase in ('"tg"', '"first"', '"access"', "centrac enterprise"):
+        for phrase in ('"tg"', '"first"', '"access"', "brightway enterprise"):
             self.assertIn(phrase, ai.SYSTEM_PROMPT.lower())
 
 

@@ -2426,7 +2426,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
 def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int = 0) -> None:
     """Relay the model's question, and take the next message as its answer.
 
-    Two things went wrong with "How much would you like to transfer to Centrac
+    Two things went wrong with "How much would you like to transfer to Brightway
     Enterprise?". It went out with the whole menu under it, so it read as a menu;
     and nothing remembered it was asked, so the "1800" that answered it arrived
     with nothing to answer and was read as a stray PIN. A question now goes out on

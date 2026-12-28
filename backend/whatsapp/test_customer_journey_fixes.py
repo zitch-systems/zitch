@@ -241,7 +241,7 @@ class NameCheckOutageTests(ChatTestCase):
         again = self.say("continue")
         self.assertIn("Confirm transfer", again)
         self.assertIn("₦1,800.00", again)
-        self.assertIn("CENTRAC ENTERPRISE", again)
+        self.assertIn("BRIGHTWAY ENTERPRISE", again)
         self.assertEqual(self.enquiry.call_args.args, (ACCOUNT, "044"))
 
     def test_a_new_request_at_the_retry_step_starts_that_instead(self):

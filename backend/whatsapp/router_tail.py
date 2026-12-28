@@ -28,7 +28,7 @@ def _advance_transfer(pa: PendingAction, user, msisdn: str, text: str) -> None:
         acct = pa.payload.get("account") or ""
         if acct:
             # The message that opened this already gave the account and named the
-            # bank ("Transfer to access 1668720613 centrac enterprise"); only the
+            # bank ("Transfer to access 2000000121 brightway enterprise"); only the
             # amount was missing. Carry on from there instead of asking again.
             known = Bank.objects.filter(code=pa.payload.get("bank_slug") or "",
                                         active=True).first()
@@ -1374,7 +1374,7 @@ def _start_transfer_from_paste(user, msisdn: str, text: str, *, last_resort: boo
     Then, with `last_resort`, after everything else has passed: an account number
     with a bank or "send" is a transfer missing its amount, and an account number
     with an amount is a transfer missing its bank, so ask for what is missing.
-    "Transfer to access 1668720613 centrac enterprise" used to fall through to the
+    "Transfer to access 2000000121 brightway enterprise" used to fall through to the
     model, whose "How much would you like to transfer?" was sent with the whole
     menu under it and remembered nothing - so the "1800" that answered it was read
     as a stray PIN.

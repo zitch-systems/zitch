@@ -163,7 +163,7 @@ SYSTEM_PROMPT = (
     "Extract what you can and leave the rest null rather than asking."
     "\n\n"
     # The bank is the one detail customers shorten most, and the one the model was
-    # never told about: "Transfer to access 1668720613 centrac enterprise" names
+    # never told about: "Transfer to access 2000000121 brightway enterprise" names
     # Access Bank, and "tg" is GTBank to anyone who banks in Nigeria. The backend
     # checks every name against the bank list and the account number, so this
     # guides the reading; it is not trusted with the decision.
@@ -182,8 +182,8 @@ SYSTEM_PROMPT = (
     "- Set bank_name to the bank the message names, as its usual name when you are "
     "sure (\"GTBank\" for \"tg\"), otherwise exactly as written. A bank word right "
     "before or after the account number is the bank; the other words are usually the "
-    "recipient's name. \"Transfer to access num_ref_1 centrac enterprise\" is bank "
-    "Access Bank, recipient Centrac Enterprise.\n"
+    "recipient's name. \"Transfer to access num_ref_1 brightway enterprise\" is bank "
+    "Access Bank, recipient Brightway Enterprise.\n"
     "- Never put the recipient's name in bank_name, and never guess a bank the message "
     "does not name: leave it null and the backend reads it from the account number.\n"
     "- A transfer with an account number but no amount is still a transfer: call "

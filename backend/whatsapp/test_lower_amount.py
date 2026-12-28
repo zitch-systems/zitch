@@ -39,7 +39,7 @@ class LowBalanceTests(ShortMessageCase):
                 PendingAction.objects.filter(pk=pa.pk).update(state="amount")
                 out = self.say(text)
                 self.assertIn("Confirm transfer", out)
-                self.assertIn("₦2,000.00 -> CENTRAC ENTERPRISE", out)
+                self.assertIn("₦2,000.00 -> BRIGHTWAY ENTERPRISE", out)
                 self.assertFalse(Transaction.objects.filter(direction=Transaction.OUT).exists())
 
     def test_after_the_name_check_the_person_is_named(self):
@@ -48,7 +48,7 @@ class LowBalanceTests(ShortMessageCase):
         out = self.say(f"send 5000 to {ACCOUNT} access")
         self.assertIn("You have ₦5,005.00, but this payment needs ₦5,010.75. You were not charged.",
                       out)
-        self.assertIn('Enter a lower amount to send to CENTRAC ENTERPRISE (Access Bank), or reply '
+        self.assertIn('Enter a lower amount to send to BRIGHTWAY ENTERPRISE (Access Bank), or reply '
                       '"cancel".', out)
         self.assertEqual(PendingAction.objects.get().state, "amount")
 
@@ -101,7 +101,7 @@ class ChangedAmountUnderACardTests(ShortMessageCase):
                 old = self.open(payload=CARD)
                 out = self.say(text)
                 self.assertFalse(self.is_open(old))
-                self.assertIn("₦3,000.00 -> CENTRAC ENTERPRISE", out)
+                self.assertIn("₦3,000.00 -> BRIGHTWAY ENTERPRISE", out)
                 new = PendingAction.objects.get()
                 self.assertEqual((new.payload["amount"], new.payload["account"],
                                   new.payload["bank_code"], new.payload["narration"]),
@@ -159,7 +159,7 @@ class SamePersonTests(ShortMessageCase):
 
     def last(self, **over):
         Transaction.objects.create(**{
-            "user": self.user, "service": "Transfer to CENTRAC ENTERPRISE", "amount": Decimal("5000"),
+            "user": self.user, "service": "Transfer to BRIGHTWAY ENTERPRISE", "amount": Decimal("5000"),
             "direction": Transaction.OUT, "transaction_status": Transaction.SUCCESS,
             "reference": "TRF-1", "meta": {"account": ACCOUNT, "bank": "Access Bank"}, **over})
         ConversationState.for_msisdn(MSISDN).remember_txn("TRF-1")
@@ -172,7 +172,7 @@ class SamePersonTests(ShortMessageCase):
                 PendingAction.objects.all().delete()
                 out = self.say(text)
                 self.assertIn("Confirm transfer", out)
-                self.assertIn("₦2,000.00 -> CENTRAC ENTERPRISE", out)
+                self.assertIn("₦2,000.00 -> BRIGHTWAY ENTERPRISE", out)
                 self.assertEqual(PendingAction.objects.get().state, "pin")
 
     def test_with_no_recent_transfer_out_nobody_is_guessed(self):

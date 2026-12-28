@@ -116,7 +116,7 @@ class ReadingTests(SimpleTestCase):
                      "did my transfer yesterday go through", "my last transaction failed",
                      "I sent 5k to someone 2 days ago, help me check",
                      "how much will I pay for dstv", "how much should I send",
-                     "Transfer to access 1668720613 total expenses", "get Ada account",
+                     "Transfer to access 2000000121 total expenses", "get Ada account",
                      "yesterday", "how do I upgrade", "increase my limit", "raise my limit",
                      "compare this month and last month spending",
                      "which month did i spend the most", "how much did i spend this weekend",
