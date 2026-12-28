@@ -948,6 +948,11 @@ def face_page(request, token):
 
 
 FACE_SWEEP_LIMIT = 20
+#: How long a check from the face page stays with notify_face_results: two of the
+#: bank's days, so one is not dropped when the worker was down.
+FACE_SWEEP_WINDOW = timedelta(hours=48)
+#: How long the bank is asked about a Tier 2 check it has not answered.
+TIER2_FOLLOW_UP = timedelta(days=7)
 FACE_UNAVAILABLE = ("Tier 2 face verification is temporarily unavailable. Your verified "
                     "identity is saved. Please try again later.")
 FACE_PENDING_TEXT = ("Your bank is checking your photo. We'll message you in WhatsApp "
@@ -969,47 +974,91 @@ def notify_face_results(limit: int = FACE_SWEEP_LIMIT) -> int:
     """Finish face checks the bank was still processing, and tell the customer.
 
     Only reads back the bank's tier (refresh_tier2_face); the photo is never
-    sent again. Returns how many customers were notified."""
-    from wallet.views import refresh_tier2_face, tier2_face_pending
+    sent again. A check the bank has not answered in a day is not a failure: it
+    goes to check_sent_tier2. Returns how many customers were notified."""
+    from accounts.views import TIER2_REVIEW_PATIENCE
+    from wallet.views import _set_tier2_review, refresh_tier2_face, tier2_face_pending
 
-    # The read-back runs for the 24 hours the bank may take (wallet.views
-    # _TIER2_PENDING_SECONDS); the extra hour lets a check that ran out be
-    # reported as not confirmed instead of dropping out of the sweep silently.
-    since = timezone.now() - timedelta(hours=25)
+    now = timezone.now()
     actions = (PendingAction.objects
-               .filter(action_type=ACTION_TYPE, created__gte=since, state=FACE_PENDING)
+               .filter(action_type=ACTION_TYPE, created__gte=now - FACE_SWEEP_WINDOW, state=FACE_PENDING)
                .exclude(payload__has_key="face_notified")
                .select_related("user")
                .order_by("created")[:limit])
     notified = 0
     for pa in actions:
         user = pa.user
-        if refresh_tier2_face(user):
+        tracked = tier2_face_pending(user)
+        refresh_tier2_face(user)
+        user.refresh_from_db()          # the app may have read the bank meanwhile
+        if user.face_verified:
             notified += _finish_face(pa, "verified")
-        elif not tier2_face_pending(user):
-            # The bank refused it, or it is no longer being tracked.
-            notified += _finish_face(pa, "failed")
+            continue
+        refused = (user.tier2_review == "rejected" and user.tier2_review_at
+                   and user.tier2_review_at >= pa.created)
+        if not refused and now - pa.created >= TIER2_REVIEW_PATIENCE:
+            _hand_over_unanswered(pa)
+        elif tier2_face_pending(user) or (user.tier2_review == "pending" and not tracked):
+            continue                    # with the bank, also when the marker was lost
+        else:
+            # The bank refused it, or holds the account in another name.
+            if user.tier2_review == "pending":
+                _set_tier2_review(user, "rejected")
+            notified += _finish_face(pa, "refused")
     return notified
 
 
+def _hand_over_unanswered(pa) -> None:
+    """A day passed and the bank said nothing. check_sent_tier2 says so once and
+    goes on asking the bank."""
+    with transaction.atomic():
+        current = PendingAction.objects.select_for_update().filter(pk=pa.pk).first()
+        if current is None or "face_notified" in (current.payload or {}):
+            return
+        current.payload["face_notified"] = "no_answer"
+        current.save(update_fields=["payload"])
+        # Sent before every request the bank took was marked (28 Dec 2026).
+        get_user_model().objects.filter(pk=pa.user_id, face_verified=False).exclude(
+            tier2_review="pending").update(tier2_review="pending", tier2_review_at=pa.created)
+
+
+def tier2_ongoing(user) -> bool:
+    """The bank has this customer's Tier 2 check and has not answered. For the
+    chat only: the app offers the check again after 24 hours
+    (accounts.views.tier2_claim_state)."""
+    from wallet.views import tier2_face_pending
+
+    if user.face_verified or user.tier >= 2 or user.tier2_review == "rejected":
+        return False
+    if user.tier2_review == "pending" and user.tier2_review_at:
+        return timezone.now() - user.tier2_review_at < TIER2_FOLLOW_UP
+    return tier2_face_pending(user)
+
+
 def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
-    """Follow up NIN and face checks sent at sign-up or in the app.
+    """Follow up NIN and face checks sent at sign-up or in the app, and ones from
+    the face page the bank did not answer in a day.
 
     Nobody asked the bank about these again unless the customer did, so its
     answer was missed once the read-back window closed (26 Dec 2026). A yes is
     recorded and Tier 2 applies at once, without a message. No answer after
     a day is told once, and the bank is still asked every hour for the rest of
-    the week. Checks from the face page are notify_face_results'."""
+    the week. Until then a check from the face page is notify_face_results'."""
     from accounts.views import TIER2_REVIEW_PATIENCE
     from wallet.views import tier2_face_pending
 
     now = timezone.now()
+    face = PendingAction.objects.filter(action_type=ACTION_TYPE, payload__tier=2)
     users = (get_user_model().objects
              .filter(is_active=True, tier2_review="pending", face_verified=False,
-                     tier2_review_at__gte=now - timedelta(days=7))
-             .exclude(pk__in=PendingAction.objects.filter(
-                 action_type=ACTION_TYPE, payload__tier=2, state__in=(FACE_PENDING, FACE_FAILED),
-                 created__gte=now - timedelta(days=7)).values("user_id"))
+                     tier2_review_at__gte=now - TIER2_FOLLOW_UP)
+             .exclude(pk__in=_with_the_face_page(face).values("user_id"))
+             # Before 28 Dec 2026 a check with no answer could be told as "failed".
+             # Those customers get no second message about it. (The link is made up
+             # to 15 minutes before the photo is sent.)
+             .exclude(pk__in=face.filter(state=FACE_FAILED, payload__face_notified="failed",
+                                         created__gte=now - TIER2_FOLLOW_UP - timedelta(hours=1))
+                      .values("user_id"))
              # Newest first: old ones the bank never answers must not crowd them out.
              .order_by("-tier2_review_at")[:limit])
     for user in users:
@@ -1028,7 +1077,7 @@ def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> None:
     from wallet.models import Wallet
     from wallet.notices import queue_tier2_no_answer
 
-    if tracked:
+    if tracked and not expired:
         confirmed = wallet_views.refresh_tier2_face(user)
     elif expired:
         # One last look before saying it was not confirmed; hourly at most, when
@@ -1054,11 +1103,17 @@ def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> None:
         tier2_confirmed_late(user)
 
 
+def _with_the_face_page(actions):
+    """The face checks notify_face_results still has to report."""
+    return actions.filter(
+        state=FACE_PENDING, created__gte=timezone.now() - FACE_SWEEP_WINDOW,
+    ).exclude(payload__has_key="face_notified")
+
+
 def face_result_awaited(user) -> bool:
     """The customer sent this check from the face page, which reports it itself."""
-    return PendingAction.objects.filter(
-        user=user, action_type=ACTION_TYPE, payload__tier=2, state=FACE_PENDING,
-        created__gte=timezone.now() - timedelta(hours=25)).exists()
+    return _with_the_face_page(PendingAction.objects.filter(
+        user=user, action_type=ACTION_TYPE, payload__tier=2)).exists()
 
 
 def tier2_confirmed_late(user) -> None:

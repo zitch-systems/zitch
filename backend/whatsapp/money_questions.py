@@ -663,11 +663,20 @@ def _tier_needs(user, tier: int) -> str:
     from accounts.models import User
     from wallet.models import Wallet
 
+    from .verification_web import tier2_ongoing
+
     banked = Wallet.objects.filter(user=user).exclude(account_number="").exists()
     limit = _whole(User.shown_daily_transfer_limit(tier, banked=banked))
+    if tier == 2 and tier2_ongoing(user):
+        return (f"*Tier 2*: up to {limit} in transfers a day. Verification is ongoing. "
+                "There's nothing you need to do.")
     needs = {2: "your BVN, your NIN and a quick selfie",
              3: "your home address, which your bank checks"}[tier]
     return f"*Tier {tier}*: up to {limit} in transfers a day. You need {needs}."
+
+
+_TIER3_TIMING = ("• Tier 3 (home address): it can take up to 5 days. If it isn't confirmed by "
+                 "then, you can send your address again.")
 
 
 def limits_text(user, topic=None) -> str:
@@ -675,23 +684,30 @@ def limits_text(user, topic=None) -> str:
     from accounts.views import _limit_state, tier2_claim_state, tier3_claim_state
     from common.http import unverified_error
 
+    from .verification_web import tier2_ongoing
+
     topic = _choice(topic, TOPICS, "limit")
     blocked = unverified_error(user)
+    ongoing = tier2_ongoing(user)
+    upgrade = "Reply *8* to see where yours is." if ongoing else "Reply *8* to upgrade."
     if topic == "timing":
         now = ""
-        if user.tier < 2 and tier2_claim_state(user) == "processing":
-            now = "Your Tier 2 check is with your bank now. "
+        if ongoing and tier2_claim_state(user) != "processing":
+            # Past the 24 hours below, so they are not repeated.
+            return ("⏳ Your Tier 2 verification is ongoing. It is taking longer than usual.\n\n"
+                    f"{_TIER3_TIMING}\n\n{upgrade}")
+        if ongoing:
+            now = "Your Tier 2 verification is ongoing. "
         elif user.tier >= 2 and tier3_claim_state(user) == "processing":
             now = "Your address is with your bank now. "
         return (f"⏳ {now}Your bank does these checks:\n\n"
                 "• Tier 2 (BVN, NIN and selfie): it can take up to 24 hours.\n"
-                "• Tier 3 (home address): it can take up to 5 days. If it isn't confirmed by "
-                "then, you can send your address again.\n\nReply *8* to see where yours is.")
+                f"{_TIER3_TIMING}\n\nReply *8* to see where yours is.")
     if topic == "upgrade":
         if user.tier >= 3:
             return "✅ You're on *Tier 3*, the highest tier. There's nothing more to verify."
         steps = "\n\n".join(_tier_needs(user, t) for t in range(max(2, user.tier + 1), 4))
-        return f"📋 You're on *Tier {user.tier}*.\n\n{steps}\n\nReply *8* to upgrade."
+        return f"📋 You're on *Tier {user.tier}*.\n\n{steps}\n\n{upgrade}"
 
     state = _limit_state(user)
     daily = Decimal(state["daily_transfer_limit"])
@@ -706,5 +722,5 @@ def limits_text(user, topic=None) -> str:
     text += (f"\n\nYou've sent {_money(sent)} today, so you can still send {_money(left)}."
              if sent else "\n\nYou haven't sent any transfer today.")
     if user.tier < 3:
-        text += f"\n\n{_tier_needs(user, max(2, user.tier + 1))} Reply *8* to upgrade."
+        text += f"\n\n{_tier_needs(user, max(2, user.tier + 1))} {upgrade}"
     return text

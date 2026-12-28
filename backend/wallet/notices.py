@@ -247,17 +247,25 @@ def _tier3_owed(row, notice) -> str:
 
 
 def _tier2_owed(row, notice) -> str:
+    from whatsapp.how_to_video import asked_to_stop
     from whatsapp.models import PendingAction
     from whatsapp.verification_web import ACTION_TYPE, PIN, READY
+
+    from .alerts import _active_msisdn
 
     user = notice.user
     user.refresh_from_db(fields=["face_verified", "tier2_review"])
     # "pending" is still owed only for the check the bank never answered.
-    waiting_for = "pending" if notice.context.get("reason") == TIER2_NO_ANSWER else "rejected"
-    if user.face_verified or user.tier2_review != waiting_for:
+    no_answer = notice.context.get("reason") == TIER2_NO_ANSWER
+    if user.face_verified or user.tier2_review != ("pending" if no_answer else "rejected"):
         return "no_longer_owed"
     if _signing_up(user):
         return "signup_in_progress"
+    if no_answer:
+        # Only news, with no button: not for a number that said stop, and there
+        # is no link in it that would close an open page.
+        msisdn = _active_msisdn(user.pk)
+        return "no_longer_owed" if msisdn and asked_to_stop([msisdn]) else ""
     if PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, payload__tier=2,
                                     state__in=(PIN, READY), expires_at__gt=timezone.now()).exists():
         # Trying again on an open page, which says what went wrong. The button
@@ -355,6 +363,8 @@ def _send_chat(notice, msisdn):
 
         # The "Enter address" button opens a fresh 15-minute page.
         return send_address_page_result(notice.user, msisdn, TIER3_REFUSED_TEXT)
+    if notice.kind == CustomerNotice.TIER2_REFUSED and notice.context.get("reason") == TIER2_NO_ANSWER:
+        return reply(msisdn, TIER2_ONGOING_TEXT)
     if notice.kind == CustomerNotice.TIER2_REFUSED:
         from whatsapp.verification_web import send_face_page_result
 
@@ -463,8 +473,14 @@ TIER2_NIN, TIER2_CHECK, TIER2_NO_ANSWER = "nin", "check", "no_answer"
 _TIER2_HEADLINES = {
     TIER2_NIN: "Your NIN was not accepted.",
     TIER2_CHECK: "Your NIN and face check were not accepted.",
-    TIER2_NO_ANSWER: "We couldn't confirm your NIN and face check.",
 }
+#: The bank has not answered. Not a refusal, so nothing is asked of the customer
+#: (28 Dec 2026: this said "We couldn't confirm your NIN and face check").
+TIER2_ONGOING_TEXT = ("⏳ *Tier 2 verification is ongoing.*\n\n"
+                      "There's nothing you need to do. Your account works as normal.")
+#: The same in one line, for the template.
+TIER2_ONGOING_LINE = ("Tier 2 verification is ongoing. There's nothing you need to do. "
+                      "Your account works as normal.")
 
 
 def _tier2_headline(notice) -> str:
@@ -565,6 +581,8 @@ def _template_text(notice):
         number = (Wallet.objects.filter(user_id=notice.user_id)
                   .values_list("account_number", flat=True).first() or "")
         return TIER3_REFUSED_SUMMARY, _mask_account(number) if number else "Tier 3"
+    if notice.kind == CustomerNotice.TIER2_REFUSED and notice.context.get("reason") == TIER2_NO_ANSWER:
+        return TIER2_ONGOING_LINE, "Tier 2"
     if notice.kind == CustomerNotice.TIER2_REFUSED:
         return (f"{_tier2_headline(notice)} Your account still works as normal. Reply 8 in this "
                 "chat, then tap Upgrade to Tier 2 to enter it again and retake the face check."), "Tier 2"

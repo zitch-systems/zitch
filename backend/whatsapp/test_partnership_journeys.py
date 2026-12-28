@@ -341,7 +341,7 @@ class PartnershipJourneyTests(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.tier, 2)
 
-    def test_tier2_from_chat_says_processing_for_a_sign_up_check_the_bank_still_has(self):
+    def test_tier2_from_chat_says_ongoing_for_a_sign_up_check_the_bank_still_has(self):
         self._tier2_user()
         type(self.user).objects.filter(pk=self.user.pk).update(
             face_verified=False, tier=1, tier2_review="pending", tier2_review_at=timezone.now())
@@ -353,7 +353,7 @@ class PartnershipJourneyTests(TestCase):
              patch("whatsapp.verification_web.face_link") as link:
             router.handle_inbound(MSISDN, "tier2")
         link.assert_not_called()
-        self.assertIn("Tier 2 is processing", reply.call_args.args[1])
+        self.assertIn("Tier 2 verification is ongoing", reply.call_args.args[1])
         self.user.refresh_from_db()
         self.assertEqual(self.user.tier, 1)
 
