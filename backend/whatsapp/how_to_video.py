@@ -8,6 +8,7 @@ needed. Customers from before it existed are owed it by ``wallet`` migration
 0040 instead and are left to that.
 """
 import logging
+import re
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -26,6 +27,12 @@ RETRY_AFTER = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 #: The words ``whatsapp.router`` takes as an opt-out, however they were typed.
 STOP = r"^\s*(stop|unsubscribe|stop promotions)\s*[.!]*\s*$"
+
+
+def asks_to_stop(text: str) -> bool:
+    return bool(re.match(STOP, text, re.IGNORECASE))
+
+
 #: SystemSetting that turns the video above the first reply off without a deploy.
 SWITCH = "wa_first_reply_video"
 #: Where the first reply's message id is kept, in case Meta rejects the video later.

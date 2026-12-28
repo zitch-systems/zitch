@@ -2562,9 +2562,9 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
     # support stays silent, and "stop" is answered without it.
     if ConversationState.for_msisdn(msisdn).status == ConversationState.HUMAN:
         return None
-    from .how_to_video import STOP
+    from .how_to_video import asks_to_stop
 
-    if re.match(STOP, raw, re.IGNORECASE):
+    if asks_to_stop(raw):
         return reply(msisdn, "Okay. We won't message you unless you write to us.")
     if not _chat_signup_allowed():
         block = _more_info_block()
