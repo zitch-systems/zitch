@@ -1,10 +1,17 @@
-"""Recognising "reset my PIN" however the customer words it.
+"""Recognising "reset my PIN", and a PIN typed in the chat, however they are worded.
 
 Only the exact words "reset pin" used to work without the AI. "I don't remember
 my pin" typed under a payment card was read as "don't": it cancelled the payment
 and said nothing about the PIN.
 """
 import re
+
+from .ai import _CODE_DIGITS, BARE_CODE
+
+#: The one warning for a PIN typed in the chat; the step that needed it follows.
+PIN_IN_CHAT = "⚠️ Please don't type your PIN here. Delete that message."
+#: The same where a code is (or may be) what is being waited for.
+PIN_OR_CODE_IN_CHAT = "⚠️ Please don't type your PIN or code here. Delete that message."
 
 _NOT_WORDS = re.compile(r"[^a-z0-9]+")
 #: Next to "pin", either side: "reset my pin", "my pin is locked".
@@ -40,3 +47,201 @@ def asks_pin_reset(text: str) -> bool:
         if (word in _ASKS and not denied) or (word in _KNOWS and denied):
             return True
     return False
+
+
+# --------------------------------------------------------------------------- #
+# a PIN or code typed in the chat
+#
+# "send Ada 5000 pin 482915" holds an amount and a PIN of the same shape. Taking
+# the wrong one out would send 482,915, so the digits after the word are the PIN,
+# and digits before it only when none follow.
+# --------------------------------------------------------------------------- #
+#: Not \b: "pin482915" is one word to it.
+_WORD = r"(?<![a-z])(?:pin|otp|password|passcode|passwd)(?![a-z])"
+#: "code" is also a bank's, a promo's and a dial code's word: six digits only.
+_CODE_WORD = r"(?<![a-z])code(?![a-z])"
+_OTHER_CODES = re.compile(
+    r"bank|\b(?:promo|sort|swift|ussd|referral|invite|discount|coupon|voucher|product|country|"
+    r"area|zip|postal|post|qr|dial|service|short|meter|agent)\W+code\b")
+#: What stands between the word and its digits. Four or five digits after a comma,
+#: a full stop or a new line are the next thing said: "I don set my pin. 5000 to Ada".
+_JOIN = (r"(?:[ \t:=*_~`'\"()-]|(?<![a-z])(?:is|na|be|to|my|code|number|no|now|the|as|it|its|was|"
+         r"will|should|would)(?![a-z]))*")
+_LOOSE_JOIN = _JOIN.replace(r"[ \t:", r"[\s,.;:").replace(
+    "(?:is|", "(?:i|got|get|receive|received|see|saw|sent|dey|not|work|working|wrong|correct|is|")
+_STRONG = re.compile(r"[:=-]|\b(?:is|na|be|to)\b")
+_END = r"(?![\d*#]|[.,]\d|\s*(?:k|naira|ngn)\b)"
+_START = r"(?<![\d₦*#.,_])"
+_SIX_TOGETHER = r"\d{6}"
+_SIX = _CODE_DIGITS + "{5}"
+_FEWER_TOGETHER = r"\d{4,5}"
+_FEWER = _CODE_DIGITS + "{3,4}"
+_AFTER = tuple(re.compile(f"(?P<word>{word})(?P<join>{join})(?P<code>{code}){_END}")
+               for word, join, code in (
+                   (_WORD, _LOOSE_JOIN, _SIX_TOGETHER), (_WORD, _LOOSE_JOIN, _SIX),
+                   (_WORD, _JOIN, _FEWER_TOGETHER), (_WORD, _JOIN, _FEWER),
+                   (_CODE_WORD, _LOOSE_JOIN, _SIX_TOGETHER), (_CODE_WORD, _LOOSE_JOIN, _SIX)))
+_WHOSE = (r"(?:[\s:=*_~`'\"()-]|(?<![a-z])(?:my|the|your|zitch|bvn|nin|verification|confirmation|"
+          r"im|be|transaction|secret|email|login|sign|in|whatsapp|reset|new|old|code|pin)(?![a-z]))*?")
+_BEFORE = tuple(re.compile(f"{_START}(?P<code>{code})(?P<join>[\\s:=-]*(?:(?:is|na|be)\\b)?{_WHOSE})"
+                           f"(?P<word>{word})")
+                for word, code in ((_WORD, _SIX_TOGETHER), (_WORD, _SIX),
+                                   (_WORD, _FEWER_TOGETHER), (_WORD, _FEWER),
+                                   (_CODE_WORD, _SIX_TOGETHER), (_CODE_WORD, _SIX)))
+_NEXT_CODE = re.compile(rf"\s*(?:/|\bor\b)\s*(?P<code>\d{{6}}){_END}")
+#: "with my pin", "and my new pin": gone with the PIN they lead to.
+_LEAD = re.compile(r"(?:(?<![a-z])(?:with|use|using|and|then|here|this|is|na|be|my|the|enter|put|new|"
+                   r"old|zitch|transaction|secret|abeg|please)[\s,.;:]+)+$")
+#: Left on their own, these ask for nothing.
+_FILLER = frozenset((
+    "my", "is", "this", "here", "the", "na", "be", "it", "its", "that", "please", "pls", "plz",
+    "abeg", "sir", "ma", "zitch", "transaction", "ok", "okay", "yes", "sure", "alright", "oya",
+    "and", "a", "of", "for", "to", "thanks", "thank", "you", "o", "oo", "im"))
+#: The SMS itself, pasted whole.
+_OUR_SMS = re.compile(r"\bexpires? in\b|\bnever share\b")
+#: What is wrong is the message, and it needs the word.
+_TROUBLE = frozenset((
+    "work", "working", "wrong", "correct",
+    "someone", "somebody", "hacked", "stolen", "stole", "scammed", "fraud"))
+#: "2 waec pin 5000" buys something; only a plain "my pin is 482915" beside one is a PIN.
+_PRODUCT = _OTHER - _TROUBLE
+_MY_PIN = re.compile(r"(?<![a-z])my\s+pin(?![a-z])\W*(?:(?:is|na|be)\b\W*)?\d{6}(?!\d)")
+_EMAIL_THEN_CODE = re.compile(rf"\S@[^\s@]{{3,250}}\s+(?P<code>\d{{6}}){_END}\s*$")
+
+
+def _only_filler(text: str) -> bool:
+    return _FILLER.issuperset(_NOT_WORDS.sub(" ", text.lower().replace("'", "")).split())
+
+
+def _said_with_word(low: str) -> list:
+    """[(cut from, cut to, word at, [code spans])] for each code said beside its word."""
+    words = set(_NOT_WORDS.sub(" ", low).split())
+    if _PRODUCT.intersection(words) and not _MY_PIN.search(low):
+        return []
+    other_code = bool(_OTHER_CODES.search(low))
+    found, free = [], low
+
+    def take(start, end, word, codes):
+        nonlocal free
+        found.append((start, end, word, codes))
+        free = free[:start] + "\x00" * (end - start) + free[end:]
+
+    for pattern in _AFTER:
+        for m in list(pattern.finditer(free)):
+            if m["word"] == "code" and other_code:
+                continue
+            digits = re.sub(r"\D", "", m["code"])
+            run = re.match(r"\d(?:[ -]?\d)*", low[m.start("code"):]).group(0)
+            if re.fullmatch(r"0\d{10}", re.sub(r"\D", "", run)):
+                continue            # a phone number typed in groups
+            if (len(digits) < 6 and not _STRONG.search(m["join"])
+                    and re.match(r"\s*(?:to|for)\b", low[m.end():])):
+                continue            # "use pin 5000 to Ada": an amount
+            end, codes = m.end(), [m.span("code")]
+            while (more := _NEXT_CODE.match(low, end)):
+                codes.append(more.span("code"))
+                end = more.end()
+            take(m.start("word"), end, m.span("word"), codes)
+    if not found:
+        for pattern in _BEFORE:
+            m = pattern.search(low)
+            if m is None or (m["word"] == "code" and other_code):
+                continue
+            strong = (re.match(r"[\s:=-]*(?:is|na|be)\b|\s*[:=]", m["join"])
+                      or re.match(r"\d{6}(?!\d)", low) and not m.start())
+            if strong or _only_filler(low[:m.start()] + " " + low[m.end():]):
+                take(m.start(), m.end(), m.span("word"), [m.span("code")])
+                break
+    # The same six digits again elsewhere in the message are the same PIN.
+    for start, end in [span for hit in found for span in hit[3]]:
+        code = low[start:end]
+        if re.fullmatch(r"\d{6}", code):
+            for m in list(re.finditer(rf"(?<!\d){code}(?!\d)", free)):
+                take(m.start(), m.end(), None, [m.span()])
+    return sorted(found, key=lambda hit: hit[0])
+
+
+def _beside_open_page(low: str) -> list:
+    """With a secure page waiting for a PIN or code, digits on a line of their own (or
+    after an email address, or with only filler) are that. Anywhere else they are an
+    amount: pasted bank details often end with one."""
+    if (m := re.search(rf"(?<!\d){_SIX}{_END}", low)) and _only_filler(
+            low[:m.start()] + " " + low[m.end():]):
+        return [(0, len(low), None, [m.span()])]
+    if m := _EMAIL_THEN_CODE.search(low):
+        return [(*m.span("code"), None, [m.span("code")])]
+    found, at = [], 0
+    for line in low.split("\n"):
+        if BARE_CODE.fullmatch(line) and "\n" in low.strip():
+            found.append((at, at + len(line), None, [(at, at + len(line))]))
+        at += len(line) + 1
+    return found
+
+
+def _codes(text: str, form_open: bool) -> list:
+    # Same length as the original, so a position in one is a position in the other.
+    low = "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+    return _said_with_word(low) or (_beside_open_page(low) if form_open else [])
+
+
+def carries_code(text: str, *, form_open: bool = False) -> str:
+    """How this message holds a PIN or one-time code: "bare" (nothing else in it),
+    "worded" (beside "pin", "otp"...), "line" (digits on their own line, only when
+    `form_open`: a secure page is waiting for them) or "" for not at all."""
+    text = text or ""
+    if BARE_CODE.fullmatch(text):
+        return "bare"
+    found = _codes(text, form_open)
+    if not found:
+        return ""
+    if any(word for _, _, word, _ in found):
+        return "worded"
+    return "bare" if found[0][:2] == (0, len(text)) else "line"
+
+
+def without_code(text: str, *, form_open: bool = False) -> str:
+    """The message with its PIN taken out, or "" when nothing is asked beside it."""
+    text = text or ""
+    if BARE_CODE.fullmatch(text):
+        return ""
+    found = _codes(text, form_open)
+    if not found:
+        return text
+    low = text.lower()
+    if _OUR_SMS.search(low):
+        return ""
+    trouble = _TROUBLE.intersection(_NOT_WORDS.sub(" ", low).split())
+    left, at = "", 0
+    for start, end, word, codes in found:
+        before = text[at:start]
+        if word and trouble:
+            before = (text[at:codes[0][0]] if word[0] < codes[0][0]
+                      else before + text[codes[-1][1]:word[1]])
+        elif word and (lead := _LEAD.search(before.lower())):
+            before = before[:lead.start()]
+        left, at = left + before + " ", max(end, at)
+    left += text[at:]
+    left = re.sub(r"\s+(?=[,.;:])", "", re.sub(r"[ \t]+", " ", left))
+    left = re.sub(r" *\n[\s]*", "\n", left).strip(" \n\t,.;:=/-")
+    left = re.sub(r"(?i)^(?:and|then)\s+", "", left)
+    return "" if _only_filler(left) else left
+
+
+def code_alone(text: str) -> str:
+    """The six digits, when the message is a code and nothing else: "otp is 482 915"."""
+    if without_code(text, form_open=True):
+        return ""
+    digits = re.sub(r"\D", "", re.split(r"(?i)\bexpires? in\b", text or "")[0])
+    return digits if len(digits) == 6 else ""
+
+
+def mask_codes(text: str, mark: str, *, form_open: bool = False) -> str:
+    """The message with only its PIN or code replaced; amounts beside it stay."""
+    text = text or ""
+    if BARE_CODE.fullmatch(text):
+        return mark
+    spans = sorted(span for hit in _codes(text, form_open) for span in hit[3])
+    for start, end in reversed(spans):
+        gap = " " if text[start:end].endswith(" ") else ""
+        text = text[:start] + mark + gap + text[end:]
+    return text
