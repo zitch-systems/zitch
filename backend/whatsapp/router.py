@@ -70,7 +70,7 @@ from wallet.services import (
     run_provider_purchase,
 )
 
-from . import ai, answers, understanding
+from . import ai, answers, guidance, understanding
 from .auth_proof import hash_chat_code
 from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
                     FLOW_FORM_STATE, IDENTITY_CHAIN,
@@ -725,7 +725,8 @@ def reply_buttons(msisdn: str, body: str, buttons, fallback: str = "", tag: str 
 
 def send_menu(msisdn: str) -> None:
     """Deliver the numbers and optional Flow button in a single message."""
-    body = menu_text()
+    asks = guidance.say(msisdn, "menu", "")
+    body = f"💚 *Zitch* - {asks}\n\n{menu_text(header=False)}" if asks else menu_text()
     if menu_form_live() and _REPLY_SINK.get() is None:
         from .release2 import send_menu_form
 
@@ -2361,7 +2362,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
         return
     if signup_web.nudge(user, msisdn, "unclear"):
         return None
-    return reply(msisdn, "Sorry, I didn't get that.\n\n" + menu_text())
+    sorry = guidance.say(msisdn, "not_understood", "Sorry, I didn't get that.")
+    return reply(msisdn, f"{sorry}\n\n{menu_text()}")
 
 
 def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int = 0) -> None:
@@ -2382,7 +2384,7 @@ def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int =
     if "?" in reason:           # asked enough: the menu under this has the contact
         reason = ("Sorry, I still don't understand. Choose from the menu below"
                   + (", or message our support team." if _support_block() else "."))
-        return reply(msisdn, f"{reason}\n\n{menu_text()}")
+        return reply(msisdn, f"{guidance.say(msisdn, 'handover', reason)}\n\n{menu_text()}")
     return reply(msisdn, f"🤔 {reason}\n\n" + menu_text())
 
 
@@ -2676,7 +2678,7 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
         block = _more_info_block()
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
     if understanding.link_trouble(text) == "sure":
-        return _signup_choice(msisdn, LINK_CLOSED)
+        return _signup_choice(msisdn, guidance.say(msisdn, "link", LINK_CLOSED))
     if answers.not_connected(msisdn, text):
         return None
     return _send_welcome(msisdn)
@@ -2706,11 +2708,12 @@ def _send_welcome(msisdn: str, *, video: bool = True) -> None:
     block = _more_info_block()
     tail = f"\n\n{block}" if block else ""
     buttons = _SIGNUP_CHOICE
+    intro = guidance.say(msisdn, "welcome", WELCOME_INTRO)
     if video and wa_live() and SystemSetting.get_bool(how_to_video.SWITCH, True):
         media_id = how_to_media_id(upload=False)
         row = how_to_video.claim_for_first_reply(msisdn) if media_id else None
         if row is not None:
-            body = WELCOME_INTRO + WELCOME_WATCH + tail
+            body = intro + (WELCOME_WATCH if intro == WELCOME_INTRO else "") + tail
             started = time.monotonic()
             result = send_buttons(msisdn, body, buttons, video_id=media_id)
             log.info("wa_first_reply video=1 sent=%d ms=%d", bool(result.get("success")),
@@ -2719,8 +2722,8 @@ def _send_welcome(msisdn: str, *, video: bool = True) -> None:
             if result.get("success"):
                 return _log_out(msisdn, "\n".join(
                     [f"[video] {body}"] + [f"[button: {title}]" for _, title in buttons]), result)
-    reply_buttons(msisdn, WELCOME_INTRO + tail, buttons,
-                  fallback=(f"{WELCOME_INTRO}\n\nReply *1* to create a new account, or *2* if "
+    reply_buttons(msisdn, intro + tail, buttons,
+                  fallback=(f"{intro}\n\nReply *1* to create a new account, or *2* if "
                             f"you already have one.{tail}"))
 
 
@@ -2958,8 +2961,10 @@ def _signin_reply(ob: WaOnboarding, msisdn: str, text: str) -> None:
 
     low = text.strip().lower()
     waiting_code = ob.step == CODE_STATE
+    warning = guidance.answer(msisdn, text, naming_someone=True)
     if _code_at_a_form(text):
         warning = PIN_OR_CODE_IN_CHAT if waiting_code else PIN_IN_CHAT
+    if warning:
         if _again_with_warning(msisdn, warning, "Sign in", lambda lead: send_form(ob, lead)):
             return None
         return form_not_opened(msisdn, warning)

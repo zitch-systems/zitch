@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
-from . import understanding
+from . import guidance, understanding
 from .pin_words import PIN_IN_CHAT
 
 #: How far back the link in "the link has expired" is looked for.
@@ -47,6 +47,9 @@ def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
         return status(user, msisdn, convo)
     if understanding.asks_ready(text):
         return ready(user, msisdn)
+    said = guidance.answer(msisdn, text)
+    if said:
+        return _in_english(user, msisdn, said)
     return small(user, msisdn, understanding.small_question(text)
                  or ("connected" if understanding.says_has_account(text) else ""))
 
@@ -57,9 +60,16 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
     from . import router
     from .flows import FLOW_BILL_STATE, FLOW_FORM_STATE, FLOW_ID_STATE, FLOW_PIN_STATE, FLOW_VTU_STATE
 
+    said = ("" if pa.state in (router.EXECUTING_STATE, router.BENEFICIARY_NAME_STATE)
+            else guidance.answer(msisdn, text, naming_someone=True))
+    if said:
+        router.reply(msisdn, said)
+        return True
     trouble = understanding.link_trouble(text)
     when = understanding.asks_when(text)
     asks = when or understanding.asks_ready(text)
+    if pa.action_type == "clarify":
+        return False                # the answer to the question that is open
     if not (trouble or asks):
         topic = understanding.small_question(text)
         # An open identity form is asking for the number, whoever this is.
@@ -144,17 +154,31 @@ def small(user, msisdn: str, topic: str) -> bool:
     return True
 
 
+def _in_english(user, msisdn: str, said: str) -> bool:
+    """A language was asked for: `said`, over whatever comes next here."""
+    from . import router, signup_web
+
+    if signup_web._must_finish(user):
+        return signup_web.nudge(user, msisdn, "said", said)
+    router.reply(msisdn, f"{_choose(said)}\n\n{router.menu_text(header=False)}")
+    return True
+
+
+def _choose(said: str) -> str:
+    return said + guidance.CHOOSE_BELOW if said == guidance.ENGLISH_ONLY else said
+
+
 def not_connected(msisdn: str, text: str, ob=None) -> bool:
     """The same for a number with no account here yet: over the welcome's two
     choices, or over the sign-up form (`ob`) it is filling in."""
     from . import router
 
-    topic = understanding.small_question(text)
-    said = _said(topic)
+    said = (guidance.answer(msisdn, text, naming_someone=ob is not None)
+            or _said(understanding.small_question(text)))
     if not said:
         return False
     if ob is None:
-        router._signup_choice(msisdn, said)
+        router._signup_choice(msisdn, _choose(said))
     elif not router._again_with_warning(msisdn, said, "Continue sign-up",
                                         lambda lead: router.send_signup_resume(ob, lead)):
         router.reply(msisdn, f"{said}\n\n{router._SIGNUP_NOT_REOPENED}")
@@ -349,7 +373,7 @@ def _tell(topic: str, user, msisdn: str, convo) -> None:
     from . import router
 
     if topic == "account":
-        return router.reply(msisdn, CREATING)
+        return router.reply(msisdn, guidance.say(msisdn, "waiting", CREATING))
     if topic == "tier 2":
         return router._tier2_from_chat(user, msisdn)     # asks the bank for its answer first
     if topic == "tier 3":
@@ -383,7 +407,7 @@ def ready(user, msisdn: str) -> bool:
         if funding.get("migration_message"):
             router.reply(msisdn, funding["migration_message"])
         elif not _has_number(user) and accepted_identity_pending(user):
-            router.reply(msisdn, NOT_YET)
+            router.reply(msisdn, guidance.say(msisdn, "waiting", NOT_YET))
         else:
             router._do_add_money(user, msisdn)      # carries the setup on, or says why it cannot
         return True

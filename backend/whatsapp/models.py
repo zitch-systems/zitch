@@ -269,6 +269,9 @@ class ConversationState(models.Model):
     #: receipt, and it survives the row being reversed or re-keyed.
     last_txn_ref = models.CharField(max_length=64, blank=True, default="")
     last_txn_at = models.DateTimeField(null=True, blank=True)
+    #: The language this number asked for (a key of understanding.LANGUAGES), "" when it
+    #: never did. db_default for the release still serving during a deploy (see 0018).
+    language = models.CharField(max_length=3, blank=True, default="", db_default="")
     updated = models.DateTimeField(auto_now=True)
 
     #: How long "it" keeps meaning the same payment. Long enough for a customer

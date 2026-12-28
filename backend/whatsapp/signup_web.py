@@ -46,6 +46,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 
+from . import guidance
 from .liveness import camera_csp, liveness_context, secure_camera_headers
 from .models import PendingAction, WhatsAppLink
 from .pin_words import PIN_IN_CHAT
@@ -409,7 +410,7 @@ def nudge(user, msisdn, reason: str, said: str = "") -> bool:
         elif reason == "code":
             body = NUDGE_CODE + (NUDGE_CODE_PIN if user.signup_pin else NUDGE_CODE_NO_PIN)
         else:
-            body = NUDGE_TEXT[reason]
+            body = guidance.say(msisdn, "signup", NUDGE_TEXT[reason])
         sent = send_button(user, msisdn, body)
     except Exception:  # noqa: BLE001 - the ordinary answer still goes out
         log.warning("wa_signup_link_nudge_failed user=%s", user.pk, exc_info=True)
