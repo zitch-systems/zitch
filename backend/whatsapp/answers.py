@@ -40,11 +40,18 @@ _VERIFY = [("verify identity", "Verify identity")]
 def with_nothing_open(user, msisdn: str, text: str, convo) -> bool:
     """Answer one of these questions when no step is open. False when it is none of
     them, or the answer is not known here: the assistant takes it as before."""
+    from . import router
+
     trouble = understanding.link_trouble(text)
     if trouble:
         return fresh_link(user, msisdn, sure=trouble == "sure")
-    if understanding.asks_when(text):
-        return status(user, msisdn, convo)
+    checks = understanding.asks_checks(text)
+    if checks or understanding.asks_when(text):
+        if status(user, msisdn, convo, checks=checks):
+            return True
+        if checks:
+            router._start_kyc(user, msisdn)     # what is done, and the next check
+        return checks
     if understanding.asks_ready(text):
         return ready(user, msisdn)
     said = guidance.answer(msisdn, text)
@@ -66,7 +73,8 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
         router.reply(msisdn, said)
         return True
     trouble = understanding.link_trouble(text)
-    when = understanding.asks_when(text)
+    checks = understanding.asks_checks(text)
+    when = checks or understanding.asks_when(text)
     asks = when or understanding.asks_ready(text)
     if pa.action_type == "clarify":
         return False                # the answer to the question that is open
@@ -94,7 +102,7 @@ def beside(pa, user, msisdn: str, text: str, convo) -> bool:
         router.reply(msisdn, "Not yet. Finish the step on the secure screen first.")
         return True
     if pa.state in (FLOW_FORM_STATE, FLOW_VTU_STATE, FLOW_BILL_STATE) or pa.action_type == "transfer":
-        return status(user, msisdn, convo) if when else ready(user, msisdn)
+        return status(user, msisdn, convo, checks=checks) if when else ready(user, msisdn)
     return False
 
 
@@ -317,14 +325,15 @@ def _form_again(pa, user, msisdn: str) -> bool:
 # --------------------------------------------------------------------------- #
 # "when?"
 # --------------------------------------------------------------------------- #
-def status(user, msisdn: str, convo) -> bool:
+def status(user, msisdn: str, convo, *, checks: bool = False) -> bool:
     """Say what is still pending: what Zitch wrote about last, else the first of the
-    account number, Tier 2, Tier 3 and the last payment. False when nothing is."""
+    account number, Tier 2, Tier 3 and the last payment. False when nothing is.
+    `checks` leaves the payment out: it was not what they asked."""
     from . import signup_web
 
     if signup_web._must_finish(user):
         return signup_web.nudge(user, msisdn, "ready")
-    waiting = pending(user)
+    waiting = [topic for topic in pending(user) if not (checks and topic == "transfer")]
     if not waiting:
         return False
     said = last_topic(msisdn)

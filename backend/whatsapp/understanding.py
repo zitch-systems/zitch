@@ -246,6 +246,27 @@ def asks_when(text) -> bool:
     return bool(_WHEN.fullmatch(_line(text, 60)))
 
 
+#: "How is my Tier 2 verification?", "address check still pending".
+_CHECK = (r"(?:(?:my|the) )?(?:tier ?[123]|verification|identity|address|bvn|nin)"
+          r"(?: (?:verification|check|upgrade))?")
+_HOW_CHECK = re.compile(
+    r"(?:(?:"
+    r"(?:how (?:is|was|far|about)|how far with|what about|status of"
+    r"|(?:what's|what is|wetin dey) happen(?:ing)? (?:with|to)|any (?:update|news) (?:on|about|for))"
+    rf" {_CHECK}(?: going)?"
+    rf"|(?:is|isn't|was|has|have|did) {_CHECK} (?:(?:been|still) )?"
+    r"(?:done|completed?|finish(?:ed)?|ready|approved|accepted|verified|successful|pending|ongoing"
+    r"|processing|pass(?:ed)?|fail(?:ed)?|rejected|go through|gone through)"
+    rf"|{_CHECK} (?:status|update|nko|how far|(?:is )?still (?:pending|ongoing|processing)"
+    r"|(?:don|never|no) (?:complete|finish|ready|done))"
+    r")(?: (?:now|yet|already|again|na|abeg|please))*)")
+
+
+def asks_checks(text) -> bool:
+    """How a check the customer names is going."""
+    return bool(_HOW_CHECK.fullmatch(_line(text, 80)))
+
+
 # --------------------------------------------------------------------------- #
 # "Can I use the bank now?"
 #

@@ -149,7 +149,8 @@ def read(text: str) -> str:
     if u.asks_own_account(text):
         return "own_account"
     for name, found in (("command", u.command(text)), ("link", u.link_trouble(text)),
-                        ("when", u.asks_when(text)), ("ready", u.asks_ready(text)),
+                        ("when", u.asks_when(text)), ("checks", u.asks_checks(text)),
+                        ("ready", u.asks_ready(text)),
                         ("language", u.language_request(text)), ("worry", u.small_question(text))):
         if found:
             return f"{name}:{found}" if isinstance(found, str) else name
@@ -177,6 +178,17 @@ class ReaderTests(SimpleTestCase):
 
     def test_when(self):
         self.check("when", WHEN)
+
+    def test_a_check_asked_about_by_name(self):
+        self.check("checks", (
+            "How is my Tier 2 verification?", "tier 2 status", "is my tier 2 approved?",
+            "has my bvn been verified", "what about my address check", "tier 3 nko",
+            "my tier 2 never complete", "status of my verification", "is my NIN accepted yet",
+            "how far with my verification", "any update on my tier 3", "tier2 still pending"))
+        self.check("", (
+            "what is tier 2", "is tier 2 required", "how do I get tier 2", "upgrade to tier 2",
+            "what is your address", "change my address", "my bvn is not mine", "tier 2 limit",
+            "is my address safe", "how is my brother", "is my transfer approved"))
 
     def test_ready(self):
         self.check("ready", READY)
