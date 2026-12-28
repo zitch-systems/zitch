@@ -246,6 +246,11 @@ def inbox(qs, f):
         qs = qs.exclude(msisdn__in=states.exclude(status="bot").values("msisdn"))
     elif status:
         qs = qs.filter(msisdn__in=states.filter(status=status).values("msisdn"))
+    from . import attention
+
+    needs = f.choice("attention", attention.CHOICES)
+    if needs:
+        qs = qs.filter(msisdn__in=attention.matching(needs))
     ai = f.choice("ai", ("on", "off"))
     if ai:
         off = Q(msisdn__in=states.filter(ai_enabled=False).values("msisdn"))

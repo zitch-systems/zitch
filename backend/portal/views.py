@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from accounts.kyc_steps import kyc_steps
 from accounts.models import AccessToken, User, user_by_unique_email
-from common.http import api, fail, id_field, ok, text_field
+from common.http import api, fail, id_field, ok, text_field, whole_number
 from common.phones import whatsapp_number
 from common.ratelimit import ratelimit
 from loans.models import Loan
@@ -37,10 +37,11 @@ from whatsapp.models import (
     WhatsAppLink,
 )
 from whatsapp import ai
+from whatsapp.how_to_video import asked_to_stop
 from whatsapp.ops import record_audit
 from whatsapp.router import reply as wa_reply
 
-from . import filters
+from . import attention, filters
 from .roles import CAPS, ROLES, caps_of, require_cap, role_of
 
 PAGE = 100  # maximum rows returned by a list read
@@ -763,27 +764,44 @@ def recon_run(request):
 def inbox(request, f):
     grouped = WaMessageLog.objects.order_by().values("msisdn").annotate(last=Max("created"))
     recent, page = f.paginate(filters.inbox(grouped, f), default=50)
-    msisdns = [r["msisdn"] for r in recent]
     last_seen = {r["msisdn"]: r["last"] for r in recent}
+    rows = [{**chat, "last": last_seen[chat["msisdn"]].isoformat()}
+            for chat in _chats(list(last_seen))]
+    return ok(rows=rows, window_days=attention.WINDOW.days, **page)
+
+
+def _chats(msisdns) -> list:
+    """The row the inbox lists and the open chat's header shows, per number."""
     states = {c.msisdn: c for c in ConversationState.objects.select_related("assigned_agent").filter(msisdn__in=msisdns)}
     links = {
         l.wa_msisdn: l
         for l in WhatsAppLink.objects.filter(wa_msisdn__in=msisdns, status=WhatsAppLink.ACTIVE).select_related("user")
     }
+    reasons = attention.read(msisdns)
+    stopped = asked_to_stop(msisdns)
     rows = []
     for m in msisdns:
-        last = last_seen.get(m)
         st = states.get(m)
         link = links.get(m)
+        chat = reasons.get(m) or {}
+        last_in = chat.get("last_in")
         rows.append({
             "msisdn": m,
             "user": (f"{link.user.first_name} {link.user.last_name}".strip() or link.user.username) if link else "(unlinked)",
             "status": (st.status if st else "bot"),
             "aiEnabled": (st.ai_enabled if st else True),
             "agent": (st.assigned_agent.username if st and st.assigned_agent else None),
-            "last": last.isoformat() if last else None,
+            "reason": chat.get("reason"),
+            "resolved": chat.get("resolved", False),
+            "stopped": m in stopped,
+            "last_in": last_in.isoformat() if last_in else None,
         })
-    return ok(rows=rows, **page)
+    return rows
+
+
+#: What the log keeps of a voice note or a picture: no words from it are stored.
+_MEDIA_LABELS = (("[audio]", "Voice note"), ("[image]", "Photo"))
+_NO_SUCH_MESSAGE = "Could not find that message. Reload the chat."
 
 
 @api
@@ -793,25 +811,64 @@ def thread(request, f):
     msisdn = whatsapp_number(text_field(request.data, "msisdn"))
     if not msisdn:
         return fail("msisdn required")
-    # LATEST 200, oldest-first for display. Slicing the ascending queryset (as
-    # before) pinned a long conversation to its OLDEST 200 rows — the inbox
-    # thread never showed anything new once a chat passed 200 messages.
-    messages = WaMessageLog.objects.filter(msisdn=msisdn)
-    if f.q:
-        messages = messages.filter(text__icontains=f.q)
-    latest = list(messages.order_by("-created", "-id")[:200])
+    # The NEWEST 200, oldest-first for display, then older pages before the
+    # message the console already holds.
+    chat = WaMessageLog.objects.filter(msisdn=msisdn)
+    messages = chat.filter(text__icontains=f.q) if f.q else chat
+    total = messages.count()
+    before = f.integer("before", None)
+    if before is not None:
+        edge = chat.filter(pk=before).values_list("created", flat=True).first()
+        if edge is None:
+            raise filters.InvalidFilter(_NO_SUCH_MESSAGE)
+        messages = messages.filter(Q(created__lt=edge) | Q(created=edge, pk__lt=before))
+    latest = list(messages.order_by("-created", "-id")[:201])
     msgs = [
         {
+            "id": m.pk,
             "dir": m.direction.lower(),
             "text": m.text,
             "t": m.created.isoformat(),
             "intent": m.intent_json or None,
             "flagged": m.flagged,
             "agent": m.sent_by_agent,
+            "delivered": not (m.direction == WaMessageLog.OUT and m.processing_error),
+            "media": next((label for mark, label in _MEDIA_LABELS if m.text.startswith(mark)), None),
         }
-        for m in reversed(latest)
+        for m in reversed(latest[:200])
     ]
-    return ok(msgs=msgs)
+    row = _chats([msisdn])[0]
+    last_in = chat.filter(attention.REAL).aggregate(at=Max("created"))["at"]
+    row["last_in"] = last_in.isoformat() if last_in else None
+    return ok(msgs=msgs, total=total, has_more=len(latest) > 200, chat=row)
+
+
+@api
+@require_cap("wa")
+def conv_resolve(request):
+    """Mark a chat resolved up to the newest message the staff member has seen,
+    or reopen it. Never messages the customer or changes the bot or the handover."""
+    msisdn = whatsapp_number(text_field(request.data, "msisdn"))
+    if not msisdn:
+        return fail("msisdn required")
+    chat = WaMessageLog.objects.filter(msisdn=msisdn)
+    if not chat.exists():
+        return fail("No messages from this number.")
+    resolved = request.data.get("resolved") is True
+    seen_at = None
+    if resolved:
+        seen = whole_number(request.data.get("seen"))
+        seen_at = chat.filter(pk=seen).values_list("created", flat=True).first() if seen else None
+        if seen_at is None:
+            return fail(_NO_SUCH_MESSAGE)
+    convo = ConversationState.for_msisdn(msisdn)
+    before = {"resolved_at": convo.resolved_at.isoformat() if convo.resolved_at else None}
+    convo.resolved_at = seen_at
+    convo.save(update_fields=["resolved_at", "updated"])
+    record_audit("conversation.resolved" if resolved else "conversation.reopened",
+                 actor=request.user_obj, target=f"wa:{msisdn}", before=before,
+                 after={"resolved_at": seen_at.isoformat() if seen_at else None})
+    return ok(success=True, resolved=resolved)
 
 
 @api
@@ -1255,7 +1312,7 @@ def settings_view(request):
     perms = [
         {"perm": label, **{r: CAPS[r][cap] for r in ROLES}}
         for label, cap in [
-            ("Reply / handover WhatsApp chats", "wa"),
+            ("Reply / handover / resolve WhatsApp chats", "wa"),
             ("Send broadcasts", "broadcast"),
             ("Refund / requery transactions", "money"),
             ("Edit FX margin & corridors", "money"),
