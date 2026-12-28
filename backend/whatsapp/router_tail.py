@@ -2858,9 +2858,15 @@ def ai_active(link: WhatsAppLink, convo: ConversationState) -> bool:
 def _record_intent(msisdn: str, intent: dict) -> None:
     """Attach the parsed intent to the inbound row (for QA / the monitor)."""
     from .models import WebhookEvent
+    from .providers import note, noted
 
-    row = WaMessageLog.objects.filter(msisdn=msisdn, direction=WaMessageLog.IN).order_by("-created").first()
+    # The message this job is answering: another may have arrived while the model
+    # was reading it. Outside a job, the newest from the number.
+    rows = WaMessageLog.objects.filter(msisdn=msisdn, direction=WaMessageLog.IN)
+    pk = noted().get("row") if noted().get("msisdn") == msisdn else None
+    row = (rows.filter(pk=pk).first() if pk else None) or rows.order_by("-created").first()
     if row is not None:
+        note(intent=True)
         # Store the MASKED input (tokens, not identifiers): intent_json feeds the
         # ops console's intent list, and a re-hydrated copy would put customer
         # account numbers on a screen that only needs to show routing quality.

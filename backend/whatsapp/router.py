@@ -83,8 +83,10 @@ from .flows import (ACCOUNT_OTP, CODE_SCREEN, EMAIL_SCREEN, pin_contract,
                     sign_approve_token, sign_flow_token, sign_identity_token,
                     sign_onboarding_token)
 from .models import AuditLog, ConversationState, PendingAction, SystemSetting, WaMessageLog, WaOnboarding, WhatsAppLink
+from .reply_facts import FORM_SENT_LINE, is_error_reply, note_welcome_again
+from .reply_facts import FORM_SENT_LINE, is_error_reply, note_welcome_again
 from .providers import (flows_live, send_buttons, send_cta_url, send_flow, send_image,
-                        send_list, send_template, send_text, typing_while_waiting)
+                        send_list, send_template, send_text, typing_while_waiting, note)
 from . import savings_loans
 from .pin_words import asks_pin_reset
 from .retired_setup import is_retired_setup, RETIRED_SETUP_MESSAGE
@@ -485,7 +487,9 @@ def _log_out(msisdn: str, text: str, result: dict | None, *, agent: bool = False
     error = "" if ok else str((result or {}).get("error_code") or "send_failed")[:64]
     WaMessageLog.objects.create(msisdn=msisdn, direction=WaMessageLog.OUT,
                                 text=redact_outbound_log(text), processing_error=error,
-                                sent_by_agent=agent)
+                                sent_by_agent=agent, flagged=not agent and is_error_reply(text))
+    if ok:
+        note(sent=True)
 
 
 # Paths whose last segment is a capability: approve a payment (/a, /wa/approve),
@@ -1851,6 +1855,7 @@ def handle_inbound(msisdn: str, text: str, *, list_reply: bool = False, list_tag
     # Human handover: the bot stays silent; the agent replies from the console.
     convo = ConversationState.for_msisdn(msisdn)
     if convo.status == ConversationState.HUMAN:
+        note(route="staff")
         return
 
     # A sign-up that moved to its link and is not finished: "continue" (or a
@@ -2134,6 +2139,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # "highest transfer to Ada" would otherwise look like a transfer to Ada.
     money = money_question_intent(user, msisdn, text)
     if money and dispatch_intent(user, msisdn, money):
+        note(route="rules")
         _record_intent(msisdn, money)
         return
     # A picture that showed several accounts: the one the customer named, or
@@ -2168,11 +2174,13 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # Ikeja electric 1050" (16 Nov 2026).
     bill_intent = bill_text_intent(whole)
     if bill_intent and dispatch_intent(user, msisdn, bill_intent, whole):
+        note(route="rules")
         _record_intent(msisdn, bill_intent)
         return
     vas_intent = vas_text_intent(whole)
     if vas_intent and vas_intent["input"].get("phone") \
             and dispatch_intent(user, msisdn, vas_intent, whole):
+        note(route="rules")
         _record_intent(msisdn, vas_intent)
         return
     # Free-form text: let the AI route it (when active) - but the deterministic
@@ -2181,6 +2189,7 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
         typing_while_waiting()
         intent = ai.extract_intent(text, context=earlier,
                                    background=_model_background(user, msisdn, earlier))
+        note(route="model" if intent else "model_failed")
         if intent:
             _record_intent(msisdn, intent)
             if intent.get("name") != "clarify" and dispatch_intent(user, msisdn, intent, whole):
@@ -2194,6 +2203,8 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
             # re-checked rather than trusted twice. An empty result means the
             # text was refused, and the menu below is the answer.
             reason = ai.safe_reason((intent.get("input") or {}).get("reason") or "")
+            if reason and "?" not in reason:
+                note(route="declined")
             if reason and "?" not in reason and signup_web.nudge(user, msisdn, "said", reason):
                 return None
             if reason:
@@ -2219,12 +2230,14 @@ def _route_free_text(user, msisdn: str, text: str, *, link, convo, earlier=None)
     # vas_text_intent for why the menu was promising this and then refusing it.
     vas_intent = vas_text_intent(whole)
     if vas_intent and dispatch_intent(user, msisdn, vas_intent, whole):
+        note(route="rules")
         _record_intent(msisdn, vas_intent)
         return
     # Nothing else could read it. An account number with a bank or "send" is
     # still a transfer, so ask for what it lacks: the amount, or which bank.
     if _start_transfer_from_paste(user, msisdn, whole, last_resort=True):
         return
+    note(unclear=True)
     if signup_web.nudge(user, msisdn, "unclear"):
         return None
     return reply(msisdn, "Sorry, I didn't get that.\n\n" + menu_text())
@@ -2245,6 +2258,10 @@ def _ask_back(user, msisdn: str, asked_about: str, reason: str, *, rounds: int =
         _new_flow(user, msisdn, "clarify", "answer",
                   {"text": asked_about[-500:], "question": reason[:400], "rounds": rounds + 1})
         return reply(msisdn, f"🤔 {reason}\n\nReply \"menu\" for options, or \"cancel\".")
+    if "?" in reason:           # asked as often as we will: the request ends with nothing done
+        note(unclear=True)
+    else:
+        note(route="declined")
     return reply(msisdn, f"🤔 {reason}\n\n" + menu_text())
 
 
@@ -2480,6 +2497,7 @@ def _clear_onboarding(msisdn: str) -> None:
 
 
 def _handle_unlinked(msisdn: str, text: str) -> None:
+    note(route="signup")
     if text.strip().lower() in (_RETIRED_SETUP_COMMANDS - {"register"}):
         return reply(msisdn, RETIRED_SETUP_MESSAGE)
     # 1. Continue an in-progress WhatsApp signup.
@@ -2523,6 +2541,8 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
         return _start_onboarding(msisdn)
 
     # 4. Default welcome (with the create/link choices).
+    if not (_GREETING_RE.fullmatch(low) or low in ("menu", "start")):
+        note_welcome_again(msisdn)
     block = _more_info_block()
     if not _chat_signup_allowed():
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
@@ -2584,7 +2604,7 @@ def _start_onboarding(msisdn: str) -> None:
         if res.get("success"):
             # Name the button the customer actually sees on the card above.
             button = "Review and continue" if gated else "Create account"
-            return reply(msisdn, f"🎉 Tap *{button}* on the secure form above to get started.")
+            return reply(msisdn, f"🎉 Tap *{button}* {FORM_SENT_LINE}.")
         log.warning("wa_signup_flow_send_failed msisdn=%s detail=%r",
                     mask_pii(msisdn), res.get("error_detail", ""))
     # The chat fallback cannot collect an app password safely. In production it
@@ -2958,8 +2978,11 @@ def _give_back_today(user, key: str) -> None:
 def model_allowed(msisdn: str) -> bool:
     """Count one message for the model to read. Each is a paid call to its provider,
     and the 30 messages a minute a number may send could each be one, all day."""
-    return _once_more_today("wa:model-day:" + opaque_cache_identifier("wa-model", msisdn),
-                            settings.WHATSAPP_AI_DAILY_LIMIT)
+    allowed = _once_more_today("wa:model-day:" + opaque_cache_identifier("wa-model", msisdn),
+                               settings.WHATSAPP_AI_DAILY_LIMIT)
+    if not allowed:
+        note(route="model_limit")
+    return allowed
 
 
 def bank_resend(user, tracking_id: str, *, bvn: bool) -> dict:
@@ -3570,6 +3593,8 @@ def _do_history(user, msisdn: str, count=None, *, amount=None, days_ago=None,
             media_id = upload_media(pdf, "application/pdf", filename)
             if media_id:
                 sent = send_document(msisdn, media_id, filename, caption=caption).get("success", False)
+                if sent:
+                    _log_out(msisdn, "[statement sent]", {"success": True})
             if not sent:
                 log.warning("wa_history_pdf_send_failed msisdn=%s", mask_pii(msisdn))
         except Exception:  # noqa: BLE001 - the text summary below must still land
@@ -3740,6 +3765,7 @@ def _do_savings_balance(user, msisdn: str) -> None:
 
 def _do_support(msisdn: str) -> None:
     """Website / app / customer-care links, on demand as well as under the menu."""
+    note(support=True)
     block = _more_info_block()
     if not block:
         return reply(msisdn, "💬 *Need help?* Reply \"menu\" for options - or type your question and we'll help right here.")
@@ -6769,6 +6795,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
             return reply(msisdn, "Sorry, I couldn't start that. Reply \"airtime\" to try again.")
         pa.payload["typed"] = typed
         _touch(pa, payload=pa.payload)
+        if rest == low and not re.search(r"\d", low):
+            note(unclear=True)
         what = "plan" if kind == "data" else "amount"
         return reply(msisdn, f"📱 Got it. Tell me the {what} and the phone number "
                              f"(or \"me\") - e.g. \"{'data for 08166938327' if kind == 'data' else '500 for me'}\" - "
@@ -6788,6 +6816,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         if _start_transfer_from_paste(user, msisdn, reading, last_resort=True):
             PendingAction.objects.filter(pk=form_id).delete()
             return None
+    from .people import names_a_bank
+
     who, purpose = _named_beside_form(joined) if amount is not None else ("", "")
     if who:
         # "send 5k to Ada" is the card's own example, and paid Ada when the card
@@ -6816,6 +6846,8 @@ def _typed_beside_form(pa: PendingAction, user, msisdn: str, text: str) -> None:
         need.append("the amount")
     if acct and amount is not None:
         need.append("the bank")
+    if not (named or re.search(r"\d", low) or low.startswith("to ") or names_a_bank(low)):
+        note(unclear=True)
     return reply(msisdn, "💸 Got it. Now send " + " and ".join(need)
                  + " - e.g. \"5000 to 0123456789 GTBank\" - or fill the secure *Send money* "
                    "form above. Reply \"cancel\" to stop.")

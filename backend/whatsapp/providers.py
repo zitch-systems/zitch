@@ -155,6 +155,8 @@ def _send_chat(url, payload, headers, msisdn):
         return {"success": False, "message": "WhatsApp delivery failed"}
     finally:
         log.info("wa_graph_send ms=%d", (time.monotonic() - started) * 1000)
+        spent("send_ms", started)
+        note(sends=noted().get("sends", 0) + 1)
 
 
 def send_text(msisdn: str, text: str) -> dict:
@@ -196,11 +198,54 @@ def show_typing(message_id: str) -> bool:
 _ANSWERING = contextvars.ContextVar("wa_answering", default="")
 
 
+#: What is learnt while one message (or one form exchange) is handled: who
+#: answered it, whether anything went out, and the waits. None outside one.
+_NOTES = contextvars.ContextVar("wa_notes", default=None)
+_WAITS = ("model_ms", "bank_ms", "send_ms", "sends")
+
+
+@contextmanager
+def measuring():
+    """Collect notes and waits. A message handled inside a form request also
+    counts its waits towards the form's."""
+    outer, notes = _NOTES.get(), {}
+    token = _NOTES.set(notes)
+    try:
+        yield notes
+    finally:
+        _NOTES.reset(token)
+        if outer is not None:
+            for key in _WAITS:
+                if key in notes:
+                    outer[key] = outer.get(key, 0) + notes[key]
+
+
+def note(**facts) -> None:
+    """Keep a fact about the message being handled. Nothing is written here: the
+    job's final update and log line read it. Does nothing outside a job."""
+    notes = _NOTES.get()
+    if notes is not None:
+        notes.update(facts)
+
+
+def noted() -> dict:
+    notes = _NOTES.get()
+    return notes if notes is not None else {}
+
+
+def spent(key: str, started: float) -> None:
+    """Add the milliseconds since `started` (time.monotonic) to a wait."""
+    notes = _NOTES.get()
+    if notes is not None:
+        notes[key] = notes.get(key, 0) + int((time.monotonic() - started) * 1000)
+
+
 @contextmanager
 def answering(message_id: str):
     token = _ANSWERING.set(str(message_id or ""))
     try:
-        yield
+        with measuring():
+            yield
     finally:
         _ANSWERING.reset(token)
 
