@@ -160,7 +160,7 @@ def get_data_plans(request):
     plans = DataPlan.available(network=net)
     # Plan types (SME, Gifting) are only a choice when this network has more than
     # one: the bank's own list has none, and an empty tab reads as "no data today".
-    categorized = (not vtpass.selected()
+    categorized = (not vtpass.selected("data")
                    and plans.values("plan_type").distinct().count() > 1)
     if categorized:
         plans = plans.filter(plan_type=plan_type)

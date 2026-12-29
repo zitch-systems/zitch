@@ -154,11 +154,11 @@ def vtu_live() -> bool:
     return bool(wema._vas_live("airtime") or wema._vas_live("bills"))
 
 
-def vas_provider() -> str:
+def vas_provider(service="") -> str:
     """Report the selected bill-payment rail."""
     from . import vtpass
 
-    return "vtpass" if vtpass.selected() else "wema"
+    return "vtpass" if vtpass.selected(service) else "wema"
 
 
 # The product whose status legend decides a purchase of this route type. The
@@ -173,7 +173,7 @@ _VAS_UNAVAILABLE = ("This is temporarily unavailable on our side. You have not b
                     "charged — please try again later.")
 
 
-def vas_can_settle(product: str = "airtime") -> tuple[bool, str]:
+def vas_can_settle(product: str = "airtime", *, rail=None) -> tuple[bool, str]:
     """Check settlement readiness before accepting a payment.
 
     Single Account airtime, data and bills use authenticated callbacks for
@@ -181,7 +181,7 @@ def vas_can_settle(product: str = "airtime") -> tuple[bool, str]:
     """
     from . import vtpass, wema
 
-    if vtpass.selected() and product != "remita":
+    if product != "remita" and (rail or vas_provider(product)) == "vtpass":
         return (True, "") if vtpass.ready() else (False, "VTpass is unavailable")
 
     product = _SETTLE_PRODUCT.get(product, product)
@@ -378,7 +378,7 @@ def vas_routable(service_id: str, payload: dict) -> bool:
     The VTpass rail makes its own per-product decision, so it counts as routable."""
     from . import vtpass
 
-    if vtpass.selected():
+    if vtpass.selected(service_id):
         return True
     return _wema_vas_route(service_id, payload) is not None
 
@@ -394,7 +394,7 @@ def bill_charge(service_id: str, payload: dict):
 
     from . import vtpass
 
-    if vtpass.selected():
+    if vtpass.selected(service_id):
         return Decimal("0")
     route = _wema_vas_route(service_id, payload)
     if not route or route.get("type") != "bill":
@@ -427,9 +427,15 @@ def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -
     """Submit VAS purchases on the selected rail and its reserved funding context."""
     from . import vtpass, wema
 
-    if vtpass.selected():
-        from wallet.models import Transaction
+    from wallet.models import Transaction
 
+    # A live order can cross an admin switch between reservation and submission.
+    # Only the persisted reservation may decide which provider gets that debit.
+    rail = None
+    if reference and vtpass.mode() == "live":
+        rail = Transaction.objects.filter(reference=reference).values_list(
+            "meta__vas_rail", flat=True).first()
+    if (rail or vas_provider(service_id)) == "vtpass":
         if not vtpass.ready() or not reference:
             return vtpass.rejected("VTpass is unavailable.")
         txn = Transaction.objects.select_related("user").filter(
@@ -458,7 +464,7 @@ def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -
         source_account=str(payload.get("source_account") or ""))
     if source_error:
         return source_error
-    can_settle, why = vas_can_settle(route["type"])
+    can_settle, why = vas_can_settle(route["type"], rail="wema")
     if not can_settle:
         # Refuse BEFORE the provider call, so the customer's debit is refunded by the
         # ordinary failure path rather than stranded on a PROCESSING purchase that
@@ -631,7 +637,7 @@ def vtu_verify_customer(service_id: str, billers_code: str, variation: str = "")
     """Validate a bill customer on the selected rail."""
     from . import vtpass, wema
 
-    if vtpass.selected():
+    if vtpass.selected(service_id):
         return vtpass.verify(service_id, billers_code, variation)
 
     if not variation and service_id in _CABLE_PROVIDER_CHOICE:

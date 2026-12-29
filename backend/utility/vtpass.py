@@ -1,4 +1,4 @@
-"""VTpass sandbox client for Zitch's shared bill-payment flows."""
+"""VTpass client for Zitch's shared bill-payment flows."""
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -47,10 +47,33 @@ UNKNOWN_REQUEST = "015"
 UNKNOWN_REQUEST_GRACE = timedelta(minutes=15)
 
 
-def selected():
-    if getattr(settings, "VAS_PROVIDER", "") != "vtpass":
-        return False
-    return mode() == "live" or (mode() == "sandbox" and sandbox_enabled())
+CATEGORIES = {"airtime": "Airtime", "data": "Mobile data", "electricity": "Electricity",
+              "cable": "Cable TV", "exam": "Exam PINs"}
+
+
+def category(service):
+    """Accept both wallet service labels and the product IDs used at checkout."""
+    name = str(service or "").strip().lower()
+    for key, products in (("airtime", AIRTIME), ("data", DATA), ("electricity", ELECTRICITY),
+                          ("cable", CABLE)):
+        if name in products:
+            return key
+    if exam_service(name):
+        return "exam"
+    match = re.match(r"^(airtime|data|electricity|cable|exam)\b", name)
+    return match.group(1) if match else ""
+
+
+def selected(service=""):
+    default = getattr(settings, "VAS_PROVIDER", "wema")
+    if mode() == "live":
+        group = category(service)
+        if group:
+            from whatsapp.models import SystemSetting
+
+            return SystemSetting.get("vas_provider_" + group, default) == "vtpass"
+        return default == "vtpass"
+    return default == "vtpass" and mode() == "sandbox" and sandbox_enabled()
 
 
 def mode():
@@ -74,10 +97,10 @@ def sandbox_enabled():
 
 
 def ready(*, reconciliation=False):
-    if not (selected() or reconciliation) or not catalogue_ready():
+    if not catalogue_ready():
         return False
     if mode() == "sandbox":
-        return sandbox_enabled()
+        return sandbox_enabled() and (selected() or reconciliation)
     if mode() == "live":
         from .vtpass_checkout import live_funding_ready
 
@@ -141,6 +164,21 @@ def _request(method, endpoint, **kwargs):
     if response.status_code >= 500 or 300 <= response.status_code < 400:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def live_wallet_available():
+    """Read-only merchant float check. Never persist or return the balance."""
+    if mode() != "live" or not catalogue_ready():
+        return False
+    response = _request("GET", "balance")
+    contents = response.get("contents")
+    if str(response.get("code")) != "1" or not isinstance(contents, dict):
+        return False
+    try:
+        amount = Decimal(str(contents.get("balance")))
+    except InvalidOperation:
+        return False
+    return amount.is_finite() and amount > 0
 
 
 def pending(message="Awaiting confirmation from VTpass."):
@@ -388,7 +426,7 @@ def _plan(service, code):
         return None
     if service in DATA:
         return DataPlan.objects.filter(plan_code=code, network=DATA[service], active=True).first()
-    return CablePlan.available_for_provider(CABLE[service]).filter(cable_plan_code=code).first()
+    return CablePlan.objects.filter(provider=CABLE[service], active=True, cable_plan_code=code).first()
 
 
 def status(identifier, *, prepaid=False, exam=""):

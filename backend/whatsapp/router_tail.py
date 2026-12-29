@@ -2773,7 +2773,7 @@ def _advance_exam(pa: PendingAction, user, msisdn: str, text: str) -> None:
                                        "A JAMB Profile ID is 10 digits. Enter it again, or \"cancel\".")
         # Check it before any money moves: VTpass refuses an unknown one only
         # after the purchase is under way.
-        if exam_rules.vtpass.selected():
+        if exam_rules.vtpass.selected("exam"):
             check = exam_rules.vtu_verify_customer(pa.payload["service_id"], profile)
             if not check.get("success"):
                 return reply(msisdn, (check.get("message") or "Could not verify this JAMB Profile ID")
