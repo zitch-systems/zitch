@@ -92,12 +92,17 @@ class ConnectedTests(ShortMessageCase):
             with self.subTest(text=text):
                 self.assertNotIn(said, self.say(text))
 
-    def test_an_offer_or_an_email_goes_to_support_with_no_promise(self):
+    def test_an_offer_goes_to_support_with_no_promise(self):
         with self.settings(ZITCH_LINKS={"SUPPORT_WA": "2340000000000"}):
             self.assertTrue(self.say("Any referral bonus?").startswith(REFERRAL))
-            out = self.say("How do I confirm my email?")
-        self.assertTrue(out.startswith("You can't confirm your email in this chat. Our support team "
-                                       "can help with it."), out)
+
+    def test_an_email_already_proven_is_not_put_through_the_check_again(self):
+        self.assertTrue(self.user.email_verified)
+
+        out = self.say("How do I confirm my email?")
+
+        self.assertIn("already confirmed", out)
+        self.assertNotIn("support", out.lower())
 
     def test_the_app_when_it_is_asked_about(self):
         with self.settings(ZITCH_LINKS={"APP": "https://zitch.test/app", "SUPPORT_WA": "2340000000000"}):
