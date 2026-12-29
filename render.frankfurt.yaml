@@ -57,6 +57,24 @@ services:
         sync: false
       - key: WEMA_CUTOVER_APPROVED
         sync: false
+      - key: VAS_PROVIDER
+        sync: false
+      - key: VTPASS_MODE
+        sync: false
+      - key: VTPASS_API_KEY
+        sync: false
+      - key: VTPASS_PUBLIC_KEY
+        sync: false
+      - key: VTPASS_SECRET_KEY
+        sync: false
+      - key: VTPASS_SETTLEMENT_ACCOUNT
+        sync: false
+      - key: VTPASS_SETTLEMENT_ACCOUNT_NAME
+        sync: false
+      - key: VTPASS_SETTLEMENT_BANK_CODE
+        sync: false
+      - key: VTPASS_WEMA_APPROVAL_REFERENCE
+        sync: false
       - key: WEMA_BILLER_MODE
         sync: false
       - key: WHATSAPP_FLOW_ID
@@ -487,6 +505,24 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_PARTNERSHIP_MODE}
       - key: WEMA_CUTOVER_APPROVED
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CUTOVER_APPROVED}
+      - key: VAS_PROVIDER
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VAS_PROVIDER}
+      - key: VTPASS_MODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_MODE}
+      - key: VTPASS_API_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_API_KEY}
+      - key: VTPASS_PUBLIC_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_PUBLIC_KEY}
+      - key: VTPASS_SECRET_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SECRET_KEY}
+      - key: VTPASS_SETTLEMENT_ACCOUNT
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT}
+      - key: VTPASS_SETTLEMENT_ACCOUNT_NAME
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT_NAME}
+      - key: VTPASS_SETTLEMENT_BANK_CODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_BANK_CODE}
+      - key: VTPASS_WEMA_APPROVAL_REFERENCE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_WEMA_APPROVAL_REFERENCE}
       - key: WEMA_BILLER_MODE
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLER_MODE}
       # Match GitHub CI exactly; never let Render's moving default change prod.
@@ -740,6 +776,24 @@ services:
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_PARTNERSHIP_MODE}
       - key: WEMA_CUTOVER_APPROVED
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_CUTOVER_APPROVED}
+      - key: VAS_PROVIDER
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VAS_PROVIDER}
+      - key: VTPASS_MODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_MODE}
+      - key: VTPASS_API_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_API_KEY}
+      - key: VTPASS_PUBLIC_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_PUBLIC_KEY}
+      - key: VTPASS_SECRET_KEY
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SECRET_KEY}
+      - key: VTPASS_SETTLEMENT_ACCOUNT
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT}
+      - key: VTPASS_SETTLEMENT_ACCOUNT_NAME
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_ACCOUNT_NAME}
+      - key: VTPASS_SETTLEMENT_BANK_CODE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_SETTLEMENT_BANK_CODE}
+      - key: VTPASS_WEMA_APPROVAL_REFERENCE
+        fromService: {type: web, name: zitch-api-ry6y, envVarKey: VTPASS_WEMA_APPROVAL_REFERENCE}
       - key: WEMA_BILLER_MODE
         fromService: {type: web, name: zitch-api-ry6y, envVarKey: WEMA_BILLER_MODE}
       # Match GitHub CI exactly; never let Render's moving default change prod.

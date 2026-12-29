@@ -923,12 +923,13 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
                       "provider_purchase": True}
     vas_type = biller_transaction_type(service)
     if vas_type:
-        from utility.providers import _VAS_UNAVAILABLE, vas_can_settle
+        from utility.providers import _VAS_UNAVAILABLE, vas_can_settle, vas_provider
 
         product = {"data": "airtime", "bill": "bills"}.get(vas_type, vas_type)
         # A read-only status probe runs before any ledger mutation and outside
         # wallet locks. The provider boundary checks again before sending money.
-        can_settle, _reason = vas_can_settle(product)
+        rail = "wema" if vas_type == "remita" else vas_provider(service)
+        can_settle, _reason = vas_can_settle(product, rail=rail)
         if not can_settle:
             raise LimitExceeded(_VAS_UNAVAILABLE)
         # Commit the status route with the reservation. A worker can stop after
@@ -936,10 +937,9 @@ def run_provider_purchase(user, amount, service: str, meta: dict, provider_call,
         # Whether the bank must authorise it, and how long it has to ask, goes
         # with it: only this service can tell (providers.bank_auth_window_stamp).
         # A caller's meta never supplies it.
-        from utility.providers import BANK_AUTH_WINDOW_KEY, bank_auth_window_stamp, vas_provider
+        from utility.providers import BANK_AUTH_WINDOW_KEY, bank_auth_window_stamp
 
         reconcile_meta.pop(BANK_AUTH_WINDOW_KEY, None)
-        rail = "wema" if vas_type == "remita" else vas_provider()
         reconcile_meta.update(vas_type=vas_type, vas_rail=rail)
         # A live VTpass order collects its money with a Wema transfer that the
         # bank must authorise through the same callback, under the same age

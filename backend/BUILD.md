@@ -168,12 +168,17 @@ pending purchases can settle.
    the exact settlement account name and Wema routing code, record the Wema approval
    reference, and verify authenticated callbacks for collection and refund. Set
    `VTPASS_MODE=live`, add the production credentials and fund the VTpass wallet.
-   Refresh the catalogue with live credentials before switching `VAS_PROVIDER`.
-   The web service, WhatsApp worker and scheduler must share the VTpass configuration.
-
-The cutover covers the existing Zitch airtime, data, electricity and cable catalogue.
-Remita continues through its separate endpoint. Exam PINs and betting need their own
-provider product contracts before they can be offered through VTpass.
+   Keep `VAS_PROVIDER=wema` as the default. Verify the same credentials and
+   collection configuration on the API, WhatsApp worker and reconciliation job.
+   Run `python manage.py sync_vtpass_catalogue` with the live keys. Confirm product
+   access and IP whitelisting with VTpass before switching a service.
+4. In the operator portal, open **Bill providers** with settings permission.
+   Switch airtime, data, electricity, TV and exam PINs independently. Each change
+   applies to new orders for all customers and is audited. A switch to VTpass
+   checks the merchant balance without sending a purchase. Switch back to Wema
+   (Off for exam PINs) to stop new VTpass orders. Keep both rails configured until
+   all outstanding payments and refunds have cleared. Betting and Remita retain
+   their separate availability checks.
 
 ## WhatsApp channel (deterministic; AI layer comes later)
 A WhatsApp banking channel where a **linked** user checks balance and sends money

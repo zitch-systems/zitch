@@ -66,12 +66,70 @@ function Login({ onDone, notice }) {
   );
 }
 
+function BillProviders({ revision, toast, refresh }) {
+  const { can } = useRole();
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!can.settings || busy) return;
+    let ignore = false;
+    ZAPI.call('bill-providers', {}).then((data) => {
+      if (!ignore) { setRows(data.services); setError(''); }
+    }).catch((e) => { if (!ignore) { setError(e.message); setRows([]); } });
+    return () => { ignore = true; };
+  }, [revision, can.settings, busy]);
+  if (!can.settings) return <Card title="Settings access required" />;
+  const change = async (row, provider, label) => {
+    if (busy || row.provider === provider) return;
+    setBusy(row.service);
+    try {
+      if (!(await confirmAction({
+        title: label === 'Off' ? 'Turn off exam PINs?' : 'Switch ' + row.label + ' to ' + label + '?',
+        body: 'This applies immediately to all new orders in the app and on WhatsApp. Pending orders keep their original provider.',
+        confirmLabel: label === 'Off' ? 'Turn off' : 'Switch to ' + label,
+      }))) return;
+      const data = await ZAPI.call('bill-providers', { service: row.service, provider, expected: row.provider });
+      setRows(data.services);
+      toast(row.label + ' updated');
+    } catch (e) { toast('Error · ' + e.message); }
+    finally { setBusy(''); }
+  };
+  return <>
+    <PageHead title="Bill providers" sub="Choose who fulfils each service in the app and on WhatsApp. Changes apply to all customers." />
+    <Card title="Live payment routing" sub="Wema handles bank transfers and collections. Pending payments keep their original provider.">
+      {error && <div role="alert">{error} <button className="btn ghost" onClick={refresh}>Retry</button></div>}
+      {!error && !rows.length && <p role="status">Loading providers…</p>}
+      {rows.map((row) => (
+        <div key={row.service} style={{display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12, padding:'18px 0', borderBottom:'1px solid var(--line)'}}>
+          <div style={{flex:'1 1 240px'}}>
+            <strong>{row.label}</strong>
+            {row.service === 'exam' && <div className="dim">WAEC and JAMB are available through VTpass only.</div>}
+            {row.blocker && <div className="dim">{row.blocker}</div>}
+          </div>
+          <div role="group" aria-label={row.label} style={{display:'flex', gap:8}}>
+            {['wema', 'vtpass'].map((provider) => {
+              const label = provider === 'vtpass' ? 'VTpass' : row.service === 'exam' ? 'Off' : 'Wema';
+              const active = row.provider === provider;
+              return <button key={provider} aria-pressed={active} className={'btn ' + (active ? 'primary' : 'ghost')}
+                style={{minWidth:98}} disabled={!!busy || (!active && provider === 'vtpass' && !!row.blocker)}
+                onClick={() => change(row, provider, label)}>{active ? '✓ ' : ''}{label}</button>;
+            })}
+          </div>
+        </div>
+      ))}
+      <p className="dim">Betting and Remita use their existing Wema routes where available. Provider changes are recorded in the audit log.</p>
+    </Card>
+  </>;
+}
+
 const NAV = [
   { key: 'overview', label: 'Overview', icon: 'home' },
   { key: 'users', label: 'Users & KYC', icon: 'users' },
   { key: 'kyc', label: 'KYC queue', icon: 'shield' },
   { key: 'txns', label: 'Transactions', icon: 'txns' },
   { key: 'fx', label: 'FX & Treasury', icon: 'fx' },
+  { key: 'bill-providers', label: 'Bill providers', icon: 'gear' },
   { key: 'products', label: 'Products', icon: 'card' },
   { key: 'wa', label: 'WhatsApp', icon: 'chat' },
   { key: 'signups', label: 'Sign-ups', icon: 'user' },
@@ -198,12 +256,12 @@ function AdminApp() {
   const me = ZAPI.me || { role: 'read_only', caps: {}, name: '' };
 
   const VIEWS = {
-    overview: Overview, users: Users, kyc: KycQueue, txns: Transactions, fx: Fx, products: Products,
+    overview: Overview, users: Users, kyc: KycQueue, txns: Transactions, fx: Fx, products: Products, 'bill-providers': BillProviders,
     wa: WaInbox, signups: SignUps, broadcasts: Broadcasts, ai: AiControls, aiperf: AiPerformance, recon: Recon, audit: Audit, settings: Settings,
   };
   const View = VIEWS[view];
   // Keep list filters, selected customer and page on refresh.
-  const viewKey = ['users', 'txns', 'kyc', 'wa', 'signups', 'aiperf', 'broadcasts', 'audit', 'products', 'recon'].includes(view) ? view : view + ':' + ver;
+  const viewKey = ['users', 'txns', 'kyc', 'wa', 'signups', 'aiperf', 'broadcasts', 'audit', 'products', 'bill-providers', 'recon'].includes(view) ? view : view + ':' + ver;
   const ctx = { role: me.role, can: me.caps || {} };
   const isReady = ready.view === view;
 
@@ -217,7 +275,7 @@ function AdminApp() {
             <span>ZITCH <em>Admin</em></span>
           </div>
           <nav className="side-nav">
-            {NAV.map((n) => (
+            {NAV.filter((n) => n.key !== 'bill-providers' || ctx.can.settings).map((n) => (
               <a key={n.key} href={'#/' + n.key} title={n.label} className={'side-link' + (view === n.key ? ' on' : '')}
                 aria-current={view === n.key ? 'page' : undefined}
                 onClick={(e) => { e.preventDefault(); setView(n.key); }}>

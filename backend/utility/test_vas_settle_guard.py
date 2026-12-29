@@ -243,7 +243,7 @@ class RefusalRefundsTests(TestCase):
                 provider_call = mock.Mock()
                 with self.assertRaises(LimitExceeded):
                     run_provider_purchase(self.user, Decimal("500"), service, {}, provider_call)
-                gate.assert_called_once_with(product)
+                gate.assert_called_once_with(product, rail="wema")
                 provider_call.assert_not_called()
                 self.assert_no_debit()
 

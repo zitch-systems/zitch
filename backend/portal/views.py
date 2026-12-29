@@ -1372,3 +1372,59 @@ def setting_save(request):
     record_audit("settings.update", actor=request.user_obj, target=key,
                  before={"value": before}, after={"value": value})
     return ok(success=True, key=key, value=value)
+
+
+def _vtpass_blockers():
+    from utility import vtpass
+    from utility.models import CablePlan, DataPlan
+
+    common = ""
+    if vtpass.mode() != "live" or not vtpass.catalogue_ready():
+        common = "Live VTpass keys are required."
+    elif not vtpass.ready():
+        common = "Wema collection and refund settings or authenticated callbacks need verification."
+    if common:
+        return dict.fromkeys(vtpass.CATEGORIES, common)
+    blockers = {}
+    if not DataPlan.objects.filter(active=True, plan_code__startswith=vtpass.PLAN_PREFIX).exists():
+        blockers["data"] = "Sync the live data catalogue first."
+    if not CablePlan.objects.filter(active=True, cable_plan_code__startswith=vtpass.PLAN_PREFIX).exists():
+        blockers["cable"] = "Sync the live TV catalogue first."
+    return blockers
+
+
+@api
+@require_cap("settings")
+def bill_providers(request):
+    """Switch only future purchases. The transaction keeps its original provider."""
+    from utility import vtpass
+
+    blockers = _vtpass_blockers()
+    if request.data:
+        service = text_field(request.data, "service")
+        provider = text_field(request.data, "provider")
+        expected = text_field(request.data, "expected")
+        if service not in vtpass.CATEGORIES or provider not in ("wema", "vtpass"):
+            return fail("Choose a supported service and provider.", status=400)
+        if vtpass.mode() != "live":
+            return fail("Provider switching requires live mode.", status=409)
+        if provider == "vtpass":
+            if service in blockers:
+                return fail(blockers[service], status=409)
+            if not vtpass.live_wallet_available():
+                return fail("Cannot confirm a funded VTpass wallet. Check the live keys and balance.", status=409)
+        with transaction.atomic():
+            row, _ = SystemSetting.objects.select_for_update().get_or_create(
+                key="vas_provider_" + service,
+                defaults={"value": "vtpass" if vtpass.selected() else "wema"})
+            if expected != row.value:
+                return fail("The provider changed. Refresh and try again.", status=409)
+            if row.value != provider:
+                row.value = provider
+                row.save(update_fields=["value", "updated"])
+                record_audit("bills.provider", actor=request.user_obj, target=service,
+                             before={"provider": expected}, after={"provider": provider})
+    return ok(services=[
+        {"service": key, "label": label, "provider": "vtpass" if vtpass.selected(key) else "wema",
+         "blocker": blockers.get(key, "")} for key, label in vtpass.CATEGORIES.items()
+    ])

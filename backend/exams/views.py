@@ -43,7 +43,7 @@ def exam_routable(product):
     products in vtpass.EXAMS can be bought (NECO and NABTEB cannot), and
     vas_routable counts every VTpass product as routable."""
     service = _service(product)
-    if vtpass.selected():
+    if vtpass.selected("exam"):
         return vtpass.supported(service)
     return vas_routable(service, {})
 
@@ -54,7 +54,7 @@ def _is_jamb(product):
 
 def _max_quantity(product):
     # On VTpass, JAMB and WAEC registration PINs are bought one per candidate.
-    if not vtpass.selected():
+    if not vtpass.selected("exam"):
         return 10
     return 1 if _is_jamb(product) or vtpass.exam_service(_service(product)) == "waec-registration" else 10
 
@@ -151,7 +151,7 @@ def buy_exam(request):
 
     # Check the JAMB Profile ID before any money moves: VTpass refuses an
     # unknown one only after the purchase is under way.
-    if profile and vtpass.selected():
+    if profile and vtpass.selected("exam"):
         check = vtu_verify_customer(_service(product), profile)
         if not check.get("success"):
             return fail(check.get("message") or "Could not verify this JAMB Profile ID",
