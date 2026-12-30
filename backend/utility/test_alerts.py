@@ -121,6 +121,14 @@ class OperatorEmailTests(TestCase):
         self.assertIn("code: 131042", calls[0].args[2])
         sentry.assert_not_called()
 
+    def test_email_operator_log_line_cannot_be_split_by_a_line_break(self):
+        with self.assertLogs("zitch", level="WARNING") as logs:
+            email_operator("WhatsApp is not delivering our messages",
+                           dedupe="a", meta_message="first\r\nforged WARNING line")
+        line = next(row for row in logs.output if "not delivering" in row)
+        self.assertNotIn("\n", line)
+        self.assertNotIn("\r", line)
+
     def test_email_operator_never_raises(self):
         with mock.patch("utility.alerts._email_operator", side_effect=RuntimeError("boom")):
             email_operator("WhatsApp is not delivering our messages", dedupe="a")

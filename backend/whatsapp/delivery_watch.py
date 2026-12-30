@@ -67,6 +67,7 @@ _HOW = {
     "send": "Meta refused the send.",
 }
 _NUMBERS = re.compile(r"\d{7,}")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _clean(value, limit=200) -> str:
@@ -74,7 +75,8 @@ def _clean(value, limit=200) -> str:
     phone number would be one), never longer than `limit`."""
     if not isinstance(value, (str, int)):
         return ""
-    return _NUMBERS.sub("#", " ".join(str(value).split()))[:limit]
+    text = str(value).replace("\r", " ").replace("\n", " ")   # by name: what CodeQL recognises
+    return _CONTROL.sub(" ", _NUMBERS.sub("#", " ".join(text.split())))[:limit]
 
 
 def _as_int(code):
@@ -100,7 +102,7 @@ def _record(source, code, title, message):
     shown = number if number is not None else _clean(code, 40) or "unknown"
     words, detail = _clean(title), _clean(message)
     log.warning("wa_delivery_failed source=%s code=%s title=%r detail=%r",
-                source, shown, words, detail)
+                _clean(source, 20), shown, words, detail)
     if number in ONE_CUSTOMER_CODES:
         return
     if number in ACCOUNT_CODES:
