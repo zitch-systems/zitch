@@ -238,6 +238,26 @@ def link_trouble(text) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# "Continue", "I'm stuck", "What next?" while signing up
+# --------------------------------------------------------------------------- #
+_SIGN_UP = r"(?:(?:my|the|with|it|am|this) )*(?:sign ?up|registration|account opening)"
+_GO_ON = re.compile(
+    r"(?:(?:i|i'd|let|make) (?:me |want |wan |would like |need )?(?:to )?|how (?:do|can|to) (?:i )?)?"
+    rf"(?:continue|resume|proceed|go on|carry on|finish|complete)(?: {_SIGN_UP})"
+    r"|(?:(?:i|i'd|let|make) (?:me |want |wan |would like |need )?(?:to )?|how (?:do|can|to) (?:i )?)?"
+    r"(?:continue|resume|proceed|go on|carry on)(?: (?:it|from where i stopped))?"
+    r"|(?:(?:i'm|im|i am|am|i|e|it|it's) )?(?:(?:dey|don|just|got|get|still|is) )*stuck(?: here)?"
+    r"|where (?:did |do )?i (?:stop|stopped|reach|reached)"
+    r"|(?:so )?(?:(?:what|whats|what's|what is|wetin|wetin be|which one) (?:the |be )?)?next(?: step)?"
+    r"|what (?:do|should|must) i do(?: next)?")
+
+
+def wants_to_go_on(text) -> bool:
+    """Asks to carry on, naming nothing else. "My transfer is stuck" is not one."""
+    return bool(_GO_ON.fullmatch(_line(text, 60)))
+
+
+# --------------------------------------------------------------------------- #
 # "Like which time??", "Does that mean my selfie failed?"
 # --------------------------------------------------------------------------- #
 _WHEN = re.compile(

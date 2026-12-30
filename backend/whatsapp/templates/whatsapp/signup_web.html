@@ -939,7 +939,21 @@
     return true;
   }
 
+  // Says the camera screen was opened, once. Nothing waits for the answer and its
+  // state is not used: a late one must not undo the answer to the photos.
+  var toldCamera = false;
+  function tellCamera() {
+    if (toldCamera) return;
+    toldCamera = true;
+    var body = new URLSearchParams({ csrfmiddlewaretoken: csrf, action: 'face_open' });
+    fetch(window.location.pathname, {
+      method: 'POST', body: body, mode: 'cors', credentials: 'same-origin',
+      referrerPolicy: 'no-referrer', cache: 'no-store', headers: { 'X-CSRFToken': csrf }
+    }).catch(function () {});
+  }
+
   function openCamera() {
+    tellCamera();
     show(cam, true);
     show(intro, true); show(check, false);
     show($('cam-start'), true); show($('cam-tips'), true);

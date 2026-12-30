@@ -2761,7 +2761,15 @@ def _handle_unlinked(msisdn: str, text: str) -> None:
     if not _chat_signup_allowed():
         block = _more_info_block()
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE + (f"\n\n{block}" if block else ""))
-    if understanding.link_trouble(text) == "sure":
+    from .signup_reminder import form_dropped, left_a_form
+
+    if low in ("cancel", "quit"):
+        form_dropped(msisdn)
+    trouble = understanding.link_trouble(text)
+    if (trouble or understanding.wants_to_go_on(text)) and left_a_form(msisdn):
+        # Their form closed after 15 minutes, so its button is dead: a new one.
+        return _start_onboarding(msisdn)
+    if trouble == "sure":
         # The welcome line: the "link" line speaks of a button that is not here.
         return _signup_choice(msisdn, guidance.say(msisdn, "welcome", LINK_CLOSED))
     if answers.not_connected(msisdn, text):
@@ -2873,6 +2881,9 @@ def _start_onboarding(msisdn: str) -> None:
             cta="Review and continue" if gated else "Create account",
         )
         if res.get("success"):
+            from .signup_reminder import form_opened
+
+            form_opened(msisdn)
             # Name the button the customer actually sees on the card above.
             button = "Review and continue" if gated else "Create account"
             return reply(msisdn, f"🎉 Tap *{button}* {FORM_SENT_LINE}.")
@@ -2981,23 +2992,18 @@ def _advance_onboarding(ob: WaOnboarding, msisdn: str, text: str) -> None:
         return reply(msisdn, UNLINKED_SIGNUP_UNAVAILABLE)
     val = text.strip()
     if val.lower() in ("cancel", "quit", "stop"):
+        from .signup_reminder import form_dropped
+
         _clear_onboarding(msisdn)
+        form_dropped(msisdn)
         return reply(msisdn, "No problem - signup cancelled. Reply *1* to start again anytime.")
     if ob.step.startswith("flow_") and (_code_beside_signup(ob, msisdn, val)
                                         or answers.not_connected(msisdn, val, ob)):
         return None
     if ob.step == FLOW_PRIVACY_STATE:
-        return reply(msisdn, _signup_nudge(
-            ob, "🔒 Tap the secure screen above to read how Zitch uses your details, "
-                "then *I Understand, Continue* - or reply \"cancel\"."))
-    if ob.step == FLOW_SIGNUP_STATE and re.fullmatch(r"0\d{10}|234\d{10}", re.sub(r"[ +-]", "", val)):
-        return _signup_resume_nudge(ob, msisdn, "enter your details")   # the phone number it asks for
-    if ob.step == FLOW_SIGNUP_STATE and understanding.link_trouble(val):
-        return _signup_resume_nudge(ob, msisdn, "enter your details")
+        return _signup_resume_nudge(ob, msisdn, "open your sign-up form")
     if ob.step == FLOW_SIGNUP_STATE:
-        return reply(msisdn, _signup_nudge(
-            ob, "📝 Please fill the secure *Create account* form above - "
-                "or reply \"cancel\" to start over."))
+        return _signup_resume_nudge(ob, msisdn, "enter your details")
     if ob.step == FLOW_PHONE_STATE:
         return _signup_resume_nudge(ob, msisdn, "enter your phone number")
     if ob.step in (FLOW_PHONE_CODE_STATE, FLOW_VERIFY_PW_STATE):
@@ -4311,7 +4317,8 @@ def send_signup_resume(ob, lead: str = "") -> bool:
         ob.msisdn, sign_onboarding_token(ob),
         header="Continue sign-up",
         body=(f"{lead}\n\n" if lead else "")
-        + "Pick up where you left off - what you have entered so far is saved.",
+        + ("Pick up where you left off - what you have entered so far is saved."
+           if (ob.payload or {}).get("first_name") else "Open the form to create your Zitch account."),
         screen=(ob.payload or {}).get("flow_screen") or PRIVACY_NOTICE, screen_data={},
         cta="Continue sign-up", on_open="data_exchange",
     )
@@ -4373,7 +4380,10 @@ def _signup_nudge(ob, message: str) -> str:
     Only on the plain "tap the screen" nudges, not when a code or a PIN was typed
     into the chat (_code_beside_signup): "delete that message" is time-sensitive in
     a way a checklist is not, and must not be buried under five lines of progress.
+    Nor while nothing is done yet: four empty boxes tell nobody anything.
     """
+    if "✅" not in _signup_status_lines(ob):
+        return message
     return f"{message}\n\n*Where you are:*\n{_signup_status_lines(ob)}"
 
 
