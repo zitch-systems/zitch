@@ -17,6 +17,7 @@ import re
 
 from django.core.cache import cache
 
+from common.ratelimit import count_in_window
 from utility.alerts import email_operator
 
 log = logging.getLogger("whatsapp")
@@ -120,15 +121,10 @@ def _record(source, code, title, message):
 def _count_failure() -> int:
     """Failures in the current window, across every service. 0 when the shared
     cache is down: an unknown code is then only logged, and an account-level code
-    still emails."""
+    still emails. Counted with the shared fixed-window counter, which cannot be
+    left without an expiry."""
     try:
-        if cache.add(_COUNTER_KEY, 1, timeout=WINDOW_SECONDS):
-            return 1
-        try:
-            return int(cache.incr(_COUNTER_KEY))
-        except ValueError:          # expired between the two calls
-            cache.add(_COUNTER_KEY, 1, timeout=WINDOW_SECONDS)
-            return 1
+        return count_in_window(_COUNTER_KEY, WINDOW_SECONDS)
     except Exception:  # noqa: BLE001
         return 0
 

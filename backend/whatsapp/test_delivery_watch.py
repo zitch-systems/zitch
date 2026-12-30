@@ -172,8 +172,10 @@ class DeliveryWatchTests(TestCase):
     # -- never in the way ----------------------------------------------------------------
 
     def test_a_dead_cache_does_not_break_the_callback_or_hide_a_payment_refusal(self):
-        with mock.patch("django.core.cache.cache.add", side_effect=RuntimeError("redis down")), \
-                mock.patch("django.core.cache.cache.incr", side_effect=RuntimeError("redis down")):
+        dead = mock.Mock(**{name: mock.Mock(side_effect=RuntimeError("redis down"))
+                            for name in ("add", "incr", "set", "touch")})
+        with mock.patch("whatsapp.delivery_watch.cache", dead), \
+                mock.patch("common.ratelimit.cache", dead):
             _apply_status(_failed(132000))
             _apply_status(_failed(131042))
         self.assertEqual(len(self.emails()), 1)
