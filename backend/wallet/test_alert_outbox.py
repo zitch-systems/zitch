@@ -612,24 +612,16 @@ class TemplateBillingRefusalTests(TransactionAlertOutboxTests.__bases__[0]):
         self.assertTrue(_dispatch_alert(row.pk))
         return row
 
-    def test_a_billing_refusal_waits_and_tells_the_operator_once(self):
-        from django.core.cache import cache
+    def test_a_billing_refusal_waits_instead_of_retrying_every_minute(self):
+        """The operator hears about it from whatsapp.delivery_watch, for every kind of
+        message (test_delivery_watch); here the alert only has to hold back."""
         from wallet.alerts import MAX_ALERT_BACKOFF, whatsapp_alert_failed
 
-        cache.clear()
         row = self.accepted_row()
-        with patch("utility.alerts.alert") as ops:
-            self.assertTrue(whatsapp_alert_failed("wa-1", 131042))
+        self.assertTrue(whatsapp_alert_failed("wa-1", 131042))
         row.refresh_from_db()
         self.assertEqual((row.state, row.error_code), (Delivery.RETRY, "delivery_failed_131042"))
         self.assertGreater(row.next_attempt_at, timezone.now() + MAX_ALERT_BACKOFF - timedelta(seconds=5))
-        ops.assert_called_once()
-        self.assertIn("payment method", ops.call_args.args[0])
-        # A second refusal in the same hour does not page again.
-        Delivery.objects.filter(pk=row.pk).update(state=Delivery.ACCEPTED)
-        with patch("utility.alerts.alert") as ops:
-            whatsapp_alert_failed("wa-1", 131042)
-        ops.assert_not_called()
 
     def test_other_refusals_keep_the_one_minute_retry(self):
         from wallet.alerts import whatsapp_alert_failed

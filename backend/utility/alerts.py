@@ -93,6 +93,22 @@ def alert(message: str, *, level: str = "error", exc: bool = False, **context) -
         log.exception("sentry_alert_failed")
 
 
+def email_operator(message: str, *, level: str = "error", **context) -> None:
+    """Log ``message`` and email the operator — and nothing else.
+
+    ``alert()`` also forwards to Sentry. This is for an alert that must reach a
+    person by email only. The rules are the same: once per ``OPS_ALERT_REPEAT_SECONDS``
+    for the same incident (a ``dedupe`` key in the context names which one), the
+    hourly cap, no PII, and it never raises.
+    """
+    try:
+        suffix = ("  " + " ".join(f"{k}={v}" for k, v in context.items())) if context else ""
+        log.warning("%s%s", message, suffix)
+        _email_operator(message, level if level in _EMAIL_LEVELS else "error", context)
+    except Exception:  # noqa: BLE001 — observability must never raise
+        log.warning("ops_alert_email_failed")
+
+
 def operator_recipients() -> list:
     from django.conf import settings
 

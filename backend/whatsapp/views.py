@@ -413,6 +413,12 @@ def _apply_status(st: dict) -> None:
         # break the webhook, which Meta retries for every non-200.
         errors = _rows(st.get("errors"))
         first = errors[0] if errors and isinstance(errors[0], dict) else {}
+        # Every failed message, whatever it was: one log line with Meta's code and
+        # words, and an email to the operator when it is the account that is failing.
+        from .delivery_watch import record_failure
+
+        record_failure("status", first.get("code"), first.get("title"),
+                       message=first.get("message"))
         try:
             from wallet.alerts import whatsapp_alert_failed
 
