@@ -9,7 +9,7 @@ from unittest import mock
 
 from django.test import TestCase
 
-from utility.alerts import alert
+from utility.alerts import alert, email_operator
 
 
 class AlertHelperTests(TestCase):
@@ -110,6 +110,28 @@ class OperatorEmailTests(TestCase):
         alert("reconcile_wema: all 3 wallet history fetches failed", level="error")
         alert("reconcile_wema: all 4 wallet history fetches failed", level="error")
         self.assertEqual(len(self.sent()), 1)
+
+    def test_email_operator_emails_once_per_incident_and_never_pages_sentry(self):
+        with mock.patch("sentry_sdk.capture_message") as sentry:
+            for _ in range(3):
+                email_operator("WhatsApp is not delivering our messages", dedupe="a", code=131042)
+            email_operator("WhatsApp is not delivering our messages", dedupe="b", code=190)
+        calls = self.sent()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("code: 131042", calls[0].args[2])
+        sentry.assert_not_called()
+
+    def test_email_operator_log_line_cannot_be_split_by_a_line_break(self):
+        with self.assertLogs("zitch", level="WARNING") as logs:
+            email_operator("WhatsApp is not delivering our messages",
+                           dedupe="a", meta_message="first\r\nforged WARNING line")
+        line = next(row for row in logs.output if "not delivering" in row)
+        self.assertNotIn("\n", line)
+        self.assertNotIn("\r", line)
+
+    def test_email_operator_never_raises(self):
+        with mock.patch("utility.alerts._email_operator", side_effect=RuntimeError("boom")):
+            email_operator("WhatsApp is not delivering our messages", dedupe="a")
 
     def test_warnings_are_not_emailed(self):
         alert("Wema recent credit check could not confirm account history", level="warning")

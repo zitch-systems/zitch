@@ -152,6 +152,10 @@ def _send_chat(url, payload, headers, msisdn):
     except requests.RequestException as exc:
         log.warning("wa_send_failed recipient=%s error_type=%s",
                     mask_pii(msisdn), type(exc).__name__)
+        from .delivery_watch import record_failure
+
+        record_failure("send", "network", None,
+                       message=f"Meta is not reachable ({type(exc).__name__})")
         return {"success": False, "message": "WhatsApp delivery failed"}
     finally:
         log.info("wa_graph_send ms=%d", (time.monotonic() - started) * 1000)
@@ -280,6 +284,10 @@ def _log_if_rejected(response, msisdn: str) -> dict:
         log.warning("wa_send_rejected recipient=%s status=%s error_code=%s detail=%r",
                     mask_pii(msisdn), getattr(response, "status_code", 0),
                     result.get("error_code"), result.get("error_detail", ""))
+        from .delivery_watch import record_failure
+
+        record_failure("send", result.get("error_code"), None,
+                       message=result.get("error_detail"))
     return result
 
 
