@@ -9,7 +9,8 @@ from accounts.models import AccessToken, User
 from compliance.services import erase_user_data
 from wallet.models import Transaction, Wallet
 from whatsapp.login_flow import STATES as SIGN_IN_STEPS
-from whatsapp.models import SignupReminder, WaMessageLog, WaOnboarding, WhatsAppLink
+from whatsapp.models import (PendingAction, SignupFormStart, SignupReminder, WaMessageLog,
+                             WaOnboarding, WhatsAppLink)
 from whatsapp.reply_facts import FORM_SENT_LINE
 from whatsapp.signup_web import LINK_BODY_PIN, LINK_HEADER, TICKS_TEXT_PIN
 
@@ -78,7 +79,7 @@ class OnboardingTests(PortalTestCase):
         self.assertEqual(
             [(f["key"], f["count"], f["drop"]) for f in body["funnel"]],
             [("wrote", 9, 0), ("chose", 8, 1), ("details", 7, 1), ("phone", 6, 1), ("pin", 5, 1),
-             ("bvn", 4, 1), ("account", 3, 1), ("finished", 2, 1), ("address", 1, None),
+             ("opened", 4, 1), ("bvn", 4, 0), ("account", 3, 1), ("finished", 2, 1), ("address", 1, None),
              ("tier2_sent", 2, None), ("tier2", 1, None), ("deposit", 1, 1)])
         self.assertEqual(body["funnel"][1]["label"], "Chose Create account")
         self.assertEqual(body["funnel"][1]["pct"], 88.9)
@@ -171,6 +172,67 @@ class OnboardingTests(PortalTestCase):
         self.assertEqual([rows[number(i)]["reminder"]["label"] for i in range(1, 6)],
                          ["Sent", "Could not send", "Trying again", "Not sent", "Not sent"])
         self.assertEqual(rows[number(1)]["reminder"]["at"], NOW.isoformat())
+
+    def test_a_number_without_an_account_shows_its_own_reminder(self):
+        for i, sent in ((1, {"attempts": 1, "sent_at": NOW}), (2, {}),
+                        (3, {"attempts": 3})):
+            self.msg(i)
+            self.pending(i)
+            SignupFormStart.objects.create(msisdn=number(i), opened_at=NOW, **sent)
+        rows = {r["msisdn"]: r["reminder"] for r in self.read()["rows"]}
+        self.assertEqual([rows[number(i)]["label"] for i in (1, 2, 3)],
+                         ["Sent", "Not sent", "Could not send"])
+        self.assertEqual(rows[number(1)]["at"], NOW.isoformat())
+
+    def link(self, user, minutes=0, **marks):
+        made = PendingAction.objects.create(
+            user=user, msisdn=number(1), action_type="signup_web", state="open", payload=marks,
+            expires_at=NOW)
+        PendingAction.objects.filter(pk=made.pk).update(created=NOW + timedelta(minutes=minutes))
+
+    def test_whether_the_page_was_opened_and_where_they_stopped(self):
+        at = int(NOW.timestamp())
+        people = [self.person(i, signup_pin="pin$hash") for i in range(1, 6)]
+        self.link(people[0], opened_at=0)
+        self.link(people[1], opened_at=at, at="bvn_code", problem="refused")
+        self.link(people[2], opened_at=at, at="nin")
+        self.link(people[2], minutes=40, opened_at=0)               # a newer button, not tapped
+        self.link(people[3], opened_at=at + 60, problem="closed")
+        self.link(people[4])                                        # before visits were recorded
+        body = self.read()
+        rows = {r["msisdn"]: r["visit"] for r in body["rows"]}
+        self.assertEqual(rows[number(1)], {"opened": None, "at": "", "problem": ""})
+        self.assertEqual(rows[number(2)], {"opened": NOW.isoformat(), "at": "Bank's SMS code",
+                                           "problem": "Not accepted"})
+        self.assertEqual(rows[number(3)], {"opened": NOW.isoformat(), "at": "NIN", "problem": ""})
+        self.assertEqual(rows[number(4)]["problem"], "Link had closed")
+        self.assertIsNone(rows[number(5)])
+        counts = {f["key"]: (f["count"], f["drop"]) for f in body["funnel"]}
+        self.assertEqual((counts["pin"], counts["opened"], counts["bvn"]), ((5, 0), (3, 2), (0, 3)))
+        self.assertEqual(body["not_recorded"], 1)
+        self.assertEqual({r["msisdn"] for r in self.read(step="opened")["rows"]},
+                         {number(2), number(3), number(4)})
+
+    def test_a_finished_customer_shows_no_stop(self):
+        user = self.person(1, account="0123456789", transaction_pin="x", signup_pin="")
+        self.link(user, opened_at=int(NOW.timestamp()))
+        self.assertIsNone(self.read()["rows"][0]["visit"])
+
+    def test_every_mark_the_page_keeps_has_words(self):
+        import inspect
+        import re
+
+        from portal.onboarding import AT, PROBLEMS
+        from whatsapp import signup_web
+
+        source = inspect.getsource(signup_web)
+        kept = set(signup_web._BVN_AT.values()) | {"pin", "address"}
+        kept |= set(re.findall(r'at="(\w+)"', source))
+        self.assertEqual(kept | {"nin"}, set(AT))
+        kinds = set(re.findall(r'problem="(\w+)"', source))
+        kinds |= {signup_web._problem(*c) for c in ((503, None), (429, None), (409, None),
+                                                    (503, "off"), (409, "wait"))}
+        self.assertEqual(kinds, set(PROBLEMS))
 
     def test_constant_queries_for_many_customers(self):
         def count():

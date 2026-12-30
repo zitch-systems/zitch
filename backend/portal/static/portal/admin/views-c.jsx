@@ -408,7 +408,7 @@ function ReconEvidence({ toast }) {
 }
 
 // ================= SIGN-UPS =================
-const SIGNUP_STEPS = { wrote: 'Wrote in', chose: 'Chose Create account', details: 'Details entered', phone: 'Phone confirmed', pin: 'PIN chosen', bvn: 'BVN sent to the bank', account: 'Account number ready', finished: 'Sign-up finished', deposit: 'First deposit' };
+const SIGNUP_STEPS = { wrote: 'Wrote in', chose: 'Chose Create account', details: 'Details entered', phone: 'Phone confirmed', pin: 'PIN chosen', opened: 'Sign-up page opened', bvn: 'BVN sent to the bank', account: 'Account number ready', finished: 'Sign-up finished', deposit: 'First deposit' };
 const SIGNUP_APART = ['address', 'tier2_sent', 'tier2'];   // counted on their own
 const SIGNUP_TONE = { finished: 'success', stopped: 'failed', active: 'pending' };
 
@@ -427,6 +427,9 @@ function SignUps({ revision, openWith }) {
   const list = usePortalList('onboarding', revision);
   const d = list.data;
   const funnel = (d && d.funnel) || [];
+  const visit = (v) => (v.opened
+    ? 'Page opened ' + watTime(v.opened) + '.' + (v.at ? ' Last page step: ' + v.at + '.' : '') + (v.problem ? ' Last problem: ' + v.problem + '.' : '')
+    : 'Page not opened.');
   const reminder = (r) => r.reminder.label + (r.reminder.at ? ' ' + watTime(r.reminder.at) : '');
   return (
     <div>
@@ -443,6 +446,7 @@ function SignUps({ revision, openWith }) {
           <p className="dim sm" style={{ margin: '12px 0 0' }}>
             {d.existing.toLocaleString()}{d.existing === 1 ? ' person already had an account and is not counted.' : ' people already had an account and are not counted.'}
             {d.unlinked > 0 && ' ' + d.unlinked.toLocaleString() + (d.unlinked === 1 ? ' number no longer linked to an account is not counted.' : ' numbers no longer linked to an account are not counted.')}
+            {d.not_recorded > 0 && ' ' + d.not_recorded.toLocaleString() + (d.not_recorded === 1 ? ' person chose a PIN before page visits were recorded.' : ' people chose a PIN before page visits were recorded.')}
             {' '}Exact times are not stored for every step.
           </p>
         </Card>
@@ -457,6 +461,7 @@ function SignUps({ revision, openWith }) {
                 <td className="who"><b>{r.user || '(unlinked)'}</b><div className="sm dim num">{r.msisdn}</div></td>
                 <td className="at">
                   <div>{r.stepLabel} <Badge v={SIGNUP_TONE[r.state]}>{r.stateLabel}</Badge></div>
+                  {r.visit && <div className="sm dim">{visit(r.visit)}</div>}
                   {r.missing.length > 0 && <div className="sm dim">Missing: {r.missing.join(', ')}</div>}
                 </td>
                 <td className="last sm"><span className="compact-label">Last activity </span>{watTime(r.last)}</td>

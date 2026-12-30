@@ -48,6 +48,17 @@ Everyone who had WhatsApp linked when the video launched is queued once by migra
 
 When the bank does not answer a customer's BVN, the sign-up page tries again by itself for about four minutes. A customer who leaves before finishing is sent the "Continue" button once more (`backend/whatsapp/signup_reminder.py`, run by the worker every minute): an hour after they stopped, or, if the bank had failed, once it answers someone again or an hour passes without an error. Each customer gets one, ever, between 7am and 10pm and within 24 hours of their last message. It is not sent to anyone who has said "stop", to a suspended customer, to one support has to help, or while a person from support has the chat. The log says `wa_signup_link_bank_down`, `wa_signup_reminder_sent` or `wa_signup_reminder_not_sent`.
 
+**Left the first form.** The sign-up form works for 15 minutes. A number that was sent it and writes again gets a new button, also after it has closed ("continue", "I'm stuck", "link has expired"). If it writes nothing more, it gets one message with the "Create account" button an hour after its last message, under the same limits as above. Someone who said "cancel" gets none. Kept in `SignupFormStart`; the log says `wa_signup_form_reminder_sent form=<row>`.
+
+**Where people stop.** The sign-up page keeps on its link when it was first opened, the step it stands on and the last refusal on that step, as words only. Staff see them on the Sign-ups page. The log says:
+
+- `wa_signup_link_opened user= at=`: the page was opened for the first time. `at=handoff` means it opened inside WhatsApp and had not moved to Chrome yet.
+- `wa_signup_link_step user= at=`: the customer reached `bvn`, `bvn_code`, `bvn_face`, `nin`, `face` (the camera screen was opened), `address` or `pin`.
+- `wa_signup_link_problem user= at= kind=`: `bank` (no answer), `refused`, `limit` (too many tries), `existing` (the bank already has an account for the BVN), `wait` (account number not ready) or `off`.
+- `wa_signup_link_opened_late user=`: a button was tapped after its link had closed.
+
+Links sent before this was added carry none of it. The Sign-ups page says how many people that leaves out.
+
 **No money added yet.** A new customer (joined in the last 7 days) with an account number, a PIN and nothing ever paid in gets one reminder, 3 hours after they last wrote. Same limits as above: once, 7am to 10pm, inside the 24-hour window, never after "stop", never as a paid template. Code: `whatsapp/add_money.py`.
 
 ## Authorization and payment outcomes

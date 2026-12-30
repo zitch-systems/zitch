@@ -46,7 +46,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 
 from common.ratelimit import count_in_window, opaque_cache_identifier, ratelimit
 
-from . import guidance
+from . import guidance, understanding
 from .liveness import camera_csp, liveness_context, secure_camera_headers
 from .models import PendingAction, WhatsAppLink
 from .pin_words import PIN_IN_CHAT
@@ -95,6 +95,10 @@ LINK_BODY_NO_BANK = "Add your address, then create your PIN. About 1 minute."
 LINK_BODY_PIN = ("Verify your BVN and NIN, take a quick face check, then add your address. "
                  "About 3 minutes.")
 LINK_BODY_NO_BANK_PIN = "Add your address to finish. About 1 minute."
+#: The BVN is verified: the chat stops asking for it and names what is left. (The page
+#: may still need it typed once more for the face check: see ``need_bvn``.)
+LEFT_HEADER = "Finish signing up"
+BVN_DONE_TEXT = "Your BVN is verified."
 LINK_FOOTER = "The link expires in 30 minutes"
 LINK_CTA = "Continue"
 FORM_DONE_TEXT = ("Password saved. Tap Continue in the chat to verify your identity "
@@ -184,7 +188,7 @@ def start(user, msisdn) -> str:
                 old.payload = _without_bvn(old.payload)
                 old.save(update_fields=["state", "expires_at", "payload"])
         payload = {**carried, "link_id": link.pk, "link_stamp": _link_stamp(link),
-                   "credentials": _stamp(current)}
+                   "credentials": _stamp(current), "opened_at": 0}
         pa = None
         for _ in range(5):
             try:
@@ -218,25 +222,56 @@ def _forget_old_bvns() -> None:
         log.warning("wa_signup_link_sweep_failed", exc_info=True)
 
 
+def bvn_done(user) -> bool:
+    from .release4 import _account_open
+
+    return bool(user.bvn_verified or _account_open(user))
+
+
+def whats_left(user) -> str:
+    """" What's left: your NIN, a quick face check and your address." for a customer
+    whose BVN is done, or "" when only the last tap is."""
+    pa = (PendingAction.objects.filter(user=user, action_type=ACTION_TYPE)
+          .exclude(state=DONE).order_by("-created").first())
+    if pa is None or not isinstance(pa.payload, dict):
+        pa = PendingAction(payload={})
+    left = []
+    if _t2_step(pa, user, "done") == "form":
+        left += ["your NIN", "a quick face check"]
+    if not (_address_parts(user) or user.address_verified or user.address_verification_pending):
+        left.append("your address")
+    if not user.signup_pin:
+        left.append("your PIN")
+    if not left:
+        return ""
+    return f" What's left: {' and '.join(filter(None, [', '.join(left[:-1]), left[-1]]))}."
+
+
+def _header(user) -> str:
+    return LEFT_HEADER if bvn_done(user) else LINK_HEADER
+
+
 def send_link(user, msisdn, lead: str = "") -> bool:
     """Send the "Verify your identity" button for a fresh link, under ``lead``
     when there is one. Never raises."""
     from .providers import send_cta_url
-    from .release4 import _account_open, _bank_ready
+    from .release4 import _bank_ready
 
     try:
         url = start(user, msisdn)
     except Exception:  # noqa: BLE001 - the caller falls back or says so
         log.warning("wa_signup_link_unavailable user=%s", getattr(user, "pk", None), exc_info=True)
         return False
-    bank = bool(user.bvn_verified or _account_open(user) or _bank_ready(user))
-    if user.signup_pin:
+    bank = bool(bvn_done(user) or _bank_ready(user))
+    if bvn_done(user):
+        body = BVN_DONE_TEXT + (whats_left(user) or " Tap Continue to finish.")
+    elif user.signup_pin:
         body = LINK_BODY_PIN if bank else LINK_BODY_NO_BANK_PIN
     else:
         body = LINK_BODY if bank else LINK_BODY_NO_BANK
     if lead:
         body = f"{lead}\n\n{body}"
-    sent = send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=LINK_FOOTER)
+    sent = send_cta_url(msisdn, body, url, cta=LINK_CTA, header=_header(user), footer=LINK_FOOTER)
     if not sent.get("success"):
         for row in PendingAction.objects.filter(user=user, action_type=ACTION_TYPE, state=OPEN):
             PendingAction.objects.filter(pk=row.pk).update(
@@ -350,11 +385,20 @@ NUDGE_TEXT = {
     "trouble": "Sorry about that. Tap Continue to open the page again and finish signing up.",
     "ready": "Not yet. Tap Continue to finish signing up.",
     "unclear": "Sorry, I didn't get that. Tap Continue to finish signing up.",
+    "resume": "Tap Continue to pick up where you stopped.",
+}
+#: The same once the BVN is verified, in front of what is left.
+NUDGE_LEFT = {
+    "account": "Finish signing up to get your account number. ",
+    "send": "Finish signing up to send money. ",
+    "read": "Finish signing up to see your balance and history. ",
+    "resume": "",
 }
 #: Under the assistant's own sentence, in place of the menu.
 NUDGE_AFTER = "{}\n\nTap Continue to finish signing up."
 NUDGE_CODE = PIN_IN_CHAT + "\n\n"
 NUDGE_CODE_PIN = "Your PIN starts working once you verify your identity. Tap Continue to finish."
+NUDGE_CODE_PIN_LEFT = "Your PIN starts working once you finish signing up. Tap Continue."
 NUDGE_CODE_NO_PIN = "Tap Continue to verify your identity, then create your PIN on that page."
 _SEND_WORDS = ("send money", "send", "transfer")
 #: A link with less than this left is replaced rather than sent again.
@@ -372,7 +416,13 @@ def nudge_reason(user, low: str) -> str:
         wallet = getattr(user, "wallet", None)
         # A number the bank has already issued is shown, not held back.
         return "" if getattr(wallet, "account_number", "") else "account"
-    return ""
+    return "resume" if understanding.wants_to_go_on(low) else ""
+
+
+def _nudge_text(user, reason: str) -> str:
+    if reason in NUDGE_LEFT and bvn_done(user):
+        return f"{NUDGE_LEFT[reason]}{BVN_DONE_TEXT}{whats_left(user)} Tap Continue to finish."
+    return NUDGE_TEXT[reason]
 
 
 def send_button(user, msisdn, body: str, *, text_fallback=True) -> dict:
@@ -391,7 +441,7 @@ def send_button(user, msisdn, body: str, *, text_fallback=True) -> dict:
         footer = f"The link expires in {left} minutes"
     else:
         url, footer = start(user, msisdn), LINK_FOOTER
-    return send_cta_url(msisdn, body, url, cta=LINK_CTA, header=LINK_HEADER, footer=footer,
+    return send_cta_url(msisdn, body, url, cta=LINK_CTA, header=_header(user), footer=footer,
                         **({} if text_fallback else {"allow_text_fallback": False}))
 
 
@@ -408,9 +458,10 @@ def nudge(user, msisdn, reason: str, said: str = "") -> bool:
         if said:
             body = NUDGE_AFTER.format(said)
         elif reason == "code":
-            body = NUDGE_CODE + (NUDGE_CODE_PIN if user.signup_pin else NUDGE_CODE_NO_PIN)
+            body = NUDGE_CODE + (NUDGE_CODE_NO_PIN if not user.signup_pin
+                                 else NUDGE_CODE_PIN_LEFT if bvn_done(user) else NUDGE_CODE_PIN)
         else:
-            body = guidance.say(msisdn, "signup", NUDGE_TEXT[reason])
+            body = guidance.say(msisdn, "signup", _nudge_text(user, reason))
         sent = send_button(user, msisdn, body)
     except Exception:  # noqa: BLE001 - the ordinary answer still goes out
         log.warning("wa_signup_link_nudge_failed user=%s", user.pk, exc_info=True)
@@ -543,6 +594,77 @@ def _save(pa) -> None:
         pa.payload.clear()
         pa.payload.update(now)
         _track(pa)
+
+
+# --- where they stop, for staff ------------------------------------------------- #
+# Kept on the link: ``opened_at`` (0 until the page is opened), ``at`` (the step it
+# stands on) and ``problem`` (the last refusal on that step). Words and a time only.
+_BVN_AT = {"form": "bvn", "code": "bvn_code", "face": "bvn_face"}
+
+
+def _mark(pa, user, **changes) -> None:
+    """Keep ``changes`` when they are new, and log them. Never raises: the page must
+    work without it."""
+    try:
+        p = pa.payload
+        if changes.get("at", p.get("at")) != p.get("at"):
+            changes.setdefault("problem", None)     # it belonged to the step before
+        new = {key: value for key, value in changes.items() if p.get(key) != value}
+        if not new:
+            return
+        p.update(new)
+        _save(pa)
+        if new.get("opened_at"):
+            log.info("wa_signup_link_opened user=%s at=%s", user.pk, p.get("at"))
+        elif new.get("at"):
+            log.info("wa_signup_link_step user=%s at=%s", user.pk, new["at"])
+        if new.get("problem"):
+            log.info("wa_signup_link_problem user=%s at=%s kind=%s", user.pk, p.get("at"),
+                     new["problem"])
+    except Exception:  # noqa: BLE001 - staff see less, the customer nothing
+        log.warning("wa_signup_link_mark_failed user=%s", user.pk, exc_info=True)
+
+
+def _opened_now(pa) -> int:
+    return pa.payload.get("opened_at") or int(timezone.now().timestamp())
+
+
+def _standing(pa, state) -> str:
+    """The step this page is on, from what it draws."""
+    if pa.payload.get("stage") == "pin":
+        return "pin"
+    if state["bvn"] in _BVN_AT:
+        return _BVN_AT[state["bvn"]]
+    if state["t2"] == "form":
+        return "face" if pa.payload.get("at") == "face" else "nin"
+    return "address"
+
+
+def _problem(http_status, status) -> str:
+    """What kind of refusal an answer is. A number typed short is none."""
+    if status in ("off", "wait"):
+        return status
+    if http_status >= 500:
+        return "bank"
+    return {429: "limit", 400: ""}.get(http_status, "refused")
+
+
+def _late_visit(code) -> None:
+    """A link opened after it closed: they came, and too late. Never raises."""
+    try:
+        safe = code if re.fullmatch(r"[A-Za-z0-9]{6,12}", str(code)) else ""
+        with transaction.atomic():
+            pa = (PendingAction.objects.select_for_update(of=("self",)).select_related("user")
+                  .filter(approve_code=safe, action_type=ACTION_TYPE).exclude(state=DONE).first()
+                  if safe else None)
+            if (pa is None or not isinstance(pa.payload, dict) or pa.user.transaction_pin
+                    or pa.payload.get("problem") == "closed"):
+                return
+            pa.payload.update(opened_at=_opened_now(pa), problem="closed")
+            pa.save(update_fields=["payload"])
+        log.info("wa_signup_link_opened_late user=%s", pa.user_id)
+    except Exception:  # noqa: BLE001 - the closed page is shown either way
+        log.warning("wa_signup_link_mark_failed", exc_info=True)
 
 
 def _set_cookie(response, request, pa, proof):
@@ -766,8 +888,14 @@ def _new_code_sent(pa) -> None:
     pa.payload.pop("codes", None)
 
 
-def _answer(pa, user, *, ok=True, http_status=200, **extra):
-    return _json(http_status, ok=ok, state=_state(pa, user, held=True), **extra)
+def _answer(pa, user, *, ok=True, http_status=200, problem="", **extra):
+    state = _state(pa, user, held=True)
+    marks = {"at": _standing(pa, state)}
+    if not ok:
+        kind = problem or _problem(http_status, extra.get("status"))
+        marks.update({"problem": kind} if kind else {})
+    _mark(pa, user, opened_at=_opened_now(pa), **marks)
+    return _json(http_status, ok=ok, state=state, **extra)
 
 
 def _body(response) -> dict:
@@ -866,7 +994,7 @@ def _bvn_start(pa, user, data):
         record_existing_customer(user, "bvn")
     if existing and _face_paused():
         _page_existing_customer(user, "bvn")
-        return _answer(pa, user, ok=False, http_status=409, field="bvn",
+        return _answer(pa, user, ok=False, http_status=409, field="bvn", problem="existing",
                        title="You already have an account",
                        message="Your bank already has an account for this BVN, so it can't send a "
                                "code. The face check that links it is temporarily not available. "
@@ -875,6 +1003,7 @@ def _bvn_start(pa, user, data):
         # The bank holds an account for this BVN and sends no code for it; its
         # face check verifies the BVN and links that account (as in the chat).
         return _answer(pa, user, ok=False, http_status=409, field="bvn", via="face",
+                       problem="existing",
                        title="Use the face check",
                        message="Your bank already has an account for this BVN, so it can't send "
                                "a code. Choose Face check to confirm it's you and link that account.")
@@ -1075,6 +1204,14 @@ def _t2_finish(pa, user, outcome: str):
     return _answer(pa, user, status="done")
 
 
+def _face_open(pa, user, data):
+    """The camera screen was opened. Kept apart from "add your NIN", because the
+    page tells the server nothing else until the photos are sent."""
+    if _t2_step(pa, user, _bvn_step(pa, user)) == "form":
+        _mark(pa, user, at="face")
+    return _answer(pa, user)
+
+
 def _face_later(pa, user, data):
     """Leave NIN and the face check for WhatsApp, when the page cannot finish
     them: not available, the account number is not ready, or the check keeps
@@ -1209,7 +1346,7 @@ def _finish(pa, put_pin):
         locked.save()
         current.state = DONE
         current.payload = {key: value for key, value in current.payload.items()
-                           if key in ("link_id", "link_stamp", "browser", "t2")}
+                           if key in ("link_id", "link_stamp", "browser", "t2", "opened_at")}
         # The stamp is kept current so the Welcome page still opens.
         current.payload["credentials"] = _stamp(locked)
         current.save(update_fields=["state", "payload"])
@@ -1265,7 +1402,8 @@ def _first_name(user) -> str:
 _ACTIONS = {
     "status": lambda pa, user, data: _answer(pa, user),
     "bvn_start": _bvn_start, "bvn_code": _bvn_code, "bvn_resend": _bvn_resend,
-    "bvn_change": _bvn_change, "face": _face, "face_later": _face_later,
+    "bvn_change": _bvn_change, "face": _face, "face_open": _face_open,
+    "face_later": _face_later,
     "address": _address, "back": _back, "pin_check": _pin_check,
 }
 _FIELDS = {"action", "csrfmiddlewaretoken", "bvn", "via", "code", "nin", "image", "turns",
@@ -1309,6 +1447,8 @@ def _get(request, code):
 
     pa, user = _resolve(code, allow_done=True)
     if pa is None:
+        if not _is_preview_fetch(request):
+            _late_visit(code)
         return _closed(request)
     if _is_preview_fetch(request):
         return _closed(request, status=200)
@@ -1321,8 +1461,11 @@ def _get(request, code):
     else:
         if _android_in_app(request) and request.GET.get("stay") != "1":
             # WhatsApp's in-app browser on Android often never opens the camera.
+            if not pa.payload.get("at"):
+                _mark(_track(pa), user, opened_at=_opened_now(pa), at="handoff")
             return _chrome_handoff(request, _url(pa))
         state = _state(_track(pa), user, held=held)
+        _mark(pa, user, opened_at=_opened_now(pa), at=_standing(pa, state))
         if not pa.payload.get("browser") and not _candidate(request, pa):
             # This browser's cookie, before its first step (see _hold).
             proof = secrets.token_urlsafe(32)

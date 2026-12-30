@@ -730,7 +730,8 @@ class AddressAndPinTests(_LinkBase):
         pa = self.action()
         self.assertEqual(pa.state, DONE)
         self.assertNotIn(GOOD_PIN, json.dumps(pa.payload))
-        self.assertLessEqual(set(pa.payload), {"link_id", "link_stamp", "browser", "t2", "credentials"})
+        self.assertLessEqual(set(pa.payload), {"link_id", "link_stamp", "browser", "t2", "credentials",
+                                                "opened_at"})
         self.welcome.assert_called_once()
         self.assertEqual(self.welcome.call_args[0][1], MSISDN)
         # Their first balance check does not ask for the PIN they just chose.

@@ -2,7 +2,7 @@
 
 Words and dates only: no BVN, NIN, address, PIN hash, deposit amount or anything
 typed by someone who did not finish leaves here. A fixed number of queries."""
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone as dt_timezone
 
 from django.db.models import BooleanField, ExpressionWrapper, Max, Min, Q
 from django.utils import timezone
@@ -13,9 +13,10 @@ from common.phones import normalize_nigerian_mobile
 from wallet.models import (CustomerNotice, Transaction, Wallet, WemaFaceSession,
                            WemaProvisioningAttempt)
 from whatsapp.how_to_video import asked_to_stop
-from whatsapp.models import SignupReminder, WaMessageLog, WaOnboarding, WhatsAppLink
+from whatsapp.models import (PendingAction, SignupFormStart, SignupReminder, WaMessageLog,
+                             WaOnboarding, WhatsAppLink)
 from whatsapp.reply_facts import ERASED_MARK, FORM_SENT_LINE
-from whatsapp.signup_web import TICKS_TEXT
+from whatsapp.signup_web import ACTION_TYPE, TICKS_TEXT
 
 from .attention import REAL, SIGN_IN_STEPS
 from .filters import LAGOS, InvalidFilter, customer_matches
@@ -27,17 +28,25 @@ QUIET = timedelta(hours=24)
 ALREADY = timedelta(minutes=5)
 
 #: The steps a sign-up goes through, in order. Drop-off is counted along these.
-LINE = ("wrote", "chose", "details", "phone", "pin", "bvn", "account", "finished")
+LINE = ("wrote", "chose", "details", "phone", "pin", "opened", "bvn", "account", "finished")
 #: Counted on their own: they can come before or after a first deposit.
 APART = ("address", "tier2_sent", "tier2")
 LABELS = {
     "wrote": "Wrote in", "chose": "Chose Create account", "details": "Details entered",
-    "phone": "Phone confirmed", "pin": "PIN chosen", "bvn": "BVN sent to the bank",
+    "phone": "Phone confirmed", "pin": "PIN chosen", "opened": "Sign-up page opened",
+    "bvn": "BVN sent to the bank",
     "account": "Account number ready", "finished": "Sign-up finished",
     "address": "Address given", "tier2_sent": "Tier 2 sent", "tier2": "Tier 2 confirmed",
     "deposit": "First deposit",
 }
 STATES = {"finished": "Finished", "stopped": "Gone quiet", "active": "In progress"}
+#: The marks the sign-up page keeps on its link (whatsapp/signup_web._mark).
+AT = {"handoff": "Moving to Chrome", "bvn": "BVN", "bvn_code": "Bank's SMS code",
+      "bvn_face": "Bank's face check", "nin": "NIN", "face": "Face check", "address": "Address",
+      "pin": "PIN"}
+PROBLEMS = {"bank": "Bank not answering", "refused": "Not accepted", "limit": "Too many tries",
+            "existing": "Bank already has an account for this BVN",
+            "wait": "Account number not ready", "off": "Not available", "closed": "Link had closed"}
 REMINDERS = {"sent": "Sent", "not_sent": "Not sent", "could_not_send": "Could not send",
              "trying_again": "Trying again"}
 
@@ -98,6 +107,24 @@ def _users(numbers) -> dict:
     return out
 
 
+def _visits(ids) -> dict:
+    """{user: when the sign-up page was first opened, and where it stopped}. A newer
+    link nobody opened does not hide the older one they used. Links sent before
+    30 Dec 2026 carry no mark, so their customers are left out."""
+    out = {}
+    for pk, opened, at, problem in PendingAction.objects.filter(
+            action_type=ACTION_TYPE, user_id__in=ids).order_by("created", "pk").values_list(
+            "user_id", "payload__opened_at", "payload__at", "payload__problem"):
+        if opened is None:
+            continue
+        row = out.setdefault(pk, {"opened": None, "at": "", "problem": ""})
+        if opened:
+            row.update(opened=row["opened"] or datetime.fromtimestamp(
+                opened, dt_timezone.utc).isoformat(),
+                at=AT.get(at, ""), problem=PROBLEMS.get(problem, ""))
+    return out
+
+
 def _cohort(numbers) -> tuple:
     """Each new number's step, and how many were left out as old customers."""
     users = _users(list(numbers))
@@ -128,6 +155,7 @@ def _cohort(numbers) -> tuple:
         user_id__in=ids, direction=Transaction.IN, transaction_status=Transaction.SUCCESS)
         .order_by().values("user_id").annotate(at=Min("created")).values_list("user_id", "at"))
 
+    visits = _visits(ids)
     people, existing, unlinked = {}, 0, 0
     for number, (first, last) in numbers.items():
         u = users.get(number)
@@ -150,6 +178,7 @@ def _cohort(numbers) -> tuple:
             u is not None or number in named,
             bool(u_.get("phone_verified")) or number in confirmed,
             bool(u_.get("has_signup_pin") or u_.get("has_pin")),
+            bool(visits.get(pk, {}).get("opened")),
             bool(u_.get("bvn_verified") or u_.get("nin_verified") or pk in tried),
             pk in accounts,
             bool(u_.get("has_pin")),
@@ -158,6 +187,7 @@ def _cohort(numbers) -> tuple:
         finished = LINE[stage] == "finished"
         people[number] = {
             "user": u, "stage": stage, "first": first, "last": last,
+            "visit": None if finished else visits.get(pk),
             "address": bool(u_.get("has_address")),
             "tier2_sent": bool(u_.get("face_verified")
                                or u_.get("tier2_review") in ("pending", "rejected")),
@@ -193,6 +223,8 @@ def _rows(found, people) -> list:
         "password", "transaction_pin", "signup_pin"))
     kyc = kyc_steps(customers)
     reminders = {r.user_id: r for r in SignupReminder.objects.filter(user_id__in=ids)}
+    # Sent before there was an account. A row without a try is only the form's own.
+    forms = {r.msisdn: r for r in SignupFormStart.objects.filter(msisdn__in=found, attempts__gt=0)}
     ready = dict(CustomerNotice.objects.filter(user_id__in=ids, kind=CustomerNotice.ACCOUNT_READY)
                  .order_by().values("user_id").annotate(at=Min("created"))
                  .values_list("user_id", "at"))
@@ -203,7 +235,7 @@ def _rows(found, people) -> list:
         pk = u["pk"] if u else None
         step = "deposit" if p["deposit"] else LINE[p["stage"]]
         checks = kyc.get(pk, {}).get("steps", [])
-        sent = reminders.get(pk)
+        sent = reminders.get(pk) if u else forms.get(number)
         reminder = ("not_sent" if sent is None
                     else "sent" if sent.sent_at
                     else "trying_again" if sent.next_attempt_at else "could_not_send")
@@ -221,6 +253,7 @@ def _rows(found, people) -> list:
             "missing": [c["step"] for c in checks
                         if c["step"] != "BVN" and c["state"] in ("none", "rejected")]
             if step == "account" else [],
+            "visit": p["visit"],
             "kycSteps": checks,
         })
     return out
@@ -258,6 +291,8 @@ def report(f) -> dict:
     return {
         "from": first.isoformat(), "to": last.isoformat(),
         "funnel": _funnel(people), "existing": existing, "unlinked": unlinked,
+        "not_recorded": sum(1 for p in people.values()
+                            if LINE[p["stage"]] == "pin" and p["visit"] is None),
         "rows": _rows(found[(page - 1) * size:page * size], people),
         "total": len(found), "page": page, "page_size": size,
     }

@@ -651,3 +651,21 @@ class SignupReminder(models.Model):
 
     def __str__(self):
         return f"sign-up reminder {self.pk}"
+
+
+class SignupFormStart(models.Model):
+    """A number that was sent the sign-up form and has no account yet: when it last
+    was, and the one reminder it may get (``whatsapp.signup_reminder``). The form's own
+    row goes after 15 minutes, so "continue" is answered from here."""
+
+    msisdn = models.CharField(max_length=20, unique=True)
+    #: Empty once they said "cancel".
+    opened_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    #: Set only while another try is due: a refusal Meta stated clearly.
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"sign-up form {self.pk}"
