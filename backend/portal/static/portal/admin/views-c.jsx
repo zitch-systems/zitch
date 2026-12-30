@@ -428,7 +428,7 @@ function SignUps({ revision, openWith }) {
   const d = list.data;
   const funnel = (d && d.funnel) || [];
   const visit = (v) => (v.opened
-    ? 'Page opened ' + watTime(v.opened) + '.' + (v.at ? ' Stopped at: ' + v.at + '.' : '') + (v.problem ? ' Last problem: ' + v.problem + '.' : '')
+    ? 'Page opened ' + watTime(v.opened) + '.' + (v.at ? ' Last page step: ' + v.at + '.' : '') + (v.problem ? ' Last problem: ' + v.problem + '.' : '')
     : 'Page not opened.');
   const reminder = (r) => r.reminder.label + (r.reminder.at ? ' ' + watTime(r.reminder.at) : '');
   return (
