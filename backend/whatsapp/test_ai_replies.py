@@ -191,11 +191,17 @@ class WhatTheModelIsToldTests(_Chat):
             created=timezone.now() - timedelta(minutes=minutes))
 
     def test_where_the_customer_is(self):
-        self.say("what next", reason="What do you need?")
+        self.say("my uncle will explain it", reason="What do you need?")
         self.assertIn("not finished signing up", self.told())
         self.ready()
-        self.say("what next please", reason="What do you need?")
+        self.say("my uncle will explain it", reason="What do you need?")
         self.assertNotIn("not finished signing up", self.told())
+
+    def test_what_next_while_signing_up_needs_no_model(self):
+        before = self.cta.call_count
+        self.say("what next")
+        self.model.assert_not_called()
+        self.assertEqual(self.cta.call_count, before + 1)
 
     def test_recent_messages_come_without_figures(self):
         self.ready()
