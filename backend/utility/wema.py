@@ -1967,7 +1967,7 @@ def upgrade_tier2(account_number: str, *, bvn: str = "", nin: str = "", live_ima
 def _send_tier2(body: dict, **options) -> dict:
     try:
         resp = _post("upgrade", "/api/partnership/partner-account-upgrade-tier2", body, **options)
-        log.info("wema_tier2_response http_status=%s gateway_id=%s", resp.status_code,
+        log.info("wema_tier2_response http_status=%s gateway_id=%s", getattr(resp, "status_code", None),
                  _gateway_request_id(getattr(resp, "headers", None)) or "-")
         return _upgrade_response(resp)
     except requests.RequestException as exc:
