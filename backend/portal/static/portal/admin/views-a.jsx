@@ -468,13 +468,14 @@ function Users({ toast, revision, initial }) {
   const CONFIRM = {
     freeze: { title: 'Freeze this account?', body: 'The customer is signed out everywhere and cannot move money until someone unfreezes the account.', confirmLabel: 'Freeze account', danger: true },
     unfreeze: { title: 'Unfreeze this account?', body: 'The customer can sign in and move money again.', confirmLabel: 'Unfreeze' },
+    tier2_retry: { title: 'Ask to retry Tier 2?', body: 'Sends a WhatsApp message saying Tier 2 verification failed, with a new face check link that works for 15 minutes. Best sent while the customer has their phone, BVN and NIN ready.', confirmLabel: 'Send message' },
     ai_on: { title: 'Turn smart replies on?', body: 'Free-form messages from this customer will be read by the AI model. Only do this if the customer asked for it.', confirmLabel: 'Turn AI on' },
   };
   const act = async (action, label) => {
     if (CONFIRM[action] && !(await confirmAction({ ...CONFIRM[action], title: CONFIRM[action].title.replace('this account', sel.name + "'s account") }))) return;
     try {
-      await ZAPI.userAction(sel.id, action);
-      toast(sel.name + ' ' + label + ' (audit logged)');
+      const done = await ZAPI.userAction(sel.id, action);
+      toast(done && done.message ? done.message + ' (audit logged)' : sel.name + ' ' + label + ' (audit logged)');
       close(); list.reload();
     } catch (e) { toast('⚠ ' + e.message); }
   };
@@ -581,6 +582,9 @@ function Users({ toast, revision, initial }) {
                           onClick={() => act('ai_off', 'smart replies off')}>Turn AI off</button>
                 : <button className="btn ghost" disabled={!can.users}
                           onClick={() => act('ai_on', 'smart replies on')}>Turn AI on</button>)}
+              {sel.wa === 'active' && sel.status !== 'frozen' && sel.tier === 1 && sel.kyc !== 'face' && sel.kyc !== 'pending' &&
+                <button className="btn ghost" disabled={!can.users}
+                        onClick={() => act('tier2_retry', 'asked to retry Tier 2')}>Ask to retry Tier 2</button>}
               {sel.status === 'frozen'
                 ? <button className="btn primary" disabled={!can.users} onClick={() => act('unfreeze', 'unfrozen')}>Unfreeze account</button>
                 : <button className="btn danger" disabled={!can.users} onClick={() => act('freeze', 'frozen — sessions revoked')}>Freeze account</button>}
