@@ -80,7 +80,7 @@
   </ul>
 
   <noscript><p class="message">Enable JavaScript in your browser to take your selfie.</p></noscript>
-  <footer class="legal">
+  <footer class="legal" id="legal">
     <p>Zitch is in partnership with Wema Bank, licensed by the CBN, with deposits insured by the NDIC. All data is collected in line with NDPC guidelines.</p>
     <img src="{% static 'whatsapp/brand/wema.webp' %}" width="20" height="20" alt="Wema Bank">
   </footer>
@@ -382,7 +382,7 @@
     event.preventDefault();
     if (done || busy || !idsValid()) return;
     say('');
-    show(idsBox, false); show($('lead'), false); show(check, true);
+    show(idsBox, false); show($('lead'), false); show($('legal'), false); show(check, true);
     // An ID-only correction keeps the photos already checked.
     if (frames.length && turns.length) { preview(frames[0], mirrored); return submit(); }
     begin();
@@ -442,7 +442,7 @@
 
   async function submit() {
     if (!frames.length || !turns.length || busy || done) return;
-    if (!idsValid()) { show(check, false); show(idsBox, true); show($('lead'), true); return; }
+    if (!idsValid()) { show(check, false); show(idsBox, true); show($('lead'), true); show($('legal'), true); return; }
     busy = true;
     send.disabled = true; retake.disabled = true;
     show(send, false); show(retake, false);
@@ -508,7 +508,7 @@
       show($('back'), true);
     } else if (idRetry) {
       // The face check passed; keep the photos and correct the numbers.
-      show(check, false); show(idsBox, true); show($('lead'), true);
+      show(check, false); show(idsBox, true); show($('lead'), true); show($('legal'), true);
       say(result.message);
       $(/\bNIN\b/.test(result.message || '') && !/\bBVN\b/.test(result.message || '') ? 'nin' : 'bvn').focus();
     } else {
