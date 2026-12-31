@@ -109,6 +109,17 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .facts span { color: var(--ink-2); }
 
 /* ---------- questions ---------- */
+.service-guides { padding-block: clamp(64px, 7vw, 112px); background: var(--mist); }
+.service-guides h2 { font-size: clamp(2rem, 1.45rem + 2vw, 3.5rem); letter-spacing: -.035em; line-height: 1.1; }
+.service-guides > .wrap > p { margin-top: 1rem; max-width: 38rem; color: var(--ink-2); font-size: 1.125rem; }
+.guide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 2rem; }
+.guide-grid a { display: flex; flex-direction: column; gap: .8rem; padding: clamp(22px, 3vw, 36px); background: #fff; border: 1px solid var(--line); border-radius: 18px; color: var(--ink); text-decoration: none; min-height: 210px; }
+.guide-grid a:hover { border-color: var(--teal); }
+.guide-grid strong { font-size: 1.4rem; letter-spacing: -.02em; line-height: 1.2; }
+.guide-grid span { color: var(--ink-2); }
+.guide-grid .guide-more { margin-top: auto; color: var(--teal); font-weight: 700; }
+@media (max-width: 800px) { .guide-grid { grid-template-columns: 1fr; } .guide-grid a { min-height: 0; } }
+
 .faq { padding-block: clamp(76px, 9.4vw, 148px); border-top: 1px solid var(--line); }
 .faq-grid { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 40px clamp(40px, 8vw, 128px); align-items: start; }
 .faq-head { position: sticky; top: calc(var(--top) + 32px); }
@@ -168,6 +179,13 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
 .doc-body li::marker { color: var(--teal); }
 .doc-note { margin-top: 1.4rem; padding: 1.2rem 1.4rem; background: var(--mist); border-radius: 16px; }
 .doc-note > :first-child { margin-top: 0; }
+
+/* Service guides */
+.service-page h1 { max-width: 15ch; }
+.service-crumb { margin-bottom: 1.5rem; color: var(--ink-2); font-size: .95rem; }
+.service-page .doc-body { max-width: 48rem; margin-top: clamp(48px, 6vw, 88px); }
+.service-page .doc-body ol { margin-top: .9rem; padding-left: 1.35rem; display: grid; gap: .6rem; }
+.service-page .doc-note { max-width: 48rem; margin-top: 3rem; }
 
 /* the partner page */
 .pillars { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px clamp(28px, 4vw, 64px); margin-top: clamp(44px, 5vw, 76px); padding-top: clamp(28px, 3vw, 40px); border-top: 1px solid var(--line); }

@@ -30,7 +30,8 @@ from urllib.parse import urlsplit
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SITE = REPO / "landing"
-PAGES = ("/", "/terms", "/privacy", "/partnership", "/pay", "/not-a-page")
+PAGES = ("/", "/whatsapp-banking", "/send-money-on-whatsapp", "/pay-bills-on-whatsapp",
+         "/terms", "/privacy", "/partnership", "/pay", "/not-a-page")
 GROUPS = {}
 
 
