@@ -90,3 +90,18 @@ class KycStepsTests(TestCase):
         users = [User.objects.create(username=f"q{i}", phone=f"0802222{i:04d}") for i in range(5)]
         with self.assertNumQueries(2):
             kyc_steps(users)
+
+    def test_bank_status_is_separate_from_face_proof_and_follows_account(self):
+        from wallet.models import Wallet
+        from wallet.tier_snapshot import remember_tier
+
+        wallet, _ = Wallet.objects.update_or_create(user=self.user, defaults={"account_number": "0123498765"})
+        remember_tier(wallet.account_number, "Tier 2 Partnership Account")
+        row = _user_rows(User.objects.filter(pk=self.user.pk))[0]
+        self.assertIn("Review local face", row["kycNote"])
+        self.assertEqual(row["tier"], 1)
+        self.assertNotEqual(row["kyc"], "face")
+        wallet.account_number = "0123498766"
+        wallet.save()
+        row = _user_rows(User.objects.filter(pk=self.user.pk))[0]
+        self.assertNotIn("Review local face", row["kycNote"])

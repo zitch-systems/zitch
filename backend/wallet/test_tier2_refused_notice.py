@@ -585,3 +585,16 @@ class SweepPlacesTests(_Base):
             self.assertEqual(asked.call_count, 2)
             check_sent_tier2(limit=2)       # those two wait an hour; the others are next
             self.assertEqual(asked.call_count, 4)
+
+    def test_already_notified_customers_beyond_first_page_are_rechecked(self):
+        from whatsapp.verification_web import check_sent_tier2
+        from wallet.notices import queue_tier2_no_answer
+
+        for i in range(5):
+            queue_tier2_no_answer(self.silent(f"0803000090{i}", 48 + i))
+        with patch.object(views.wema_provider, "get_kyc_status", return_value=TIER_1) as bank:
+            for _ in range(3):
+                check_sent_tier2(limit=2)
+        self.assertEqual({call.args[0] for call in bank.call_args_list},
+                         {f"013000090{i}" for i in range(5)})
+        self.assertEqual(bank.call_count, 5)

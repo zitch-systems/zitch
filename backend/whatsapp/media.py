@@ -46,6 +46,20 @@ CANNOT_READ = {
     "image": "🖼️ I couldn't read that image. Could you type the details instead?",
     "other": 'I can only read text, voice notes and photos. Reply "menu" for options.',
 }
+#: A caption that is nothing but an amount: "9k", "₦9,000", "9000 naira". The
+#: customer who writes one under a photo has said everything except where the
+#: money goes, so there is no message to answer — only a number we could not read.
+_AMOUNT_ONLY = re.compile(r"^(?:₦|n|ngn)?\s*\d[\d,. ]*(?:k|m)?\s*(?:naira)?$", re.I)
+
+#: Said instead of handing the pair to the chat model, which answers from the
+#: description and so denies what the customer can plainly see: a POS sign
+#: photographed on a counter drew "it doesn't show an account number" under a
+#: picture of one (31 Dec 2026). We could not READ it; that is a different
+#: sentence, and the only useful one ends with what to send instead.
+NO_DETAILS_IN_PICTURE = (
+    "🖼️ I couldn't read the account details in that picture. Send a clearer "
+    "photo of the account number, or type it with the bank — for example: "
+    "send {amount} to 8012345678 OPay.")
 NO_AUDIO_SUPPORT = ("🎤 I can't listen to voice notes on this line yet — "
                     "please type your request and I'll take it from there.")
 UNLINKED = ("I can read photos and voice notes once your Zitch account is linked here. "
@@ -107,6 +121,9 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
     if not data:
         return "", CANNOT_READ["audio" if kind in AUDIO_TYPES else "image"], None
 
+    # The unpayable code the reader falls back to, when a picture holds one and
+    # nothing payable is printed on it.
+    scanned = None
     if kind in IMAGE_TYPES:
         # QR FIRST, always. It is exact where a description is a guess, it costs
         # no model call, and an image of a payment code has one obvious meaning —
@@ -118,7 +135,18 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
         if decoded:
             intent = parse_payment(decoded)
             if intent.get("kind") != "other":
-                return "", "", intent
+                if intent.get("payable") or intent.get("corrupt"):
+                    return "", "", intent
+                # A merchant code that settles through the scheme is NOT the whole
+                # picture. The stands these codes sit on print the account number
+                # underneath, so stopping here answered "ask for their account
+                # number" under a photo of it (31 Dec 2026). Read the rest, and
+                # fall back to the code below if nothing payable is printed.
+                scanned = intent
+        if scanned and not (llm.configured() and allow_model):
+            # No reader to fall through to. Answer from the scan alone, exactly as
+            # this did before the fall-through existed.
+            return "", "", scanned
         if not llm.configured():
             return "", CANNOT_READ["image"], None
         if not allow_model:
@@ -136,7 +164,7 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
 
     described = llm.describe_image(data, mime).strip()
     if not described:
-        return "", CANNOT_READ["image"], None
+        return ("", "", scanned) if scanned else ("", CANNOT_READ["image"], None)
     no_payment = _shows_no_payment(described)
     request, described = payment_request(described)
     if request:
@@ -148,10 +176,20 @@ def interpret(kind: str, media_id: str, caption: str = "", *, allow_model: bool 
         if caption.strip():
             return f"{caption.strip()}\n{request}", "", None
         return request, "", None
+    if scanned:
+        # Nothing payable printed on it after all. The code is still the clearest
+        # thing known about the picture, and saying which is which is the
+        # difference between a limitation and a bug.
+        return "", "", scanned
     if no_payment and not caption.strip():
         # Said to be a picture, or its description reads as the customer's own
         # words (27 Dec 2026: a page that would not open).
         return PLAIN_PICTURE.format(described), "", None
+    if no_payment and _AMOUNT_ONLY.match(caption.strip()):
+        # An amount and a picture, and nothing readable to pay. There is no
+        # question here for the model to answer - only a missing number - and
+        # letting it answer produced a sentence that argued with the photo.
+        return "", NO_DETAILS_IN_PICTURE.format(amount=caption.strip()), None
     # The caption leads: it is what the customer actually asked for, and the
     # description is context for it. Reversed, a model reading the pair tends to
     # answer the picture instead of the request.

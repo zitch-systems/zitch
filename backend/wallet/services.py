@@ -685,6 +685,19 @@ def is_account_type_limit_message(message) -> bool:
             == "transfer limit for this account type exceeded")
 
 
+#: A provider "reason" that only restates the failure. Everything here is a word
+#: the customer has already been told; none of it says what to do next.
+#: Each part keeps the blanks it takes (common.test_slow_patterns): with a shared
+#: ``\s*`` between them, three parts can share one run and divide it every possible
+#: way before giving up, which is slow on a long line from a rail we do not control.
+_SAYS_ONLY_FAILED_RE = re.compile(
+    r"^(?:(?:your|the)\s*+)?+"
+    r"(?:(?:transaction|transfer|payment|request|operation|txn)\s*+)?+"
+    r"(?:(?:has|have|was|were|is|are|been)\s*+)*+"
+    r"(?:not\s++successful|unsuccessful|unsuccessfull|failed|failure|declined|error)"
+    r"(?:\s++(?:occurred|occured))?+$", re.I)
+
+
 def customer_safe_failure(result: dict, *, service: str = "", reference: str = "",
                           fallback: str = "please try again") -> str:
     """The reason a purchase failed, in terms that are TRUE FOR THE CUSTOMER.
@@ -742,7 +755,16 @@ def customer_safe_failure(result: dict, *, service: str = "", reference: str = "
         except Exception:  # noqa: BLE001
             log.exception("vas_refused_alert_failed service=%s", service)
         return PROVIDER_REFUSED_MESSAGE
-    return message or fallback
+    if _SAYS_ONLY_FAILED_RE.match(" ".join(message.split()).strip(" .!")):
+        # The rail answered "Your transaction Failed." and the chat read it back
+        # inside its own sentence: "... failed: Your transaction Failed.. Any held
+        # amount was returned." (31 Dec 2026). It names nothing the customer can
+        # act on, repeats the word at them, and lands two full stops together.
+        # The caller's fallback says it once, in our voice; the raw text stays on
+        # the row for the operator console either way.
+        return fallback
+    # Our callers read the reason inside a sentence that supplies its own stop.
+    return message.rstrip(".").strip() or fallback
 
 
 _PRODUCT_KIND_RE = re.compile(r"^(airtime|data|cable|electricity|remita|betting|exam)\b", re.I)
