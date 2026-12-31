@@ -316,11 +316,14 @@ def _user_rows(qs):
     ids = [u.id for u in users]
     links = {l.user_id: l for l in WhatsAppLink.objects.filter(user_id__in=ids, status=WhatsAppLink.ACTIVE)}
     from wallet.services import customer_ngn_total
-    wallets = {w.user_id: customer_ngn_total(w) for w in Wallet.objects.filter(user_id__in=ids)}
+    bank_wallets = list(Wallet.objects.filter(user_id__in=ids))
+    wallets = {w.user_id: customer_ngn_total(w) for w in bank_wallets}
     cws = {}
     for cw in CurrencyWallet.objects.filter(user_id__in=ids):
         cws.setdefault(cw.user_id, []).append((cw.currency, cw.balance))
+    from wallet.tier_snapshot import show_tiers
     kyc = kyc_steps(users)
+    show_tiers(kyc, bank_wallets)
     return [_user_row(u, links, wallets, cws, kyc[u.id]) for u in users]
 
 

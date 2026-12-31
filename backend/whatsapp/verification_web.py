@@ -1101,6 +1101,30 @@ def tier2_ongoing(user) -> bool:
     return tier2_face_pending(user)
 
 
+def _tier2_candidates(groups, limit):
+    """Resume each queue after the last customer examined, even on a cache hit."""
+    from django.core.cache import cache
+    from django.db.models import Case, IntegerField, When
+
+    if limit <= 0:
+        return
+    turn = "wa:t2:turn:v1"
+    start = cache.get(turn, 0) % len(groups)
+    cache.set(turn, (start + 1) % len(groups), 3600)
+    for name, group in groups[start:] + groups[:start]:
+        key = f"wa:t2:cursor:v1:{name}"
+        cursor = cache.get(key)
+        # Stable order even if a customer leaves the queue. Wrap in one query.
+        if cursor is not None:
+            group = group.order_by(Case(When(pk__lt=cursor, then=0), default=1,
+                                        output_field=IntegerField()), "-pk")
+        else:
+            group = group.order_by("-pk")
+        for user in group[:limit]:
+            cache.set(key, user.pk, 3600)
+            yield user
+
+
 def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
     """Follow up NIN and face checks sent at sign-up or in the app, and ones from
     the face page the bank did not answer in a day.
@@ -1127,26 +1151,27 @@ def check_sent_tier2(limit: int = FACE_SWEEP_LIMIT) -> None:
              .exclude(pk__in=face.filter(state=FACE_FAILED, payload__face_notified="failed",
                                          created__gte=now - TIER2_FOLLOW_UP - timedelta(hours=1))
                       .values("user_id"))
-             # Newest first: old ones the bank never answers must not crowd them out.
-             .order_by("-tier2_review_at"))
+             .order_by("-pk"))
     # Each kind has its own places, so one with nothing owed yet, or already told,
     # never keeps a customer who is owed the message waiting.
     told = CustomerNotice.objects.filter(
         kind=CustomerNotice.TIER2_REFUSED, subject=TIER2_NO_ANSWER).values("user_id")
     day_old = now - TIER2_REVIEW_PATIENCE
-    batch = [*users.filter(tier2_review_at__lt=day_old).exclude(pk__in=told)[:limit],
-             *users.filter(tier2_review_at__gte=day_old)[:limit],
-             *users.filter(tier2_review_at__lt=day_old, pk__in=told)[:limit]]
+    groups = [
+        ("due", users.filter(tier2_review_at__lt=day_old).exclude(pk__in=told)),
+        ("recent", users.filter(tier2_review_at__gte=day_old)),
+        ("told", users.filter(tier2_review_at__lt=day_old, pk__in=told)),
+    ]
     asked = 0
-    for user in batch:
-        if asked >= limit:          # the bank is slow at times: only so many a pass
-            break
+    for user in _tier2_candidates(groups, limit):
         try:
             asked += _check_sent_tier2(user, expired=now - user.tier2_review_at > TIER2_REVIEW_PATIENCE,
                                        tracked=tier2_face_pending(user))
         except Exception:  # noqa: BLE001 - one customer must not stop the rest
             asked += 1
             log.warning("wa_sent_tier2_check_failed user=%s", user.pk, exc_info=True)
+        if asked >= limit:
+            break
 
 
 def _check_sent_tier2(user, *, expired: bool, tracked: bool) -> bool:
