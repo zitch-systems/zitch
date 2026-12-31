@@ -36,6 +36,7 @@ Zitch does not do saving, borrowing or currency exchange yet.
 
 ## Practical guides
 - Get things done with Zitch: https://zitch.ng/guides
+- Banking on WhatsApp in Nigeria: https://zitch.ng/whatsapp-banking
 - How to send money on WhatsApp: https://zitch.ng/send-money-on-whatsapp
 - Buy airtime and data on WhatsApp: https://zitch.ng/buy-airtime-data-on-whatsapp
 - Pay electricity and TV bills on WhatsApp: https://zitch.ng/pay-bills-on-whatsapp
