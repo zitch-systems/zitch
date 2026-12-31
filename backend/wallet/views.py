@@ -1368,6 +1368,9 @@ def confirm_wema_tier2(user, *, bvn="", nin="", ref="wema_tier2", account_number
             wallet.bank_tier = max(wallet.bank_tier, 2)
             wallet.identity_upgrade_required = False
             wallet.save(update_fields=["bank_tier", "identity_upgrade_required", "updated"])
+            db_transaction.on_commit(lambda: log.info(
+                "wema_tier2_confirmed user=%s bank_tier=%s local_tier=%s",
+                user.pk, confirmed_tier, user.tier))
     except IntegrityError:
         return fail("This identity is already linked to another account. Contact support.",
                     status=409)

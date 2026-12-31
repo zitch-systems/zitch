@@ -1845,7 +1845,15 @@ def get_kyc_status(account_number: str) -> dict:
         d = data.get("data", {}) or {}
         if not isinstance(d, dict):
             return {"success": False, "message": "Invalid bank verification status"}
-        return {"success": _kyc_ok(data) and bool(d), "tier": d.get("accountTier", ""),
+        success = _kyc_ok(data) and bool(d)
+        if success:
+            # Display evidence only. Never use this snapshot to grant a tier.
+            try:
+                from wallet.tier_snapshot import remember_tier
+                remember_tier(account_number, d.get("accountTier"))
+            except Exception:  # A cache outage must not change the bank response.
+                log.warning("wema_tier_snapshot_unavailable")
+        return {"success": success, "tier": d.get("accountTier", ""),
                 "account_status": d.get("accountStatus", ""),
                 "restriction_status": d.get("restrictionStatus", ""),
                 # Blank is how the bank says "no restriction"; absent says nothing.
@@ -1959,6 +1967,8 @@ def upgrade_tier2(account_number: str, *, bvn: str = "", nin: str = "", live_ima
 def _send_tier2(body: dict, **options) -> dict:
     try:
         resp = _post("upgrade", "/api/partnership/partner-account-upgrade-tier2", body, **options)
+        log.info("wema_tier2_response http_status=%s gateway_id=%s", getattr(resp, "status_code", None),
+                 _gateway_request_id(getattr(resp, "headers", None)) or "-")
         return _upgrade_response(resp)
     except requests.RequestException as exc:
         # A read timeout means the bank has the request and may still upgrade
