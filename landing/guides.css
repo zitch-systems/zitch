@@ -1,0 +1,30 @@
+/* Practical guides, shared by the home page and guide articles. */
+.guide-page { background: #fff; }
+.guide-eyebrow { margin-bottom: 1rem; color: var(--teal); font-weight: 700; }
+.guide-updated { margin-top: 1.4rem; color: var(--ink-3); font-size: .9rem; }
+.guide-layout { display: grid; grid-template-columns: minmax(0, 48rem) minmax(13rem, 18rem); gap: clamp(32px, 6vw, 96px); align-items: start; margin-top: clamp(44px, 6vw, 80px); }
+.guide-page .doc-body { max-width: 48rem; }
+.guide-section + .guide-section { margin-top: 3rem; }
+.guide-page .doc-body h2 { margin-top: 0; }
+.guide-page .doc-body ol { padding-left: 1.4rem; margin-top: 1.1rem; display: grid; gap: .9rem; }
+.guide-page .doc-body li { padding-left: .3rem; }
+.guide-page .doc-body li::marker { color: var(--teal); font-weight: 700; }
+.guide-aside { position: sticky; top: calc(var(--top) + 24px); padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--mist); display: grid; gap: 10px; }
+.guide-aside h2 { font-size: 1.2rem; margin-bottom: .4rem; }
+.guide-aside a { display: block; line-height: 1.3; }
+.guide-aside p { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 10px; font-size: .95rem; }
+.guide-cta { margin-top: clamp(50px, 7vw, 96px); padding: clamp(28px, 5vw, 56px); border-radius: 24px; background: var(--mist); }
+.guide-cta h2 { font-size: clamp(1.6rem, 2.7vw, 2.4rem); }
+.guide-cta p { margin: 12px 0 24px; color: var(--ink-2); }
+.guide-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }
+.guide-cards a { display: flex; flex-direction: column; min-height: 205px; padding: 25px; border: 1px solid var(--line); border-radius: 18px; text-decoration: none; background: #fff; transition: border-color .15s, transform .15s; }
+.guide-cards a:hover { border-color: var(--teal); transform: translateY(-2px); }
+.guide-cards span { color: var(--teal); font-size: .9rem; font-weight: 700; }
+.guide-cards strong { margin-top: 18px; color: var(--ink); font-size: 1.3rem; line-height: 1.2; }
+.guide-cards small { margin-top: 12px; color: var(--ink-2); font-size: .96rem; line-height: 1.45; }
+.home-guides { padding-block: clamp(64px, 7vw, 108px); background: var(--mist); }
+.home-guides h2 { max-width: 14em; }
+.home-guides p { margin-top: 16px; max-width: 42rem; color: var(--ink-2); }
+.home-guides .guide-cards { margin-top: 32px; }
+.home-guides .all-guides { display: inline-block; margin-top: 24px; color: var(--teal); font-weight: 700; }
+@media (max-width: 900px) { .guide-layout { grid-template-columns: 1fr; } .guide-aside { position: static; } .guide-cards { grid-template-columns: 1fr; } .guide-cards a { min-height: 0; } }

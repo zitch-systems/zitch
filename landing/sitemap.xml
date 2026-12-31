@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://zitch.ng/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://zitch.ng/</loc><lastmod>2026-12-31</lastmod></url>
   <url><loc>https://zitch.ng/partnership</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://zitch.ng/privacy</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://zitch.ng/terms</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://zitch.ng/guides</loc><lastmod>2026-12-31</lastmod></url>
+  <url><loc>https://zitch.ng/send-money-on-whatsapp</loc><lastmod>2026-12-31</lastmod></url>
+  <url><loc>https://zitch.ng/buy-airtime-data-on-whatsapp</loc><lastmod>2026-12-31</lastmod></url>
+  <url><loc>https://zitch.ng/pay-bills-on-whatsapp</loc><lastmod>2026-12-31</lastmod></url>
 </urlset>
