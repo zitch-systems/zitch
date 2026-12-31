@@ -6,6 +6,8 @@ this folder from `main`, and every branch gets its own preview address.
 | File | What it is |
 | --- | --- |
 | `index.html` | The home page |
+| `guides.html`, `whatsapp-banking.html`, and the payment guides | Public account and payment walkthroughs |
+| `guides.css` | Shared guide layout and card styles |
 | `terms.html`, `privacy.html`, `partnership.html` | Legal pages. The app, the emails and the WhatsApp sign-up form link to them |
 | `pay.html` | Where a payment-request link opens (`/pay?account=…&phone=…`) |
 | `404.html` | Any address that doesn't exist |
