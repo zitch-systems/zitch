@@ -597,9 +597,12 @@ def _sender_account(user) -> str:
 
 
 def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
-                  user=None, balance_after=None, caption: str = "", after: str = "") -> str:
-    """Send the transaction receipt as a branded JPEG rendered server-side, with the
-    readable text as the caption.
+                  user=None, balance_after=None, after: str = "") -> str:
+    """Send the transaction receipt as a branded JPEG rendered server-side.
+
+    The picture goes with NO caption: forwarding it would forward the caption too,
+    so the picture has to be all the person it is sent to can see. `after` (what
+    was bought, with any token or PIN to copy) follows as its own message.
 
     Sender details are prepended for every receipt. The BALANCE is deliberately
     never a receipt row: receipts get screenshotted and forwarded to the person
@@ -640,11 +643,9 @@ def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
             if not media_id:
                 log.warning("wa_receipt_upload_failed ref=%s", ref)
             else:
-                # The approved caption is two short lines ("*Electricity receipt*
-                # \n₦5,000.00 · Ikeja Electric"); the image carries every row.
-                if send_image_media(msisdn, media_id, caption=caption or text).get("success"):
+                if send_image_media(msisdn, media_id).get("success"):
                     delivered = "image"
-                elif send_document(msisdn, media_id, filename, caption=caption or text).get("success"):
+                elif send_document(msisdn, media_id, filename).get("success"):
                     delivered = "document"
                     log.warning("wa_receipt_image_refused ref=%s fell_back=document", ref)
         except Exception:  # never let receipt rendering break a completed txn

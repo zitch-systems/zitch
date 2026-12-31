@@ -82,6 +82,11 @@ class WhatsAppExamPinTests(TestCase):
         self.assertEqual(get_or_create_wallet(self.user).balance, Decimal("6500"))
         self.assertIn("successful", str(outcome))
         self.assertIn("WAEC-ABC-123", str(receipt.call_args))
+        # The PIN is also a message of its own: a picture cannot be copied from,
+        # and the receipt no longer carries any text.
+        after = receipt.call_args.kwargs["after"]
+        self.assertIn("PIN: WAEC-ABC-123", after)
+        self.assertNotIn("WAEC-ABC-123", router.redact_outbound_log(after))
         purchase.assert_called_once()
 
     @patch.object(router, "reply")

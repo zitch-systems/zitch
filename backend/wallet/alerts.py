@@ -204,6 +204,9 @@ def _balance_rows(txn) -> list[tuple[str, str]]:
         return []
 
 
+NOT_YOU = "Not you? Contact Zitch support immediately."
+
+
 def _describe(txn, *, reversal: bool = False) -> tuple:
     """(subject, body) for the alert, with bounded non-secret transaction detail."""
     credit = txn.direction == txn.IN
@@ -253,7 +256,7 @@ def _describe(txn, *, reversal: bool = False) -> tuple:
                 f"{_alert_timestamp(txn.created, '%d %b %Y, %I:%M %p')}")
     for label, value in _balance_rows(txn):
         body += f"\n{label}: {value}"
-    body += "\n\nNot you? Contact Zitch support immediately."
+    body += f"\n\n{NOT_YOU}"
     return subject, body
 
 
@@ -392,14 +395,16 @@ def _whatsapp_alert(txn, subject: str, body: str, *, reversal: bool = False):
                      txn.reference, txn.user_id)
             return {"success": False, "not_dispatched": True, "code": "no_active_link"}
         icon = "💰" if txn.direction == txn.IN else "💸"
-        caption = _whatsapp_caption(txn, icon, subject, body, reversal=reversal)
         result = None
         if txn.direction == txn.IN and not reversal:
-            result = _whatsapp_credit_image(txn, link.wa_msisdn, caption)
+            result = _whatsapp_credit_image(txn, link.wa_msisdn)
         elif not reversal and _settled_transfer(txn):
-            result = _whatsapp_transfer_image(txn, link.wa_msisdn, caption)
+            result = _whatsapp_transfer_image(txn, link.wa_msisdn)
         if result is None:
-            result = reply(link.wa_msisdn, caption)
+            result = reply(link.wa_msisdn,
+                           _whatsapp_text(txn, icon, subject, body, reversal=reversal))
+        elif result.get("success"):
+            _whatsapp_balance(txn, link.wa_msisdn)
         if isinstance(result, dict) and result.get("success") is True:
             if txn.direction == txn.IN and not reversal:
                 from whatsapp.add_money import after_deposit
@@ -538,8 +543,30 @@ def credit_receipt_rows(txn) -> list:
     return rows
 
 
-def _whatsapp_caption(txn, icon: str, subject: str, body: str, *, reversal: bool) -> str:
-    """The alert as one WhatsApp message, with each fact said once.
+def _whatsapp_balance(txn, msisdn: str) -> None:
+    """The balance after a receipt picture, as a message of its own.
+
+    A forwarded WhatsApp picture takes its caption with it, so anything written
+    under a receipt goes to whoever the customer sends the receipt to. Never
+    raises: the receipt has gone and must not be sent again.
+    """
+    from whatsapp.router import reply
+
+    try:
+        rows = _balance_rows(txn)
+        if len(rows) == 1:
+            lines = [f"💰 Your Zitch balance is now {rows[0][1]}."]
+        else:
+            lines = [f"{'' if i else '💰 '}{label}: {value}"
+                     for i, (label, value) in enumerate(rows)]
+        reply(msisdn, "\n".join([*lines, "", NOT_YOU]).strip())
+    except Exception:  # noqa: BLE001
+        log.warning("txn_alert_whatsapp_balance_failed txn=%s", txn.pk, exc_info=True)
+
+
+def _whatsapp_text(txn, icon: str, subject: str, body: str, *, reversal: bool) -> str:
+    """The alert as one WhatsApp message, for when there is no receipt picture,
+    with each fact said once.
 
     The body opens with a sentence that repeats the heading ("Transfer
     successful: ₦53.00" twice) and names the other party a second time. Here the
@@ -591,7 +618,7 @@ def transfer_receipt_rows(txn) -> list:
     return rows
 
 
-def _whatsapp_transfer_image(txn, msisdn: str, caption: str) -> dict | None:
+def _whatsapp_transfer_image(txn, msisdn: str) -> dict | None:
     """The transfer receipt as an image, for a transfer the chat has not shown one
     for: one that settled after "processing", or one made in the app."""
     try:
@@ -599,11 +626,11 @@ def _whatsapp_transfer_image(txn, msisdn: str, caption: str) -> dict | None:
     except Exception:  # noqa: BLE001 - the text alert still goes out
         log.exception("txn_alert_transfer_rows_failed txn=%s", txn.pk)
         return None
-    return _whatsapp_receipt_image(txn, msisdn, caption, "Transfer receipt", rows,
+    return _whatsapp_receipt_image(txn, msisdn, "Transfer receipt", rows,
                                    f"Zitch-Receipt-{txn.reference}.jpg")
 
 
-def _whatsapp_credit_image(txn, msisdn: str, caption: str) -> dict | None:
+def _whatsapp_credit_image(txn, msisdn: str) -> dict | None:
     """Try an inline credit receipt. Fall back only before delivery or on refusal."""
     try:
         rows = credit_receipt_rows(txn)
@@ -611,16 +638,16 @@ def _whatsapp_credit_image(txn, msisdn: str, caption: str) -> dict | None:
         log.exception("txn_alert_credit_rows_failed txn=%s", txn.pk)
         rows = [("Amount", _money(txn.amount, txn.currency)), ("Reference", txn.reference),
                 ("Date", _alert_timestamp(txn.created, "%d %b %Y, %I:%M %p"))]
-    return _whatsapp_receipt_image(txn, msisdn, caption, "Credit received", rows,
+    return _whatsapp_receipt_image(txn, msisdn, "Credit received", rows,
                                    "Zitch-Credit.jpg")
 
 
-def _whatsapp_receipt_image(txn, msisdn: str, caption: str, title: str, rows: list,
+def _whatsapp_receipt_image(txn, msisdn: str, title: str, rows: list,
                             filename: str) -> dict | None:
-    """Send a receipt image with the alert as its caption, or None to fall back to text."""
+    """Send a receipt as a picture with no text on it, or None to fall back to text."""
     from whatsapp.providers import send_image_media, upload_media, wa_live
     from whatsapp.receipt import render_receipt
-    from whatsapp.router import _log_out
+    from whatsapp.router import _log_out, _receipt
 
     if not wa_live():
         return None
@@ -634,14 +661,15 @@ def _whatsapp_receipt_image(txn, msisdn: str, caption: str, title: str, rows: li
         log.warning("txn_alert_credit_image_upload_failed txn=%s", txn.pk)
         return None
 
-    result = send_image_media(msisdn, media_id, caption=caption)
+    result = send_image_media(msisdn, media_id)
+    said = _receipt(title, rows)        # the chat log keeps what the picture says
     if result.get("success") or _window_closed(result):
-        _log_out(msisdn, caption, result)
+        _log_out(msisdn, said, result)
         return result
     if result.get("uncertain") is False and result.get("retryable") is not True:
         log.warning("txn_alert_credit_image_refused txn=%s code=%s", txn.pk, result.get("error_code"))
         return None
-    _log_out(msisdn, caption, result)
+    _log_out(msisdn, said, result)
     return result
 
 

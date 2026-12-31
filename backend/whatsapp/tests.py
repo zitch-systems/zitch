@@ -12,7 +12,7 @@ import unittest
 from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -1138,16 +1138,16 @@ class AiIntentTests(TestCase):
     def test_electricity_chat_distinguishes_late_token_from_postpaid(self):
         from types import SimpleNamespace
 
-        from .router import _vtu_paid_lines
+        from .router import _vtu_paid_line
 
         action = SimpleNamespace(action_type="electricity", payload={
             "disco": "1", "amount": "3000", "meter_type": "prepaid", "meter": "2000010657"})
-        _, waiting = _vtu_paid_lines(action, "Electricity", {})
+        waiting = _vtu_paid_line(action, {})
         self.assertIn("Do not pay again", waiting)
-        _, delivered = _vtu_paid_lines(action, "Electricity", {"token": "1234-5678"})
+        delivered = _vtu_paid_line(action, {"token": "1234-5678"})
         self.assertIn("1234-5678", delivered)
         action.payload["meter_type"] = "postpaid"
-        _, postpaid = _vtu_paid_lines(action, "Electricity", {"token": "1234-5678"})
+        postpaid = _vtu_paid_line(action, {"token": "1234-5678"})
         self.assertNotIn("1234-5678", postpaid)
         self.assertNotIn("token", postpaid.lower())
 
@@ -1819,7 +1819,8 @@ class WhatsAppReceiptTests(TestCase):
         si.assert_called_once()
         sd.assert_not_called()
         self.assertEqual(si.call_args.args[1], "mid-123")
-        self.assertIn("Airtime receipt", si.call_args.kwargs.get("caption", ""))
+        # Nothing rides on the picture: a forwarded receipt takes its caption with it.
+        self.assertEqual(si.call_args, call("2348011112222", "mid-123"))
         self.assertIn("Airtime receipt", text)
 
     @unittest.skipUnless(_HAS_PIL, "Pillow not installed")
@@ -1834,6 +1835,7 @@ class WhatsAppReceiptTests(TestCase):
             reply_receipt("2348011112222", "Airtime receipt", [("Network", "MTN")], ref="ZTC-1")
         sd.assert_called_once()
         self.assertTrue(sd.call_args.args[2].endswith(".jpg"))   # filename
+        self.assertEqual(sd.call_args.kwargs, {})                # no caption here either
         st.assert_not_called()
 
     @unittest.skipUnless(_HAS_PIL, "Pillow not installed")

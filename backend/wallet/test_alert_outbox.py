@@ -77,8 +77,9 @@ class TransactionAlertOutboxTests(TestCase):
             self.assertTrue(_dispatch_alert(txn.alert_deliveries.get(channel="whatsapp").pk))
         self.assertTrue(upload.call_args.args[0].startswith(b"\xff\xd8"))
         self.assertEqual(image.call_args.args, (self.link.wa_msisdn, "media-1"))
-        self.assertIn("Credit alert", image.call_args.kwargs["caption"])
-        self.whatsapp.assert_not_called()
+        self.assertEqual(image.call_args.kwargs, {})        # the picture goes with no text
+        self.whatsapp.assert_called_once()                  # then the balance on its own
+        self.assertIn("balance", self.whatsapp.call_args.args[1])
         self.assertEqual(txn.alert_deliveries.get(channel="whatsapp").provider_reference, "image-1")
 
     def test_credit_alert_does_not_fall_back_after_an_uncertain_image_send(self):
