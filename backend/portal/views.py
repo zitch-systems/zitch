@@ -374,6 +374,16 @@ def user_action(request):
         link.save(update_fields=["ai_enabled"])
         record_audit("user.wa_ai", actor=request.user_obj, target=f"user:{user.id}",
                      before=before, after={"ai_enabled": link.ai_enabled})
+    elif action == "tier2_retry":
+        from whatsapp.verification_web import ask_to_retry_tier2
+
+        if not user.is_active:
+            return fail("This account is frozen", status=409)
+        sent, message = ask_to_retry_tier2(user)
+        if not sent:
+            return fail(message, status=409)
+        record_audit("user.tier2_retry", actor=request.user_obj, target=f"user:{user.id}")
+        return ok(success=True, message=message)
     else:
         return fail("Unknown action")
     return ok(success=True)

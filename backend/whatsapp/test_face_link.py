@@ -103,6 +103,16 @@ class FaceLinkTests(TestCase):
         return PendingAction.objects.get(action_type=ACTION_TYPE)
 
     # --- the page --------------------------------------------------------- #
+    def test_the_page_shows_who_runs_it_and_its_own_pictures_can_load(self):
+        page = self.tap()
+        html = page.content.decode()
+        self.assertIn("in partnership with Wema Bank, licensed by the CBN, with deposits "
+                      "insured by the NDIC. All data is collected in line with NDPC guidelines.", html)
+        self.assertIn("whatsapp/brand/zitch-icon", html)
+        self.assertIn("whatsapp/brand/wema", html)
+        self.assertIn("img-src 'self' data: blob:", page["Content-Security-Policy"])
+        self.assertNotRegex(html, r'\sstyle="')    # the page's rules drop inline styles
+
     def test_link_points_at_the_face_route_not_the_pin_page(self):
         self.assertTrue(self.path.startswith("/wa/face/"))
 

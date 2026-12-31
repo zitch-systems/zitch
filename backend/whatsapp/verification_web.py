@@ -886,6 +886,72 @@ def send_face_page_result(user, msisdn, body: str) -> dict:
     return sent if isinstance(sent, dict) else {"success": False}
 
 
+TIER2_TRY_AGAIN_TEXT = ("❌ *Tier 2 verification failed.*\n\n"
+                        "Please try again. Tap *Verify face*, enter your BVN and NIN, then take "
+                        "the face check.")
+#: The same for the template, which cannot carry the 15-minute link.
+TIER2_TRY_AGAIN_LINE = ("Tier 2 verification failed. Please try again: reply 8 in this chat, "
+                        "then tap Upgrade to Tier 2.")
+
+
+def ask_to_retry_tier2(user) -> tuple[bool, str]:
+    """Staff ask a customer to take the Tier 2 check again: a message with a
+    fresh link. Returns (sent, what to tell the member of staff)."""
+    from django.core.cache import cache
+
+    from wallet.alerts import send_alert_template, whatsapp_window_open
+    from wallet.views import ask_tier2_again, refresh_tier2_face, tier2_face_available
+
+    from .how_to_video import asked_to_stop
+    from .providers import send_cta_url
+
+    link = WhatsAppLink.objects.filter(user=user, status=WhatsAppLink.ACTIVE).first()
+    if link is None:
+        return False, "This user has no linked WhatsApp number"
+    msisdn = link.wa_msisdn
+    if asked_to_stop([msisdn]):
+        return False, "This customer asked us to stop sending messages"
+    if not _verification_allowed(user, 2):
+        return False, "This customer needs a verified BVN or NIN and an account number first"
+    if not tier2_face_available():
+        return False, "The Tier 2 face check is unavailable right now"
+    # The bank may have confirmed the earlier check since: only reads.
+    refresh_tier2_face(user)
+    ask_tier2_again(user)
+    user.refresh_from_db()
+    if user.face_verified:
+        return False, "The bank has already confirmed this customer's Tier 2"
+    now = timezone.now()
+    open_checks = PendingAction.objects.filter(
+        user=user, action_type=ACTION_TYPE, payload__tier=2, expires_at__gt=now)
+    if open_checks.filter(state=FACE_PROCESSING).exists():
+        return False, "This customer's face check is being sent to the bank now"
+    # A new link closes the one before it, perhaps while the customer is on it.
+    if (open_checks.filter(state__in=(PIN, READY)).exists()
+            or not cache.add(f"wa_tier2_try_again:{user.pk}", 1, 60)):
+        return False, "This customer already has an open link. Try again in 15 minutes"
+    if not whatsapp_window_open(msisdn):
+        sent = send_alert_template(msisdn, TIER2_TRY_AGAIN_LINE, "Tier 2", log_ref=f"tier2:{user.pk}")
+        done = "Message sent without the link: they last wrote over a day ago. It asks them to reply 8"
+    else:
+        try:
+            url = face_link(user, msisdn)
+        except (ValueError, ImproperlyConfigured):
+            log.warning("wa_tier2_try_again_no_link user=%s", user.pk)
+            return False, "The link could not be made for this customer"
+        sent = send_cta_url(msisdn, TIER2_TRY_AGAIN_TEXT, url, cta="Verify face",
+                            footer="The link expires in 15 minutes", allow_text_fallback=False)
+        done = "Message and link sent. The link works for 15 minutes"
+    if not (isinstance(sent, dict) and sent.get("success") is True):
+        # Nobody has the link: it must not stop the next try.
+        open_checks.filter(state__in=(PIN, READY)).update(state="web_retired", expires_at=now)
+        cache.delete(f"wa_tier2_try_again:{user.pk}")
+        log.warning("wa_tier2_try_again_not_sent user=%s", user.pk)
+        return False, "WhatsApp did not accept the message. Please try again"
+    log.info("wa_tier2_try_again_sent user=%s", user.pk)
+    return True, done
+
+
 def notify_tier3_refused(user, msisdn: str = "") -> bool:
     """Tell the customer in WhatsApp that the bank refused their address. The
     only Tier 3 message sent unasked. Never raises."""
