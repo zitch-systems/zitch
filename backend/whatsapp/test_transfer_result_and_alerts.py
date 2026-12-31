@@ -3,6 +3,7 @@
 - a transfer the bank answers "processing" waits a few seconds for its outcome,
   so the chat gets the receipt, not "still processing" then a second message;
 - a transfer that settles later still gets its receipt image;
+- a receipt picture carries no text, and the balance is a message of its own;
 - an alert says each thing once;
 - account details are one message;
 - the statement request that finds deposits sends no empty keyWord.
@@ -87,7 +88,7 @@ class AlertTextTests(TestCase):
 
     def _caption(self, txn):
         subject, body = alerts._describe(txn)
-        return alerts._whatsapp_caption(txn, "💸", subject, body, reversal=False)
+        return alerts._whatsapp_text(txn, "💸", subject, body, reversal=False)
 
     def test_a_settled_transfer_says_each_thing_once(self):
         txn = _payout(self.user, status=Transaction.SUCCESS, wa_awaiting_settlement=True)
@@ -110,7 +111,7 @@ class AlertTextTests(TestCase):
             service="Wallet funding", reference="WEMA-CR-1",
             transaction_status=Transaction.SUCCESS, meta={"counterparty": "JOHN DOE"})
         subject, body = alerts._describe(txn)
-        caption = alerts._whatsapp_caption(txn, "💰", subject, body, reversal=False)
+        caption = alerts._whatsapp_text(txn, "💰", subject, body, reversal=False)
         self.assertEqual(caption.count("JOHN DOE"), 1)
         self.assertIn("From: JOHN DOE", caption)
         self.assertEqual(caption.count("₦500.00"), 1)
@@ -124,7 +125,72 @@ class AlertTextTests(TestCase):
             result = alerts._whatsapp_alert(txn, *alerts._describe(txn))
         self.assertTrue(result["success"])
         self.assertEqual(upload.call_args.args[1], "image/jpeg")
-        self.assertIn("Transfer successful", image.call_args.kwargs["caption"])
+        image.assert_called_once()
+
+    def _send_alert(self, txn, image_result):
+        """The payloads Meta is given for one alert, in order."""
+        sent = []
+
+        def send(_msisdn, payload, _label, **_kw):
+            sent.append(payload)
+            return image_result if payload["type"] == "image" else {"success": True}
+
+        with patch("whatsapp.providers.wa_live", return_value=True), \
+                patch("whatsapp.providers.upload_media", return_value="media-1"), \
+                patch("whatsapp.providers._send_payload", side_effect=send), \
+                patch("whatsapp.router.send_text", side_effect=lambda to, text: send(
+                    to, {"type": "text", "text": {"body": text}}, text)):
+            result = alerts._whatsapp_alert(txn, *alerts._describe(txn))
+        return result, sent
+
+    def _assert_receipt_then_balance(self, txn):
+        balance = alerts._money(get_or_create_wallet(self.user).balance)
+        result, sent = self._send_alert(txn, {"success": True, "message_id": "m-1"})
+        self.assertEqual(result.get("message_id"), "m-1")
+        self.assertEqual([p["type"] for p in sent], ["image", "text"])
+        self.assertEqual(sent[0]["image"], {"id": "media-1"})      # no caption
+        text = sent[1]["text"]["body"]
+        self.assertIn(f"Your Zitch balance is now {balance}.", text)
+        self.assertIn("Not you? Contact Zitch support immediately.", text)
+        self.assertNotIn("ADETAYO", text)
+        self.assertNotIn(txn.reference, text)
+        # The chat log keeps what the picture said, without the balance.
+        logged = _out()[-2]
+        self.assertIn(txn.reference, logged)
+        self.assertNotIn("balance", logged.lower())
+
+    def test_a_sent_receipt_goes_alone_and_the_balance_follows_it(self):
+        """Forwarding a WhatsApp picture forwards its caption: the balance and the
+        alert went to whoever the customer sent their receipt to."""
+        self._assert_receipt_then_balance(
+            _payout(self.user, status=Transaction.SUCCESS, wa_awaiting_settlement=True))
+
+    def test_a_deposit_receipt_goes_alone_and_the_balance_follows_it(self):
+        self._assert_receipt_then_balance(Transaction.objects.create(
+            user=self.user, amount=Decimal("500"), direction=Transaction.IN,
+            service="Wallet funding", reference="WEMA-CR-2",
+            transaction_status=Transaction.SUCCESS, meta={"counterparty": "JOHN DOE"}))
+
+    def test_the_balance_waits_for_a_receipt_that_was_accepted(self):
+        txn = _payout(self.user, status=Transaction.SUCCESS, wa_awaiting_settlement=True)
+        _result, sent = self._send_alert(txn, {"success": False, "uncertain": True})
+        self.assertEqual([p["type"] for p in sent], ["image"])
+
+    def test_a_refused_receipt_still_leaves_the_whole_alert_as_text(self):
+        txn = _payout(self.user, status=Transaction.SUCCESS, wa_awaiting_settlement=True)
+        result, sent = self._send_alert(txn, {"success": False, "uncertain": False})
+        self.assertTrue(result["success"])
+        self.assertEqual([p["type"] for p in sent], ["image", "text"])
+        text = sent[1]["text"]["body"]
+        self.assertIn("Transfer successful", text)
+        self.assertEqual(text.count("vailable balance"), 1)
+
+    def test_a_failed_balance_message_does_not_send_the_receipt_again(self):
+        txn = _payout(self.user, status=Transaction.SUCCESS, wa_awaiting_settlement=True)
+        with patch("whatsapp.router.reply", side_effect=RuntimeError("down")):
+            result, sent = self._send_alert(txn, {"success": True, "message_id": "m-1"})
+        self.assertTrue(result["success"])
+        self.assertEqual([p["type"] for p in sent], ["image"])
 
     def test_the_receipt_rows_come_from_the_ledger(self):
         txn = _payout(self.user, status=Transaction.SUCCESS, transfer_fee="10.75")

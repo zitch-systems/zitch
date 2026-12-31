@@ -628,8 +628,7 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
         rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
     rows += [("Reference", txn.reference), ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
     reply_receipt(msisdn, "Transfer receipt", _with_narration(pa, rows),
-                  ref=txn.reference, user=user, balance_after=wallet.balance,
-                  caption=f"*Transfer receipt*\n{_money(amount)} to {who}")
+                  ref=txn.reference, user=user, balance_after=wallet.balance)
     if not replay:
         _offer_to_save(user, msisdn, getattr(txn, "beneficiary_id", None))
     if replay:
@@ -1786,10 +1785,9 @@ def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: s
 
     if txn.transaction_status == Transaction.SUCCESS:
         title, rows = receipt(txn, result)
-        caption, paid = _vtu_paid_lines(pa, title, result)
         reply_receipt(msisdn, title, _with_narration(pa, rows), ref=txn.reference,
                       user=user, balance_after=_fresh_wallet_balance(user),
-                      caption=caption, after=paid)
+                      after=_vtu_paid_line(pa, result))
         lead = f"{label} was already completed" if replay else f"{label} successful"
         return Outcome(f"{lead} - the receipt is in your chat.", OUTCOME_SUCCESS)
 
@@ -1820,19 +1818,19 @@ def _vtu_outcome(pa: PendingAction, user, msisdn: str, amount: Decimal, label: s
     return Outcome(line, OUTCOME_PENDING)
 
 
-def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, str]:
-    """(receipt caption, success message) as the approved chat shows them:
-    "*Data receipt*\n1.5GB · 30 days (MTN)" then "✅ *Data sent* ..."."""
+def _vtu_paid_line(pa: PendingAction, result: dict) -> str:
+    """The success message sent after the receipt, as the approved chat shows it:
+    "✅ *Data sent*\n\n1.5GB · 30 days (MTN) to 0803...". A token or exam PIN is
+    in it because nothing can be copied out of the receipt picture."""
     p, at = pa.payload or {}, pa.action_type
     net = NETWORK_NAMES.get(p.get("net", ""), "")
     try:
         if at == "airtime":
             what = f"{_money(Decimal(p['amount']))} {net} airtime"
-            return (f"*{title}*\n{what}", f"✅ *Airtime sent*\n\n{what} to {p.get('phone', '')}")
+            return f"✅ *Airtime sent*\n\n{what} to {p.get('phone', '')}"
         if at == "data":
             what = f"{_data_label(p)} ({net})"
-            return (f"*{title}*\n{what}",
-                    f"✅ *Data sent*\n\n{what} to {p.get('phone', '')} · {_money(Decimal(p['price']))}")
+            return f"✅ *Data sent*\n\n{what} to {p.get('phone', '')} · {_money(Decimal(p['price']))}"
         if at == "electricity":
             disco = f"{DISCO_NAMES.get(p.get('disco', ''), '')} Electric"
             amount = _money(Decimal(p["amount"]))
@@ -1843,14 +1841,20 @@ def _vtu_paid_lines(pa: PendingAction, title: str, result: dict) -> tuple[str, s
                 paid += f"\n\n🔑 *Token:* {token}" + (f"\n{units} kWh" if units else "")
             elif not is_postpaid(p.get("meter_type")):
                 paid += "\n\nToken not available yet. Check History or contact support with the reference. Do not pay again."
-            return (f"*{title}*\n{amount} · {disco}", paid)
+            return paid
         if at == "cable":
             what = f"{_money(Decimal(p['price']))} · {cable_package(p.get('prov', ''), p.get('plan_name', ''))}"
-            return (f"*{title}*\n{what}",
-                    f"✅ *Subscription paid*\n\n{what} · Smartcard {p.get('iuc', '')}")
+            return f"✅ *Subscription paid*\n\n{what} · Smartcard {p.get('iuc', '')}"
+        if at == "exam":
+            from exams.receipts import purchased_pins
+
+            pins = purchased_pins(result)
+            if pins:        # one line, unformatted: the chat log hides a "PIN: " row
+                return (f"✅ *{p['exam_name']} {p['description']}*\n\n"
+                        f"PIN: {', '.join(pins)}")
     except (KeyError, InvalidOperation):
         pass
-    return "", ""
+    return ""
 
 
 def _catalogue_error(pa, amount):
