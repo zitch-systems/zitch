@@ -33,3 +33,9 @@ Zitch does not do saving, borrowing or currency exchange yet.
 - Wema Bank partnership: https://zitch.ng/partnership
 - Terms of use: https://zitch.ng/terms
 - Privacy policy: https://zitch.ng/privacy
+
+## Practical guides
+- Get things done with Zitch: https://zitch.ng/guides
+- How to send money on WhatsApp: https://zitch.ng/send-money-on-whatsapp
+- Buy airtime and data on WhatsApp: https://zitch.ng/buy-airtime-data-on-whatsapp
+- Pay electricity and TV bills on WhatsApp: https://zitch.ng/pay-bills-on-whatsapp
