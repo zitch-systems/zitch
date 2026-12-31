@@ -125,3 +125,54 @@ class TheCustomersMoneyIsUntouchedTests(TestCase):
         txn.refresh_from_db()
         self.assertIn("12.25", txn.meta.get("failure", ""),
                       "operators lost the real reason")
+
+
+class ContentlessProviderReasonTests(TestCase):
+    """A reason that only restates "it failed" is not a reason.
+
+    A transfer came back from the rail with the message "Your transaction
+    Failed.", and the chat relayed it inside its own sentence: "Your transfer of
+    ₦3,000.00 to NASIRU ABUBAKAR failed: Your transaction Failed.. Any held
+    amount was returned." (31 Dec 2026). It tells the customer nothing they did
+    not already know, repeats the word back at them, and the provider's own full
+    stop lands next to ours.
+
+    The caller's fallback says the same thing once, in our voice. The raw text is
+    still kept on the row for the operator console, as it always was.
+    """
+
+    def test_a_bare_failure_sentence_becomes_the_fallback(self):
+        for said in ("Your transaction Failed.", "Transaction failed", "FAILED",
+                     "Failed.", "Error", "Transaction was not successful",
+                     "The payment has failed", "Unsuccessful"):
+            with self.subTest(said=said):
+                self.assertEqual(
+                    customer_safe_failure(
+                        {"message": said}, service="transfer",
+                        fallback="the bank did not complete it"),
+                    "the bank did not complete it", said)
+
+    def test_a_reason_the_customer_can_act_on_still_passes_through(self):
+        for said in ("Invalid phone number for MTN", "Meter not found",
+                     "Account does not exist", "Beneficiary account is frozen"):
+            with self.subTest(said=said):
+                self.assertEqual(
+                    customer_safe_failure({"message": said}), said)
+
+    def test_a_bare_insufficient_balance_is_still_read_as_our_float(self):
+        """Not an oversight: a rail says this about ITS OWN float, in the second
+        person, and the customer was debited before the rail was ever called."""
+        self.assertEqual(
+            customer_safe_failure({"message": "Insufficient funds"}),
+            PROVIDER_FLOAT_MESSAGE)
+
+    def test_a_trailing_full_stop_is_not_doubled(self):
+        """The reason is read inside our sentence, which supplies its own."""
+        self.assertEqual(
+            customer_safe_failure({"message": "Meter not found."}),
+            "Meter not found")
+
+    def test_nothing_said_at_all_is_still_the_fallback(self):
+        self.assertEqual(
+            customer_safe_failure({}, fallback="please try again"),
+            "please try again")
