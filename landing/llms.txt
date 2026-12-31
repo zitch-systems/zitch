@@ -29,6 +29,9 @@ Zitch does not do saving, borrowing or currency exchange yet.
 
 ## Pages
 - Home: https://zitch.ng/
+- WhatsApp banking guide: https://zitch.ng/whatsapp-banking
+- Send money on WhatsApp: https://zitch.ng/send-money-on-whatsapp
+- Pay bills on WhatsApp: https://zitch.ng/pay-bills-on-whatsapp
 - Questions: https://zitch.ng/#faq
 - Wema Bank partnership: https://zitch.ng/partnership
 - Terms of use: https://zitch.ng/terms
