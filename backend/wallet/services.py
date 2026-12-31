@@ -687,11 +687,15 @@ def is_account_type_limit_message(message) -> bool:
 
 #: A provider "reason" that only restates the failure. Everything here is a word
 #: the customer has already been told; none of it says what to do next.
+#: Each part keeps the blanks it takes (common.test_slow_patterns): with a shared
+#: ``\s*`` between them, three parts can share one run and divide it every possible
+#: way before giving up, which is slow on a long line from a rail we do not control.
 _SAYS_ONLY_FAILED_RE = re.compile(
-    r"^(?:your|the)?\s*(?:transaction|transfer|payment|request|operation|txn)?\s*"
-    r"(?:has|have|was|were|is|are|been)*\s*"
-    r"(?:not\s+successful|unsuccessful|unsuccessfull|failed|failure|declined|error)"
-    r"(?:\s+(?:occurred|occured|has\s+occurred))?$", re.I)
+    r"^(?:(?:your|the)\s*+)?+"
+    r"(?:(?:transaction|transfer|payment|request|operation|txn)\s*+)?+"
+    r"(?:(?:has|have|was|were|is|are|been)\s*+)*+"
+    r"(?:not\s++successful|unsuccessful|unsuccessfull|failed|failure|declined|error)"
+    r"(?:\s++(?:occurred|occured))?+$", re.I)
 
 
 def customer_safe_failure(result: dict, *, service: str = "", reference: str = "",
