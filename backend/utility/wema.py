@@ -679,6 +679,26 @@ def _gateway_request_id(headers) -> str:
     return ""
 
 
+def _edge_reference(headers) -> str:
+    """The bank's edge trace id, for the one failure its request id never carries.
+
+    The gateway's 504 and 502 pages arrive with no ``apim-request-id``, so
+    ``request_id`` reads ``-`` and the bank is handed a timestamp and nothing
+    else. Those same responses carry ``x-azure-ref``, the Azure Front Door id,
+    which the bank can search. It is not a GUID, so _gateway_request_id will
+    never accept it: it belongs in a field of its own rather than standing in
+    for an API gateway id that was genuinely absent.
+
+    The value comes from outside this process, so it is bounded and stripped of
+    whitespace as well as control characters — one token that cannot split the
+    line or push the fields after it out of view.
+    """
+    value = (headers or {}).get("x-azure-ref") or ""
+    if not isinstance(value, str):
+        return "-"
+    return "".join(_log_safe(value, 120).split()) or "-"
+
+
 def _get(product: str, path: str, params: dict | None = None, *,
          timeout: tuple[float, float] | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
@@ -827,7 +847,8 @@ def _refusal_evidence(exc: Exception, response) -> str:
     fields += [f"server={_log_safe(headers.get('Server', '') or '-', 60)}",
                f"content_type={_log_safe(headers.get('Content-Type', '') or '-', 60)}",
                f"bytes={size}",
-               f"request_id={_gateway_request_id(headers) or '-'}"]
+               f"request_id={_gateway_request_id(headers) or '-'}",
+               f"edge_ref={_edge_reference(headers)}"]
     status = getattr(response, "status_code", 0) or 0
     if status >= 500 and size > 0:
         try:
