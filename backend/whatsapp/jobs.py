@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from datetime import timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -853,11 +854,42 @@ _GREETING_SLOT = threading.Lock()
 DISPATCH_SLOTS = 3
 _MESSAGE_SLOTS = threading.BoundedSemaphore(DISPATCH_SLOTS)
 
+# These threads are invisible to gunicorn, which replaces the web process every
+# couple of thousand requests and on every deploy. A job killed with its process
+# keeps its claim until INBOUND_LEASE runs out, so gunicorn.conf.py asks here first.
+_running = 0
+_running_changed = threading.Condition()
+
+
+@contextmanager
+def _job_running():
+    global _running
+    with _running_changed:
+        _running += 1
+    try:
+        yield
+    finally:
+        with _running_changed:
+            _running -= 1
+            _running_changed.notify_all()
+
+
+def jobs_running() -> int:
+    """Messages this process is answering on threads of its own right now."""
+    return _running
+
+
+def wait_until_idle(seconds: float) -> bool:
+    """Wait for those to finish, at most `seconds`. Whether they did."""
+    with _running_changed:
+        return _running_changed.wait_for(lambda: _running <= 0, timeout=seconds)
+
 
 def _run_dispatched(pk: int, slot) -> None:
     try:
-        if process_inbound_message(pk) == "sender_busy":
-            drain_in_background()
+        with _job_running():
+            if process_inbound_message(pk) == "sender_busy":
+                drain_in_background()
     except Exception:
         log.exception("wa_dispatch_failed")
     finally:
@@ -905,7 +937,8 @@ def _drain_worker(batch: int) -> None:
     from django.db import connections
 
     try:
-        process_inbound_batch(batch)
+        with _job_running():
+            process_inbound_batch(batch)
     except Exception:  # noqa: BLE001 — a safety net must never raise into nothing
         log.exception("wa_web_drain_failed")
     finally:
@@ -933,8 +966,8 @@ def drain_in_background(batch: int = WEB_DRAIN_BATCH) -> bool:
     if not _DRAIN_LOCK.acquire(blocking=False):
         return False
     try:
-        # daemon: a deploy/restart must not wait on this. A thread killed
-        # mid-flight leaves the row claimed but unprocessed, and the five-minute
+        # daemon: a restart waits for this only as long as gunicorn.conf.py's
+        # worker_exit allows. A thread killed mid-flight leaves the row claimed but unprocessed, and the five-minute
         # lease returns it to the queue — the same recovery a crashed worker gets.
         threading.Thread(target=_drain_worker, args=(batch,),
                          name="wa-web-drain", daemon=True).start()
