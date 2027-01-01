@@ -132,7 +132,7 @@ class ContentlessProviderReasonTests(TestCase):
 
     A transfer came back from the rail with the message "Your transaction
     Failed.", and the chat relayed it inside its own sentence: "Your transfer of
-    ₦3,000.00 to NASIRU ABUBAKAR failed: Your transaction Failed.. Any held
+    ₦3,000.00 to TUNDE EXAMPLE failed: Your transaction Failed.. Any held
     amount was returned." (31 Dec 2026). It tells the customer nothing they did
     not already know, repeats the word back at them, and the provider's own full
     stop lands next to ours.
