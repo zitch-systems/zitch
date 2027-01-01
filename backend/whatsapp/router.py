@@ -11,7 +11,9 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
@@ -21,7 +23,7 @@ from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
-from django.db import transaction as db_transaction
+from django.db import connections, transaction as db_transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.crypto import salted_hmac
@@ -596,6 +598,72 @@ def _sender_account(user) -> str:
     return " · ".join(x for x in ((wallet.bank_name or "").strip(), _mask_account(number)) if x)
 
 
+#: Receipts made before their payment settled, by reference (see prepare_receipt).
+#: One that is never sent is dropped when newer ones push it out.
+_AHEAD_MAX = 8
+_ahead: OrderedDict = OrderedDict()
+_ahead_lock = threading.Lock()
+
+
+class _Ahead:
+    def __init__(self, key):
+        self.key = key
+        self.media_id = ""
+        self.done = threading.Event()
+
+
+def _make_receipt(title: str, rows: list, ref: str) -> str:
+    """Draw the receipt and upload it. Returns the media id, "" when refused."""
+    from .providers import upload_media
+    from .receipt import render_receipt
+
+    started = time.monotonic()
+    data = render_receipt(title, rows, ref)
+    drawn = time.monotonic()
+    media_id = upload_media(data, "image/jpeg", f"Zitch-Receipt-{ref}.jpg")
+    log.info("wa_receipt_made draw_ms=%d upload_ms=%d bytes=%d",
+             (drawn - started) * 1000, (time.monotonic() - drawn) * 1000, len(data))
+    return media_id
+
+
+def prepare_receipt(title: str, rows: list, *, ref: str, user=None) -> None:
+    """Make a receipt on another thread while the bank is still answering.
+
+    Nothing is sent: only reply_receipt does that, called once the ledger says the
+    payment succeeded, and only if every word of the receipt is still the same.
+    """
+    from .providers import wa_live
+
+    if not ref or not wa_live():
+        return
+    rows = _sender_rows(user) + list(rows)
+    item = _Ahead((title, rows))
+
+    def make():
+        try:
+            item.media_id = _make_receipt(title, rows, ref) or ""
+        except Exception as exc:  # noqa: BLE001 - reply_receipt makes it again
+            log.warning("wa_receipt_ahead_failed ref=%s error=%s", ref, type(exc).__name__)
+        finally:
+            item.done.set()
+            connections.close_all()
+
+    with _ahead_lock:
+        _ahead[ref] = item
+        while len(_ahead) > _AHEAD_MAX:
+            _ahead.popitem(last=False)
+    threading.Thread(target=make, name="wa-receipt", daemon=True).start()
+
+
+def _prepared_receipt(title: str, rows: list, ref: str) -> str:
+    """The media id of this exact receipt if it was prepared, else ""."""
+    with _ahead_lock:
+        item = _ahead.pop(ref, None)
+    if item is None or item.key != (title, rows) or not item.done.wait(10):
+        return ""
+    return item.media_id
+
+
 def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
                   user=None, balance_after=None, after: str = "") -> str:
     """Send the transaction receipt as a branded JPEG rendered server-side.
@@ -631,15 +699,14 @@ def reply_receipt(msisdn: str, title: str, rows: list, *, ref: str,
         ConversationState.for_msisdn(msisdn).remember_txn(ref)
     except Exception:  # noqa: BLE001 - a receipt must never fail over bookkeeping
         log.warning("could not record the receipt referent ref=%s", ref)
-    from .providers import send_document, send_image_media, upload_media, wa_live
+    from .providers import send_document, send_image_media, wa_live
 
     delivered = ""
     if wa_live():
         try:
-            from .receipt import render_receipt
-
             filename = f"Zitch-Receipt-{ref}.jpg"
-            media_id = upload_media(render_receipt(title, rows, ref), "image/jpeg", filename)
+            media_id = (_prepared_receipt(title, rows, ref)
+                        or _make_receipt(title, rows, ref))
             if not media_id:
                 log.warning("wa_receipt_upload_failed ref=%s", ref)
             else:

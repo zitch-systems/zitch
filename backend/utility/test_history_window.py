@@ -95,8 +95,25 @@ class StatementWindowTests(_Base):
         self.assertEqual(len(post.call_args_list), 4)
         self.assertIsNone(cache.get(wema._HISTORY_TO_FORM_KEY))
 
+    def test_a_missing_route_is_not_blamed_on_the_date(self):
+        """404 says the route was not found, which no `to` spelling can change.
+
+        Read as a window refusal it cost four requests per statement and moved
+        every reader onto a different spelling each time one answered, so the
+        preferred spelling flip-flopped through 30 December 2026 while the same
+        gateway was also returning 502s and 500s on that route. The statement
+        endpoint is the least reliable thing the bank runs; asking it four times
+        when it is missing makes that worse, and the log line blamed the date.
+        """
+        with patch("utility.wema.requests.post",
+                   return_value=_resp({"successful": False}, 404)) as post:
+            result = wema.get_transactions("0458386712", "2026-07-19", "2026-07-20")
+        self.assertFalse(result["success"])
+        self.assertEqual(len(post.call_args_list), 1)
+        self.assertIsNone(cache.get(wema._HISTORY_TO_FORM_KEY))
+
     def test_an_outage_or_a_sign_in_failure_is_not_retried_another_way(self):
-        for status in (401, 403, 429, 500, 503):
+        for status in (401, 403, 404, 405, 429, 500, 503):
             with self.subTest(status=status):
                 with patch("utility.wema.requests.post",
                            return_value=_resp({"successful": False}, status)) as post:

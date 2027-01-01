@@ -2346,8 +2346,13 @@ def _history_window_refused(result: dict) -> bool:
     if result.get("error_code") == "history_account_visibility_unconfirmed":
         return False
     status = (result.get("diagnostic") or {}).get("http_status")
+    # 404 and 405 answer for the ROUTE, not for the request: no `to` spelling can
+    # make a missing endpoint appear. Read as a refusal they cost four requests
+    # per statement and shuffled the preferred spelling on whichever one happened
+    # to answer, which is the flip-flopping of 30 December 2026 on a route the
+    # same gateway was failing with 502s and 500s.
     return (isinstance(status, int) and 400 <= status < 500
-            and status not in (401, 403, 408, 429))
+            and status not in (401, 403, 404, 405, 408, 429))
 
 
 def _history_newest(rows: list) -> dict:
@@ -2672,7 +2677,11 @@ def resolve_account(account_number: str, bank_code: str, *,
         r = data.get("result") if isinstance(data, dict) else None
         r = r if isinstance(r, dict) else {}
         raw_name = r.get("accountName")
-        name = raw_name.strip() if isinstance(raw_name, str) else ""
+        # Runs of blanks inside the name are collapsed: the rail pads a fixed-width
+        # field and returned "TUNDE  EXAMPLE" (31 Dec 2026), which the confirm
+        # card and the failure line printed as given. The padding is the field's,
+        # not the person's. Nothing else about the name is touched.
+        name = " ".join(raw_name.split()) if isinstance(raw_name, str) else ""
         returned_bank = str(r.get("bankCode") or bank_code).strip()
         returned_account = str(r.get("accountNumber") or account_number).strip()
         out = {"success": (200 <= resp.status_code < 300 and resp.status_code != 202

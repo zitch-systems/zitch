@@ -408,19 +408,36 @@ def _bill_contact_email() -> str:
     return str(links.get("SUPPORT_EMAIL") or "").strip() or "support@zitch.ng"
 
 
+#: Phrases a receipt prints when the biller named nobody. Not names to pay under.
+_UNNAMED_HOLDER = {"verified customer", "not provided by electricity provider"}
+
+
 def _bill_payer(reference) -> dict:
-    """Email, phone and name of the customer whose ledger row ``reference`` pays."""
+    """The customer whose ledger row ``reference`` pays, and the bill's own holder.
+
+    ``holder`` is the name the biller verified for the meter or smartcard, as the
+    row recorded it when the bill was confirmed. It is the person the bill belongs
+    to, which is often not the person paying: the biller files the payment against
+    that name, so it is the one to send. The payer's email and phone stay the
+    payer's, because those are how we reach whoever paid.
+    """
     from wallet.models import Transaction
 
     txn = (Transaction.objects.select_related("user").filter(reference=reference).first()
            if reference else None)
+    meta = getattr(txn, "meta", None)
+    holder = ""
+    if isinstance(meta, dict):
+        holder = str(meta.get("customer_name") or meta.get("customer") or "").strip()
+        if holder.lower() in _UNNAMED_HOLDER:
+            holder = ""
     user = getattr(txn, "user", None)
     if user is None:
-        return {"email": "", "phone": "", "name": ""}
+        return {"email": "", "phone": "", "name": "", "holder": holder}
     name = " ".join(filter(None, [(user.first_name or "").strip(),
                                   (user.last_name or "").strip()]))
     return {"email": (user.email or "").strip(), "phone": (user.phone or "").strip(),
-            "name": name}
+            "name": name, "holder": holder}
 
 
 def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -> dict:
@@ -502,7 +519,8 @@ def vtu_purchase(service_id: str, payload: dict, reference: str | None = None) -
         res = wema.pay_bill(route["amount"], reference or "", package_id=route["code"],
                             identifier=payload.get("billersCode", ""), source_account=src,
                             phone=str(phone or "").strip() or payer["phone"], email=email,
-                            name=str(payload.get("name") or "").strip() or payer["name"],
+                            name=(str(payload.get("name") or "").strip()
+                                  or payer["holder"] or payer["name"]),
                             charge=route.get("charge") or 0)
     res.setdefault("vas_rail", "wema")
     res.setdefault("vas_type", route["type"])

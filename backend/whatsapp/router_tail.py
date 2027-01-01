@@ -616,18 +616,7 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
     # safe; replaying the payout is not, which is why this helper is reached only
     # after the idempotency lookup.
     wallet = get_or_create_wallet(user)
-    rows = [
-        ("To", who),
-        ("Bank", pa.payload["bank_name"]),
-        ("Account", pa.payload["account"]),
-        ("Amount", _money(amount)),
-    ]
-    charged = (txn.meta or {}).get("transfer_fee")
-    if charged:
-        rows.append(("Bank fee", _money(Decimal(str(charged)))))
-        rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
-    rows += [("Reference", txn.reference), ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
-    reply_receipt(msisdn, "Transfer receipt", _with_narration(pa, rows),
+    reply_receipt(msisdn, "Transfer receipt", _transfer_rows(pa, txn),
                   ref=txn.reference, user=user, balance_after=wallet.balance)
     if not replay:
         _offer_to_save(user, msisdn, getattr(txn, "beneficiary_id", None))
@@ -801,13 +790,43 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
         reply(msisdn, msg)
         return Outcome(msg, OUTCOME_FAILED)
 
+    return _finish_transfer(pa, user, msisdn, txn)
+
+
+def _finish_transfer(pa: PendingAction, user, msisdn: str, txn) -> Outcome:
     # The bank usually confirms within seconds of answering "processing". Wait
     # for that, so the customer gets the receipt instead of "still processing"
-    # followed by a second message.
+    # followed by a second message. The receipt is made during the wait.
     from transfers.services import await_payout_settlement
+    from wallet.models import Transaction
 
+    if (txn.transaction_status == Transaction.PENDING
+            and getattr(settings, "PAYOUT_SETTLE_WAIT_SECONDS", 0) > 0):
+        try:
+            prepare_receipt("Transfer receipt", _transfer_rows(pa, txn),
+                            ref=txn.reference, user=user)
+        except Exception:  # noqa: BLE001 - only a head start; the payment goes on
+            log.exception("wa_receipt_ahead_not_started ref=%s", txn.reference)
     await_payout_settlement(txn)
     return _transfer_outcome(pa, user, msisdn, txn)
+
+
+def _transfer_rows(pa: PendingAction, txn) -> list:
+    """What a transfer's receipt says, the same before and after it settles."""
+    amount = Decimal(pa.payload["amount"])
+    rows = [
+        ("To", pa.payload["name"].upper()),
+        ("Bank", pa.payload["bank_name"]),
+        ("Account", pa.payload["account"]),
+        ("Amount", _money(amount)),
+    ]
+    charged = (txn.meta or {}).get("transfer_fee")
+    if charged:
+        rows.append(("Bank fee", _money(Decimal(str(charged)))))
+        rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
+    rows += [("Reference", txn.reference),
+             ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
+    return _with_narration(pa, rows)
 
 
 # ---------------------------------------------------------------------------
@@ -2540,10 +2559,27 @@ def _advance_electricity(pa: PendingAction, user, msisdn: str, text: str) -> Non
     return send_menu(msisdn)
 
 
-def _bill_contact(user, msisdn: str) -> dict:
-    """Customer contact details the partner bank's PayBill expects with every bill."""
-    name = " ".join(filter(None, [getattr(user, "first_name", ""), getattr(user, "last_name", "")])).strip()
-    return {"email": (getattr(user, "email", "") or "").strip(), "phone": msisdn, "name": name}
+#: What the receipt prints in place of a name when the biller returned none. It is
+#: a phrase for a human to read, never a name to file a bill under.
+_UNNAMED_HOLDER = {"verified customer", "not provided by electricity provider"}
+
+
+def _bill_contact(user, msisdn: str, holder: str = "") -> dict:
+    """Customer contact details the partner bank's PayBill expects with every bill.
+
+    ``holder`` is the name the biller gave when the meter or smartcard was
+    verified — the person the bill belongs to, who is often not the person
+    paying it (a landlord's meter, a parent's, a shop's). That is the name the
+    biller files the payment against, so it is the name we send. The payer still
+    supplies the email and phone, because those are how WE reach them about it.
+    Without a verified holder the payer is named, as before.
+    """
+    payer = " ".join(filter(None, [getattr(user, "first_name", ""), getattr(user, "last_name", "")])).strip()
+    named = str(holder or "").strip()
+    if named.lower() in _UNNAMED_HOLDER:
+        named = ""
+    return {"email": (getattr(user, "email", "") or "").strip(), "phone": msisdn,
+            "name": named or payer}
 
 
 def _bill_total(pa: PendingAction, amount: Decimal) -> Decimal:
@@ -2581,7 +2617,8 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
 
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, amount), f"Electricity - {disco_name}",
-        lambda ref: vtu_purchase(service_id, {**bill, **_bill_contact(user, msisdn)}, reference=ref),
+        lambda ref: vtu_purchase(service_id, {**bill, **_bill_contact(
+            user, msisdn, holder=pa.payload.get("customer"))}, reference=ref),
         _receipt_rows,
         current_total=amount + bill_charge(service_id, bill),
     )
@@ -2701,7 +2738,8 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, price), f"Cable - {cable_package(pa.payload['prov'], pa.payload['plan_name'])}",
         lambda ref: vtu_purchase(prov, {"billersCode": iuc, "variation_code": plan_code,
-                                         **_bill_contact(user, msisdn)}, reference=ref),
+                                        **_bill_contact(user, msisdn,
+                                                        holder=pa.payload.get("customer"))}, reference=ref),
         lambda txn, res: ("Cable receipt", [
             ("Provider", prov_name), ("Package", pa.payload["plan_name"]), ("Smartcard", iuc),
             *_fee_rows(pa, price), ("Reference", txn.reference),
