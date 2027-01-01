@@ -74,6 +74,8 @@ class OperatorEmailTests(TestCase):
     get in the way of the code that raised them."""
 
     def setUp(self):
+        # An alert another test raised may still be waiting to go out.
+        alerts_module._drain(timeout=5)
         cache.clear()
         alerts_module._sent.clear()
         alerts_module._seen_locally.clear()
