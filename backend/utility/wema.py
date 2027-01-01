@@ -679,6 +679,26 @@ def _gateway_request_id(headers) -> str:
     return ""
 
 
+def _edge_reference(headers) -> str:
+    """The bank's edge trace id, for the one failure its request id never carries.
+
+    The gateway's 504 and 502 pages arrive with no ``apim-request-id``, so
+    ``request_id`` reads ``-`` and the bank is handed a timestamp and nothing
+    else. Those same responses carry ``x-azure-ref``, the Azure Front Door id,
+    which the bank can search. It is not a GUID, so _gateway_request_id will
+    never accept it: it belongs in a field of its own rather than standing in
+    for an API gateway id that was genuinely absent.
+
+    The value comes from outside this process, so it is bounded and stripped of
+    whitespace as well as control characters — one token that cannot split the
+    line or push the fields after it out of view.
+    """
+    value = (headers or {}).get("x-azure-ref") or ""
+    if not isinstance(value, str):
+        return "-"
+    return "".join(_log_safe(value, 120).split()) or "-"
+
+
 def _get(product: str, path: str, params: dict | None = None, *,
          timeout: tuple[float, float] | None = None) -> requests.Response:
     return _note_non_json(product, path, _raise_if_ambiguous(
@@ -827,7 +847,8 @@ def _refusal_evidence(exc: Exception, response) -> str:
     fields += [f"server={_log_safe(headers.get('Server', '') or '-', 60)}",
                f"content_type={_log_safe(headers.get('Content-Type', '') or '-', 60)}",
                f"bytes={size}",
-               f"request_id={_gateway_request_id(headers) or '-'}"]
+               f"request_id={_gateway_request_id(headers) or '-'}",
+               f"edge_ref={_edge_reference(headers)}"]
     status = getattr(response, "status_code", 0) or 0
     if status >= 500 and size > 0:
         try:
@@ -1915,6 +1936,10 @@ def _upgrade_response(resp) -> dict:
             "message": _msg(data), "raw": data}
 
 
+#: The one route a Tier 2 upgrade is sent to. Named once so the route check below
+#: cannot drift from the call it is there to check.
+TIER2_UPGRADE_PATH = "/api/partnership/partner-account-upgrade-tier2"
+
 #: How long the bank's answer to a Tier 2 upgrade is waited for in the background.
 #: From 20 to 26 December 2026 all six sent at sign-up were cut off at
 #: REQUEST_TIMEOUT, so the bank's yes, or its reason for a no, was never seen.
@@ -1966,7 +1991,7 @@ def upgrade_tier2(account_number: str, *, bvn: str = "", nin: str = "", live_ima
 
 def _send_tier2(body: dict, **options) -> dict:
     try:
-        resp = _post("upgrade", "/api/partnership/partner-account-upgrade-tier2", body, **options)
+        resp = _post("upgrade", TIER2_UPGRADE_PATH, body, **options)
         log.info("wema_tier2_response http_status=%s gateway_id=%s", getattr(resp, "status_code", None),
                  _gateway_request_id(getattr(resp, "headers", None)) or "-")
         return _upgrade_response(resp)
@@ -1978,6 +2003,94 @@ def _send_tier2(body: dict, **options) -> dict:
         return _unreachable(exc, pending=sent)
     except ValueError:
         return {"success": False, "message": "Invalid bank response"}
+
+
+#: How long the route check waits. Shorter than TIER2_ANSWER_TIMEOUT on purpose:
+#: the only question is whether the bank's service answers at all, and an operator
+#: is sitting in front of a page while it does.
+TIER2_PROBE_TIMEOUT = (10, 60)
+
+
+def _answered_by(response) -> str:
+    """Who sent this answer. The bank's own service answers in JSON, whatever it
+    thinks of the request; the gateway in front of it refuses with a page of its
+    own, which is how the Tier 2 outage looks from here."""
+    if response is None:
+        return "nothing"
+    try:
+        data = response.json()
+    except (ValueError, TypeError, AttributeError):
+        return "gateway"
+    return "service" if isinstance(data, (dict, list)) else "gateway"
+
+
+@_new_partnership_instruction
+def tier2_route_probe() -> dict:
+    """Ask the Tier 2 upgrade route to answer, with nothing in the request to act on.
+
+    From 20 December 2026 every Tier 2 upgrade came back as the gateway's own page
+    after two minutes, so the request never reached the bank's Tier 2 service.
+    Nothing else Zitch calls is on that route: the hourly tier read is a GET on the
+    same product and keeps answering, so it cannot say whether the upgrade itself is
+    back. Only a customer's live face could, which means waiting for a customer and
+    spending their time on a route that may still be down.
+
+    So this sends the one request with every field empty. There is no account number,
+    no BVN, no NIN and no face in it, so the bank has nothing to upgrade and nobody
+    to upgrade it for. That leaves two answers, and they are the two worth telling
+    apart: its service refusing an empty request, which means the route is back, or
+    the gateway's page again, which means it is not.
+    """
+    if not _product_live("upgrade"):
+        return {"asked": False, "route_live": False,
+                "verdict": "The Account Upgrade product is not keyed on this deploy, "
+                           "so nothing was sent to the bank.",
+                "diagnostic": _product_config_diag("upgrade")}
+    started = time.monotonic()
+    error = ""
+    try:
+        response = _post("upgrade", TIER2_UPGRADE_PATH,
+                         {"accountNumber": "", "nin": "", "bvn": "", "liveImageOfFace": ""},
+                         timeout=TIER2_PROBE_TIMEOUT)
+    except requests.RequestException as exc:
+        response = getattr(exc, "response", None)
+        error = type(exc).__name__
+    seconds = round(time.monotonic() - started, 1)
+    status = getattr(response, "status_code", None)
+    source = _answered_by(response)
+    # The gateway refuses an unauthenticated or unknown route in JSON of its own, so
+    # a reply alone does not mean the Tier 2 service saw the request. Those answers
+    # name a different problem, on our side of the line, and must not read as "working".
+    turned_back = status in (401, 403, 404)
+    if turned_back:
+        source = "gateway"
+    live = source == "service"
+    message = ""
+    if live:
+        try:
+            message = _msg(response.json())
+        except (ValueError, TypeError, AttributeError):
+            message = ""
+    if live:
+        verdict = ("The bank's Tier 2 service answered, so the route is working again. "
+                   "It refused this empty request, which is the answer to expect: there "
+                   "was nothing in it to upgrade. A real Tier 2 check can be tried.")
+    elif turned_back:
+        verdict = (f"The gateway turned the request back with {status} before the Tier 2 "
+                   "service saw it. That is not the outage customers are hitting: it is "
+                   "this deploy's Account Upgrade key or route. Check the preflight above.")
+    elif source == "gateway":
+        verdict = ("The bank's gateway answered with a page of its own instead of passing "
+                   "the request on, so its Tier 2 service never saw this request. This is "
+                   "the same failure customers are getting.")
+    else:
+        verdict = (f"No answer at all within {seconds} seconds. This is the same failure "
+                   "customers are getting.")
+    log.info("wema_tier2_route_probe route_live=%s answered_by=%s http_status=%s seconds=%s "
+             "error_type=%s", live, source, status, seconds, error or "-")
+    return {"asked": True, "route_live": live, "answered_by": source,
+            "http_status": status, "seconds": seconds,
+            "error_type": error, "bank_message": message, "verdict": verdict}
 
 
 @_new_partnership_instruction
