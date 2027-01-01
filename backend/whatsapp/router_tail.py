@@ -616,18 +616,7 @@ def _transfer_outcome(pa: PendingAction, user, msisdn: str, txn, *, replay: bool
     # safe; replaying the payout is not, which is why this helper is reached only
     # after the idempotency lookup.
     wallet = get_or_create_wallet(user)
-    rows = [
-        ("To", who),
-        ("Bank", pa.payload["bank_name"]),
-        ("Account", pa.payload["account"]),
-        ("Amount", _money(amount)),
-    ]
-    charged = (txn.meta or {}).get("transfer_fee")
-    if charged:
-        rows.append(("Bank fee", _money(Decimal(str(charged)))))
-        rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
-    rows += [("Reference", txn.reference), ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
-    reply_receipt(msisdn, "Transfer receipt", _with_narration(pa, rows),
+    reply_receipt(msisdn, "Transfer receipt", _transfer_rows(pa, txn),
                   ref=txn.reference, user=user, balance_after=wallet.balance)
     if not replay:
         _offer_to_save(user, msisdn, getattr(txn, "beneficiary_id", None))
@@ -801,13 +790,43 @@ def _exec_transfer(pa: PendingAction, user, msisdn: str) -> str:
         reply(msisdn, msg)
         return Outcome(msg, OUTCOME_FAILED)
 
+    return _finish_transfer(pa, user, msisdn, txn)
+
+
+def _finish_transfer(pa: PendingAction, user, msisdn: str, txn) -> Outcome:
     # The bank usually confirms within seconds of answering "processing". Wait
     # for that, so the customer gets the receipt instead of "still processing"
-    # followed by a second message.
+    # followed by a second message. The receipt is made during the wait.
     from transfers.services import await_payout_settlement
+    from wallet.models import Transaction
 
+    if (txn.transaction_status == Transaction.PENDING
+            and getattr(settings, "PAYOUT_SETTLE_WAIT_SECONDS", 0) > 0):
+        try:
+            prepare_receipt("Transfer receipt", _transfer_rows(pa, txn),
+                            ref=txn.reference, user=user)
+        except Exception:  # noqa: BLE001 - only a head start; the payment goes on
+            log.exception("wa_receipt_ahead_not_started ref=%s", txn.reference)
     await_payout_settlement(txn)
     return _transfer_outcome(pa, user, msisdn, txn)
+
+
+def _transfer_rows(pa: PendingAction, txn) -> list:
+    """What a transfer's receipt says, the same before and after it settles."""
+    amount = Decimal(pa.payload["amount"])
+    rows = [
+        ("To", pa.payload["name"].upper()),
+        ("Bank", pa.payload["bank_name"]),
+        ("Account", pa.payload["account"]),
+        ("Amount", _money(amount)),
+    ]
+    charged = (txn.meta or {}).get("transfer_fee")
+    if charged:
+        rows.append(("Bank fee", _money(Decimal(str(charged)))))
+        rows.append(("Total debited", _money(amount + Decimal(str(charged)))))
+    rows += [("Reference", txn.reference),
+             ("Date", timezone.localtime(txn.created).strftime("%d %b %Y, %H:%M"))]
+    return _with_narration(pa, rows)
 
 
 # ---------------------------------------------------------------------------
