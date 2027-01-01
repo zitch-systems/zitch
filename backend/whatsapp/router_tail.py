@@ -2540,10 +2540,27 @@ def _advance_electricity(pa: PendingAction, user, msisdn: str, text: str) -> Non
     return send_menu(msisdn)
 
 
-def _bill_contact(user, msisdn: str) -> dict:
-    """Customer contact details the partner bank's PayBill expects with every bill."""
-    name = " ".join(filter(None, [getattr(user, "first_name", ""), getattr(user, "last_name", "")])).strip()
-    return {"email": (getattr(user, "email", "") or "").strip(), "phone": msisdn, "name": name}
+#: What the receipt prints in place of a name when the biller returned none. It is
+#: a phrase for a human to read, never a name to file a bill under.
+_UNNAMED_HOLDER = {"verified customer", "not provided by electricity provider"}
+
+
+def _bill_contact(user, msisdn: str, holder: str = "") -> dict:
+    """Customer contact details the partner bank's PayBill expects with every bill.
+
+    ``holder`` is the name the biller gave when the meter or smartcard was
+    verified — the person the bill belongs to, who is often not the person
+    paying it (a landlord's meter, a parent's, a shop's). That is the name the
+    biller files the payment against, so it is the name we send. The payer still
+    supplies the email and phone, because those are how WE reach them about it.
+    Without a verified holder the payer is named, as before.
+    """
+    payer = " ".join(filter(None, [getattr(user, "first_name", ""), getattr(user, "last_name", "")])).strip()
+    named = str(holder or "").strip()
+    if named.lower() in _UNNAMED_HOLDER:
+        named = ""
+    return {"email": (getattr(user, "email", "") or "").strip(), "phone": msisdn,
+            "name": named or payer}
 
 
 def _bill_total(pa: PendingAction, amount: Decimal) -> Decimal:
@@ -2581,7 +2598,8 @@ def _exec_electricity(pa: PendingAction, user, msisdn: str) -> str:
 
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, amount), f"Electricity - {disco_name}",
-        lambda ref: vtu_purchase(service_id, {**bill, **_bill_contact(user, msisdn)}, reference=ref),
+        lambda ref: vtu_purchase(service_id, {**bill, **_bill_contact(
+            user, msisdn, holder=pa.payload.get("customer"))}, reference=ref),
         _receipt_rows,
         current_total=amount + bill_charge(service_id, bill),
     )
@@ -2701,7 +2719,8 @@ def _exec_cable(pa: PendingAction, user, msisdn: str) -> str:
     return _run_vtu(
         pa, user, msisdn, _bill_total(pa, price), f"Cable - {cable_package(pa.payload['prov'], pa.payload['plan_name'])}",
         lambda ref: vtu_purchase(prov, {"billersCode": iuc, "variation_code": plan_code,
-                                         **_bill_contact(user, msisdn)}, reference=ref),
+                                        **_bill_contact(user, msisdn,
+                                                        holder=pa.payload.get("customer"))}, reference=ref),
         lambda txn, res: ("Cable receipt", [
             ("Provider", prov_name), ("Package", pa.payload["plan_name"]), ("Smartcard", iuc),
             *_fee_rows(pa, price), ("Reference", txn.reference),
