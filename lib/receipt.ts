@@ -374,7 +374,7 @@ export const receiptHtml = ({
 </style></head><body>
 <div class="wm"></div>
 <div class="band">
-  <div class="brand"><img src="${LOGO_TEAL_PNG}" alt="Zitch: Banking on WhatsApp"></div>
+  <div class="brand"><img src="${LOGO_TEAL_PNG}" alt="Zitch AI"></div>
   <div class="kind">${esc(layout.title)}</div>
 </div>
 <div class="ticket">

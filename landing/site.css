@@ -251,3 +251,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-h
   .doc-grid { display: block; }
   .qa::details-content { block-size: auto; content-visibility: visible; opacity: 1; }
 }
+
+.top .logo img,.foot .logo img{display:block;width:clamp(140px,23vw,232px);height:auto;object-fit:contain}
+@media(max-width:400px){.top .logo img{width:128px}}

@@ -9,9 +9,9 @@
     "scheme": "zitch",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/splash-icon.png",
+      "image": "./assets/images/zitch-ai-stacked.png",
       "resizeMode": "contain",
-      "backgroundColor": "#03304C"
+      "backgroundColor": "#000000"
     },
     "ios": {
       "supportsTablet": true,

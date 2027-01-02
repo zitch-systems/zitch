@@ -209,7 +209,7 @@ export const ReceiptTicket = React.forwardRef<View, {
           <Image
             source={{ uri: LOGO_TEAL_PNG }}
             accessible
-            accessibilityLabel="Zitch: Banking on WhatsApp"
+            accessibilityLabel="Zitch AI"
             resizeMode="contain"
             style={{ width: 120, height: 44 }}
           />

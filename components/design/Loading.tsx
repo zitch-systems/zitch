@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Animated, Easing, AccessibilityInfo, PixelRatio } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import { View, Image, Text, Animated, Easing, AccessibilityInfo, PixelRatio } from 'react-native';
 import { useTheme, font } from '@/lib/theme';
-import {
-  LOGO_BUBBLE, LOGO_COLORS, LOGO_H, LOGO_NAME, LOGO_RIBBON, LOGO_TICKS, LOGO_W, LOGO_WORDS,
-} from '@/lib/logoArt';
 
 // Direct (relative) require so the sprite always resolves in the bundle,
 // independent of path-alias handling — the loader's mark must never be missing.
@@ -119,50 +115,13 @@ export const ZCoil = ({ height, box }: { height: number; box: number }) => {
   );
 };
 
-// The ribbon inside a sprite cell at rest, in the sheet's pixels.
-const REST = { x: 13, y: 45, h: 233 };
-
-/**
- * The Zitch logo: the turning ribbon, "Zitch", and "Banking on WhatsApp" as a
- * sent message under it, as on the website. `height` is the whole logo's. It
- * follows the theme; `onDark` is for a screen that is dark in both.
- */
 export const ZLockup = ({ height, onDark }: { height: number; onDark?: boolean }) => {
   const { theme } = useTheme();
-  const k = height / LOGO_H;
-  const width = LOGO_W * k;
-  const colors = onDark || theme === 'dark' ? LOGO_COLORS.dark : LOGO_COLORS.light;
-  const cell = (LOGO_RIBBON.h * k) / REST.h;    // one sheet pixel, on screen
-  const cellW = FRAME_W * cell;
-  const cellH = FRAME_H * cell;
-  return (
-    <View accessible accessibilityRole="image" accessibilityLabel="Zitch: Banking on WhatsApp" style={{ width, height }}>
-      {/* ZCoil centres its cell in its box, so the box is placed by its middle. */}
-      <View
-        style={{
-          position: 'absolute',
-          left: LOGO_RIBBON.x * k - REST.x * cell + (cellW - cellH) / 2,
-          top: LOGO_RIBBON.y * k - REST.y * cell,
-        }}
-      >
-        <ZCoil height={cellH} box={cellH} />
-      </View>
-      <Svg width={width} height={height} viewBox={`0 0 ${LOGO_W} ${LOGO_H}`}>
-        <Path d={LOGO_NAME} fill={colors.name} />
-        <Path d={LOGO_BUBBLE} fill={colors.bubble} />
-        <Path d={LOGO_WORDS} fill={colors.words} />
-        <Path
-          d={LOGO_TICKS.d}
-          fill="none"
-          stroke={colors.ticks}
-          strokeWidth={LOGO_TICKS.width}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          transform={`translate(${LOGO_TICKS.x} ${LOGO_TICKS.y}) scale(${LOGO_TICKS.scale})`}
-        />
-      </Svg>
-    </View>
-  );
+  const source = onDark || theme === 'dark'
+    ? require('../../assets/images/zitch-ai-dark.png')
+    : require('../../assets/images/zitch-ai-light.png');
+  return <Image source={source} accessible accessibilityLabel="Zitch AI" resizeMode="contain"
+    style={{ width: height * 3.05, height, maxWidth: '100%' }} />;
 };
 
 /**
