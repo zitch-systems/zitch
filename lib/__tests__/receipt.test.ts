@@ -302,13 +302,13 @@ describe('receiptHtml logo', () => {
   const html = receiptHtml({ title: 'T', message: 'm', rows: [['k', 'v']] });
 
   it('puts the full logo on the teal header', () => {
-    expect(html).toContain(`<div class="brand"><img src="${LOGO_TEAL_PNG}" alt="Zitch: Banking on WhatsApp"></div>`);
+    expect(html).toContain(`<div class="brand"><img src="${LOGO_TEAL_PNG}" alt="Zitch AI"></div>`);
   });
 
   it('carries the logo see-through, in its own proportions', () => {
     const { width, height, colourType } = pngInfo(LOGO_TEAL_PNG);
     expect(colourType).toBe(6);
-    expect(width / height).toBeCloseTo(598 / 220, 2);
+    expect(width / height).toBeCloseTo(896 / 261, 2);
     expect(height).toBeGreaterThanOrEqual(3 * 64); // shown at 64px tall
   });
 

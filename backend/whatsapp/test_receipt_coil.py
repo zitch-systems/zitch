@@ -82,12 +82,12 @@ class LogoAssetTests(SimpleTestCase):
     def test_the_logo_is_committed_see_through_and_small(self):
         self.assertLess(os.path.getsize(receipt._LOGO_PATH), 200 * 1024)
         logo = Image.open(receipt._LOGO_PATH).convert("RGBA")
-        self.assertAlmostEqual(logo.width / logo.height, 598 / 220, places=2)
+        self.assertAlmostEqual(logo.width / logo.height, 512 / 149, places=2)
         self.assertEqual(logo.getpixel((logo.width // 2, 1))[3], 0)
 
     def test_load_scales_to_the_height_asked_for(self):
         logo = receipt._load_logo(110)
-        self.assertEqual(logo.size, (299, 110))
+        self.assertEqual(logo.size, (378, 110))
 
     def test_a_missing_logo_still_draws_a_receipt(self):
         with patch.object(receipt, "_LOGO_PATH", "/nonexistent/logo.png"):
@@ -111,24 +111,17 @@ class ReceiptHeaderTests(SimpleTestCase):
         cls.logo = receipt._load_logo(receipt._px(80))
         cls.at = (receipt._px(34 + 44), receipt._px(64) - cls.logo.height // 2)
 
-    def _seen(self, u, v):
-        """The receipt's pixel at (u, v) of the logo's own 598 x 220 drawing."""
-        k = self.logo.height / 220
-        return self.img.getpixel((round(self.at[0] + u * k), round(self.at[1] + v * k)))
-
-    def test_the_name_is_white(self):
-        # Inside the top bar of the capital Z.
-        self.assertGreater(min(self._seen(230, 38)), 235)
-
-    def test_the_message_is_whatsapps_green(self):
-        r, g, b = self._seen(585, 185)
-        for got, want in zip((r, g, b), (0xD9, 0xFD, 0xD3)):
-            self.assertAlmostEqual(got, want, delta=10)
-
-    def test_the_coil_is_white_with_no_disc_behind_it(self):
-        self.assertGreater(min(self._seen(80, 190)), 180)
-        r, g, b = self._seen(110, 150)     # between two turns: the teal band
-        self.assertGreater(g - r, 40)
+    def test_rendered_header_uses_the_approved_artwork(self):
+        # Compare opaque interior samples after JPEG compression.
+        checked = 0
+        for y in range(3, self.logo.height - 3, 7):
+            for x in range(3, self.logo.width - 3, 7):
+                rgb = self.logo.getpixel((x, y))
+                if rgb[3] == 255 and self.logo.crop((x-2, y-2, x+3, y+3)).getchannel("A").getextrema()[0] == 255:
+                    actual = self.img.getpixel((self.at[0]+x, self.at[1]+y))
+                    self.assertLess(max(abs(a-b) for a,b in zip(actual,rgb)), 45)
+                    checked += 1
+        self.assertGreater(checked, 20)
 
     def test_the_logo_ends_above_the_ticket(self):
         self.assertLessEqual(self.at[1] + self.logo.height, receipt._px(126 - 16))

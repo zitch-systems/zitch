@@ -105,7 +105,7 @@ it('heads the card with the full logo', () => {
   const tree = render({ reference: 'ZT-1', rows: [['Amount', '₦500.00']] });
   const logo = tree.root.findAllByType(Image).filter((image) => image.props.source?.uri === LOGO_TEAL_PNG);
   expect(logo).toHaveLength(1);
-  expect(logo[0].props.accessibilityLabel).toBe('Zitch: Banking on WhatsApp');
+  expect(logo[0].props.accessibilityLabel).toBe('Zitch AI');
   act(() => tree.unmount());
 });
 

@@ -36,7 +36,7 @@ const base = process.argv[2] || 'http://127.0.0.1:8765', out = path.join(__dirna
     .talk-pic img { object-position: 50% 62%; }
     .talk::before { inset: 0; height: auto; background: linear-gradient(rgba(3, 30, 26, 0) 34%, rgba(3, 30, 26, .72) 62%, rgba(3, 30, 26, .94)); }
     .talk > .logo { position: absolute; left: 64px; top: 40px; }
-    .talk > .logo img { position: static; display: block; width: auto; height: 108px; margin: 0; }
+    .talk > .logo img { position: static; display: block; width: auto; height: 54px; margin: 0; }
     .talk > .logo::before { content: ""; position: absolute; z-index: -1; inset: -90px -160px -70px -90px; background: radial-gradient(closest-side, rgba(255, 255, 255, .8), rgba(255, 255, 255, 0)); }
     .hero { padding: 0 0 54px; }
     .hero h1 { font-size: 104px; }
@@ -44,7 +44,7 @@ const base = process.argv[2] || 'http://127.0.0.1:8765', out = path.join(__dirna
     .field { --pw: 404px; width: 404px; align-self: start; justify-self: end; padding-top: 44px; }` });
   await page.evaluate(() => {
     const logo = Object.assign(document.createElement('div'), { className: 'logo' });
-    logo.append(Object.assign(new Image(), { src: 'assets/brand/zitch-whatsapp-light-2.svg' }));
+    logo.append(Object.assign(new Image(), { src: 'assets/brand/zitch-ai-whatsapp-light.png' }));
     document.querySelector('.talk').append(logo);
     document.querySelector('.lede').textContent = 'Transfers, airtime and bills on WhatsApp.';
     // The chat as it is before the PIN: the payment waits to be approved.
